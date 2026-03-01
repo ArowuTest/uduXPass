@@ -371,7 +371,7 @@ export const ordersAPI = {
   },
 
   getUserOrders: async (): Promise<ApiResponse<Order[]>> => {
-    return apiRequest<Order[]>('/orders/user');
+    return apiRequest<Order[]>('/user/orders');
   },
 
   getAll: async (params?: OrdersQueryParams): Promise<ApiResponse<Order[]>> => {
@@ -427,7 +427,7 @@ export const ticketsAPI = {
     if (params?.limit) queryParams.append('limit', params.limit.toString());
     if (params?.status) queryParams.append('status', params.status);
 
-    const endpoint = `/tickets/user${queryParams.toString() ? `?${queryParams.toString()}` : ''}`;
+    const endpoint = `/user/tickets${queryParams.toString() ? `?${queryParams.toString()}` : ''}`;
     return apiRequest<Ticket[]>(endpoint);
   },
 

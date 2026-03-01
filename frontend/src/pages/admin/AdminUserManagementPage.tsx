@@ -359,7 +359,7 @@ const AdminUserManagementPage: React.FC = () => {
       moderator: { color: 'bg-green-100 text-green-800', label: 'Moderator', icon: UserCheck }
     }
     
-    const config = roleConfig[role] || { color: 'bg-gray-100 text-gray-800', label: role, icon: User }
+    const config = roleConfig[role] || { color: 'brand-bg-secondary brand-text-primary', label: role, icon: User }
     const Icon = config.icon
     
     return (
@@ -373,11 +373,11 @@ const AdminUserManagementPage: React.FC = () => {
   const getStatusBadge = (status: string): JSX.Element => {
     const statusConfig: Record<string, { color: string; label: string; icon: React.ComponentType<any> }> = {
       active: { color: 'bg-green-100 text-green-800', label: 'Active', icon: UserCheck },
-      inactive: { color: 'bg-gray-100 text-gray-800', label: 'Inactive', icon: UserX },
+      inactive: { color: 'brand-bg-secondary brand-text-primary', label: 'Inactive', icon: UserX },
       suspended: { color: 'bg-red-100 text-red-800', label: 'Suspended', icon: UserX }
     }
     
-    const config = statusConfig[status] || { color: 'bg-gray-100 text-gray-800', label: status, icon: User }
+    const config = statusConfig[status] || { color: 'brand-bg-secondary brand-text-primary', label: status, icon: User }
     const Icon = config.icon
     
     return (
@@ -475,7 +475,7 @@ const AdminUserManagementPage: React.FC = () => {
             <Shield className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-blue-600">{stats.admins}</div>
+            <div className="text-2xl font-bold text-amber-500">{stats.admins}</div>
             <p className="text-xs text-muted-foreground">
               Admin role
             </p>
@@ -574,11 +574,11 @@ const AdminUserManagementPage: React.FC = () => {
               </thead>
               <tbody>
                 {filteredUsers.map((user) => (
-                  <tr key={user.id} className="border-b hover:bg-gray-50">
+                  <tr key={user.id} className="border-b hover:brand-bg-primary">
                     <td className="p-4">
                       <div className="flex items-center space-x-3">
                         <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
-                          <User className="h-5 w-5 text-blue-600" />
+                          <User className="h-5 w-5 text-amber-500" />
                         </div>
                         <div>
                           <div className="font-medium">{user.firstName} {user.lastName}</div>
@@ -593,7 +593,7 @@ const AdminUserManagementPage: React.FC = () => {
                           {user.email}
                         </div>
                         {user.phone && (
-                          <div className="flex items-center gap-1 text-xs text-gray-500">
+                          <div className="flex items-center gap-1 text-xs brand-text-muted">
                             <Phone className="w-3 h-3" />
                             {user.phone}
                           </div>
@@ -870,7 +870,7 @@ const AdminUserManagementPage: React.FC = () => {
             <div className="space-y-6">
               <div className="flex items-center space-x-4">
                 <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center">
-                  <User className="h-8 w-8 text-blue-600" />
+                  <User className="h-8 w-8 text-amber-500" />
                 </div>
                 <div>
                   <h3 className="text-lg font-semibold">{selectedUser.firstName} {selectedUser.lastName}</h3>

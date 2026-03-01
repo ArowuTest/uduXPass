@@ -31,23 +31,31 @@ import {
   MoreHorizontal
 } from 'lucide-react'
 
-// TypeScript interfaces
+// TypeScript interfaces - matching backend snake_case fields
 interface Order {
   id: string
-  orderCode: string
-  customerName: string
-  customerEmail: string
-  customerPhone?: string
-  eventName: string
-  ticketTier: string
-  ticketQuantity: number
-  totalAmount: number
-  status: 'pending' | 'confirmed' | 'completed' | 'cancelled' | 'refunded'
-  paymentStatus: 'pending' | 'paid' | 'failed' | 'refunded'
+  code: string
+  orderCode?: string // alias
+  customer_first_name: string
+  customer_last_name: string
+  customer_email: string
+  customer_phone?: string
+  customerName?: string // computed
+  customerEmail?: string // alias
+  event_title?: string
+  eventName?: string // alias
+  total_amount: number
+  totalAmount?: number // alias
+  status: 'pending' | 'confirmed' | 'completed' | 'cancelled' | 'refunded' | 'paid'
+  paymentStatus?: 'pending' | 'paid' | 'failed' | 'refunded'
+  payment_method?: string
   paymentMethod?: string
+  payment_reference?: string
   paymentReference?: string
+  paid_at?: string
   paymentDate?: string
-  createdAt: string
+  created_at: string
+  createdAt?: string
 }
 
 interface PaginatedResponse<T> {
@@ -98,8 +106,23 @@ const AdminOrderManagementPage: React.FC = () => {
       })
       
       if (response.ok) {
-        const result: { data: PaginatedResponse<Order> } = await response.json()
-        setOrders(result.data.data || [])
+        const result: { data: { orders: any[], pagination: any }, success: boolean } = await response.json()
+        const rawOrders = result.data?.orders || []
+        // Map backend snake_case to frontend camelCase
+        const mappedOrders: Order[] = rawOrders.map((o: any) => ({
+          ...o,
+          orderCode: o.code,
+          customerName: `${o.customer_first_name || ''} ${o.customer_last_name || ''}`.trim() || o.customer_email,
+          customerEmail: o.customer_email,
+          eventName: o.event_title || 'N/A',
+          totalAmount: o.total_amount,
+          paymentStatus: o.status === 'paid' ? 'paid' : 'pending',
+          paymentMethod: o.payment_method,
+          paymentReference: o.payment_reference,
+          paymentDate: o.paid_at,
+          createdAt: o.created_at,
+        }))
+        setOrders(mappedOrders)
       }
     } catch (error) {
       console.error('Failed to fetch orders:', error)
@@ -281,10 +304,10 @@ const AdminOrderManagementPage: React.FC = () => {
       confirmed: { color: 'bg-blue-100 text-blue-800', label: 'Confirmed', icon: CheckCircle },
       completed: { color: 'bg-green-100 text-green-800', label: 'Completed', icon: CheckCircle },
       cancelled: { color: 'bg-red-100 text-red-800', label: 'Cancelled', icon: XCircle },
-      refunded: { color: 'bg-gray-100 text-gray-800', label: 'Refunded', icon: RefreshCw }
+      refunded: { color: 'brand-bg-secondary brand-text-primary', label: 'Refunded', icon: RefreshCw }
     }
     
-    const config = statusConfig[status] || { color: 'bg-gray-100 text-gray-800', label: status, icon: AlertTriangle }
+    const config = statusConfig[status] || { color: 'brand-bg-secondary brand-text-primary', label: status, icon: AlertTriangle }
     const Icon = config.icon
     
     return (
@@ -300,10 +323,10 @@ const AdminOrderManagementPage: React.FC = () => {
       pending: { color: 'bg-yellow-100 text-yellow-800', label: 'Pending' },
       paid: { color: 'bg-green-100 text-green-800', label: 'Paid' },
       failed: { color: 'bg-red-100 text-red-800', label: 'Failed' },
-      refunded: { color: 'bg-gray-100 text-gray-800', label: 'Refunded' }
+      refunded: { color: 'brand-bg-secondary brand-text-primary', label: 'Refunded' }
     }
     
-    const config = statusConfig[status] || { color: 'bg-gray-100 text-gray-800', label: status }
+    const config = statusConfig[status] || { color: 'brand-bg-secondary brand-text-primary', label: status }
     return (
       <Badge className={config.color}>
         {config.label}
@@ -499,7 +522,7 @@ const AdminOrderManagementPage: React.FC = () => {
               </thead>
               <tbody>
                 {filteredOrders.map((order) => (
-                  <tr key={order.id} className="border-b hover:bg-gray-50">
+                  <tr key={order.id} className="border-b hover:brand-bg-primary">
                     <td className="p-4">
                       <div>
                         <div className="font-medium">{order.orderCode}</div>

@@ -17,7 +17,7 @@ type Tour struct {
 	TourImageURL *string                `json:"tour_image_url,omitempty" db:"tour_image_url"`
 	StartDate    *time.Time             `json:"start_date,omitempty" db:"start_date"`
 	EndDate      *time.Time             `json:"end_date,omitempty" db:"end_date"`
-	Settings     map[string]interface{} `json:"settings" db:"settings"`
+	Settings     JSONB `json:"settings" db:"settings"`
 	CreatedAt    time.Time              `json:"created_at" db:"created_at"`
 	UpdatedAt    time.Time              `json:"updated_at" db:"updated_at"`
 	IsActive     bool                   `json:"is_active" db:"is_active"`

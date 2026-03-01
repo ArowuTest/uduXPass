@@ -319,7 +319,7 @@ const AdminTicketValidationPage: React.FC = () => {
       valid: { color: 'bg-green-100 text-green-800', icon: CheckCircle },
       used: { color: 'bg-blue-100 text-blue-800', icon: Scan },
       expired: { color: 'bg-red-100 text-red-800', icon: Clock },
-      cancelled: { color: 'bg-gray-100 text-gray-800', icon: XCircle }
+      cancelled: { color: 'brand-bg-secondary brand-text-primary', icon: XCircle }
     }
     
     const config = statusConfig[status as keyof typeof statusConfig] || statusConfig.valid
@@ -446,7 +446,7 @@ const AdminTicketValidationPage: React.FC = () => {
           <Card>
             <CardContent className="p-4">
               <div className="flex items-center">
-                <Scan className="h-4 w-4 text-blue-600" />
+                <Scan className="h-4 w-4 text-amber-500" />
                 <div className="ml-2">
                   <p className="text-sm font-medium">Used</p>
                   <p className="text-2xl font-bold">{stats.usedTickets}</p>
@@ -468,7 +468,7 @@ const AdminTicketValidationPage: React.FC = () => {
           <Card>
             <CardContent className="p-4">
               <div className="flex items-center">
-                <XCircle className="h-4 w-4 text-gray-600" />
+                <XCircle className="h-4 w-4 brand-text-secondary" />
                 <div className="ml-2">
                   <p className="text-sm font-medium">Cancelled</p>
                   <p className="text-2xl font-bold">{stats.cancelledTickets}</p>

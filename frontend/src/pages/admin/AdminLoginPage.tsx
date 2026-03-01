@@ -4,7 +4,7 @@
  * Split-panel layout: feature highlights left, login form right
  */
 import React, { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -44,7 +44,7 @@ const AdminLoginPage: React.FC = () => {
     setIsLoading(true)
     setError('')
     try {
-      await adminLogin(email, password)
+      await adminLogin(formData.email, formData.password)
       navigate('/admin/dashboard')
     } catch {
       setError('Invalid credentials. Please check your email and password.')

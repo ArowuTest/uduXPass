@@ -312,7 +312,7 @@ const AdminEventCreatePage: React.FC = () => {
                   <label className="relative inline-flex items-center cursor-pointer">
                     <input type="checkbox" className="sr-only" checked={checked} onChange={e => setField(field, e.target.checked)} />
                     <div className="w-11 h-6 rounded-full relative transition-colors" style={{ background: checked ? 'var(--accent-amber)' : 'var(--border-color)' }}>
-                      <div className="absolute top-0.5 left-0.5 bg-white rounded-full h-5 w-5 transition-transform" style={{ transform: checked ? 'translateX(20px)' : 'translateX(0)' }} />
+                      <div className="absolute top-0.5 left-0.5 brand-bg-card rounded-full h-5 w-5 transition-transform" style={{ transform: checked ? 'translateX(20px)' : 'translateX(0)' }} />
                     </div>
                   </label>
                 </div>

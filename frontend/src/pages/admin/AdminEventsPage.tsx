@@ -29,7 +29,7 @@ interface Event {
   organizer?: string
   date?: string
   startDate?: string
-  venue: string | { name: string; city: string }
+  venue?: string | { name: string; city: string } | null
   status: string
   ticketsSold?: number
   revenue?: number
@@ -196,11 +196,12 @@ const AdminEventsPage: React.FC = () => {
     })
   }
 
-  const getVenueText = (venue: string | { name: string; city: string }) => {
+  const getVenueText = (venue?: string | { name: string; city: string } | null) => {
+    if (!venue) return 'TBD'
     if (typeof venue === 'string') {
       return venue
     }
-    return `${venue.name}, ${venue.city}`
+    return `${venue.name || 'TBD'}${venue.city ? `, ${venue.city}` : ''}`
   }
 
   const filteredEvents = filterEvents()

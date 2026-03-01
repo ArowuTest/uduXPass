@@ -143,7 +143,7 @@ const AdminAnalyticsPage: React.FC = () => {
             <CardTitle className="text-red-600">Error Loading Analytics</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-gray-600 mb-4">{error}</p>
+            <p className="brand-text-secondary mb-4">{error}</p>
             <Button onClick={fetchAnalyticsData} className="w-full">
               Try Again
             </Button>
@@ -158,8 +158,8 @@ const AdminAnalyticsPage: React.FC = () => {
       {/* Header */}
       <div className="flex justify-between items-center">
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">Analytics</h1>
-          <p className="text-gray-600">Platform performance and insights</p>
+          <h1 className="text-3xl font-bold brand-text-primary">Analytics</h1>
+          <p className="brand-text-secondary">Platform performance and insights</p>
         </div>
         <div className="flex space-x-2">
           <Button onClick={fetchAnalyticsData} variant="outline">
@@ -261,25 +261,25 @@ const AdminAnalyticsPage: React.FC = () => {
                         <div className="text-3xl font-bold text-purple-600">
                           {formatPercentage(dashboardStats.performanceMetrics.eventConversionRate)}
                         </div>
-                        <p className="text-sm text-gray-500 mt-1">Event Conversion Rate</p>
+                        <p className="text-sm brand-text-muted mt-1">Event Conversion Rate</p>
                       </div>
                       <div className="text-center">
                         <div className="text-3xl font-bold text-green-600">
                           {formatCurrency(dashboardStats.performanceMetrics.averageOrderValue)}
                         </div>
-                        <p className="text-sm text-gray-500 mt-1">Average Order Value</p>
+                        <p className="text-sm brand-text-muted mt-1">Average Order Value</p>
                       </div>
                       <div className="text-center">
                         <div className="text-3xl font-bold text-blue-600">
                           {formatPercentage(dashboardStats.performanceMetrics.customerSatisfaction)}
                         </div>
-                        <p className="text-sm text-gray-500 mt-1">Customer Satisfaction</p>
+                        <p className="text-sm brand-text-muted mt-1">Customer Satisfaction</p>
                       </div>
                       <div className="text-center">
                         <div className="text-3xl font-bold text-orange-600">
                           {formatPercentage(dashboardStats.performanceMetrics.platformUptime)}
                         </div>
-                        <p className="text-sm text-gray-500 mt-1">Platform Uptime</p>
+                        <p className="text-sm brand-text-muted mt-1">Platform Uptime</p>
                       </div>
                     </div>
                   </CardContent>
@@ -309,12 +309,12 @@ const AdminAnalyticsPage: React.FC = () => {
                               </div>
                             </div>
                             <div>
-                              <h3 className="font-medium text-gray-900">{event.eventName}</h3>
-                              <p className="text-sm text-gray-500">{formatNumber(event.ticketsSold)} tickets sold</p>
+                              <h3 className="font-medium brand-text-primary">{event.eventName}</h3>
+                              <p className="text-sm brand-text-muted">{formatNumber(event.ticketsSold)} tickets sold</p>
                             </div>
                           </div>
                           <div className="text-right">
-                            <div className="text-lg font-bold text-gray-900">{formatCurrency(event.revenue)}</div>
+                            <div className="text-lg font-bold brand-text-primary">{formatCurrency(event.revenue)}</div>
                             <Badge variant="secondary" className="mt-1">
                               Top {index + 1}
                             </Badge>
@@ -323,7 +323,7 @@ const AdminAnalyticsPage: React.FC = () => {
                       ))}
                     </div>
                   ) : (
-                    <p className="text-gray-500 text-center py-8">No event data available</p>
+                    <p className="brand-text-muted text-center py-8">No event data available</p>
                   )}
                 </CardContent>
               </Card>
@@ -345,22 +345,22 @@ const AdminAnalyticsPage: React.FC = () => {
                 <div className="space-y-4">
                   {eventStats.map((event) => (
                     <div key={event.event_id} className="border rounded-lg p-4">
-                      <h3 className="font-medium text-gray-900 mb-2">{event.event_name}</h3>
+                      <h3 className="font-medium brand-text-primary mb-2">{event.event_name}</h3>
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                         <div>
-                          <p className="text-gray-500">Revenue</p>
+                          <p className="brand-text-muted">Revenue</p>
                           <p className="font-medium">{formatCurrency(event.total_revenue)}</p>
                         </div>
                         <div>
-                          <p className="text-gray-500">Tickets Sold</p>
+                          <p className="brand-text-muted">Tickets Sold</p>
                           <p className="font-medium">{formatNumber(event.total_tickets_sold)}</p>
                         </div>
                         <div>
-                          <p className="text-gray-500">Orders</p>
+                          <p className="brand-text-muted">Orders</p>
                           <p className="font-medium">{formatNumber(event.total_orders)}</p>
                         </div>
                         <div>
-                          <p className="text-gray-500">Conversion Rate</p>
+                          <p className="brand-text-muted">Conversion Rate</p>
                           <p className="font-medium">{formatPercentage(event.conversion_rate)}</p>
                         </div>
                       </div>
@@ -368,7 +368,7 @@ const AdminAnalyticsPage: React.FC = () => {
                   ))}
                 </div>
               ) : (
-                <p className="text-gray-500 text-center py-8">No event analytics available</p>
+                <p className="brand-text-muted text-center py-8">No event analytics available</p>
               )}
             </CardContent>
           </Card>
@@ -391,24 +391,24 @@ const AdminAnalyticsPage: React.FC = () => {
                       <div className="text-2xl font-bold text-green-600">
                         {formatCurrency(salesAnalytics.total_revenue)}
                       </div>
-                      <p className="text-sm text-gray-500">Total Revenue</p>
+                      <p className="text-sm brand-text-muted">Total Revenue</p>
                     </div>
                     <div className="text-center">
                       <div className="text-2xl font-bold text-blue-600">
                         {formatCurrency(salesAnalytics.average_order_value)}
                       </div>
-                      <p className="text-sm text-gray-500">Average Order Value</p>
+                      <p className="text-sm brand-text-muted">Average Order Value</p>
                     </div>
                     <div className="text-center">
                       <div className="text-2xl font-bold text-purple-600">
                         {formatPercentage(salesAnalytics.conversion_rate)}
                       </div>
-                      <p className="text-sm text-gray-500">Conversion Rate</p>
+                      <p className="text-sm brand-text-muted">Conversion Rate</p>
                     </div>
                   </div>
                 </div>
               ) : (
-                <p className="text-gray-500 text-center py-8">No sales analytics available</p>
+                <p className="brand-text-muted text-center py-8">No sales analytics available</p>
               )}
             </CardContent>
           </Card>
@@ -431,30 +431,30 @@ const AdminAnalyticsPage: React.FC = () => {
                       <div className="text-2xl font-bold text-blue-600">
                         {formatNumber(userAnalytics.total_users)}
                       </div>
-                      <p className="text-sm text-gray-500">Total Users</p>
+                      <p className="text-sm brand-text-muted">Total Users</p>
                     </div>
                     <div className="text-center">
                       <div className="text-2xl font-bold text-green-600">
                         {formatNumber(userAnalytics.active_users)}
                       </div>
-                      <p className="text-sm text-gray-500">Active Users</p>
+                      <p className="text-sm brand-text-muted">Active Users</p>
                     </div>
                     <div className="text-center">
                       <div className="text-2xl font-bold text-purple-600">
                         {formatNumber(userAnalytics.new_users_this_month)}
                       </div>
-                      <p className="text-sm text-gray-500">New This Month</p>
+                      <p className="text-sm brand-text-muted">New This Month</p>
                     </div>
                     <div className="text-center">
                       <div className="text-2xl font-bold text-orange-600">
                         {formatPercentage(userAnalytics.user_retention_rate)}
                       </div>
-                      <p className="text-sm text-gray-500">Retention Rate</p>
+                      <p className="text-sm brand-text-muted">Retention Rate</p>
                     </div>
                   </div>
                 </div>
               ) : (
-                <p className="text-gray-500 text-center py-8">No user analytics available</p>
+                <p className="brand-text-muted text-center py-8">No user analytics available</p>
               )}
             </CardContent>
           </Card>

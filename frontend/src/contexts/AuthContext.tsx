@@ -106,17 +106,18 @@ const validateUser = (data: any): User | null => {
   
   if (!hasRequiredFields) return null
   
+  // Handle both camelCase (frontend) and snake_case (backend) field names
   return {
     id: data.id,
     email: data.email,
     phone: data.phone || undefined,
-    firstName: data.firstName || undefined,
-    lastName: data.lastName || undefined,
-    isEmailVerified: Boolean(data.isEmailVerified),
-    isPhoneVerified: Boolean(data.isPhoneVerified),
+    firstName: data.firstName || data.first_name || undefined,
+    lastName: data.lastName || data.last_name || undefined,
+    isEmailVerified: Boolean(data.isEmailVerified || data.email_verified),
+    isPhoneVerified: Boolean(data.isPhoneVerified || data.phone_verified),
     role: data.role || 'user',
-    createdAt: data.createdAt || new Date().toISOString(),
-    updatedAt: data.updatedAt || new Date().toISOString()
+    createdAt: data.createdAt || data.created_at || new Date().toISOString(),
+    updatedAt: data.updatedAt || data.updated_at || new Date().toISOString()
   }
 }
 

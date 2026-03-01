@@ -16,7 +16,7 @@ type Organizer struct {
 	Website     *string                `json:"website,omitempty" db:"website"`
 	LogoURL     *string                `json:"logo_url,omitempty" db:"logo_url"`
 	Description *string                `json:"description,omitempty" db:"description"`
-	Settings    map[string]interface{} `json:"settings" db:"settings"`
+	Settings    JSONB `json:"settings" db:"settings"`
 	CreatedAt   time.Time              `json:"created_at" db:"created_at"`
 	UpdatedAt   time.Time              `json:"updated_at" db:"updated_at"`
 	IsActive    bool                   `json:"is_active" db:"is_active"`

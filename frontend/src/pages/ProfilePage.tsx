@@ -39,11 +39,13 @@ const ProfilePage: React.FC = () => {
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
   const [showPassword, setShowPassword] = useState<boolean>(false);
   
+  // user.firstName from AuthContext (mapped from backend's first_name)
+  const userAny = user as any;
   const [profileForm, setProfileForm] = useState<ProfileFormData>({
-    first_name: user?.first_name || '',
-    last_name: user?.last_name || '',
-    phone: user?.phone || '',
-    email: user?.email || ''
+    first_name: userAny?.firstName || userAny?.first_name || '',
+    last_name: userAny?.lastName || userAny?.last_name || '',
+    phone: userAny?.phone || '',
+    email: userAny?.email || ''
   });
   
   const [passwordForm, setPasswordForm] = useState<PasswordFormData>({
@@ -65,12 +67,17 @@ const ProfilePage: React.FC = () => {
       if (activeTab === 'orders') {
         const response = await ordersAPI.getUserOrders();
         if (response.success && response.data) {
-          setOrders(response.data.data || []);
+          // Backend returns: { success, data: { orders: [...], pagination: {...} } }
+          // apiRequest wraps it as response.data = full backend body
+          const body = response.data as any;
+          setOrders(body?.data?.orders || body?.orders || []);
         }
       } else if (activeTab === 'tickets') {
         const response = await ticketsAPI.getUserTickets();
         if (response.success && response.data) {
-          setTickets(response.data.data || []);
+          // Backend returns: { success, data: { items: [...], total: N } }
+          const body = response.data as any;
+          setTickets(body?.data?.items || body?.items || []);
         }
       }
     } catch (error) {
@@ -173,7 +180,7 @@ const ProfilePage: React.FC = () => {
       case 'voided':
         return <XCircle className="h-5 w-5 text-red-500" />;
       default:
-        return <TicketIcon className="h-5 w-5 text-gray-500" />;
+        return <TicketIcon className="h-5 w-5 brand-text-muted" />;
     }
   };
 
@@ -185,7 +192,7 @@ const ProfilePage: React.FC = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-gray-50 py-8">
+    <div className="min-h-screen py-8">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
         <motion.div
@@ -193,8 +200,8 @@ const ProfilePage: React.FC = () => {
           animate={{ opacity: 1, y: 0 }}
           className="mb-8"
         >
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">My Account</h1>
-          <p className="text-gray-600">Manage your profile, orders, and tickets</p>
+          <h1 className="text-3xl font-bold brand-text-primary mb-2">My Account</h1>
+          <p className="brand-text-secondary">Manage your profile, orders, and tickets</p>
         </motion.div>
 
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
@@ -212,10 +219,10 @@ const ProfilePage: React.FC = () => {
                     <button
                       key={tab.id}
                       onClick={() => setActiveTab(tab.id)}
-                      className={`w-full flex items-center px-4 py-3 text-left hover:bg-gray-50 transition-colors ${
+                      className={`w-full flex items-center px-4 py-3 text-left hover:brand-bg-primary transition-colors ${
                         activeTab === tab.id
-                          ? 'bg-blue-50 text-blue-700 border-r-2 border-blue-700'
-                          : 'text-gray-700'
+                          ? 'bg-blue-50 text-amber-400 border-r-2 border-blue-700'
+                          : 'brand-text-secondary'
                       }`}
                     >
                       <tab.icon className="h-5 w-5 mr-3" />
@@ -277,9 +284,9 @@ const ProfilePage: React.FC = () => {
                           type="email"
                           value={profileForm.email}
                           disabled
-                          className="bg-gray-50"
+                          className="brand-bg-primary"
                         />
-                        <p className="text-sm text-gray-500 mt-1">Email cannot be changed</p>
+                        <p className="text-sm brand-text-muted mt-1">Email cannot be changed</p>
                       </div>
                       
                       <div>
@@ -335,11 +342,11 @@ const ProfilePage: React.FC = () => {
                             <div className="flex justify-between items-start mb-3">
                               <div>
                                 <h3 className="font-semibold">Order #{order.code}</h3>
-                                <p className="text-sm text-gray-600">
+                                <p className="text-sm brand-text-secondary">
                                   {formatDateTime(order.created_at)}
                                 </p>
                                 {order.event && (
-                                  <p className="text-sm text-gray-600">{order.event.name}</p>
+                                  <p className="text-sm brand-text-secondary">{order.event.name}</p>
                                 )}
                               </div>
                               <div className="text-right">
@@ -354,8 +361,8 @@ const ProfilePage: React.FC = () => {
                       </div>
                     ) : (
                       <div className="text-center py-8">
-                        <Calendar className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                        <p className="text-gray-600">No orders found</p>
+                        <Calendar className="h-12 w-12 brand-text-muted mx-auto mb-4" />
+                        <p className="brand-text-secondary">No orders found</p>
                       </div>
                     )}
                   </CardContent>
@@ -386,11 +393,11 @@ const ProfilePage: React.FC = () => {
                             <div className="flex justify-between items-start">
                               <div>
                                 <h3 className="font-semibold">Ticket #{ticket.serial_number}</h3>
-                                <p className="text-sm text-gray-600">
+                                <p className="text-sm brand-text-secondary">
                                   Created: {formatDateTime(ticket.created_at)}
                                 </p>
                                 {ticket.redeemed_at && (
-                                  <p className="text-sm text-gray-600">
+                                  <p className="text-sm brand-text-secondary">
                                     Redeemed: {formatDateTime(ticket.redeemed_at)}
                                   </p>
                                 )}
@@ -405,8 +412,8 @@ const ProfilePage: React.FC = () => {
                       </div>
                     ) : (
                       <div className="text-center py-8">
-                        <TicketIcon className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                        <p className="text-gray-600">No tickets found</p>
+                        <TicketIcon className="h-12 w-12 brand-text-muted mx-auto mb-4" />
+                        <p className="brand-text-secondary">No tickets found</p>
                       </div>
                     )}
                   </CardContent>

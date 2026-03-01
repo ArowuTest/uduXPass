@@ -159,9 +159,11 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 	}
 
 	// Verify order belongs to user (unless admin)
-	role, _ := c.Get("role")
-	if role != "admin" && role != "super_admin" {
-		if order.UserID.String() != userID.(uuid.UUID).String() {
+	// Note: userID is stored as string in auth middleware
+	userRole, _ := c.Get("userRole")
+	if userRole != "admin" && userRole != "super_admin" {
+		userIDStr, _ := userID.(string)
+		if order.UserID.String() != userIDStr {
 			c.JSON(http.StatusForbidden, gin.H{
 				"success": false,
 				"message": "Access denied",
@@ -205,7 +207,17 @@ func (h *OrderHandler) GetUserOrders(c *gin.Context) {
 		}
 	}
 
-	orders, err := h.orderService.GetUserOrders(c.Request.Context(), userID.(uuid.UUID), limit, offset)
+	// Note: userID is stored as string in auth middleware
+	userIDStr2, _ := userID.(string)
+	userUUID2, err := uuid.Parse(userIDStr2)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"success": false,
+			"message": "Invalid user ID",
+		})
+		return
+	}
+	orders, err := h.orderService.GetUserOrders(c.Request.Context(), userUUID2, limit, offset)
 	if err != nil {
 		handleError(c, err)
 		return

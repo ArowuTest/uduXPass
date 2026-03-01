@@ -313,7 +313,7 @@ const AdminScannerManagementPage: React.FC = () => {
   const getStatusBadge = (status: string) => {
     const statusConfig = {
       active: { color: 'bg-green-100 text-green-800', label: 'Active' },
-      inactive: { color: 'bg-gray-100 text-gray-800', label: 'Inactive' },
+      inactive: { color: 'brand-bg-secondary brand-text-primary', label: 'Inactive' },
       maintenance: { color: 'bg-yellow-100 text-yellow-800', label: 'Maintenance' },
       offline: { color: 'bg-red-100 text-red-800', label: 'Offline' }
     }
@@ -439,7 +439,7 @@ const AdminScannerManagementPage: React.FC = () => {
             <Activity className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-blue-600">{stats.totalScans}</div>
+            <div className="text-2xl font-bold text-amber-500">{stats.totalScans}</div>
             <p className="text-xs text-muted-foreground">
               All time scans
             </p>
@@ -507,7 +507,7 @@ const AdminScannerManagementPage: React.FC = () => {
                     <td className="p-4">
                       <div className="flex items-center space-x-3">
                         <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
-                          <Smartphone className="h-5 w-5 text-blue-600" />
+                          <Smartphone className="h-5 w-5 text-amber-500" />
                         </div>
                         <div>
                           <div className="font-medium">{scanner.name}</div>
@@ -768,7 +768,7 @@ const AdminScannerManagementPage: React.FC = () => {
             <div className="space-y-6">
               <div className="flex items-center space-x-4">
                 <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center">
-                  <Smartphone className="h-8 w-8 text-blue-600" />
+                  <Smartphone className="h-8 w-8 text-amber-500" />
                 </div>
                 <div>
                   <h3 className="text-lg font-semibold">{selectedScanner.name}</h3>

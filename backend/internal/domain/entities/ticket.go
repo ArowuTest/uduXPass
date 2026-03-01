@@ -154,7 +154,7 @@ type Payment struct {
 	Amount                  float64                `json:"amount" db:"amount"`
 	Currency                string                 `json:"currency" db:"currency"`
 	Status                  PaymentStatus          `json:"status" db:"status"`
-	ProviderResponse        map[string]interface{} `json:"provider_response" db:"provider_response"`
+	ProviderResponse        JSONB `json:"provider_response" db:"provider_response"`
 	WebhookReceivedAt       *time.Time             `json:"webhook_received_at,omitempty" db:"webhook_received_at"`
 	CreatedAt               time.Time              `json:"created_at" db:"created_at"`
 	UpdatedAt               time.Time              `json:"updated_at" db:"updated_at"`

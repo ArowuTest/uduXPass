@@ -1,10 +1,10 @@
+/*
+ * uduXPass Design System — Afro-Premium Dark
+ * CheckoutPage: Amber (#F59E0B) + Deep Navy (#0f1729)
+ * Order summary, customer info, payment method, 10-min countdown
+ */
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import LoadingSpinner from '../components/ui/LoadingSpinner';
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -20,7 +20,8 @@ import {
   Minus,
   ShieldCheck,
   ArrowLeft,
-  Ticket
+  Ticket,
+  RefreshCw
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -40,41 +41,33 @@ const CheckoutPage: React.FC = () => {
   const [availablePaymentMethods, setAvailablePaymentMethods] = useState<PaymentMethod[]>(['paystack', 'momo']);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('paystack');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [orderExpiry, setOrderExpiry] = useState<Date | null>(null);
-  const [timeLeft, setTimeLeft] = useState<number>(600); // 10 minutes in seconds
+  const [timeLeft, setTimeLeft] = useState<number>(600);
   const [customerInfo, setCustomerInfo] = useState<CustomerInfo>({
-    firstName: user?.first_name || '',
-    lastName: user?.last_name || '',
+    firstName: (user as any)?.first_name || '',
+    lastName: (user as any)?.last_name || '',
     email: user?.email || '',
     phone: ''
   });
   const [errors, setErrors] = useState<Partial<CustomerInfo>>({});
-
+  const [purchaseCompleted, setPurchaseCompleted] = useState(false);
   useEffect(() => {
-    if (items.length === 0) {
+    if (items.length === 0 && !purchaseCompleted) {
       navigate('/events');
       return;
     }
 
-    // Fetch event details to get payment method settings
     const fetchEventDetails = async () => {
       if (items.length > 0) {
         try {
           const response = await eventsAPI.getById(items[0].eventId);
           if (response.success && response.data) {
-            setEvent(response.data);
-            
-            // Filter available payment methods based on event settings
+            const eventData = (response.data as any).event || response.data;
+            setEvent(eventData);
             const methods: PaymentMethod[] = [];
-            if (response.data.enable_momo !== false) methods.push('momo');
-            if (response.data.enable_paystack !== false) methods.push('paystack');
-            
-            setAvailablePaymentMethods(methods);
-            
-            // Set default payment method to first available
-            if (methods.length > 0) {
-              setPaymentMethod(methods[0]);
-            }
+            if (eventData.enable_momo !== false) methods.push('momo');
+            if (eventData.enable_paystack !== false) methods.push('paystack');
+            setAvailablePaymentMethods(methods.length > 0 ? methods : ['paystack', 'momo']);
+            if (methods.length > 0) setPaymentMethod(methods[0]);
           }
         } catch (error) {
           console.error('Failed to fetch event details:', error);
@@ -83,14 +76,9 @@ const CheckoutPage: React.FC = () => {
     };
     
     fetchEventDetails();
-
-    // Set order expiry time (10 minutes from now)
-    const expiryTime = new Date(Date.now() + 10 * 60 * 1000);
-    setOrderExpiry(expiryTime);
-  }, [items, navigate]);
+  }, [items, navigate, purchaseCompleted]);
 
   useEffect(() => {
-    // Countdown timer
     const timer = setInterval(() => {
       setTimeLeft(prev => {
         if (prev <= 1) {
@@ -101,7 +89,6 @@ const CheckoutPage: React.FC = () => {
         return prev - 1;
       });
     }, 1000);
-
     return () => clearInterval(timer);
   }, [navigate]);
 
@@ -113,13 +100,8 @@ const CheckoutPage: React.FC = () => {
 
   const validateForm = (): boolean => {
     const newErrors: Partial<CustomerInfo> = {};
-
-    if (!customerInfo.firstName.trim()) {
-      newErrors.firstName = 'First name is required';
-    }
-    if (!customerInfo.lastName.trim()) {
-      newErrors.lastName = 'Last name is required';
-    }
+    if (!customerInfo.firstName.trim()) newErrors.firstName = 'First name is required';
+    if (!customerInfo.lastName.trim()) newErrors.lastName = 'Last name is required';
     if (!customerInfo.email.trim()) {
       newErrors.email = 'Email is required';
     } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerInfo.email)) {
@@ -127,26 +109,17 @@ const CheckoutPage: React.FC = () => {
     }
     if (!customerInfo.phone.trim()) {
       newErrors.phone = 'Phone number is required';
-    } else if (!/^\+?[\d\s-()]+$/.test(customerInfo.phone)) {
+    } else if (!/^\+?[\d\s\-()]+$/.test(customerInfo.phone)) {
       newErrors.phone = 'Please enter a valid phone number';
     }
-
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleInputChange = (field: keyof CustomerInfo, value: string): void => {
-    setCustomerInfo(prev => ({
-      ...prev,
-      [field]: value
-    }));
-    
-    // Clear error when user starts typing
+    setCustomerInfo(prev => ({ ...prev, [field]: value }));
     if (errors[field]) {
-      setErrors(prev => ({
-        ...prev,
-        [field]: undefined
-      }));
+      setErrors(prev => ({ ...prev, [field]: undefined }));
     }
   };
 
@@ -159,16 +132,13 @@ const CheckoutPage: React.FC = () => {
   };
 
   const handleCheckout = async (): Promise<void> => {
-    if (!validateForm()) {
-      return;
-    }
+    if (!validateForm()) return;
 
     setIsProcessing(true);
 
     try {
-      // Create order
       const orderData: CreateOrderData = {
-        event_id: items[0].eventId, // Assuming all items are from the same event
+        event_id: items[0].eventId,
         customer_info: {
           first_name: customerInfo.firstName,
           last_name: customerInfo.lastName,
@@ -188,35 +158,52 @@ const CheckoutPage: React.FC = () => {
         throw new Error(orderResponse.error || 'Failed to create order');
       }
 
-      const order = orderResponse.data;
+      // apiRequest wraps the full JSON body as `data`
+      // Backend JSON: { data: { order: {...}, order_lines: [...], payment_error: "..." }, success: true }
+      // So: orderResponse.data = { data: { order: {...}, ... }, success: true }
+      // Correct path: orderResponse.data.data.order
+      const rawResponse = orderResponse.data as any;
+      const responseData = rawResponse.data || rawResponse;
+      const order = responseData.order || responseData;
+      
+      if (!order.id) {
+        throw new Error('Invalid order response: missing order ID');
+      }
+
+      if (responseData.payment_error) {
+        console.warn('Payment initiation warning:', responseData.payment_error);
+      }
 
       // Initiate payment
       const paymentResponse = await paymentsAPI.initiate({
         order_id: order.id,
         payment_method: paymentMethod,
-        return_url: `${window.location.origin}/order-confirmation/${order.id}`,
-        callback_url: `${window.location.origin}/api/payments/callback`
+        return_url: `${window.location.origin}/order-confirmation/${order.id}`
       });
 
-      if (!paymentResponse.success || !paymentResponse.data) {
-        throw new Error(paymentResponse.error || 'Failed to initiate payment');
-      }
+      // Set purchaseCompleted=true BEFORE clearing cart so the empty-cart useEffect
+      // does NOT redirect to /events and override our navigation
+      setPurchaseCompleted(true);
 
-      const payment = paymentResponse.data;
-
-      // Clear cart and redirect to payment
-      clearCart();
-      
-      if (payment.payment_url) {
-        window.location.href = payment.payment_url;
+      if (paymentResponse.success && paymentResponse.data) {
+        const payment = paymentResponse.data as any;
+        if (payment.payment_url) {
+          clearCart();
+          window.location.href = payment.payment_url;
+        } else {
+          clearCart();
+          navigate(`/order-confirmation/${order.id}`);
+        }
       } else {
+        // Payment initiation failed but order was created - go to confirmation anyway
+        console.warn('Payment initiation failed, redirecting to confirmation:', paymentResponse.error);
+        clearCart();
         navigate(`/order-confirmation/${order.id}`);
       }
 
     } catch (error) {
       console.error('Checkout failed:', error);
       const errorMessage = error instanceof Error ? error.message : 'Checkout failed. Please try again.';
-      // You would typically show a toast notification here
       alert(errorMessage);
     } finally {
       setIsProcessing(false);
@@ -224,110 +211,130 @@ const CheckoutPage: React.FC = () => {
   };
 
   const totalPrice = getTotalPrice();
+  const isUrgent = timeLeft < 120;
 
   if (items.length === 0) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+      <div className="min-h-screen flex items-center justify-center" style={{ background: 'var(--bg-primary)' }}>
         <div className="text-center">
-          <Ticket className="h-16 w-16 text-gray-400 mx-auto mb-4" />
-          <h2 className="text-2xl font-semibold text-gray-600 mb-2">Your cart is empty</h2>
-          <p className="text-gray-500 mb-6">Add some tickets to get started</p>
-          <Button asChild>
-            <a href="/events">Browse Events</a>
-          </Button>
+          <Ticket className="h-20 w-20 mx-auto mb-6" style={{ color: 'var(--text-muted)' }} />
+          <h2 className="text-2xl font-bold mb-3" style={{ color: 'var(--text-primary)' }}>Your cart is empty</h2>
+          <p className="mb-8" style={{ color: 'var(--text-secondary)' }}>Add some tickets to get started</p>
+          <a href="/events" className="btn-amber inline-flex items-center gap-2">Browse Events</a>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 py-8">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen py-10 px-4" style={{ background: 'var(--bg-primary)' }}>
+      <div className="max-w-4xl mx-auto">
         {/* Header */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           className="mb-8"
         >
-          <Button
-            variant="ghost"
+          <button
             onClick={() => navigate(-1)}
-            className="mb-4"
+            className="flex items-center gap-2 mb-6 text-sm transition-colors"
+            style={{ color: 'var(--text-secondary)' }}
+            onMouseEnter={e => (e.currentTarget.style.color = 'var(--brand-amber)')}
+            onMouseLeave={e => (e.currentTarget.style.color = 'var(--text-secondary)')}
           >
-            <ArrowLeft className="h-4 w-4 mr-2" />
-            Back
-          </Button>
+            <ArrowLeft className="h-4 w-4" /> Back
+          </button>
           
           <div className="flex items-center justify-between">
-            <h1 className="text-3xl font-bold text-gray-900">Checkout</h1>
+            <h1 className="text-4xl font-bold" style={{ color: 'var(--text-primary)', fontFamily: 'Syne, sans-serif' }}>
+              Checkout
+            </h1>
             
-            {/* Timer */}
-            <div className="flex items-center bg-red-50 text-red-700 px-4 py-2 rounded-lg">
-              <Clock className="h-5 w-5 mr-2" />
-              <span className="font-semibold">
-                Time left: {formatTime(timeLeft)}
-              </span>
+            {/* Countdown Timer */}
+            <div className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-colors ${isUrgent ? 'animate-pulse-amber' : ''}`}
+              style={{ 
+                background: isUrgent ? 'rgba(239,68,68,0.15)' : 'rgba(245,158,11,0.1)',
+                color: isUrgent ? '#EF4444' : 'var(--brand-amber)',
+                border: `1px solid ${isUrgent ? 'rgba(239,68,68,0.3)' : 'rgba(245,158,11,0.2)'}`
+              }}>
+              <Clock className="h-4 w-4" />
+              <span>Time left: {formatTime(timeLeft)}</span>
             </div>
           </div>
         </motion.div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Order Summary */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Left: Order Summary + Customer Info */}
           <div className="lg:col-span-2 space-y-6">
             {/* Cart Items */}
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.1 }}
+              className="brand-card p-6"
             >
-              <Card>
-                <CardHeader>
-                  <CardTitle>Order Summary</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {items.map((item) => (
-                    <div key={item.id} className="flex items-center justify-between p-4 border rounded-lg">
-                      <div className="flex-1">
-                        <h3 className="font-semibold">{event?.name || 'Event'}</h3>
-                        <p className="text-sm text-gray-600">{item.ticketTier.name}</p>
-                        <p className="text-sm text-gray-500">{event?.venue || ''}</p>
-                        <p className="text-lg font-bold text-green-600">
-                          {formatCurrency(item.ticketTier.price)}
-                        </p>
+              <h3 className="text-sm font-semibold uppercase tracking-widest mb-4" 
+                style={{ color: 'var(--brand-amber)' }}>
+                Order Summary
+              </h3>
+              <div className="space-y-4">
+                {items.map((item) => (
+                  <div key={item.id} 
+                    className="flex items-center justify-between p-4 rounded-xl"
+                    style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.06)' }}>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                        {event?.name || 'Event'}
+                      </p>
+                      <p className="text-sm mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                        {item.ticketTier.name}
+                      </p>
+                      <p className="text-lg font-bold mt-1" style={{ color: 'var(--brand-amber)' }}>
+                        {formatCurrency(item.ticketTier.price)}
+                      </p>
+                    </div>
+                    
+                    <div className="flex items-center gap-3 ml-4">
+                      {/* Quantity controls */}
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => handleQuantityChange(item.id, item.quantity - 1)}
+                          className="w-8 h-8 rounded-lg flex items-center justify-center transition-colors"
+                          style={{ 
+                            background: 'rgba(255,255,255,0.08)', 
+                            color: 'var(--text-secondary)',
+                            border: '1px solid rgba(255,255,255,0.1)'
+                          }}
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span className="w-6 text-center font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {item.quantity}
+                        </span>
+                        <button
+                          onClick={() => handleQuantityChange(item.id, item.quantity + 1)}
+                          className="w-8 h-8 rounded-lg flex items-center justify-center transition-colors"
+                          style={{ 
+                            background: 'rgba(255,255,255,0.08)', 
+                            color: 'var(--text-secondary)',
+                            border: '1px solid rgba(255,255,255,0.1)'
+                          }}
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
                       </div>
                       
-                      <div className="flex items-center space-x-3">
-                        <div className="flex items-center space-x-2">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleQuantityChange(item.id, item.quantity - 1)}
-                          >
-                            <Minus className="h-4 w-4" />
-                          </Button>
-                          <span className="w-8 text-center">{item.quantity}</span>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleQuantityChange(item.id, item.quantity + 1)}
-                          >
-                            <Plus className="h-4 w-4" />
-                          </Button>
-                        </div>
-                        
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => removeItem(item.id)}
-                          className="text-red-600 hover:text-red-700"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
+                      <button
+                        onClick={() => removeItem(item.id)}
+                        className="w-8 h-8 rounded-lg flex items-center justify-center transition-colors"
+                        style={{ color: '#EF4444', background: 'rgba(239,68,68,0.1)' }}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
                     </div>
-                  ))}
-                </CardContent>
-              </Card>
+                  </div>
+                ))}
+              </div>
             </motion.div>
 
             {/* Customer Information */}
@@ -335,122 +342,152 @@ const CheckoutPage: React.FC = () => {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.2 }}
+              className="brand-card p-6"
             >
-              <Card>
-                <CardHeader>
-                  <CardTitle>Customer Information</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <Label htmlFor="firstName">First Name *</Label>
-                      <Input
-                        id="firstName"
-                        value={customerInfo.firstName}
-                        onChange={(e) => handleInputChange('firstName', e.target.value)}
-                        className={errors.firstName ? 'border-red-500' : ''}
-                      />
-                      {errors.firstName && (
-                        <p className="text-sm text-red-600 mt-1">{errors.firstName}</p>
-                      )}
-                    </div>
-                    
-                    <div>
-                      <Label htmlFor="lastName">Last Name *</Label>
-                      <Input
-                        id="lastName"
-                        value={customerInfo.lastName}
-                        onChange={(e) => handleInputChange('lastName', e.target.value)}
-                        className={errors.lastName ? 'border-red-500' : ''}
-                      />
-                      {errors.lastName && (
-                        <p className="text-sm text-red-600 mt-1">{errors.lastName}</p>
-                      )}
-                    </div>
-                  </div>
-                  
+              <h3 className="text-sm font-semibold uppercase tracking-widest mb-6" 
+                style={{ color: 'var(--brand-amber)' }}>
+                Customer Information
+              </h3>
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <Label htmlFor="email">Email *</Label>
-                    <Input
-                      id="email"
-                      type="email"
-                      value={customerInfo.email}
-                      onChange={(e) => handleInputChange('email', e.target.value)}
-                      className={errors.email ? 'border-red-500' : ''}
+                    <label className="block text-sm font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>
+                      First Name *
+                    </label>
+                    <input
+                      id="firstName"
+                      type="text"
+                      value={customerInfo.firstName}
+                      onChange={(e) => handleInputChange('firstName', e.target.value)}
+                      className="brand-input"
+                      style={errors.firstName ? { borderColor: '#EF4444' } : {}}
+                      placeholder="Chidi"
                     />
-                    {errors.email && (
-                      <p className="text-sm text-red-600 mt-1">{errors.email}</p>
+                    {errors.firstName && (
+                      <p className="text-xs mt-1" style={{ color: '#EF4444' }}>{errors.firstName}</p>
                     )}
                   </div>
                   
                   <div>
-                    <Label htmlFor="phone">Phone Number *</Label>
-                    <Input
-                      id="phone"
-                      type="tel"
-                      value={customerInfo.phone}
-                      onChange={(e) => handleInputChange('phone', e.target.value)}
-                      className={errors.phone ? 'border-red-500' : ''}
+                    <label className="block text-sm font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>
+                      Last Name *
+                    </label>
+                    <input
+                      id="lastName"
+                      type="text"
+                      value={customerInfo.lastName}
+                      onChange={(e) => handleInputChange('lastName', e.target.value)}
+                      className="brand-input"
+                      style={errors.lastName ? { borderColor: '#EF4444' } : {}}
+                      placeholder="Nwachukwu"
                     />
-                    {errors.phone && (
-                      <p className="text-sm text-red-600 mt-1">{errors.phone}</p>
+                    {errors.lastName && (
+                      <p className="text-xs mt-1" style={{ color: '#EF4444' }}>{errors.lastName}</p>
                     )}
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+                
+                <div>
+                  <label className="block text-sm font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>
+                    Email *
+                  </label>
+                  <input
+                    id="email"
+                    type="email"
+                    value={customerInfo.email}
+                    onChange={(e) => handleInputChange('email', e.target.value)}
+                    className="brand-input"
+                    style={errors.email ? { borderColor: '#EF4444' } : {}}
+                    placeholder="you@example.com"
+                  />
+                  {errors.email && (
+                    <p className="text-xs mt-1" style={{ color: '#EF4444' }}>{errors.email}</p>
+                  )}
+                </div>
+                
+                <div>
+                  <label className="block text-sm font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>
+                    Phone Number *
+                  </label>
+                  <input
+                    id="phone"
+                    type="tel"
+                    value={customerInfo.phone}
+                    onChange={(e) => handleInputChange('phone', e.target.value)}
+                    className="brand-input"
+                    style={errors.phone ? { borderColor: '#EF4444' } : {}}
+                    placeholder="+234 800 000 0000"
+                  />
+                  {errors.phone && (
+                    <p className="text-xs mt-1" style={{ color: '#EF4444' }}>{errors.phone}</p>
+                  )}
+                </div>
+              </div>
             </motion.div>
           </div>
 
-          {/* Payment Section */}
+          {/* Right: Payment + Total */}
           <div className="space-y-6">
             {/* Payment Method */}
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.3 }}
+              className="brand-card p-6"
             >
-              <Card>
-                <CardHeader>
-                  <CardTitle>Payment Method</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="space-y-3">
-                    {availablePaymentMethods.includes('paystack') && (
-                      <label className="flex items-center space-x-3 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="paymentMethod"
-                          value="paystack"
-                          checked={paymentMethod === 'paystack'}
-                          onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                          className="text-blue-600"
-                        />
-                        <CreditCard className="h-5 w-5" />
-                        <span>Card Payment (Paystack)</span>
-                      </label>
-                    )}
-                    
-                    {availablePaymentMethods.includes('momo') && (
-                      <label className="flex items-center space-x-3 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="paymentMethod"
-                          value="momo"
-                          checked={paymentMethod === 'momo'}
-                          onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                          className="text-blue-600"
-                        />
-                        <Smartphone className="h-5 w-5" />
-                        <span>Mobile Money</span>
-                      </label>
-                    )}
-                    
-                    {availablePaymentMethods.length === 0 && (
-                      <p className="text-sm text-gray-500">No payment methods available for this event.</p>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
+              <h3 className="text-sm font-semibold uppercase tracking-widest mb-4" 
+                style={{ color: 'var(--brand-amber)' }}>
+                Payment Method
+              </h3>
+              <div className="space-y-3">
+                {availablePaymentMethods.includes('paystack') && (
+                  <label className="flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-colors"
+                    style={{ 
+                      background: paymentMethod === 'paystack' ? 'rgba(245,158,11,0.1)' : 'rgba(255,255,255,0.04)',
+                      border: `1px solid ${paymentMethod === 'paystack' ? 'rgba(245,158,11,0.3)' : 'rgba(255,255,255,0.06)'}` 
+                    }}>
+                    <input
+                      type="radio"
+                      name="paymentMethod"
+                      value="paystack"
+                      checked={paymentMethod === 'paystack'}
+                      onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                      style={{ accentColor: 'var(--brand-amber)' }}
+                    />
+                    <CreditCard className="h-5 w-5" style={{ color: 'var(--brand-amber)' }} />
+                    <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                      Card Payment (Paystack)
+                    </span>
+                  </label>
+                )}
+                
+                {availablePaymentMethods.includes('momo') && (
+                  <label className="flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-colors"
+                    style={{ 
+                      background: paymentMethod === 'momo' ? 'rgba(245,158,11,0.1)' : 'rgba(255,255,255,0.04)',
+                      border: `1px solid ${paymentMethod === 'momo' ? 'rgba(245,158,11,0.3)' : 'rgba(255,255,255,0.06)'}` 
+                    }}>
+                    <input
+                      type="radio"
+                      name="paymentMethod"
+                      value="momo"
+                      checked={paymentMethod === 'momo'}
+                      onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                      style={{ accentColor: 'var(--brand-amber)' }}
+                    />
+                    <Smartphone className="h-5 w-5" style={{ color: 'var(--brand-amber)' }} />
+                    <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                      Mobile Money
+                    </span>
+                  </label>
+                )}
+                
+                {availablePaymentMethods.length === 0 && (
+                  <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+                    No payment methods available for this event.
+                  </p>
+                )}
+              </div>
             </motion.div>
 
             {/* Order Total */}
@@ -458,53 +495,45 @@ const CheckoutPage: React.FC = () => {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.4 }}
+              className="brand-card p-6"
             >
-              <Card>
-                <CardHeader>
-                  <CardTitle>Order Total</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="space-y-2">
-                    <div className="flex justify-between">
-                      <span>Subtotal</span>
-                      <span>{formatCurrency(totalPrice)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Service Fee</span>
-                      <span>{formatCurrency(0)}</span>
-                    </div>
-                    <hr />
-                    <div className="flex justify-between text-lg font-bold">
-                      <span>Total</span>
-                      <span>{formatCurrency(totalPrice)}</span>
-                    </div>
-                  </div>
-                  
-                  <Button
-                    onClick={handleCheckout}
-                    disabled={isProcessing}
-                    className="w-full"
-                    size="lg"
-                  >
-                    {isProcessing ? (
-                      <>
-                        <LoadingSpinner />
-                        Processing...
-                      </>
-                    ) : (
-                      <>
-                        <ShieldCheck className="h-5 w-5 mr-2" />
-                        Complete Purchase
-                      </>
-                    )}
-                  </Button>
-                  
-                  <div className="text-xs text-gray-500 text-center">
-                    <ShieldCheck className="h-4 w-4 inline mr-1" />
-                    Secure payment powered by {paymentMethod === 'paystack' ? 'Paystack' : 'MTN MoMo'}
-                  </div>
-                </CardContent>
-              </Card>
+              <h3 className="text-sm font-semibold uppercase tracking-widest mb-4" 
+                style={{ color: 'var(--brand-amber)' }}>
+                Order Total
+              </h3>
+              <div className="space-y-3 mb-6">
+                <div className="flex justify-between text-sm" style={{ color: 'var(--text-secondary)' }}>
+                  <span>Subtotal</span>
+                  <span>{formatCurrency(totalPrice)}</span>
+                </div>
+                <div className="flex justify-between text-sm" style={{ color: 'var(--text-secondary)' }}>
+                  <span>Service Fee</span>
+                  <span>{formatCurrency(0)}</span>
+                </div>
+                <div className="brand-divider" />
+                <div className="flex justify-between font-bold text-xl">
+                  <span style={{ color: 'var(--text-primary)' }}>Total</span>
+                  <span style={{ color: 'var(--brand-amber)' }}>{formatCurrency(totalPrice)}</span>
+                </div>
+              </div>
+              
+              <button
+                onClick={handleCheckout}
+                disabled={isProcessing}
+                className="btn-amber w-full flex items-center justify-center gap-2"
+                style={isProcessing ? { opacity: 0.7, cursor: 'not-allowed' } : {}}
+              >
+                {isProcessing ? (
+                  <><RefreshCw className="h-5 w-5 animate-spin" /> Processing...</>
+                ) : (
+                  <><ShieldCheck className="h-5 w-5" /> Complete Purchase</>
+                )}
+              </button>
+              
+              <p className="text-xs text-center mt-3" style={{ color: 'var(--text-muted)' }}>
+                <ShieldCheck className="h-3 w-3 inline mr-1" />
+                Secure payment powered by {paymentMethod === 'paystack' ? 'Paystack' : 'MTN MoMo'}
+              </p>
             </motion.div>
           </div>
         </div>
@@ -514,4 +543,3 @@ const CheckoutPage: React.FC = () => {
 };
 
 export default CheckoutPage;
-

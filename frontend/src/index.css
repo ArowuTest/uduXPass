@@ -214,3 +214,14 @@ body {
 
 .video-embed-wrapper { position: relative; padding-bottom: 56.25%; height: 0; overflow: hidden; border-radius: 12px; }
 .video-embed-wrapper iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+
+/* Brand system utility classes for page redesign */
+.brand-bg-primary { background-color: var(--bg-primary); }
+.brand-bg-secondary { background-color: var(--bg-secondary); }
+.brand-bg-card { background-color: var(--bg-card); }
+.brand-text-primary { color: var(--text-primary); }
+.brand-text-secondary { color: var(--text-secondary); }
+.brand-text-muted { color: var(--text-muted); }
+.brand-border { border-color: var(--border-color); }
+.brand-divide > * + * { border-color: var(--border-color); }
+.brand-shadow { box-shadow: var(--shadow-card); }

@@ -60,11 +60,16 @@ type Order struct {
 	Secret             string                 `json:"-" db:"secret"`
 	Locale             string                 `json:"locale" db:"locale"`
 	Comment            *string                `json:"comment,omitempty" db:"comment"`
-	MetaInfo           map[string]interface{} `json:"meta_info" db:"meta_info"`
+	MetaInfo           JSONB `json:"meta_info" db:"meta_info"`
 	IsActive           bool                   `json:"is_active" db:"is_active"`
 	CreatedAt          time.Time              `json:"created_at" db:"created_at"`
 	UpdatedAt          time.Time              `json:"updated_at" db:"updated_at"`
 
+	// JOIN fields from related tables (populated in certain queries)
+	EventTitle     *string    `json:"event_title,omitempty" db:"event_title"`
+	EventEventDate *time.Time `json:"event_event_date,omitempty" db:"event_event_date"`
+	VenueName      *string    `json:"venue_name,omitempty" db:"venue_name"`
+	VenueCity      *string    `json:"venue_city,omitempty" db:"venue_city"`
 	// Relations
 	Event      *Event       `json:"event,omitempty"`
 	User       *User        `json:"user,omitempty"`

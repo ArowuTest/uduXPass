@@ -29,7 +29,7 @@ type User struct {
 	PhoneVerified  bool                   `json:"phone_verified" db:"phone_verified"`
 	IsActive       bool                   `json:"is_active" db:"is_active"`
 	LastLogin      *time.Time             `json:"last_login,omitempty" db:"last_login"`
-	Settings       map[string]interface{} `json:"settings" db:"settings"`
+	Settings       JSONB `json:"settings" db:"settings"`
 	CreatedAt      time.Time              `json:"created_at" db:"created_at"`
 	UpdatedAt      time.Time              `json:"updated_at" db:"updated_at"`
 }

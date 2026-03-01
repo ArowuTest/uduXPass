@@ -223,10 +223,10 @@ const AdminEventDetailPageEnhanced: React.FC = () => {
     const statusConfig = {
       published: { label: 'Published', variant: 'default' as const, color: 'bg-green-100 text-green-800' },
       upcoming: { label: 'Upcoming', variant: 'outline' as const, color: 'bg-yellow-100 text-yellow-800' },
-      draft: { label: 'Draft', variant: 'secondary' as const, color: 'bg-gray-100 text-gray-800' }
+      draft: { label: 'Draft', variant: 'secondary' as const, color: 'brand-bg-secondary brand-text-primary' }
     }
     
-    const config = statusConfig[status as keyof typeof statusConfig] || { label: status, variant: 'outline' as const, color: 'bg-gray-100 text-gray-800' }
+    const config = statusConfig[status as keyof typeof statusConfig] || { label: status, variant: 'outline' as const, color: 'brand-bg-secondary brand-text-primary' }
     return (
       <div className={`px-3 py-1 rounded-full text-sm font-medium ${config.color}`}>
         {config.label}
@@ -461,7 +461,7 @@ const AdminEventDetailPageEnhanced: React.FC = () => {
                     onClick={handleSavePaymentSettings} 
                     disabled={saving}
                     size="lg"
-                    className="bg-blue-600 hover:bg-blue-700"
+                    className="bg-amber-500 hover:bg-amber-600"
                   >
                     <Save className="h-4 w-4 mr-2" />
                     {saving ? 'Saving...' : 'Save Payment Settings'}
