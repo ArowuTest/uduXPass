@@ -1,0 +1,112 @@
+{
+  "timestamp": "2026-03-02T04:07:43.618014+00:00",
+  "summary": {
+    "total_pass": 21,
+    "total_fail": 0,
+    "total_warn": 2,
+    "total_skip": 0,
+    "overall": "PASS"
+  },
+  "results": {
+    "phase1": {
+      "1.1 Admin Login": {
+        "status": "PASS",
+        "detail": "Token: eyJhbGciOiJIUzI1NiIs..."
+      },
+      "1.2 Create Event": {
+        "status": "PASS",
+        "detail": "Event ID: 3a32c368-3b88-40d7-8082-7d04456515f5, VIP tier: 83769aa3-667c-4ad9-a065-c9fdd3dd6d8f"
+      },
+      "1.3 Publish Event": {
+        "status": "PASS",
+        "detail": "Event is now live"
+      },
+      "1.4 Event in Public Listing": {
+        "status": "PASS",
+        "detail": "Found in 8 events"
+      },
+      "1.5 Payment Settings": {
+        "status": "WARN",
+        "detail": "Settings endpoint not implemented (payment providers are hardcoded in .env)"
+      }
+    },
+    "phase2": {
+      "2.1 User Registration": {
+        "status": "PASS",
+        "detail": "Email: amaka.okonkwo.1772424459@test.com"
+      },
+      "2.2 User Login": {
+        "status": "PASS",
+        "detail": "Token: eyJhbGciOiJIUzI1NiIs..."
+      },
+      "2.3 Create Order (VIP Gold)": {
+        "status": "PASS",
+        "detail": "Order: 37084b5e-4062-4bfa-b838-84b1fa4f3aeb, Total: \u20a675,000"
+      },
+      "2.4 Initiate MoMo Payment": {
+        "status": "WARN",
+        "detail": "URL: None"
+      },
+      "2.5 Payment Confirmed (Admin)": {
+        "status": "PASS",
+        "detail": "Order marked as paid, ticket generated"
+      },
+      "2.6 Ticket Generated": {
+        "status": "PASS",
+        "detail": "Serial: UDUX-3A32-C65F6B"
+      },
+      "2.7 My Tickets Page": {
+        "status": "PASS",
+        "detail": "1 ticket(s) visible to user"
+      }
+    },
+    "phase3": {
+      "3.1 Scanner Login": {
+        "status": "PASS",
+        "detail": "Token: eyJhbGciOiJIUzI1NiIs..."
+      },
+      "3.2 Start Scanning Session": {
+        "status": "PASS",
+        "detail": "Session: 0ee4646e-a555-42cc-8f39-5c5ae2e26075"
+      },
+      "3.3 Valid QR Scan": {
+        "status": "PASS",
+        "detail": "Ticket UDUX-3A32-C65F6B accepted \u2713"
+      },
+      "3.4 Fraud Detection (Replay)": {
+        "status": "PASS",
+        "detail": "Duplicate rejected: Ticket already redeemed at 01 Mar 2026 23:07:41"
+      },
+      "3.5 Manual Entry (Serial Number)": {
+        "status": "PASS",
+        "detail": "Serial UDUX-3A32-048707 accepted via manual lookup"
+      },
+      "3.6 Invalid QR (Tampered)": {
+        "status": "PASS",
+        "detail": "HTTP 400 - tampered QR rejected at API level"
+      },
+      "3.7 End Scanning Session": {
+        "status": "PASS",
+        "detail": "Session closed successfully"
+      }
+    },
+    "phase4": {
+      "4.1 Dashboard Stats": {
+        "status": "PASS",
+        "detail": "Orders: 17 (DB: 17), Tickets: 9 (DB: 9), Revenue: \u20a6675,000, Scanned: 6"
+      },
+      "4.2 Top Events Revenue Data": {
+        "status": "PASS",
+        "detail": "Top event: E2E Lagos Music Festival 1772424459 | 2 tickets | \u20a6150,000"
+      },
+      "4.3 Event Order Filter": {
+        "status": "PASS",
+        "detail": "17 orders for event (all filtered correctly)"
+      },
+      "4.4 Scanner Stats": {
+        "status": "PASS",
+        "detail": "Total scans: 4, Valid: 2, Success rate: 50.0%"
+      }
+    }
+  }
+}

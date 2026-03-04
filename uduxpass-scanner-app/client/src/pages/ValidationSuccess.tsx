@@ -28,20 +28,23 @@ export default function ValidationSuccess() {
 
     timerRef.current = setInterval(() => {
       setCountdown((c) => {
-        if (c <= 1) {
-          if (!redirectedRef.current) {
-            redirectedRef.current = true;
-            clearResult();
-            setLocation('/scan');
-          }
-          return 0;
-        }
+        if (c <= 1) return 0;
         return c - 1;
       });
     }, 1000);
 
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-redirect when countdown reaches 0 — separate effect to avoid setState-in-render
+  useEffect(() => {
+    if (countdown === 0 && !redirectedRef.current) {
+      redirectedRef.current = true;
+      if (timerRef.current) clearInterval(timerRef.current);
+      clearResult();
+      setLocation('/scan');
+    }
+  }, [countdown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleScanNext = () => {
     if (timerRef.current) clearInterval(timerRef.current);
