@@ -33,8 +33,8 @@ export interface LoginCredentials {
 export interface RegisterData {
   email: string;
   password: string;
-  first_name: string;
-  last_name: string;
+  firstName: string;
+  lastName: string;
   phone?: string;
 }
 
@@ -352,22 +352,38 @@ export interface TicketsQueryParams {
 }
 
 // Analytics types
+export interface DashboardRecentOrder {
+  id: string;
+  code: string;
+  status: string;
+  total_amount: number;
+  currency: string;
+  customer_email: string;
+  created_at: string;
+}
+
+export interface DashboardTopEvent {
+  id: string;
+  name: string;
+  revenue: number;
+  tickets_sold: number;
+  status: string;
+  event_date: string;
+  venue_city: string;
+}
+
 export interface DashboardStats {
   total_events: number;
   active_events: number;
   total_orders: number;
+  paid_orders: number;
   total_revenue: number;
   total_tickets_sold: number;
   total_tickets_scanned: number;
   revenue_this_month: number;
   orders_this_month: number;
-  top_events: Array<{
-    event_id: string;
-    event_name: string;
-    revenue: number;
-    tickets_sold: number;
-  }>;
-  recent_orders: Order[];
+  top_events: DashboardTopEvent[];
+  recent_orders: DashboardRecentOrder[];
 }
 
 export interface EventStats {

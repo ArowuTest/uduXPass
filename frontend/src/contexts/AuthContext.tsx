@@ -138,35 +138,19 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       setIsLoading(true)
       setError(null)
       
-      // Check for admin session first (higher priority)
       const adminToken = localStorage.getItem('adminToken')
       const adminDataString = localStorage.getItem('adminData')
-      
-      if (adminToken && adminDataString) {
-        const adminData = safeParseJSON(adminDataString, null)
-        const validatedAdmin = validateAdminUser(adminData)
-        
-        if (validatedAdmin) {
-          setAdmin(validatedAdmin)
-          setIsAdmin(true)
-          setIsAuthenticated(true)
-          setIsLoading(false)
-          return
-        } else {
-          // Clean up invalid admin session
-          localStorage.removeItem('adminToken')
-          localStorage.removeItem('adminData')
-        }
-      }
-      
-      // Check for user session
       const userToken = localStorage.getItem('accessToken')
       const userDataString = localStorage.getItem('userData')
-      
-      if (userToken && userDataString) {
+
+      // Use path-based priority: admin routes prefer admin session,
+      // user-facing routes prefer user session first
+      const isAdminPath = window.location.pathname.startsWith('/admin')
+
+      if (!isAdminPath && userToken && userDataString) {
+        // User-facing path: try user session first
         const userData = safeParseJSON(userDataString, null)
         const validatedUser = validateUser(userData)
-        
         if (validatedUser) {
           setUser(validatedUser)
           setIsAuthenticated(true)
@@ -174,12 +158,43 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           setIsLoading(false)
           return
         } else {
-          // Clean up invalid user session
           localStorage.removeItem('accessToken')
           localStorage.removeItem('userData')
         }
       }
-      
+
+      // Admin path, or no user session: try admin session
+      if (adminToken && adminDataString) {
+        const adminData = safeParseJSON(adminDataString, null)
+        const validatedAdmin = validateAdminUser(adminData)
+        if (validatedAdmin) {
+          setAdmin(validatedAdmin)
+          setIsAdmin(true)
+          setIsAuthenticated(true)
+          setIsLoading(false)
+          return
+        } else {
+          localStorage.removeItem('adminToken')
+          localStorage.removeItem('adminData')
+        }
+      }
+
+      // Fallback for admin path with no admin session: try user session
+      if (isAdminPath && userToken && userDataString) {
+        const userData = safeParseJSON(userDataString, null)
+        const validatedUser = validateUser(userData)
+        if (validatedUser) {
+          setUser(validatedUser)
+          setIsAuthenticated(true)
+          setIsAdmin(false)
+          setIsLoading(false)
+          return
+        } else {
+          localStorage.removeItem('accessToken')
+          localStorage.removeItem('userData')
+        }
+      }
+
       // No valid session found
       setIsLoading(false)
     } catch (error) {

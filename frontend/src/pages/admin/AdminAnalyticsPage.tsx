@@ -43,7 +43,9 @@ const AdminAnalyticsPage: React.FC = () => {
       // Fetch dashboard overview
       const dashboardResponse: ApiResponse<DashboardStats> = await analyticsAPI.getDashboard()
       if (dashboardResponse.success && dashboardResponse.data) {
-        setDashboardStats(dashboardResponse.data)
+        // Handle nested data structure: API wraps data in {data: {...}}
+        const actualDashboard = (dashboardResponse.data as any).data || dashboardResponse.data
+        setDashboardStats(actualDashboard)
       }
 
       // Fetch event analytics
@@ -196,9 +198,9 @@ const AdminAnalyticsPage: React.FC = () => {
                     <DollarSign className="h-4 w-4 text-muted-foreground" />
                   </CardHeader>
                   <CardContent>
-                    <div className="text-2xl font-bold">{formatCurrency(dashboardStats.totalRevenue)}</div>
+                    <div className="text-2xl font-bold">{formatCurrency((dashboardStats as any).total_revenue ?? (dashboardStats as any).revenue_this_month ?? 0)}</div>
                     <p className="text-xs text-muted-foreground">
-                      {formatCurrency(dashboardStats.revenueThisMonth)} this month
+                      {formatCurrency((dashboardStats as any).revenue_this_month ?? 0)} this month
                     </p>
                   </CardContent>
                 </Card>
@@ -209,9 +211,9 @@ const AdminAnalyticsPage: React.FC = () => {
                     <ShoppingCart className="h-4 w-4 text-muted-foreground" />
                   </CardHeader>
                   <CardContent>
-                    <div className="text-2xl font-bold">{formatNumber(dashboardStats.totalOrders)}</div>
+                    <div className="text-2xl font-bold">{formatNumber((dashboardStats as any).total_orders ?? (dashboardStats as any).orders_this_month ?? 0)}</div>
                     <p className="text-xs text-muted-foreground">
-                      {formatNumber(dashboardStats.ordersThisMonth)} this month
+                      {formatNumber((dashboardStats as any).orders_this_month ?? 0)} this month
                     </p>
                   </CardContent>
                 </Card>
@@ -222,9 +224,9 @@ const AdminAnalyticsPage: React.FC = () => {
                     <Calendar className="h-4 w-4 text-muted-foreground" />
                   </CardHeader>
                   <CardContent>
-                    <div className="text-2xl font-bold">{formatNumber(dashboardStats.totalEvents)}</div>
+                    <div className="text-2xl font-bold">{formatNumber((dashboardStats as any).total_events ?? (dashboardStats as any).active_events ?? 0)}</div>
                     <p className="text-xs text-muted-foreground">
-                      {formatNumber(dashboardStats.activeEvents)} active
+                      {formatNumber((dashboardStats as any).active_events ?? 0)} active
                     </p>
                   </CardContent>
                 </Card>
@@ -235,16 +237,16 @@ const AdminAnalyticsPage: React.FC = () => {
                     <Activity className="h-4 w-4 text-muted-foreground" />
                   </CardHeader>
                   <CardContent>
-                    <div className="text-2xl font-bold">{formatNumber(dashboardStats.ticketsSold)}</div>
+                    <div className="text-2xl font-bold">{formatNumber((dashboardStats as any).total_tickets_sold ?? 0)}</div>
                     <p className="text-xs text-muted-foreground">
-                      {formatNumber(dashboardStats.ticketsScanned)} scanned
+                      {formatNumber((dashboardStats as any).total_tickets_scanned ?? 0)} scanned
                     </p>
                   </CardContent>
                 </Card>
               </div>
 
               {/* Performance Metrics */}
-              {dashboardStats.performanceMetrics && (
+              {(dashboardStats as any).performance_metrics && (
                 <Card>
                   <CardHeader>
                     <CardTitle className="flex items-center">
@@ -259,25 +261,25 @@ const AdminAnalyticsPage: React.FC = () => {
                     <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                       <div className="text-center">
                         <div className="text-3xl font-bold text-purple-600">
-                          {formatPercentage(dashboardStats.performanceMetrics.eventConversionRate)}
+                          {formatPercentage((dashboardStats as any).performance_metrics?.event_conversion_rate ?? 0)}
                         </div>
                         <p className="text-sm brand-text-muted mt-1">Event Conversion Rate</p>
                       </div>
                       <div className="text-center">
                         <div className="text-3xl font-bold text-green-600">
-                          {formatCurrency(dashboardStats.performanceMetrics.averageOrderValue)}
+                          {formatCurrency((dashboardStats as any).performance_metrics?.average_order_value ?? 0)}
                         </div>
                         <p className="text-sm brand-text-muted mt-1">Average Order Value</p>
                       </div>
                       <div className="text-center">
                         <div className="text-3xl font-bold text-blue-600">
-                          {formatPercentage(dashboardStats.performanceMetrics.customerSatisfaction)}
+                          {formatPercentage((dashboardStats as any).performance_metrics?.customer_satisfaction ?? 0)}
                         </div>
                         <p className="text-sm brand-text-muted mt-1">Customer Satisfaction</p>
                       </div>
                       <div className="text-center">
                         <div className="text-3xl font-bold text-orange-600">
-                          {formatPercentage(dashboardStats.performanceMetrics.platformUptime)}
+                          {formatPercentage((dashboardStats as any).performance_metrics?.platform_uptime ?? 0)}
                         </div>
                         <p className="text-sm brand-text-muted mt-1">Platform Uptime</p>
                       </div>
@@ -298,10 +300,10 @@ const AdminAnalyticsPage: React.FC = () => {
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  {dashboardStats.topEvents && dashboardStats.topEvents.length > 0 ? (
+                  {(dashboardStats as any).top_events && (dashboardStats as any).top_events.length > 0 ? (
                     <div className="space-y-4">
-                      {dashboardStats.topEvents.map((event, index) => (
-                        <div key={event.eventId} className="flex items-center justify-between p-4 border rounded-lg">
+                      {(dashboardStats as any).top_events.map((event: any, index: number) => (
+                        <div key={event.id ?? event.event_id} className="flex items-center justify-between p-4 border rounded-lg">
                           <div className="flex items-center space-x-4">
                             <div className="flex-shrink-0">
                               <div className="w-10 h-10 bg-purple-100 rounded-full flex items-center justify-center">
@@ -309,8 +311,8 @@ const AdminAnalyticsPage: React.FC = () => {
                               </div>
                             </div>
                             <div>
-                              <h3 className="font-medium brand-text-primary">{event.eventName}</h3>
-                              <p className="text-sm brand-text-muted">{formatNumber(event.ticketsSold)} tickets sold</p>
+                              <h3 className="font-medium brand-text-primary">{event.name ?? event.event_name}</h3>
+                              <p className="text-sm brand-text-muted">{formatNumber(event.tickets_sold ?? 0)} tickets sold</p>
                             </div>
                           </div>
                           <div className="text-right">

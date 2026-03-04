@@ -483,20 +483,24 @@ export const analyticsAPI = {
     return adminApiRequest<DashboardStats>('/admin/analytics/dashboard');
   },
 
-  getEventAnalytics: async (eventId: string): Promise<ApiResponse<EventStats>> => {
-    return adminApiRequest<EventStats>(`/admin/analytics/events/${eventId}`);
+  // Get analytics for a specific event by ID, or all events if no ID provided
+  getEventAnalytics: async (eventId?: string): Promise<ApiResponse<EventStats | EventStats[]>> => {
+    if (eventId) {
+      return adminApiRequest<EventStats>(`/admin/analytics/events/${eventId}`);
+    }
+    return adminApiRequest<EventStats[]>('/admin/analytics/events');
   },
 
-  // ADDED: Missing analytics functions that frontend expects
+  // FIXED: Correct endpoint paths to match backend routes (/analytics/sales, /analytics/users)
   getSalesAnalytics: async (params: any = {}): Promise<ApiResponse<any>> => {
     const queryString = new URLSearchParams(params).toString();
-    const endpoint = `/admin/analytics/sales-analytics${queryString ? `?${queryString}` : ''}`;
+    const endpoint = `/admin/analytics/sales${queryString ? `?${queryString}` : ''}`;
     return adminApiRequest<any>(endpoint);
   },
 
   getUserAnalytics: async (params: any = {}): Promise<ApiResponse<any>> => {
     const queryString = new URLSearchParams(params).toString();
-    const endpoint = `/admin/analytics/user-analytics${queryString ? `?${queryString}` : ''}`;
+    const endpoint = `/admin/analytics/users${queryString ? `?${queryString}` : ''}`;
     return adminApiRequest<any>(endpoint);
   },
 

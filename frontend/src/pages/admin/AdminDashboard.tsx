@@ -2,6 +2,9 @@
  * AdminDashboard — uduXPass Design System
  * Dark navy/amber, Syne headings, Inter body
  * FIXED: admin?.firstName (not first_name), graceful error state, brand colors
+ * FIXED: top_events uses {id, name} not {eventId, event_name}
+ * FIXED: recent_orders uses {id, code, customer_email} not {orderId, user_name, event_name}
+ * FIXED: DashboardStats now has paid_orders field
  */
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -20,7 +23,7 @@ const AdminDashboard: React.FC = () => {
   const navigate = useNavigate()
   const { admin, hasPermission } = useAuth()
   const [stats, setStats] = useState<DashboardStats>({
-    total_events: 0, active_events: 0, total_orders: 0, total_revenue: 0,
+    total_events: 0, active_events: 0, total_orders: 0, paid_orders: 0, total_revenue: 0,
     total_tickets_sold: 0, total_tickets_scanned: 0,
     revenue_this_month: 0, orders_this_month: 0,
     top_events: [], recent_orders: []
@@ -36,7 +39,9 @@ const AdminDashboard: React.FC = () => {
       setError(null)
       const response: ApiResponse<DashboardStats> = await analyticsAPI.getDashboard()
       if (response.success && response.data) {
-        setStats(response.data)
+        // Handle nested data structure: API wraps data in {data: {...}}
+        const actualData = (response.data as any).data || response.data
+        setStats(actualData)
       } else {
         throw new Error(response.error || 'Failed to fetch dashboard stats')
       }
@@ -112,7 +117,7 @@ const AdminDashboard: React.FC = () => {
             Dashboard
           </h1>
           <p className="text-sm mt-1" style={{ color: '#64748b' }}>
-            Welcome back, <span style={{ color: '#94a3b8' }}>{admin?.firstName || 'Admin'}</span>
+            Welcome back, <span style={{ color: '#94a3b8' }}>{admin?.firstName || admin?.first_name || 'Admin'}</span>
           </p>
         </div>
         <Button onClick={fetchDashboardStats} variant="outline" size="sm" className="gap-2"
@@ -179,14 +184,14 @@ const AdminDashboard: React.FC = () => {
           {stats.top_events?.length > 0 ? (
             <div className="space-y-3">
               {stats.top_events.slice(0, 5).map((event, i) => (
-                <div key={event.eventId} className="flex items-center gap-3 p-3 rounded-xl"
+                <div key={event.id} className="flex items-center gap-3 p-3 rounded-xl"
                   style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.05)' }}>
                   <div className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold flex-shrink-0"
                     style={{ background: i === 0 ? 'rgba(245,158,11,0.2)' : 'rgba(255,255,255,0.05)', color: i === 0 ? 'var(--brand-amber)' : '#64748b', fontFamily: 'var(--font-display)' }}>
                     {i + 1}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate" style={{ color: '#f1f5f9' }}>{event.event_name}</p>
+                    <p className="text-sm font-medium truncate" style={{ color: '#f1f5f9' }}>{event.name}</p>
                     <p className="text-xs" style={{ color: '#64748b' }}>{fmt(event.tickets_sold)} tickets · {fmtCurrency(event.revenue)}</p>
                   </div>
                 </div>
@@ -211,22 +216,22 @@ const AdminDashboard: React.FC = () => {
           {stats.recent_orders?.length > 0 ? (
             <div className="space-y-3">
               {stats.recent_orders.slice(0, 5).map(order => (
-                <div key={order.orderId} className="flex items-center gap-3 p-3 rounded-xl"
+                <div key={order.id} className="flex items-center gap-3 p-3 rounded-xl"
                   style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.05)' }}>
                   <div className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
                     style={{ background: 'rgba(16,185,129,0.1)' }}>
                     <ShoppingCart className="w-3.5 h-3.5" style={{ color: '#10b981' }} />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate" style={{ color: '#f1f5f9' }}>{order.user_name}</p>
-                    <p className="text-xs truncate" style={{ color: '#64748b' }}>{order.event_name}</p>
+                    <p className="text-sm font-medium truncate" style={{ color: '#f1f5f9' }}>{order.customer_email}</p>
+                    <p className="text-xs truncate" style={{ color: '#64748b' }}>{order.code}</p>
                   </div>
                   <div className="text-right flex-shrink-0">
                     <p className="text-sm font-bold" style={{ color: 'var(--brand-amber)', fontFamily: 'var(--font-display)' }}>{fmtCurrency(order.total_amount)}</p>
                     <Badge className="text-xs px-1.5 py-0.5 mt-0.5"
                       style={{
-                        background: order.status === 'completed' ? 'rgba(16,185,129,0.15)' : 'rgba(245,158,11,0.15)',
-                        color: order.status === 'completed' ? '#10b981' : 'var(--brand-amber)',
+                        background: order.status === 'paid' || order.status === 'completed' ? 'rgba(16,185,129,0.15)' : 'rgba(245,158,11,0.15)',
+                        color: order.status === 'paid' || order.status === 'completed' ? '#10b981' : 'var(--brand-amber)',
                         border: 'none',
                       }}>
                       {order.status}

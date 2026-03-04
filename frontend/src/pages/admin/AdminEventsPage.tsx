@@ -29,7 +29,10 @@ interface Event {
   organizer?: string
   date?: string
   startDate?: string
+  event_date?: string
   venue?: string | { name: string; city: string } | null
+  venue_name?: string
+  venue_city?: string
   status: string
   ticketsSold?: number
   revenue?: number
@@ -196,12 +199,11 @@ const AdminEventsPage: React.FC = () => {
     })
   }
 
-  const getVenueText = (venue?: string | { name: string; city: string } | null) => {
-    if (!venue) return 'TBD'
-    if (typeof venue === 'string') {
-      return venue
-    }
-    return `${venue.name || 'TBD'}${venue.city ? `, ${venue.city}` : ''}`
+  const getVenueText = (event: Event) => {
+    if (event.venue_name) return `${event.venue_name}${event.venue_city ? `, ${event.venue_city}` : ''}`
+    if (!event.venue) return 'TBD'
+    if (typeof event.venue === 'string') return event.venue
+    return `${event.venue.name || 'TBD'}${event.venue.city ? `, ${event.venue.city}` : ''}`
   }
 
   const filteredEvents = filterEvents()
@@ -330,7 +332,7 @@ const AdminEventsPage: React.FC = () => {
                   <CardTitle className="text-lg">{event.title || event.name}</CardTitle>
                   <CardDescription className="flex items-center">
                     <Calendar className="h-4 w-4 mr-1" />
-                    {event.startDate ? formatDate(event.startDate) : 'Invalid Date'}
+                    {(event.event_date || event.startDate || event.date) ? formatDate(event.event_date || event.startDate || event.date || '') : 'TBD'}
                   </CardDescription>
                 </div>
                 {getStatusBadge(event.status)}
@@ -340,7 +342,7 @@ const AdminEventsPage: React.FC = () => {
             <CardContent className="space-y-4">
               <div className="flex items-center text-sm text-muted-foreground">
                 <MapPin className="h-4 w-4 mr-1" />
-                {getVenueText(event.venue)}
+                {getVenueText(event)}
               </div>
 
               <div className="grid grid-cols-3 gap-4 text-center">

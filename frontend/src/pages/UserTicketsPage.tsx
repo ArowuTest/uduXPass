@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Search, Ticket, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import api from '@/services/api';
+import { ticketsAPI } from '@/services/api';
 
 interface Ticket {
   id: string;
@@ -38,8 +38,11 @@ export default function UserTicketsPage() {
   const loadTickets = async () => {
     try {
       setLoading(true);
-      const response = await api.get('/user/tickets');
-      setTickets(response.data.data.tickets || []);
+      const response = await ticketsAPI.getUserTickets();
+      // Backend returns { data: { items: [...] } } or { data: { tickets: [...] } }
+      const respData = (response.data as any)?.data || response.data;
+      const items = (respData as any)?.items || (respData as any)?.tickets || respData || [];
+      setTickets(Array.isArray(items) ? items : []);
     } catch (error: any) {
       console.error('Failed to load tickets:', error);
       toast.error(error.response?.data?.message || 'Failed to load tickets');
