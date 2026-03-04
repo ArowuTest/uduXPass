@@ -39,7 +39,7 @@ export default function UserTicketsPage() {
     try {
       setLoading(true);
       const response = await api.get('/user/tickets');
-      setTickets(response.data.data.items || response.data.data.tickets || []);
+      setTickets(response.data.data.tickets || []);
     } catch (error: any) {
       console.error('Failed to load tickets:', error);
       toast.error(error.response?.data?.message || 'Failed to load tickets');

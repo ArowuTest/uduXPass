@@ -142,29 +142,16 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       const adminToken = localStorage.getItem('adminToken')
       const adminDataString = localStorage.getItem('adminData')
       
-      // Load admin session (independent of user session)
       if (adminToken && adminDataString) {
         const adminData = safeParseJSON(adminDataString, null)
         const validatedAdmin = validateAdminUser(adminData)
         
         if (validatedAdmin) {
-          // Verify the token is still valid by calling /admin/auth/me
-          try {
-            const meResponse = await adminAuthAPI.me()
-            if (meResponse.success && meResponse.data) {
-              setAdmin(validatedAdmin)
-              setIsAdmin(true)
-              setIsAuthenticated(true)
-            } else {
-              // Token invalid - clear session
-              localStorage.removeItem('adminToken')
-              localStorage.removeItem('adminData')
-            }
-          } catch {
-            // Token invalid or expired - clear session
-            localStorage.removeItem('adminToken')
-            localStorage.removeItem('adminData')
-          }
+          setAdmin(validatedAdmin)
+          setIsAdmin(true)
+          setIsAuthenticated(true)
+          setIsLoading(false)
+          return
         } else {
           // Clean up invalid admin session
           localStorage.removeItem('adminToken')
@@ -172,7 +159,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         }
       }
       
-      // Load user session (independent of admin session)
+      // Check for user session
       const userToken = localStorage.getItem('accessToken')
       const userDataString = localStorage.getItem('userData')
       
@@ -183,8 +170,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         if (validatedUser) {
           setUser(validatedUser)
           setIsAuthenticated(true)
-          // Only set isAdmin=false if no admin session was found
-          if (!adminToken) setIsAdmin(false)
+          setIsAdmin(false)
+          setIsLoading(false)
+          return
         } else {
           // Clean up invalid user session
           localStorage.removeItem('accessToken')
@@ -319,8 +307,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           setAdmin(validatedAdmin)
           setIsAuthenticated(true)
           setIsAdmin(true)
-          // Do NOT clear user session when admin logs in - they are independent sessions
-          // setUser(null)
+          setUser(null) // Clear user session when admin logs in
           console.log('[AuthContext] State updated - login successful!')
         } else {
           console.error('[AuthContext] Validation failed:', { validatedAdmin, access_token })

@@ -179,14 +179,14 @@ const AdminDashboard: React.FC = () => {
           {stats.top_events?.length > 0 ? (
             <div className="space-y-3">
               {stats.top_events.slice(0, 5).map((event, i) => (
-                <div key={event.id || event.eventId} className="flex items-center gap-3 p-3 rounded-xl"
+                <div key={event.eventId} className="flex items-center gap-3 p-3 rounded-xl"
                   style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.05)' }}>
                   <div className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold flex-shrink-0"
                     style={{ background: i === 0 ? 'rgba(245,158,11,0.2)' : 'rgba(255,255,255,0.05)', color: i === 0 ? 'var(--brand-amber)' : '#64748b', fontFamily: 'var(--font-display)' }}>
                     {i + 1}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate" style={{ color: '#f1f5f9' }}>{event.name || event.event_name}</p>
+                    <p className="text-sm font-medium truncate" style={{ color: '#f1f5f9' }}>{event.event_name}</p>
                     <p className="text-xs" style={{ color: '#64748b' }}>{fmt(event.tickets_sold)} tickets · {fmtCurrency(event.revenue)}</p>
                   </div>
                 </div>
@@ -211,22 +211,22 @@ const AdminDashboard: React.FC = () => {
           {stats.recent_orders?.length > 0 ? (
             <div className="space-y-3">
               {stats.recent_orders.slice(0, 5).map(order => (
-                <div key={order.id || order.orderId} className="flex items-center gap-3 p-3 rounded-xl"
+                <div key={order.orderId} className="flex items-center gap-3 p-3 rounded-xl"
                   style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.05)' }}>
                   <div className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
                     style={{ background: 'rgba(16,185,129,0.1)' }}>
                     <ShoppingCart className="w-3.5 h-3.5" style={{ color: '#10b981' }} />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate" style={{ color: '#f1f5f9' }}>{order.customer_email || order.user_name}</p>
-                    <p className="text-xs truncate" style={{ color: '#64748b' }}>{order.code || order.event_name}</p>
+                    <p className="text-sm font-medium truncate" style={{ color: '#f1f5f9' }}>{order.user_name}</p>
+                    <p className="text-xs truncate" style={{ color: '#64748b' }}>{order.event_name}</p>
                   </div>
                   <div className="text-right flex-shrink-0">
                     <p className="text-sm font-bold" style={{ color: 'var(--brand-amber)', fontFamily: 'var(--font-display)' }}>{fmtCurrency(order.total_amount)}</p>
                     <Badge className="text-xs px-1.5 py-0.5 mt-0.5"
                       style={{
-                        background: order.status === 'paid' || order.status === 'completed' ? 'rgba(16,185,129,0.15)' : 'rgba(245,158,11,0.15)',
-                        color: order.status === 'paid' || order.status === 'completed' ? '#10b981' : 'var(--brand-amber)',
+                        background: order.status === 'completed' ? 'rgba(16,185,129,0.15)' : 'rgba(245,158,11,0.15)',
+                        color: order.status === 'completed' ? '#10b981' : 'var(--brand-amber)',
                         border: 'none',
                       }}>
                       {order.status}
