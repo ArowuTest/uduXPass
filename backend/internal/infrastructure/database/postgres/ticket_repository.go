@@ -112,10 +112,10 @@ func (r *ticketRepository) CreateBatch(ctx context.Context, tickets []*entities.
 	// sqlx NamedExecContext with a slice performs a single multi-row INSERT.
 	query := `
 		INSERT INTO tickets (
-			id, order_line_id, serial_number, qr_code_data, qr_code_image_url,
+			id, order_line_id, order_id, serial_number, qr_code_data, qr_code_image_url,
 			status, redeemed_at, redeemed_by, created_at, updated_at
 		) VALUES (
-			:id, :order_line_id, :serial_number, :qr_code_data, :qr_code_image_url,
+			:id, :order_line_id, :order_id, :serial_number, :qr_code_data, :qr_code_image_url,
 			:status, :redeemed_at, :redeemed_by, :created_at, :updated_at
 		)`
 

@@ -886,11 +886,27 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 	// Populate CustomerInfo from the order when not provided in the request
 	if req.CustomerInfo.Email == "" && req.OrderID != uuid.Nil {
 		if order, err := s.dbManager.Orders().GetByID(c.Request.Context(), req.OrderID); err == nil {
+			srvEmail := ""
+			if order.CustomerEmail != nil {
+				srvEmail = *order.CustomerEmail
+			}
+			srvPhone := ""
+			if order.CustomerPhone != nil {
+				srvPhone = *order.CustomerPhone
+			}
+			srvFirst := ""
+			if order.CustomerFirstName != nil {
+				srvFirst = *order.CustomerFirstName
+			}
+			srvLast := ""
+			if order.CustomerLastName != nil {
+				srvLast = *order.CustomerLastName
+			}
 			req.CustomerInfo = paymentservice.PaymentCustomerInfo{
-				Email:     order.CustomerEmail,
-				Phone:     order.CustomerPhone,
-				FirstName: order.CustomerFirstName,
-				LastName:  order.CustomerLastName,
+				Email:     srvEmail,
+				Phone:     srvPhone,
+				FirstName: srvFirst,
+				LastName:  srvLast,
 			}
 		}
 	}

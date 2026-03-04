@@ -147,23 +147,23 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	
 	// Set customer info if provided
 	if req.CustomerInfo != nil {
-		order.CustomerFirstName = req.CustomerInfo.FirstName
-		order.CustomerLastName = req.CustomerInfo.LastName
-		order.CustomerEmail = req.CustomerInfo.Email
-		order.CustomerPhone = req.CustomerInfo.Phone
+		order.CustomerFirstName = &req.CustomerInfo.FirstName
+		order.CustomerLastName = &req.CustomerInfo.LastName
+		order.CustomerEmail = &req.CustomerInfo.Email
+		order.CustomerPhone = &req.CustomerInfo.Phone
 	} else {
 		// Use user info as fallback
 		if user.FirstName != nil {
-			order.CustomerFirstName = *user.FirstName
+			order.CustomerFirstName = user.FirstName
 		}
 		if user.LastName != nil {
-			order.CustomerLastName = *user.LastName
+			order.CustomerLastName = user.LastName
 		}
 		if user.Email != nil {
-			order.CustomerEmail = *user.Email
+			order.CustomerEmail = user.Email
 		}
 		if user.Phone != nil {
-			order.CustomerPhone = *user.Phone
+			order.CustomerPhone = user.Phone
 		}
 	}
 

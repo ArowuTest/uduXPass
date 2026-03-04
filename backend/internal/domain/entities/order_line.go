@@ -23,7 +23,7 @@ type OrderLine struct {
 
 	// Denormalised fields (populated by JOIN queries in GetByOrder/GetByID)
 	TicketTierName        string  `json:"ticket_tier_name,omitempty" db:"ticket_tier_name"`
-	TicketTierDescription string  `json:"ticket_tier_description,omitempty" db:"ticket_tier_description"`
+	TicketTierDescription *string `json:"ticket_tier_description,omitempty" db:"ticket_tier_description"`
 	TicketTierPrice       float64 `json:"ticket_tier_price,omitempty" db:"ticket_tier_price"`
 	TicketTierQuota       int     `json:"ticket_tier_quota,omitempty" db:"ticket_tier_quota"`
 	TicketTierEventID     string  `json:"ticket_tier_event_id,omitempty" db:"ticket_tier_event_id"`

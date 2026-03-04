@@ -79,14 +79,30 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 	}
 
 	// Initialize payment with Paystack
+	custEmail := ""
+	if orderResp.Order.CustomerEmail != nil {
+		custEmail = *orderResp.Order.CustomerEmail
+	}
+	custPhone := ""
+	if orderResp.Order.CustomerPhone != nil {
+		custPhone = *orderResp.Order.CustomerPhone
+	}
+	custFirst := ""
+	if orderResp.Order.CustomerFirstName != nil {
+		custFirst = *orderResp.Order.CustomerFirstName
+	}
+	custLast := ""
+	if orderResp.Order.CustomerLastName != nil {
+		custLast = *orderResp.Order.CustomerLastName
+	}
 	paymentReq := &payments.InitiatePaymentRequest{
 		OrderID:       orderResp.Order.ID,
 		PaymentMethod: "paystack", // Default to Paystack
 		CustomerInfo: payments.PaymentCustomerInfo{
-			Email:     orderResp.Order.CustomerEmail,
-			Phone:     orderResp.Order.CustomerPhone,
-			FirstName: orderResp.Order.CustomerFirstName,
-			LastName:  orderResp.Order.CustomerLastName,
+			Email:     custEmail,
+			Phone:     custPhone,
+			FirstName: custFirst,
+			LastName:  custLast,
 		},
 		CallbackURL: c.Request.Host + "/v1/webhooks/paystack",
 	}

@@ -439,7 +439,8 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 			}
 
 			ticket := entities.NewTicket(line.ID, serialNumber, qrCodeData)
-			ticket.ID = ticketID // Use the pre-generated ID so JWT matches
+			ticket.ID = ticketID      // Use the pre-generated ID so JWT matches
+			ticket.OrderID = order.ID // Set order_id so tickets are queryable by order
 
 			// Generate QR code image as base64 (stored for PDF/email delivery)
 			qrImageBase64, err := s.qrGenerator.GenerateQRCodeBase64(qrCodeData)

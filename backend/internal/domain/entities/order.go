@@ -41,10 +41,10 @@ type Order struct {
 	LastName           *string                `json:"last_name,omitempty" db:"last_name"`
 	
 	// Customer fields that were missing
-	CustomerFirstName  string                 `json:"customer_first_name" db:"customer_first_name"`
-	CustomerLastName   string                 `json:"customer_last_name" db:"customer_last_name"`
-	CustomerEmail      string                 `json:"customer_email" db:"customer_email"`
-	CustomerPhone      string                 `json:"customer_phone" db:"customer_phone"`
+	CustomerFirstName  *string                `json:"customer_first_name,omitempty" db:"customer_first_name"`
+	CustomerLastName   *string                `json:"customer_last_name,omitempty" db:"customer_last_name"`
+	CustomerEmail      *string                `json:"customer_email,omitempty" db:"customer_email"`
+	CustomerPhone      *string                `json:"customer_phone,omitempty" db:"customer_phone"`
 	
 	Status             OrderStatus            `json:"status" db:"status"`
 	TotalAmount        float64                `json:"total_amount" db:"total_amount"`

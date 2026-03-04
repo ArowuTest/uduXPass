@@ -62,7 +62,19 @@ func (s *SMTPEmailService) SendTicketEmail(ctx context.Context, order *entities.
 		}
 	}
 	
-	customerName := order.CustomerFirstName + " " + order.CustomerLastName
+	cFN := ""
+	if order.CustomerFirstName != nil {
+		cFN = *order.CustomerFirstName
+	}
+	cLN := ""
+	if order.CustomerLastName != nil {
+		cLN = *order.CustomerLastName
+	}
+	cEM := ""
+	if order.CustomerEmail != nil {
+		cEM = *order.CustomerEmail
+	}
+	customerName := cFN + " " + cLN
 	data := map[string]interface{}{
 		"OrderCode":    order.Code,
 		"CustomerName": customerName,
@@ -76,17 +88,29 @@ func (s *SMTPEmailService) SendTicketEmail(ctx context.Context, order *entities.
 		return fmt.Errorf("failed to render email template: %w", err)
 	}
 	
-	return s.sendEmail(order.CustomerEmail, subject, body)
+	return s.sendEmail(cEM, subject, body)
 }
 
 // SendOrderConfirmation sends order confirmation email
 func (s *SMTPEmailService) SendOrderConfirmation(ctx context.Context, order *entities.Order) error {
 	subject := fmt.Sprintf("Order Confirmation - %s", order.Code)
 	
-	customerName := order.CustomerFirstName + " " + order.CustomerLastName
+	cFN2 := ""
+	if order.CustomerFirstName != nil {
+		cFN2 = *order.CustomerFirstName
+	}
+	cLN2 := ""
+	if order.CustomerLastName != nil {
+		cLN2 = *order.CustomerLastName
+	}
+	cEM2 := ""
+	if order.CustomerEmail != nil {
+		cEM2 = *order.CustomerEmail
+	}
+	customerName2 := cFN2 + " " + cLN2
 	data := map[string]interface{}{
 		"OrderCode":    order.Code,
-		"CustomerName": customerName,
+		"CustomerName": customerName2,
 		"Total":        order.TotalAmount,
 		"Status":       order.Status,
 		"CreatedAt":    order.CreatedAt,
@@ -98,7 +122,7 @@ func (s *SMTPEmailService) SendOrderConfirmation(ctx context.Context, order *ent
 		return fmt.Errorf("failed to render email template: %w", err)
 	}
 	
-	return s.sendEmail(order.CustomerEmail, subject, body)
+	return s.sendEmail(cEM2, subject, body)
 }
 
 // SendWelcomeEmail sends welcome email to new users

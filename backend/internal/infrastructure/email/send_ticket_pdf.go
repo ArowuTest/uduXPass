@@ -33,6 +33,18 @@ func (s *SMTPEmailService) SendTicketPDFEmail(ctx context.Context, order *entiti
 		}
 		
 		// Prepare ticket data
+		cFN := ""
+		if order.CustomerFirstName != nil {
+			cFN = *order.CustomerFirstName
+		}
+		cLN := ""
+		if order.CustomerLastName != nil {
+			cLN = *order.CustomerLastName
+		}
+		cEM := ""
+		if order.CustomerEmail != nil {
+			cEM = *order.CustomerEmail
+		}
 		ticketData := pdf.TicketData{
 			TicketID:      ticket.ID.String(),
 			QRCode:        ticket.SerialNumber,
@@ -42,8 +54,8 @@ func (s *SMTPEmailService) SendTicketPDFEmail(ctx context.Context, order *entiti
 			VenueAddress:  event.VenueAddress,
 			TierName:      orderLine.TicketTier.Name,
 			Price:         orderLine.TicketTier.Price,
-			CustomerName:  order.CustomerFirstName + " " + order.CustomerLastName,
-			CustomerEmail: order.CustomerEmail,
+			CustomerName:  cFN + " " + cLN,
+			CustomerEmail: cEM,
 			OrderID:       order.Code,
 			TicketNumber:  i + 1,
 			TotalTickets:  len(tickets),
@@ -65,7 +77,19 @@ func (s *SMTPEmailService) SendTicketPDFEmail(ctx context.Context, order *entiti
 	}
 
 	// Prepare email body
-	customerName := order.CustomerFirstName + " " + order.CustomerLastName
+	customerFN := ""
+	if order.CustomerFirstName != nil {
+		customerFN = *order.CustomerFirstName
+	}
+	customerLN := ""
+	if order.CustomerLastName != nil {
+		customerLN = *order.CustomerLastName
+	}
+	customerEM := ""
+	if order.CustomerEmail != nil {
+		customerEM = *order.CustomerEmail
+	}
+	customerName := customerFN + " " + customerLN
 	data := map[string]interface{}{
 		"OrderCode":    order.Code,
 		"CustomerName": customerName,
@@ -85,7 +109,7 @@ func (s *SMTPEmailService) SendTicketPDFEmail(ctx context.Context, order *entiti
 	}
 
 	// Send email with PDF attachments
-	return s.sendEmailWithAttachments(order.CustomerEmail, subject, body, attachments)
+	return s.sendEmailWithAttachments(customerEM, subject, body, attachments)
 }
 
 // getTicketPDFEmailTemplate returns a default HTML template for ticket PDF emails
