@@ -19,6 +19,7 @@ const (
 type Ticket struct {
 	ID              uuid.UUID     `json:"id" db:"id"`
 	OrderLineID     uuid.UUID     `json:"order_line_id" db:"order_line_id"`
+	EventID         uuid.UUID     `json:"event_id,omitempty" db:"event_id"`  // populated via JOIN in GetBySerialNumber
 	SerialNumber    string        `json:"serial_number" db:"serial_number"`
 	QRCodeData      string        `json:"qr_code_data" db:"qr_code_data"`
 	QRCodeImageURL  *string       `json:"qr_code_image_url,omitempty" db:"qr_code_image_url"`

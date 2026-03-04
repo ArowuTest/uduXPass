@@ -46,7 +46,8 @@ console.log('[API Service] Base URL:', API_BASE_URL);
 
 // Helper function to get auth headers
 const getAuthHeaders = (): Record<string, string> => {
-  const token = localStorage.getItem('accessToken');
+  // Fall back to adminToken if no user accessToken (allows admin to test user flows)
+  const token = localStorage.getItem('accessToken') || localStorage.getItem('adminToken');
   return token ? { Authorization: `Bearer ${token}` } : {};
 };
 
@@ -79,11 +80,25 @@ const adminApiRequest = async <T = any>(
       data = { message: await response.text() };
     }
 
+    if (response.status === 401) {
+      // Token expired or invalid - clear admin session and redirect to login
+      localStorage.removeItem('adminToken');
+      localStorage.removeItem('adminData');
+      if (typeof window !== 'undefined' && !window.location.pathname.includes('/admin/login')) {
+        window.location.href = '/admin/login';
+      }
+      throw new Error('Session expired. Please log in again.');
+    }
     if (!response.ok) {
       throw new Error(data.error || data.message || `HTTP error! status: ${response.status}`);
     }
 
-    return { success: true, data };
+    // Unwrap nested data: backend returns { data: {...}, success: true }
+    // We want to return just the inner data so callers get the actual payload
+    const unwrapped = (data && typeof data === 'object' && 'data' in data && 'success' in data)
+      ? data.data
+      : data;
+    return { success: true, data: unwrapped };
   } catch (error) {
     console.error(`Admin API request failed: ${endpoint}`, error);
     const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';

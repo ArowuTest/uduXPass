@@ -496,7 +496,11 @@ func (h *AdminHandler) RefreshToken(c *gin.Context) {
 
 // GetProfile handles admin profile requests
 func (h *AdminHandler) GetProfile(c *gin.Context) {
-	adminID, exists := c.Get("admin_id")
+	// Support both 'adminID' (set by adminAuthMiddleware) and 'admin_id' (legacy)
+	adminIDRaw, exists := c.Get("adminID")
+	if !exists {
+		adminIDRaw, exists = c.Get("admin_id")
+	}
 	if !exists {
 		c.JSON(http.StatusUnauthorized, ErrorResponse{
 			Error:   "Unauthorized",
@@ -505,7 +509,20 @@ func (h *AdminHandler) GetProfile(c *gin.Context) {
 		return
 	}
 	
-	response, err := h.adminAuthService.GetAdmin(c.Request.Context(), adminID.(uuid.UUID))
+	var adminID uuid.UUID
+	switch v := adminIDRaw.(type) {
+	case uuid.UUID:
+		adminID = v
+	case string:
+		var err error
+		adminID, err = uuid.Parse(v)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, ErrorResponse{Error: "Unauthorized", Message: "Invalid admin ID"})
+			return
+		}
+	}
+	
+	response, err := h.adminAuthService.GetAdmin(c.Request.Context(), adminID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Error:   "Failed to get profile",
@@ -514,7 +531,13 @@ func (h *AdminHandler) GetProfile(c *gin.Context) {
 		return
 	}
 	
-	c.JSON(http.StatusOK, response)
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
+}
+
+// Logout handles admin logout
+func (h *AdminHandler) Logout(c *gin.Context) {
+	// JWT is stateless - just return success; client should clear the token
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Logged out successfully"})
 }
 
 // hasPermission checks if the current admin has a specific permission

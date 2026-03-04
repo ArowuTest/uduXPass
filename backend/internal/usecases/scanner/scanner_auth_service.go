@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -240,18 +242,40 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 		ValidationTime: time.Now(),
 	}
 
-	// --- Step 1: Verify JWT signature ---
+	// --- Step 1: Verify JWT signature (or fall back to serial number lookup) ---
 	claims, err := s.verifyTicketJWT(ticketCode)
 	if err != nil {
-		// JWT is invalid or tampered — record as invalid scan and return
-		response.Success = true
-		response.Valid = false
-		response.Message = "Invalid ticket: QR code signature verification failed"
-		response.AlreadyValidated = false
-
-		s.recordInvalidScan(ctx, scannerID, sessionID, notes, "invalid_signature")
-		s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
-		return response, nil
+		// Check if the code looks like a serial number (e.g. UDUX-XXXX-XXXXXX)
+		serialPattern := regexp.MustCompile(`(?i)^UDUX-[A-Z0-9]{4}-[A-Z0-9]{6}$`)
+		if serialPattern.MatchString(strings.TrimSpace(ticketCode)) {
+			// Look up ticket by serial number — manual entry path
+			ticketBySerial, serialErr := s.repoManager.Tickets().GetBySerialNumber(ctx, strings.ToUpper(strings.TrimSpace(ticketCode)))
+			if serialErr != nil || ticketBySerial == nil {
+				response.Success = true
+				response.Valid = false
+				response.Message = "Ticket not found: serial number does not match any ticket"
+				s.recordInvalidScan(ctx, scannerID, sessionID, notes, "not_found")
+				s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
+				return response, nil
+			}
+			// Build synthetic claims from the DB-verified ticket record
+			claims = &ticketJWTClaims{
+				TicketID:     ticketBySerial.ID.String(),
+				EventID:      ticketBySerial.EventID.String(),
+				SerialNumber: ticketBySerial.SerialNumber,
+				OrderLineID:  ticketBySerial.OrderLineID.String(),
+			}
+			err = nil // clear the error — proceed with DB-verified claims
+		} else {
+			// JWT is invalid or tampered — record as invalid scan and return
+			response.Success = true
+			response.Valid = false
+			response.Message = "Invalid ticket: QR code signature verification failed"
+			response.AlreadyValidated = false
+			s.recordInvalidScan(ctx, scannerID, sessionID, notes, "invalid_signature")
+			s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
+			return response, nil
+		}
 	}
 
 	// --- Step 2: Parse ticket ID and event ID from claims ---

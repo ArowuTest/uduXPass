@@ -2,7 +2,12 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -112,12 +117,18 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	emailService := email.NewSMTPEmailService()
 	
 	// Initialize payment providers
-	// Get Paystack secret key from environment
-	paystackSecretKey := getEnv("PAYSTACK_SECRET_KEY", "sk_test_b748a89ad84f35c2c46cffc3581e1d7b8f6b4b3e")
+	// Keys MUST be set in .env — no hardcoded fallbacks allowed
+	paystackSecretKey := os.Getenv("PAYSTACK_SECRET_KEY")
+	paystackPublicKey := os.Getenv("PAYSTACK_PUBLIC_KEY")
+	if paystackSecretKey == "" || paystackPublicKey == "" {
+		panic("PAYSTACK_SECRET_KEY and PAYSTACK_PUBLIC_KEY must be set in the .env file")
+	}
+	frontendURL := getEnv("FRONTEND_URL", "http://localhost:5173")
+	_ = paystackPublicKey // stored for future use
 	paystackProvider := payments.NewPaystackProvider(paystackSecretKey)
 	
-	// MoMo provider - placeholder for now
-	var momoProvider payments.MoMoProvider
+	// MoMo provider - implemented via Paystack mobile money channel
+	momoProvider := payments.NewMoMoProvider(paystackSecretKey, frontendURL)
 	
 	paymentService := paymentservice.NewPaymentService(
 		dbManager.Payments(),
@@ -126,7 +137,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Tickets(),
 		dbManager.InventoryHolds(),
 		dbManager.Events(),
-		momoProvider,
+		*momoProvider,
 		*paystackProvider,
 		dbManager.UnitOfWork(),
 		emailService,
@@ -148,6 +159,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Tickets(),
 		dbManager.ScannerUsers(),
 		dbManager.Organizers(),
+		dbManager.Events(),
 	)
 	scannerHandler := handlers.NewScannerHandler(
 		scannerAuthService,
@@ -379,6 +391,14 @@ func (s *Server) setupRoutes() {
 				adminAuth.POST("/login", s.adminHandler.Login)
 			}
 			
+			// Admin auth protected routes (token required)
+			adminAuthProtected := admin.Group("/auth")
+			adminAuthProtected.Use(s.adminAuthMiddleware())
+			{
+				adminAuthProtected.GET("/me", s.adminHandler.GetProfile)
+				adminAuthProtected.POST("/logout", s.adminHandler.Logout)
+			}
+			
 			// Protected admin routes
 			adminProtected := admin.Group("")
 			adminProtected.Use(s.adminAuthMiddleware())
@@ -424,8 +444,11 @@ func (s *Server) setupRoutes() {
 				adminProtected.GET("/scanner-users/:id", s.adminHandler.GetScannerUser)
 				adminProtected.PUT("/scanner-users/:id", s.adminHandler.UpdateScannerUser)
 				adminProtected.DELETE("/scanner-users/:id", s.adminHandler.DeleteScannerUser)
-				adminProtected.POST("/scanner-users/:id/reset-password", s.adminHandler.ResetScannerUserPassword)
-				adminProtected.PUT("/scanner-users/:id/status", s.adminHandler.UpdateScannerUserStatus)
+					adminProtected.POST("/scanner-users/:id/reset-password", s.adminHandler.ResetScannerUserPassword)
+					adminProtected.PUT("/scanner-users/:id/status", s.adminHandler.UpdateScannerUserStatus)
+					adminProtected.GET("/scanner-users/:id/events", s.adminHandler.GetScannerUserEvents)
+					adminProtected.POST("/scanner-users/:id/events", s.adminHandler.AssignScannerUserEvent)
+					adminProtected.DELETE("/scanner-users/:id/events/:eventId", s.adminHandler.UnassignScannerUserEvent)
 				
 				// Organizer management
 				adminProtected.GET("/organizers", s.adminHandler.GetOrganizers)
@@ -855,6 +878,22 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	// Set callback URL to frontend order confirmation page if not provided
+	if req.CallbackURL == "" {
+		frontendURL := getEnv("FRONTEND_URL", "http://localhost:5173")
+		req.CallbackURL = frontendURL + "/order-confirmation/" + req.OrderID.String()
+	}
+	// Populate CustomerInfo from the order when not provided in the request
+	if req.CustomerInfo.Email == "" && req.OrderID != uuid.Nil {
+		if order, err := s.dbManager.Orders().GetByID(c.Request.Context(), req.OrderID); err == nil {
+			req.CustomerInfo = paymentservice.PaymentCustomerInfo{
+				Email:     order.CustomerEmail,
+				Phone:     order.CustomerPhone,
+				FirstName: order.CustomerFirstName,
+				LastName:  order.CustomerLastName,
+			}
+		}
+	}
 	resp, err := s.paymentService.InitiatePayment(c.Request.Context(), &req)
 	if err != nil {
 		statusCode := http.StatusInternalServerError
@@ -893,8 +932,28 @@ func (s *Server) handleMomoWebhook(c *gin.Context) {
 }
 
 func (s *Server) handlePaystackWebhook(c *gin.Context) {
+	// Read raw body for HMAC verification
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to read body"})
+		return
+	}
+	
+	// Verify Paystack HMAC-SHA512 signature
+	paystackSecretKey := os.Getenv("PAYSTACK_SECRET_KEY")
+	signature := c.GetHeader("x-paystack-signature")
+	if signature != "" {
+		mac := hmac.New(sha512.New, []byte(paystackSecretKey))
+		mac.Write(body)
+		expectedSig := hex.EncodeToString(mac.Sum(nil))
+		if !hmac.Equal([]byte(signature), []byte(expectedSig)) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid signature"})
+			return
+		}
+	}
+	
 	var payload map[string]interface{}
-	if err := c.ShouldBindJSON(&payload); err != nil {
+	if err := json.Unmarshal(body, &payload); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid payload"})
 		return
 	}
@@ -904,7 +963,7 @@ func (s *Server) handlePaystackWebhook(c *gin.Context) {
 		Event:    event,
 		Data:     payload,
 	}
-	_, err := s.paymentService.HandleWebhook(c.Request.Context(), req)
+	_, err = s.paymentService.HandleWebhook(c.Request.Context(), req)
 	if err != nil {
 		// Always return 200 to Paystack to prevent retries
 		c.JSON(http.StatusOK, gin.H{"status": "error", "message": err.Error()})

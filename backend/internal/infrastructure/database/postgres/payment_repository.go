@@ -69,16 +69,12 @@ func (r *paymentRepository) Create(ctx context.Context, payment *entities.Paymen
 func (r *paymentRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.Payment, error) {
 	var payment entities.Payment
 	query := `
-		SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
-			   p.reference, p.amount, p.currency, p.status, p.payment_method,
-			   p.provider_response, p.webhook_data, p.failure_reason,
-			   p.processed_at, p.meta_info, p.created_at, p.updated_at,
-			   o.code as order_code, o.email as order_email, o.total_amount as order_total,
-			   e.name as event_title, e.slug as event_slug
-		FROM payments p
-		JOIN orders o ON p.order_id = o.id
-		JOIN events e ON o.event_id = e.id
-		WHERE p.id = $1 AND o.is_active = true AND e.is_active = true`
+			SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
+				   p.amount, p.currency, p.status,
+				   p.provider_response, p.webhook_received_at,
+				   p.created_at, p.updated_at
+			FROM payments p
+			WHERE p.id = $1`
 	
 	err := r.db.GetContext(ctx, &payment, query, id)
 	if err != nil {
@@ -94,16 +90,12 @@ func (r *paymentRepository) GetByID(ctx context.Context, id uuid.UUID) (*entitie
 func (r *paymentRepository) GetByReference(ctx context.Context, reference string) (*entities.Payment, error) {
 	var payment entities.Payment
 	query := `
-		SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
-			   p.reference, p.amount, p.currency, p.status, p.payment_method,
-			   p.provider_response, p.webhook_data, p.failure_reason,
-			   p.processed_at, p.meta_info, p.created_at, p.updated_at,
-			   o.code as order_code, o.email as order_email, o.total_amount as order_total,
-			   e.name as event_title, e.slug as event_slug
-		FROM payments p
-		JOIN orders o ON p.order_id = o.id
-		JOIN events e ON o.event_id = e.id
-		WHERE p.reference = $1 AND o.is_active = true AND e.is_active = true`
+			SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
+				   p.amount, p.currency, p.status,
+				   p.provider_response, p.webhook_received_at,
+				   p.created_at, p.updated_at
+			FROM payments p
+			WHERE p.provider_transaction_id = $1`
 	
 	err := r.db.GetContext(ctx, &payment, query, reference)
 	if err != nil {
@@ -119,16 +111,12 @@ func (r *paymentRepository) GetByReference(ctx context.Context, reference string
 func (r *paymentRepository) GetByProviderTransactionID(ctx context.Context, provider entities.PaymentMethod, transactionID string) (*entities.Payment, error) {
 	var payment entities.Payment
 	query := `
-		SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
-			   p.reference, p.amount, p.currency, p.status, p.payment_method,
-			   p.provider_response, p.webhook_data, p.failure_reason,
-			   p.processed_at, p.meta_info, p.created_at, p.updated_at,
-			   o.code as order_code, o.email as order_email, o.total_amount as order_total,
-			   e.name as event_title, e.slug as event_slug
-		FROM payments p
-		JOIN orders o ON p.order_id = o.id
-		JOIN events e ON o.event_id = e.id
-		WHERE p.provider = $1 AND p.provider_transaction_id = $2 AND o.is_active = true AND e.is_active = true`
+			SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
+				   p.amount, p.currency, p.status,
+				   p.provider_response, p.webhook_received_at,
+				   p.created_at, p.updated_at
+			FROM payments p
+			WHERE p.provider = $1 AND p.provider_transaction_id = $2`
 	
 	err := r.db.GetContext(ctx, &payment, query, provider, transactionID)
 	if err != nil {
@@ -144,17 +132,13 @@ func (r *paymentRepository) GetByProviderTransactionID(ctx context.Context, prov
 func (r *paymentRepository) GetByOrder(ctx context.Context, orderID uuid.UUID) ([]*entities.Payment, error) {
 	var payments []*entities.Payment
 	query := `
-		SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
-			   p.reference, p.amount, p.currency, p.status, p.payment_method,
-			   p.provider_response, p.webhook_data, p.failure_reason,
-			   p.processed_at, p.meta_info, p.created_at, p.updated_at,
-			   o.code as order_code, o.email as order_email, o.total_amount as order_total,
-			   e.name as event_title, e.slug as event_slug
-		FROM payments p
-		JOIN orders o ON p.order_id = o.id
-		JOIN events e ON o.event_id = e.id
-		WHERE p.order_id = $1 AND o.is_active = true AND e.is_active = true
-		ORDER BY p.created_at DESC`
+			SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
+				   p.amount, p.currency, p.status,
+				   p.provider_response, p.webhook_received_at,
+				   p.created_at, p.updated_at
+			FROM payments p
+			WHERE p.order_id = $1
+			ORDER BY p.created_at DESC`
 	
 	err := r.db.SelectContext(ctx, &payments, query, orderID)
 	if err != nil {
@@ -169,19 +153,10 @@ func (r *paymentRepository) Update(ctx context.Context, payment *entities.Paymen
 	
 	query := `
 		UPDATE payments SET
-			order_id = :order_id,
-			provider = :provider,
 			provider_transaction_id = :provider_transaction_id,
-			reference = :reference,
-			amount = :amount,
-			currency = :currency,
 			status = :status,
-			payment_method = :payment_method,
 			provider_response = :provider_response,
-			webhook_data = :webhook_data,
-			failure_reason = :failure_reason,
-			processed_at = :processed_at,
-			meta_info = :meta_info,
+			webhook_received_at = :webhook_received_at,
 			updated_at = :updated_at
 		WHERE id = :id`
 	
@@ -353,18 +328,16 @@ func (r *paymentRepository) List(ctx context.Context, filter repositories.Paymen
 	// Build main query with pagination
 	offset := (filter.Page - 1) * filter.Limit
 	query := fmt.Sprintf(`
-		SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
-			   p.reference, p.amount, p.currency, p.status, p.payment_method,
-			   p.provider_response, p.webhook_data, p.failure_reason,
-			   p.processed_at, p.meta_info, p.created_at, p.updated_at,
-			   o.code as order_code, o.email as order_email, o.total_amount as order_total,
-			   e.name as event_title, e.slug as event_slug
-		FROM payments p
-		JOIN orders o ON p.order_id = o.id
-		JOIN events e ON o.event_id = e.id
-		WHERE %s 
-		ORDER BY %s 
-		LIMIT $%d OFFSET $%d`, whereClause, orderBy, argIndex, argIndex+1)
+			SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
+				   p.amount, p.currency, p.status,
+				   p.provider_response, p.webhook_received_at,
+				   p.created_at, p.updated_at
+			FROM payments p
+			JOIN orders o ON p.order_id = o.id
+			JOIN events e ON o.event_id = e.id
+			WHERE %s 
+			ORDER BY %s 
+			LIMIT $%d OFFSET $%d`, whereClause, orderBy, argIndex, argIndex+1)
 	
 	args = append(args, filter.Limit, offset)
 	
@@ -399,7 +372,7 @@ func (r *paymentRepository) Exists(ctx context.Context, id uuid.UUID) (bool, err
 
 func (r *paymentRepository) ExistsByReference(ctx context.Context, reference string) (bool, error) {
 	var exists bool
-	query := `SELECT EXISTS(SELECT 1 FROM payments WHERE reference = $1)`
+	query := `SELECT EXISTS(SELECT 1 FROM payments WHERE provider_transaction_id = $1)`
 	
 	err := r.db.GetContext(ctx, &exists, query, reference)
 	if err != nil {
@@ -425,9 +398,9 @@ func (r *paymentRepository) ExistsByProviderTransactionID(ctx context.Context, p
 func (r *paymentRepository) UpdateStatus(ctx context.Context, paymentID uuid.UUID, status entities.PaymentStatus) error {
 	now := time.Now()
 	query := `
-		UPDATE payments 
-		SET status = $1, processed_at = $2, updated_at = $2
-		WHERE id = $3`
+			UPDATE payments 
+			SET status = $1, updated_at = $2
+			WHERE id = $3`
 	
 	result, err := r.db.ExecContext(ctx, query, status, now, paymentID)
 	if err != nil {
@@ -473,9 +446,9 @@ func (r *paymentRepository) MarkWebhookReceived(ctx context.Context, paymentID u
 
 func (r *paymentRepository) UpdateWebhookData(ctx context.Context, paymentID uuid.UUID, webhookData map[string]interface{}) error {
 	query := `
-		UPDATE payments 
-		SET webhook_data = $1, updated_at = NOW()
-		WHERE id = $2`
+			UPDATE payments 
+			SET provider_response = $1, webhook_received_at = NOW(), updated_at = NOW()
+			WHERE id = $2`
 	
 	result, err := r.db.ExecContext(ctx, query, webhookData, paymentID)
 	if err != nil {
@@ -601,32 +574,30 @@ func (r *paymentRepository) GetStats(ctx context.Context, filter repositories.Pa
 	whereClause := strings.Join(whereConditions, " AND ")
 	
 	query := fmt.Sprintf(`
-		SELECT 
-			COALESCE(COUNT(*), 0) as total_payments,
-			COALESCE(COUNT(CASE WHEN p.status = 'success' THEN 1 END), 0) as successful_payments,
-			COALESCE(COUNT(CASE WHEN p.status = 'failed' THEN 1 END), 0) as failed_payments,
-			COALESCE(COUNT(CASE WHEN p.status = 'pending' THEN 1 END), 0) as pending_payments,
-			COALESCE(COUNT(CASE WHEN p.status = 'cancelled' THEN 1 END), 0) as cancelled_payments,
-			COALESCE(SUM(CASE WHEN p.status = 'success' THEN p.amount ELSE 0 END), 0) as total_successful_amount,
-			COALESCE(SUM(p.amount), 0) as total_attempted_amount,
-			COALESCE(AVG(CASE WHEN p.status = 'success' THEN p.amount END), 0) as avg_successful_amount,
-			COALESCE(MIN(CASE WHEN p.status = 'success' THEN p.amount END), 0) as min_successful_amount,
-			COALESCE(MAX(CASE WHEN p.status = 'success' THEN p.amount END), 0) as max_successful_amount,
-			COALESCE(COUNT(DISTINCT p.provider), 0) as unique_providers,
-			COALESCE(COUNT(DISTINCT p.currency), 0) as unique_currencies,
-			MIN(CASE WHEN p.status = 'success' THEN p.processed_at END) as first_successful_payment_at,
-			MAX(CASE WHEN p.status = 'success' THEN p.processed_at END) as last_successful_payment_at,
-			ROUND(
-				CASE 
-					WHEN COUNT(*) > 0 THEN 
-						(COUNT(CASE WHEN p.status = 'success' THEN 1 END)::float / COUNT(*)::float) * 100
-					ELSE 0 
-				END, 2
-			) as success_rate
-		FROM payments p
-		JOIN orders o ON p.order_id = o.id
-		JOIN events e ON o.event_id = e.id
-		WHERE %s`, whereClause)
+			SELECT 
+				COALESCE(COUNT(*), 0) as total_payments,
+				COALESCE(COUNT(CASE WHEN p.status = 'completed' THEN 1 END), 0) as successful_payments,
+				COALESCE(COUNT(CASE WHEN p.status = 'failed' THEN 1 END), 0) as failed_payments,
+				COALESCE(COUNT(CASE WHEN p.status = 'pending' THEN 1 END), 0) as pending_payments,
+				COALESCE(COUNT(CASE WHEN p.status = 'cancelled' THEN 1 END), 0) as cancelled_payments,
+				COALESCE(SUM(CASE WHEN p.status = 'completed' THEN p.amount ELSE 0 END), 0) as total_successful_amount,
+				COALESCE(SUM(p.amount), 0) as total_attempted_amount,
+				COALESCE(AVG(CASE WHEN p.status = 'completed' THEN p.amount END), 0) as avg_successful_amount,
+				COALESCE(MIN(CASE WHEN p.status = 'completed' THEN p.amount END), 0) as min_successful_amount,
+				COALESCE(MAX(CASE WHEN p.status = 'completed' THEN p.amount END), 0) as max_successful_amount,
+				COALESCE(COUNT(DISTINCT p.provider), 0) as unique_providers,
+				COALESCE(COUNT(DISTINCT p.currency), 0) as unique_currencies,
+				ROUND(
+					CASE 
+						WHEN COUNT(*) > 0 THEN 
+							(COUNT(CASE WHEN p.status = 'completed' THEN 1 END)::float / COUNT(*)::float) * 100
+						ELSE 0 
+					END, 2
+				) as success_rate
+			FROM payments p
+			JOIN orders o ON p.order_id = o.id
+			JOIN events e ON o.event_id = e.id
+			WHERE %s`, whereClause)
 	
 	err := r.db.GetContext(ctx, &stats, query, args...)
 	if err != nil {

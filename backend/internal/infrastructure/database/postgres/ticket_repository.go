@@ -47,10 +47,12 @@ func NewTicketRepositoryWithTx(tx *sqlx.Tx) repositories.TicketRepository {
 }
 
 // ticketSelectColumns is the canonical SELECT list for a single ticket row.
-// It selects only columns that exist in the tickets table and map to the Ticket entity.
+// It selects columns from the tickets table plus event_id from the JOIN chain.
+// event_id is needed by the scanner service serial-number lookup path.
 const ticketSelectColumns = `
 	t.id,
 	t.order_line_id,
+	e.id AS event_id,
 	t.serial_number,
 	t.qr_code_data,
 	t.qr_code_image_url,
@@ -528,6 +530,14 @@ func (r *ticketRepository) Delete(ctx context.Context, id uuid.UUID) error {
 func (r *ticketRepository) List(ctx context.Context, filter repositories.TicketFilter) ([]*entities.Ticket, *repositories.PaginationResult, error) {
 	var tickets []*entities.Ticket
 	var totalCount int
+
+	// Apply default pagination values to prevent divide-by-zero
+	if filter.Limit <= 0 {
+		filter.Limit = 100
+	}
+	if filter.Page <= 0 {
+		filter.Page = 1
+	}
 
 	whereConditions := []string{"tt.is_active = true", "e.is_active = true", "o.is_active = true"}
 	args := []interface{}{}
