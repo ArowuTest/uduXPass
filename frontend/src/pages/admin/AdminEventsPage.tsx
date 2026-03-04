@@ -115,21 +115,21 @@ const AdminEventsPage: React.FC = () => {
         const result: { data: { events: Event[], pagination: any }, success: boolean } = await response.json()
         console.log('Events API response:', result)
         
-        // If API returns events, use them; otherwise use mock data
         if (result.success && result.data && result.data.events) {
           setEvents(result.data.events)
         } else {
-          console.log('Using mock events data')
-          setEvents(mockEvents)
+          setError('Failed to load events from server')
+          setEvents([])
         }
       } else {
-        console.log('API failed, using mock events data')
-        setEvents(mockEvents)
+        const errText = await response.text()
+        setError(`API error ${response.status}: ${errText}`)
+        setEvents([])
       }
     } catch (error) {
       console.error('Error fetching events:', error)
-      console.log('Using mock events data due to error')
-      setEvents(mockEvents)
+      setError('Network error — could not reach the server')
+      setEvents([])
     } finally {
       setLoading(false)
     }
@@ -323,7 +323,7 @@ const AdminEventsPage: React.FC = () => {
 
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         {filteredEvents.map((event) => (
-          <Card key={event.id} className="hover:shadow-lg transition-shadow">
+          <Card key={event.id} data-testid={`event-card-${event.id}`} className="hover:shadow-lg transition-shadow">
             <CardHeader>
               <div className="flex justify-between items-start">
                 <div className="space-y-1">

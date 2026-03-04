@@ -131,6 +131,7 @@ const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
                   <Link
                     to={item.path}
                     title={!isSidebarOpen ? item.title : undefined}
+                    data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
                     className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all"
                     style={{
                       background: isActive ? 'rgba(245,158,11,0.15)' : 'transparent',

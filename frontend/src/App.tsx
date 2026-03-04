@@ -21,6 +21,7 @@ import AdminLoginPage from './pages/admin/AdminLoginPage'
 import AdminDashboard from './pages/admin/AdminDashboard'
 import AdminEventsPage from './pages/admin/AdminEventsPage'
 import AdminEventCreatePage from './pages/admin/AdminEventCreatePage'
+import AdminEventDetailPage from './pages/admin/AdminEventDetailPage'
 import AdminUserManagementPage from '@/pages/admin/AdminUserManagementPage'
 import RegularUserManagementPage from '@/pages/admin/RegularUserManagementPage'
 import AdminOrderManagementPage from './pages/admin/AdminOrderManagementPage'
@@ -185,6 +186,14 @@ const AppContent: React.FC = () => {
         <AdminProtectedRoute requiredPermissions={[AdminPermission.EVENTS_CREATE]}>
           <AdminLayout>
             <AdminEventCreatePage />
+          </AdminLayout>
+        </AdminProtectedRoute>
+      } />
+
+      <Route path="/admin/events/:id" element={
+        <AdminProtectedRoute requiredPermissions={[AdminPermission.EVENTS_VIEW]}>
+          <AdminLayout>
+            <AdminEventDetailPage />
           </AdminLayout>
         </AdminProtectedRoute>
       } />

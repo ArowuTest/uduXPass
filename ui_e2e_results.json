@@ -1,0 +1,180 @@
+{
+  "summary": {
+    "total": 28,
+    "passed": 28,
+    "failed": 0,
+    "warned": 0,
+    "skipped": 0,
+    "overall": "PASS"
+  },
+  "results": [
+    {
+      "phase": "Phase 1",
+      "step": "1.1 Admin Login",
+      "status": "PASS",
+      "detail": "Redirected to dashboard"
+    },
+    {
+      "phase": "Phase 1",
+      "step": "1.2 Events List",
+      "status": "PASS",
+      "detail": "9 events visible from API"
+    },
+    {
+      "phase": "Phase 1",
+      "step": "1.3 Event Detail View",
+      "status": "PASS",
+      "detail": "URL: https://5173-ioyeuk8jj9ur3qj2eeqjo-d4ebd6b8.us2.manus.computer/admin/events/8d31551a-4714-4ea6-91b6-9b10d904f99d"
+    },
+    {
+      "phase": "Phase 1",
+      "step": "1.4 Admin Users Page",
+      "status": "PASS",
+      "detail": "Admin users list visible"
+    },
+    {
+      "phase": "Phase 1",
+      "step": "1.5 Scanner Users Page",
+      "status": "PASS",
+      "detail": "Scanner users page loaded"
+    },
+    {
+      "phase": "Phase 1",
+      "step": "1.6 Analytics Page",
+      "status": "PASS",
+      "detail": "Analytics page loaded"
+    },
+    {
+      "phase": "Phase 1",
+      "step": "1.7 Settings Page",
+      "status": "PASS",
+      "detail": "Settings page loaded"
+    },
+    {
+      "phase": "Phase 2",
+      "step": "2.1 Homepage Load",
+      "status": "PASS",
+      "detail": "Title: uduXPass \u2014 Premium Event Ticketing"
+    },
+    {
+      "phase": "Phase 2",
+      "step": "2.2 Browse Events",
+      "status": "PASS",
+      "detail": "Events page loaded"
+    },
+    {
+      "phase": "Phase 2",
+      "step": "2.3 Registration Page",
+      "status": "PASS",
+      "detail": "Registration form visible"
+    },
+    {
+      "phase": "Phase 2",
+      "step": "2.4 User Login Page",
+      "status": "PASS",
+      "detail": "Login form visible"
+    },
+    {
+      "phase": "Phase 2",
+      "step": "2.5 Event Detail Page",
+      "status": "PASS",
+      "detail": "Event detail loaded with ticket info"
+    },
+    {
+      "phase": "Phase 2",
+      "step": "2.6 My Tickets (Auth Guard)",
+      "status": "PASS",
+      "detail": "Correctly redirected to login"
+    },
+    {
+      "phase": "Phase 3",
+      "step": "3.1 Scanner Login",
+      "status": "PASS",
+      "detail": "Logged in as scanner1"
+    },
+    {
+      "phase": "Phase 3",
+      "step": "3.2 Scanner Dashboard",
+      "status": "PASS",
+      "detail": "Dashboard loaded with stats"
+    },
+    {
+      "phase": "Phase 3",
+      "step": "3.3 Start Session Page",
+      "status": "PASS",
+      "detail": "Navigated to create-session"
+    },
+    {
+      "phase": "Phase 3",
+      "step": "3.4 Select Event",
+      "status": "PASS",
+      "detail": "Event selected from dropdown"
+    },
+    {
+      "phase": "Phase 3",
+      "step": "3.5 Start Scanning",
+      "status": "PASS",
+      "detail": "Navigated to scan page"
+    },
+    {
+      "phase": "Phase 3",
+      "step": "3.6 Valid QR Scan",
+      "status": "PASS",
+      "detail": "Serial UDUX-UI2-33EE57C9 \u2014 ADMITTED"
+    },
+    {
+      "phase": "Phase 3",
+      "step": "3.7 Duplicate Scan",
+      "status": "PASS",
+      "detail": "DUPLICATE correctly detected"
+    },
+    {
+      "phase": "Phase 3",
+      "step": "3.8 Invalid QR Scan",
+      "status": "PASS",
+      "detail": "DENIED correctly for invalid QR"
+    },
+    {
+      "phase": "Phase 3",
+      "step": "3.9 Session History",
+      "status": "PASS",
+      "detail": "Session history page loaded"
+    },
+    {
+      "phase": "Phase 4",
+      "step": "4.0 Admin Re-Login",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "phase": "Phase 4",
+      "step": "4.1 Orders List",
+      "status": "PASS",
+      "detail": "Orders page loaded"
+    },
+    {
+      "phase": "Phase 4",
+      "step": "4.2 Tickets List",
+      "status": "PASS",
+      "detail": "Tickets page loaded"
+    },
+    {
+      "phase": "Phase 4",
+      "step": "4.3 Analytics Dashboard",
+      "status": "PASS",
+      "detail": "Analytics page loaded"
+    },
+    {
+      "phase": "Phase 4",
+      "step": "4.4 Users List",
+      "status": "PASS",
+      "detail": "Users page loaded"
+    },
+    {
+      "phase": "Phase 4",
+      "step": "4.5 Settings Page",
+      "status": "PASS",
+      "detail": "Settings page loaded"
+    }
+  ]
+}
