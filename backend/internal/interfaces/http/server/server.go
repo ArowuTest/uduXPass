@@ -160,6 +160,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.ScannerUsers(),
 		dbManager.Organizers(),
 		dbManager.Events(),
+		dbManager.AdminUsers(),
 	)
 	scannerHandler := handlers.NewScannerHandler(
 		scannerAuthService,
@@ -450,8 +451,11 @@ func (s *Server) setupRoutes() {
 					adminProtected.POST("/scanner-users/:id/events", s.adminHandler.AssignScannerUserEvent)
 					adminProtected.DELETE("/scanner-users/:id/events/:eventId", s.adminHandler.UnassignScannerUserEvent)
 				
-				// Organizer management
-				adminProtected.GET("/organizers", s.adminHandler.GetOrganizers)
+					// Admin user management
+					adminProtected.GET("/admin-users", s.adminHandler.GetAdminUsers)
+
+					// Organizer management
+					adminProtected.GET("/organizers", s.adminHandler.GetOrganizers)
 				
 				// Settings
 				adminProtected.GET("/settings", s.adminHandler.GetSettings)

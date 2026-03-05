@@ -24,6 +24,7 @@ type AdminHandlerExtended struct {
 	scannerUserRepo  repositories.ScannerUserRepository
 	organizerRepo    repositories.OrganizerRepository
 	eventRepo        repositories.EventRepository
+	adminUserRepo    repositories.AdminUserRepository
 }
 
 // NewAdminHandlerExtended creates a new extended admin handler
@@ -36,6 +37,7 @@ func NewAdminHandlerExtended(
 	scannerUserRepo repositories.ScannerUserRepository,
 	organizerRepo repositories.OrganizerRepository,
 	eventRepo repositories.EventRepository,
+	adminUserRepo repositories.AdminUserRepository,
 ) *AdminHandlerExtended {
 	return &AdminHandlerExtended{
 		adminAuthService: adminAuthService,
@@ -46,6 +48,7 @@ func NewAdminHandlerExtended(
 		scannerUserRepo:  scannerUserRepo,
 		organizerRepo:    organizerRepo,
 		eventRepo:        eventRepo,
+		adminUserRepo:    adminUserRepo,
 	}
 }
 
@@ -883,6 +886,65 @@ func (h *AdminHandlerExtended) ExportEvents(c *gin.Context) {
 
 func (h *AdminHandlerExtended) ExportTickets(c *gin.Context) {
 	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+}
+
+// GetAdminUsers returns a list of all admin users
+func (h *AdminHandlerExtended) GetAdminUsers(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 200 {
+		limit = 100
+	}
+	offset := (page - 1) * limit
+
+	adminUsers, err := h.adminUserRepo.List(ctx, limit, offset)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch admin users: " + err.Error()})
+		return
+	}
+
+	// Build safe response (omit password hash)
+	type AdminUserResponse struct {
+		ID                 interface{} `json:"id"`
+		Email              string      `json:"email"`
+		FirstName          string      `json:"first_name"`
+		LastName           string      `json:"last_name"`
+		Role               string      `json:"role"`
+		IsActive           bool        `json:"is_active"`
+		TwoFactorEnabled   bool        `json:"two_factor_enabled"`
+		MustChangePassword bool        `json:"must_change_password"`
+		CreatedAt          interface{} `json:"created_at"`
+		UpdatedAt          interface{} `json:"updated_at"`
+	}
+
+	result := make([]AdminUserResponse, 0, len(adminUsers))
+	for _, u := range adminUsers {
+		result = append(result, AdminUserResponse{
+			ID:                 u.ID,
+			Email:              u.Email,
+			FirstName:          u.FirstName,
+			LastName:           u.LastName,
+			Role:               string(u.Role),
+			IsActive:           u.IsActive,
+			TwoFactorEnabled:   u.TwoFactorEnabled,
+			MustChangePassword: u.MustChangePassword,
+			CreatedAt:          u.CreatedAt,
+			UpdatedAt:          u.UpdatedAt,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"adminUsers": result,
+			"total":      len(result),
+		},
+	})
 }
 
 // GetOrganizers returns a list of all organizers

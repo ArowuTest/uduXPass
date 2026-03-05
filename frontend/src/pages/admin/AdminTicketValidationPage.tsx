@@ -102,14 +102,35 @@ const AdminTicketValidationPage: React.FC = () => {
       })
       
       if (response.ok) {
-        const result: { data: { tickets: TicketData[] } } = await response.json()
-        setTickets(result.data.tickets || mockTickets)
+        const result: { data: { tickets: any[], pagination?: any } } = await response.json()
+        const rawTickets = result.data?.tickets || []
+        if (rawTickets.length > 0) {
+          // Map backend snake_case fields to TicketData interface
+          const mappedTickets: TicketData[] = rawTickets.map((t: any) => ({
+            id: t.id,
+            qrCode: t.serial_number || t.qr_code_data || '',
+            customerName: t.customer_name || t.customer_email || 'Unknown',
+            customerEmail: t.customer_email || '',
+            eventName: t.event_title || t.event_name || 'N/A',
+            eventDate: t.event_date || t.created_at || '',
+            venue: t.venue_name || t.venue || '',
+            ticketTier: t.ticket_tier || t.ticket_type || 'Standard',
+            price: t.price || t.unit_price || 0,
+            status: (t.status === 'redeemed' ? 'used' : (t.status || 'valid')) as TicketData['status'],
+            purchaseDate: t.created_at || '',
+            scanHistory: [],
+            orderNumber: t.order_id || t.order_code || '',
+          }))
+          setTickets(mappedTickets)
+        } else {
+          setTickets([])
+        }
       } else {
-        setTickets(mockTickets)
+        setTickets([])
       }
     } catch (error) {
       console.error('Failed to fetch tickets:', error)
-      setTickets(mockTickets)
+      setTickets([])
     } finally {
       setIsLoading(false)
     }
@@ -634,7 +655,7 @@ const AdminTicketValidationPage: React.FC = () => {
                             {getStatusBadge(ticket.status)}
                           </td>
                           <td className="p-4 align-middle">
-                            ₦{ticket.price.toLocaleString()}
+                            ₦{(ticket.price || 0).toLocaleString()}
                           </td>
                           <td className="p-4 align-middle">
                             <Button
@@ -717,7 +738,7 @@ const AdminTicketValidationPage: React.FC = () => {
                 </div>
                 <div>
                   <Label>Price</Label>
-                  <p className="text-sm mt-1">₦{selectedTicket.price.toLocaleString()}</p>
+                  <p className="text-sm mt-1">₦{(selectedTicket.price || 0).toLocaleString()}</p>
                 </div>
                 <div>
                   <Label>Order Number</Label>

@@ -171,12 +171,11 @@ func (r *adminUserRepository) Delete(ctx context.Context, id uuid.UUID) error {
 func (r *adminUserRepository) List(ctx context.Context, limit, offset int) ([]*entities.AdminUser, error) {
 	query := `
 		SELECT id, email, password_hash, first_name, last_name, role, permissions,
-			   is_active, two_factor_enabled, two_factor_secret, failed_login_attempts,
-			   login_attempts, locked_until, last_login, last_login_at, created_at, updated_at
-		FROM admin_users
-		WHERE is_active = true
-		ORDER BY created_at DESC
-		LIMIT $1 OFFSET $2`
+			   is_active, two_factor_enabled, two_factor_secret,
+			   login_attempts, locked_until, last_login, created_at, updated_at
+			FROM admin_users
+			ORDER BY created_at DESC
+			LIMIT $1 OFFSET $2`
 	
 	var admins []*entities.AdminUser
 	err := r.db.SelectContext(ctx, &admins, query, limit, offset)

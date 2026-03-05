@@ -98,7 +98,7 @@ const AdminOrderManagementPage: React.FC = () => {
   const fetchOrders = async (): Promise<void> => {
     try {
       const adminToken = localStorage.getItem('adminToken')
-      const response = await fetch('/v1/admin/orders', {
+      const response = await fetch('/v1/admin/orders?limit=100', {
         headers: {
           'Authorization': `Bearer ${adminToken}`,
           'Content-Type': 'application/json'
@@ -117,6 +117,7 @@ const AdminOrderManagementPage: React.FC = () => {
           eventName: o.event_title || 'N/A',
           totalAmount: o.total_amount,
           paymentStatus: o.status === 'paid' ? 'paid' : 'pending',
+          status: o.status === 'paid' ? 'completed' : o.status,
           paymentMethod: o.payment_method,
           paymentReference: o.payment_reference,
           paymentDate: o.paid_at,

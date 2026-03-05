@@ -2,88 +2,63 @@ import React, { useState, useEffect } from 'react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { 
   Users,
   Search,
-  Filter,
-  Plus,
-  Eye,
-  Edit,
-  Trash2,
-  Download,
   RefreshCw,
   User,
   Mail,
   Phone,
   Calendar,
-  Shield,
   UserCheck,
   UserX,
-  Crown,
-  MoreHorizontal
+  ShieldCheck,
+  ShieldOff,
+  Eye,
+  MoreHorizontal,
+  Download
 } from 'lucide-react'
+import { useToast } from '@/components/ui/use-toast'
 
-// TypeScript interfaces
-interface AdminUser {
+// Matches actual API response from /admin/users
+interface RegularUser {
   id: string
-  firstName: string
-  lastName: string
   email: string
   phone?: string
-  role: 'admin' | 'super_admin' | 'moderator'
-  status: 'active' | 'inactive' | 'suspended'
-  createdAt: string
-  lastLogin?: string
-  permissions?: string[]
+  first_name: string
+  last_name: string
+  auth_provider: string
+  email_verified: boolean
+  phone_verified: boolean
+  is_active: boolean
+  settings: Record<string, unknown>
+  created_at: string
+  updated_at: string
 }
 
-interface CreateUserData {
-  firstName: string
-  lastName: string
-  email: string
-  phone: string
-  role: string
-  password: string
-  status: string
+interface ApiPagination {
+  page: number
+  limit: number
+  total: number
+  total_pages: number
+  has_next: boolean
+  has_prev: boolean
 }
 
-interface PaginatedResponse<T> {
-  data: T[]
-  pagination: {
-    page: number
-    limit: number
-    total: number
-    totalPages: number
-  }
-}
-
-const AdminUserManagementPage: React.FC = () => {
-  const [users, setUsers] = useState<AdminUser[]>([])
-  const [filteredUsers, setFilteredUsers] = useState<AdminUser[]>([])
+const RegularUserManagementPage: React.FC = () => {
+  const { toast } = useToast()
+  const [users, setUsers] = useState<RegularUser[]>([])
+  const [filteredUsers, setFilteredUsers] = useState<RegularUser[]>([])
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [searchTerm, setSearchTerm] = useState<string>('')
-  const [roleFilter, setRoleFilter] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
-  const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null)
+  const [selectedUser, setSelectedUser] = useState<RegularUser | null>(null)
   const [showUserDialog, setShowUserDialog] = useState<boolean>(false)
-  const [showCreateUserDialog, setShowCreateUserDialog] = useState<boolean>(false)
-  const [showEditUserDialog, setShowEditUserDialog] = useState<boolean>(false)
-  const [editingUserId, setEditingUserId] = useState<string | null>(null)
+  const [pagination, setPagination] = useState<ApiPagination | null>(null)
   const [isExporting, setIsExporting] = useState<boolean>(false)
-  const [newUserData, setNewUserData] = useState<CreateUserData>({
-    firstName: '',
-    lastName: '',
-    email: '',
-    phone: '',
-    role: 'user',
-    password: '',
-    status: 'active'
-  })
 
   useEffect(() => {
     fetchUsers()
@@ -91,12 +66,13 @@ const AdminUserManagementPage: React.FC = () => {
 
   useEffect(() => {
     filterUsers()
-  }, [users, searchTerm, roleFilter, statusFilter])
+  }, [users, searchTerm, statusFilter])
 
   const fetchUsers = async (): Promise<void> => {
+    setIsLoading(true)
     try {
       const adminToken = localStorage.getItem('adminToken')
-      const response = await fetch('/v1/admin/users', {
+      const response = await fetch('/v1/admin/users?limit=100', {
         headers: {
           'Authorization': `Bearer ${adminToken}`,
           'Content-Type': 'application/json'
@@ -104,11 +80,19 @@ const AdminUserManagementPage: React.FC = () => {
       })
       
       if (response.ok) {
-        const result: { data: PaginatedResponse<AdminUser> } = await response.json()
-        setUsers(result.data.data || [])
+        const result = await response.json()
+        // Backend returns: { data: { users: [...], pagination: {...} }, success: true }
+        const responseData = result?.data || result
+        const usersList = responseData?.users || responseData?.data || []
+        const paginationData = responseData?.pagination || null
+        setUsers(Array.isArray(usersList) ? usersList : [])
+        setPagination(paginationData)
+      } else {
+        toast({ title: 'Error', description: 'Failed to fetch users', variant: 'destructive' })
       }
     } catch (error) {
       console.error('Failed to fetch users:', error)
+      toast({ title: 'Error', description: 'An error occurred while fetching users', variant: 'destructive' })
     } finally {
       setIsLoading(false)
     }
@@ -118,19 +102,23 @@ const AdminUserManagementPage: React.FC = () => {
     let filtered = users
 
     if (searchTerm) {
+      const term = searchTerm.toLowerCase()
       filtered = filtered.filter(user => 
-        user.firstName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        user.lastName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        user.email.toLowerCase().includes(searchTerm.toLowerCase())
+        user.first_name?.toLowerCase().includes(term) ||
+        user.last_name?.toLowerCase().includes(term) ||
+        user.email?.toLowerCase().includes(term) ||
+        user.phone?.includes(term)
       )
     }
 
-    if (roleFilter !== 'all') {
-      filtered = filtered.filter(user => user.role === roleFilter)
-    }
-
-    if (statusFilter !== 'all') {
-      filtered = filtered.filter(user => user.status === statusFilter)
+    if (statusFilter === 'active') {
+      filtered = filtered.filter(user => user.is_active)
+    } else if (statusFilter === 'inactive') {
+      filtered = filtered.filter(user => !user.is_active)
+    } else if (statusFilter === 'email_verified') {
+      filtered = filtered.filter(user => user.email_verified)
+    } else if (statusFilter === 'phone_verified') {
+      filtered = filtered.filter(user => user.phone_verified)
     }
 
     setFilteredUsers(filtered)
@@ -147,8 +135,9 @@ const AdminUserManagementPage: React.FC = () => {
       })
       
       if (response.ok) {
-        const result: { data: AdminUser } = await response.json()
-        setSelectedUser(result.data)
+        const result = await response.json()
+        const userData = result?.data || result
+        setSelectedUser(userData)
         setShowUserDialog(true)
       }
     } catch (error) {
@@ -156,256 +145,59 @@ const AdminUserManagementPage: React.FC = () => {
     }
   }
 
-  const handleDeleteUser = async (userId: string): Promise<void> => {
-    if (confirm('Are you sure you want to delete this user? This action cannot be undone.')) {
-      try {
-        const adminToken = localStorage.getItem('adminToken')
-        const response = await fetch(`/v1/admin/users/${userId}`, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${adminToken}`,
-            'Content-Type': 'application/json'
-          }
-        })
-        
-        if (response.ok) {
-          fetchUsers()
-          alert('User deleted successfully!')
-        } else {
-          alert('Failed to delete user')
-        }
-      } catch (error) {
-        console.error('Failed to delete user:', error)
-        alert('An error occurred while deleting the user.')
-      }
-    }
-  }
-
-  const handleUpdateUserStatus = async (userId: string, newStatus: string): Promise<void> => {
-    try {
-      const adminToken = localStorage.getItem('adminToken')
-      const response = await fetch(`/v1/admin/users/${userId}`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${adminToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ status: newStatus })
-      })
-      
-      if (response.ok) {
-        fetchUsers()
-        alert('User status updated successfully!')
-      } else {
-        alert('Failed to update user status')
-      }
-    } catch (error) {
-      console.error('Failed to update user status:', error)
-      alert('An error occurred while updating user status.')
-    }
-  }
-
-  // NEW: Add User functionality
-  const handleAddUser = (): void => {
-    setNewUserData({
-      firstName: '',
-      lastName: '',
-      email: '',
-      phone: '',
-      role: 'user',
-      password: '',
-      status: 'active'
-    })
-    setShowCreateUserDialog(true)
-  }
-
-  const handleCreateUser = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault()
-    try {
-      const adminToken = localStorage.getItem('adminToken')
-      const response = await fetch('/v1/admin/users', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${adminToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(newUserData)
-      })
-      
-      if (response.ok) {
-        fetchUsers()
-        setShowCreateUserDialog(false)
-        alert('User created successfully!')
-      } else {
-        const error = await response.text()
-        alert('Failed to create user: ' + error)
-      }
-    } catch (error) {
-      console.error('Failed to create user:', error)
-      alert('An error occurred while creating the user.')
-    }
-  }
-
-  // NEW: Edit User functionality
-  const handleEditUser = async (userId: string): Promise<void> => {
-    try {
-      const adminToken = localStorage.getItem('adminToken')
-      const response = await fetch(`/v1/admin/users/${userId}`, {
-        headers: {
-          'Authorization': `Bearer ${adminToken}`,
-          'Content-Type': 'application/json'
-        }
-      })
-      
-      if (response.ok) {
-        const result: { data: AdminUser } = await response.json()
-        setNewUserData({
-          firstName: result.data.firstName,
-          lastName: result.data.lastName,
-          email: result.data.email,
-          phone: result.data.phone || '',
-          role: result.data.role,
-          password: '', // Don't pre-fill password
-          status: result.data.status
-        })
-        setEditingUserId(userId)
-        setShowEditUserDialog(true)
-      }
-    } catch (error) {
-      console.error('Failed to fetch user for editing:', error)
-    }
-  }
-
-  const handleUpdateUser = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault()
-    try {
-      const adminToken = localStorage.getItem('adminToken')
-      const updateData = { ...newUserData }
-      
-      // Remove password if it's empty (don't update password)
-      if (!updateData.password) {
-        delete (updateData as any).password
-      }
-      
-      const response = await fetch(`/v1/admin/users/${editingUserId}`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${adminToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(updateData)
-      })
-      
-      if (response.ok) {
-        fetchUsers()
-        setShowEditUserDialog(false)
-        setEditingUserId(null)
-        alert('User updated successfully!')
-      } else {
-        const error = await response.text()
-        alert('Failed to update user: ' + error)
-      }
-    } catch (error) {
-      console.error('Failed to update user:', error)
-      alert('An error occurred while updating the user.')
-    }
-  }
-
-  // NEW: Export Users functionality
   const handleExportUsers = async (): Promise<void> => {
     setIsExporting(true)
     try {
-      const adminToken = localStorage.getItem('adminToken')
-      const response = await fetch('/v1/admin/users/export', {
-        headers: {
-          'Authorization': `Bearer ${adminToken}`
-        }
-      })
-      
-      if (response.ok) {
-        const blob = await response.blob()
-        const url = window.URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `users-export-${new Date().toISOString().split('T')[0]}.csv`
-        a.click()
-        window.URL.revokeObjectURL(url)
-        alert('Users exported successfully!')
-      } else {
-        alert('Failed to export users')
-      }
+      // Build CSV from current filtered users
+      const headers = ['ID', 'First Name', 'Last Name', 'Email', 'Phone', 'Auth Provider', 'Email Verified', 'Phone Verified', 'Active', 'Created At']
+      const rows = filteredUsers.map(u => [
+        u.id, u.first_name, u.last_name, u.email, u.phone || '',
+        u.auth_provider, u.email_verified, u.phone_verified, u.is_active, u.created_at
+      ])
+      const csv = [headers, ...rows].map(r => r.join(',')).join('\n')
+      const blob = new Blob([csv], { type: 'text/csv' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `users-${new Date().toISOString().split('T')[0]}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+      toast({ title: 'Success', description: 'Users exported successfully' })
     } catch (error) {
-      console.error('Export failed:', error)
-      alert('An error occurred while exporting users.')
+      toast({ title: 'Error', description: 'Failed to export users', variant: 'destructive' })
     } finally {
       setIsExporting(false)
     }
   }
 
-  const formatDate = (dateString: string): string => {
-    return new Date(dateString).toLocaleDateString('en-NG', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    })
-  }
-
-  const getRoleBadge = (role: string): JSX.Element => {
-    const roleConfig: Record<string, { color: string; label: string; icon: React.ComponentType<any> }> = {
-      super_admin: { color: 'bg-purple-100 text-purple-800', label: 'Super Admin', icon: Crown },
-      admin: { color: 'bg-blue-100 text-blue-800', label: 'Admin', icon: Shield },
-      moderator: { color: 'bg-green-100 text-green-800', label: 'Moderator', icon: UserCheck }
+  const formatDate = (dateStr: string): string => {
+    if (!dateStr) return 'N/A'
+    try {
+      return new Date(dateStr).toLocaleDateString('en-GB', {
+        day: 'numeric', month: 'short', year: 'numeric'
+      })
+    } catch {
+      return dateStr
     }
-    
-    const config = roleConfig[role] || { color: 'brand-bg-secondary brand-text-primary', label: role, icon: User }
-    const Icon = config.icon
-    
-    return (
-      <Badge className={`${config.color} flex items-center gap-1`}>
-        <Icon className="h-3 w-3" />
-        {config.label}
-      </Badge>
-    )
-  }
-
-  const getStatusBadge = (status: string): JSX.Element => {
-    const statusConfig: Record<string, { color: string; label: string; icon: React.ComponentType<any> }> = {
-      active: { color: 'bg-green-100 text-green-800', label: 'Active', icon: UserCheck },
-      inactive: { color: 'brand-bg-secondary brand-text-primary', label: 'Inactive', icon: UserX },
-      suspended: { color: 'bg-red-100 text-red-800', label: 'Suspended', icon: UserX }
-    }
-    
-    const config = statusConfig[status] || { color: 'brand-bg-secondary brand-text-primary', label: status, icon: User }
-    const Icon = config.icon
-    
-    return (
-      <Badge className={`${config.color} flex items-center gap-1`}>
-        <Icon className="h-3 w-3" />
-        {config.label}
-      </Badge>
-    )
   }
 
   const getUserStats = () => {
-    const total = users.length
-    const active = users.filter(u => u.status === 'active').length
-    const admins = users.filter(u => u.role === 'admin').length
-    const superAdmins = users.filter(u => u.role === 'super_admin').length
-    const suspended = users.filter(u => u.status === 'suspended').length
-    
-    return { total, active, admins, superAdmins, suspended }
+    const total = pagination?.total ?? users.length
+    const active = users.filter(u => u.is_active).length
+    const inactive = users.filter(u => !u.is_active).length
+    const emailVerified = users.filter(u => u.email_verified).length
+    const phoneVerified = users.filter(u => u.phone_verified).length
+    return { total, active, inactive, emailVerified, phoneVerified }
   }
 
   const stats = getUserStats()
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
+      <div className="flex items-center justify-center min-h-[400px]">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 mx-auto"></div>
-          <p className="mt-2">Loading users...</p>
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-amber-500 mx-auto"></div>
+          <p className="mt-2 text-muted-foreground">Loading users...</p>
         </div>
       </div>
     )
@@ -418,7 +210,7 @@ const AdminUserManagementPage: React.FC = () => {
         <div>
           <h1 className="text-3xl font-bold tracking-tight">User Management</h1>
           <p className="text-muted-foreground">
-            Manage regular users and customers
+            Manage registered customers and platform users
           </p>
         </div>
         <div className="flex items-center space-x-2">
@@ -434,10 +226,6 @@ const AdminUserManagementPage: React.FC = () => {
             <Download className="h-4 w-4 mr-2" />
             {isExporting ? 'Exporting...' : 'Export Users'}
           </Button>
-          <Button onClick={handleAddUser}>
-            <Plus className="h-4 w-4 mr-2" />
-            Add User
-          </Button>
         </div>
       </div>
 
@@ -450,9 +238,7 @@ const AdminUserManagementPage: React.FC = () => {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{stats.total}</div>
-            <p className="text-xs text-muted-foreground">
-              All admin users
-            </p>
+            <p className="text-xs text-muted-foreground">Registered customers</p>
           </CardContent>
         </Card>
         
@@ -463,48 +249,40 @@ const AdminUserManagementPage: React.FC = () => {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-green-600">{stats.active}</div>
-            <p className="text-xs text-muted-foreground">
-              Currently active
-            </p>
+            <p className="text-xs text-muted-foreground">Currently active</p>
           </CardContent>
         </Card>
         
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Admins</CardTitle>
-            <Shield className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-amber-500">{stats.admins}</div>
-            <p className="text-xs text-muted-foreground">
-              Admin role
-            </p>
-          </CardContent>
-        </Card>
-        
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Super Admins</CardTitle>
-            <Crown className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-purple-600">{stats.superAdmins}</div>
-            <p className="text-xs text-muted-foreground">
-              Super admin role
-            </p>
-          </CardContent>
-        </Card>
-        
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Suspended</CardTitle>
+            <CardTitle className="text-sm font-medium">Inactive</CardTitle>
             <UserX className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-red-600">{stats.suspended}</div>
-            <p className="text-xs text-muted-foreground">
-              Suspended users
-            </p>
+            <div className="text-2xl font-bold text-red-600">{stats.inactive}</div>
+            <p className="text-xs text-muted-foreground">Inactive accounts</p>
+          </CardContent>
+        </Card>
+        
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Email Verified</CardTitle>
+            <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-amber-500">{stats.emailVerified}</div>
+            <p className="text-xs text-muted-foreground">Verified emails</p>
+          </CardContent>
+        </Card>
+        
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Phone Verified</CardTitle>
+            <ShieldOff className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-blue-600">{stats.phoneVerified}</div>
+            <p className="text-xs text-muted-foreground">Verified phones</p>
           </CardContent>
         </Card>
       </div>
@@ -517,33 +295,23 @@ const AdminUserManagementPage: React.FC = () => {
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
-                  placeholder="Search users by name or email..."
+                  placeholder="Search users by name, email, or phone..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="pl-10"
                 />
               </div>
             </div>
-            <Select value={roleFilter} onValueChange={setRoleFilter}>
-              <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="Filter by role" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Roles</SelectItem>
-                <SelectItem value="super_admin">Super Admin</SelectItem>
-                <SelectItem value="admin">Admin</SelectItem>
-                <SelectItem value="moderator">Moderator</SelectItem>
-              </SelectContent>
-            </Select>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-[180px]">
+              <SelectTrigger className="w-[200px]">
                 <SelectValue placeholder="Filter by status" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="all">All Users</SelectItem>
                 <SelectItem value="active">Active</SelectItem>
                 <SelectItem value="inactive">Inactive</SelectItem>
-                <SelectItem value="suspended">Suspended</SelectItem>
+                <SelectItem value="email_verified">Email Verified</SelectItem>
+                <SelectItem value="phone_verified">Phone Verified</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -555,377 +323,205 @@ const AdminUserManagementPage: React.FC = () => {
         <CardHeader>
           <CardTitle>Users ({filteredUsers.length})</CardTitle>
           <CardDescription>
-            Manage admin users and their access permissions
+            Registered customers and their account details
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="border-b">
-                <tr>
-                  <th className="text-left p-4">User</th>
-                  <th className="text-left p-4">Contact</th>
-                  <th className="text-left p-4">Role</th>
-                  <th className="text-left p-4">Status</th>
-                  <th className="text-left p-4">Created</th>
-                  <th className="text-left p-4">Last Login</th>
-                  <th className="text-left p-4">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredUsers.map((user) => (
-                  <tr key={user.id} className="border-b hover:brand-bg-primary">
-                    <td className="p-4">
-                      <div className="flex items-center space-x-3">
-                        <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
-                          <User className="h-5 w-5 text-amber-500" />
-                        </div>
-                        <div>
-                          <div className="font-medium">{user.firstName} {user.lastName}</div>
-                          <div className="text-sm text-muted-foreground">ID: {user.id}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="space-y-1">
-                        <div className="text-sm flex items-center">
-                          <Mail className="h-3 w-3 mr-1 text-muted-foreground" />
-                          {user.email}
-                        </div>
-                        {user.phone && (
-                          <div className="text-sm flex items-center">
-                            <Phone className="h-3 w-3 mr-1 text-muted-foreground" />
-                            {user.phone}
+          {filteredUsers.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-16 text-center">
+              <Users className="h-12 w-12 text-muted-foreground mb-4" />
+              <h3 className="text-lg font-semibold mb-2">No Users Found</h3>
+              <p className="text-muted-foreground text-sm">
+                {searchTerm || statusFilter !== 'all' 
+                  ? 'No users match your current filters.' 
+                  : 'No registered users yet.'}
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead className="border-b">
+                  <tr>
+                    <th className="text-left p-4 font-medium text-muted-foreground">User</th>
+                    <th className="text-left p-4 font-medium text-muted-foreground">Contact</th>
+                    <th className="text-left p-4 font-medium text-muted-foreground">Auth</th>
+                    <th className="text-left p-4 font-medium text-muted-foreground">Verified</th>
+                    <th className="text-left p-4 font-medium text-muted-foreground">Status</th>
+                    <th className="text-left p-4 font-medium text-muted-foreground">Joined</th>
+                    <th className="text-left p-4 font-medium text-muted-foreground">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredUsers.map((user) => (
+                    <tr key={user.id} className="border-b hover:bg-muted/30 transition-colors">
+                      <td className="p-4">
+                        <div className="flex items-center space-x-3">
+                          <div className="w-9 h-9 bg-amber-100 dark:bg-amber-900/30 rounded-full flex items-center justify-center flex-shrink-0">
+                            <User className="h-4 w-4 text-amber-600" />
                           </div>
-                        )}
-                      </div>
-                    </td>
-                    <td className="p-4">{getRoleBadge(user.role)}</td>
-                    <td className="p-4">{getStatusBadge(user.status)}</td>
-                    <td className="p-4">
-                      <div className="flex items-center text-sm">
-                        <Calendar className="h-3 w-3 mr-1 text-muted-foreground" />
-                        {formatDate(user.createdAt)}
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="text-sm">
-                        {user.lastLogin ? formatDate(user.lastLogin) : 'Never'}
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="flex items-center space-x-2">
+                          <div>
+                            <div className="font-medium">
+                              {user.first_name} {user.last_name}
+                            </div>
+                            <div className="text-xs text-muted-foreground truncate max-w-[140px]">
+                              {user.id.substring(0, 8)}...
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="p-4">
+                        <div className="space-y-1">
+                          <div className="text-sm flex items-center gap-1">
+                            <Mail className="h-3 w-3 text-muted-foreground flex-shrink-0" />
+                            <span className="truncate max-w-[180px]">{user.email}</span>
+                          </div>
+                          {user.phone && (
+                            <div className="text-sm flex items-center gap-1">
+                              <Phone className="h-3 w-3 text-muted-foreground flex-shrink-0" />
+                              {user.phone}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                      <td className="p-4">
+                        <Badge variant="outline" className="capitalize text-xs">
+                          {user.auth_provider || 'email'}
+                        </Badge>
+                      </td>
+                      <td className="p-4">
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-1 text-xs">
+                            {user.email_verified 
+                              ? <ShieldCheck className="h-3 w-3 text-green-500" /> 
+                              : <ShieldOff className="h-3 w-3 text-muted-foreground" />}
+                            <span className={user.email_verified ? 'text-green-600' : 'text-muted-foreground'}>
+                              Email
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 text-xs">
+                            {user.phone_verified 
+                              ? <ShieldCheck className="h-3 w-3 text-green-500" /> 
+                              : <ShieldOff className="h-3 w-3 text-muted-foreground" />}
+                            <span className={user.phone_verified ? 'text-green-600' : 'text-muted-foreground'}>
+                              Phone
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="p-4">
+                        <Badge 
+                          variant={user.is_active ? 'default' : 'secondary'}
+                          className={user.is_active 
+                            ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400' 
+                            : 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400'
+                          }
+                        >
+                          {user.is_active ? 'Active' : 'Inactive'}
+                        </Badge>
+                      </td>
+                      <td className="p-4">
+                        <div className="flex items-center text-sm text-muted-foreground gap-1">
+                          <Calendar className="h-3 w-3" />
+                          {formatDate(user.created_at)}
+                        </div>
+                      </td>
+                      <td className="p-4">
                         <Button 
                           variant="ghost" 
                           size="sm"
                           onClick={() => handleViewUser(user.id)}
+                          title="View user details"
                         >
                           <Eye className="h-4 w-4" />
                         </Button>
-                        <Button 
-                          variant="ghost" 
-                          size="sm"
-                          onClick={() => handleEditUser(user.id)}
-                        >
-                          <Edit className="h-4 w-4" />
-                        </Button>
-                        <Select onValueChange={(value) => {
-                          if (value === 'delete') {
-                            handleDeleteUser(user.id)
-                          } else {
-                            handleUpdateUserStatus(user.id, value)
-                          }
-                        }}>
-                          <SelectTrigger className="w-8 h-8 p-0">
-                            <MoreHorizontal className="h-4 w-4" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="active">Set Active</SelectItem>
-                            <SelectItem value="inactive">Set Inactive</SelectItem>
-                            <SelectItem value="suspended">Suspend User</SelectItem>
-                            <SelectItem value="delete">Delete User</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </CardContent>
       </Card>
 
-      {/* Create User Dialog */}
-      <Dialog open={showCreateUserDialog} onOpenChange={setShowCreateUserDialog}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Add New User</DialogTitle>
-            <DialogDescription>
-              Create a new admin user account
-            </DialogDescription>
-          </DialogHeader>
-          
-          <form onSubmit={handleCreateUser} className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label htmlFor="firstName">First Name</Label>
-                <Input
-                  id="firstName"
-                  required
-                  value={newUserData.firstName}
-                  onChange={(e) => setNewUserData({...newUserData, firstName: e.target.value})}
-                />
-              </div>
-              <div>
-                <Label htmlFor="lastName">Last Name</Label>
-                <Input
-                  id="lastName"
-                  required
-                  value={newUserData.lastName}
-                  onChange={(e) => setNewUserData({...newUserData, lastName: e.target.value})}
-                />
-              </div>
-            </div>
-            
-            <div>
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                required
-                value={newUserData.email}
-                onChange={(e) => setNewUserData({...newUserData, email: e.target.value})}
-              />
-            </div>
-            
-            <div>
-              <Label htmlFor="phone">Phone Number</Label>
-              <Input
-                id="phone"
-                value={newUserData.phone}
-                onChange={(e) => setNewUserData({...newUserData, phone: e.target.value})}
-              />
-            </div>
-            
-            <div>
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                required
-                value={newUserData.password}
-                onChange={(e) => setNewUserData({...newUserData, password: e.target.value})}
-              />
-            </div>
-            
-            <div>
-              <Label htmlFor="role">Role</Label>
-              <Select value={newUserData.role} onValueChange={(value) => setNewUserData({...newUserData, role: value})}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="user">User</SelectItem>
-                  <SelectItem value="moderator">Moderator</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            
-            <div>
-              <Label htmlFor="status">Status</Label>
-              <Select value={newUserData.status} onValueChange={(value) => setNewUserData({...newUserData, status: value})}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="active">Active</SelectItem>
-                  <SelectItem value="inactive">Inactive</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            
-            <div className="flex justify-end space-x-2">
-              <Button type="button" variant="outline" onClick={() => setShowCreateUserDialog(false)}>
-                Cancel
-              </Button>
-              <Button type="submit">Create User</Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Edit User Dialog */}
-      <Dialog open={showEditUserDialog} onOpenChange={setShowEditUserDialog}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Edit User</DialogTitle>
-            <DialogDescription>
-              Update user information
-            </DialogDescription>
-          </DialogHeader>
-          
-          <form onSubmit={handleUpdateUser} className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label htmlFor="editFirstName">First Name</Label>
-                <Input
-                  id="editFirstName"
-                  required
-                  value={newUserData.firstName}
-                  onChange={(e) => setNewUserData({...newUserData, firstName: e.target.value})}
-                />
-              </div>
-              <div>
-                <Label htmlFor="editLastName">Last Name</Label>
-                <Input
-                  id="editLastName"
-                  required
-                  value={newUserData.lastName}
-                  onChange={(e) => setNewUserData({...newUserData, lastName: e.target.value})}
-                />
-              </div>
-            </div>
-            
-            <div>
-              <Label htmlFor="editEmail">Email</Label>
-              <Input
-                id="editEmail"
-                type="email"
-                required
-                value={newUserData.email}
-                onChange={(e) => setNewUserData({...newUserData, email: e.target.value})}
-              />
-            </div>
-            
-            <div>
-              <Label htmlFor="editPhoneNumber">Phone Number</Label>
-              <Input
-                id="editPhoneNumber"
-                value={newUserData.phone}
-                onChange={(e) => setNewUserData({...newUserData, phone: e.target.value})}
-              />
-            </div>
-            
-            <div>
-              <Label htmlFor="editPassword">Password (leave blank to keep current)</Label>
-              <Input
-                id="editPassword"
-                type="password"
-                value={newUserData.password}
-                onChange={(e) => setNewUserData({...newUserData, password: e.target.value})}
-              />
-            </div>
-            
-            <div>
-              <Label htmlFor="editRole">Role</Label>
-              <Select value={newUserData.role} onValueChange={(value) => setNewUserData({...newUserData, role: value})}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="user">User</SelectItem>
-                  <SelectItem value="moderator">Moderator</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            
-            <div>
-              <Label htmlFor="editStatus">Status</Label>
-              <Select value={newUserData.status} onValueChange={(value) => setNewUserData({...newUserData, status: value})}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="active">Active</SelectItem>
-                  <SelectItem value="inactive">Inactive</SelectItem>
-                  <SelectItem value="suspended">Suspended</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            
-            <div className="flex justify-end space-x-2">
-              <Button type="button" variant="outline" onClick={() => setShowEditUserDialog(false)}>
-                Cancel
-              </Button>
-              <Button type="submit">Update User</Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* User Details Dialog */}
+      {/* User Detail Dialog */}
       <Dialog open={showUserDialog} onOpenChange={setShowUserDialog}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>User Details</DialogTitle>
             <DialogDescription>
-              Complete information about the selected user
+              Full profile information for this customer
             </DialogDescription>
           </DialogHeader>
           
           {selectedUser && (
-            <div className="space-y-6">
+            <div className="space-y-4">
               <div className="flex items-center space-x-4">
-                <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center">
-                  <User className="h-8 w-8 text-amber-500" />
+                <div className="w-14 h-14 bg-amber-100 dark:bg-amber-900/30 rounded-full flex items-center justify-center">
+                  <User className="h-7 w-7 text-amber-600" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-semibold">{selectedUser.firstName} {selectedUser.lastName}</h3>
-                  <p className="text-muted-foreground">{selectedUser.email}</p>
-                  <div className="flex items-center space-x-2 mt-1">
-                    {getRoleBadge(selectedUser.role)}
-                    {getStatusBadge(selectedUser.status)}
-                  </div>
+                  <h3 className="font-semibold text-lg">
+                    {selectedUser.first_name} {selectedUser.last_name}
+                  </h3>
+                  <p className="text-sm text-muted-foreground">{selectedUser.email}</p>
                 </div>
               </div>
-
-              <Tabs defaultValue="details" className="w-full">
-                <TabsList className="grid w-full grid-cols-3">
-                  <TabsTrigger value="details">Details</TabsTrigger>
-                  <TabsTrigger value="permissions">Permissions</TabsTrigger>
-                  <TabsTrigger value="activity">Activity</TabsTrigger>
-                </TabsList>
-                
-                <TabsContent value="details" className="space-y-4">
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <div>
-                      <Label>User ID</Label>
-                      <p className="text-sm">{selectedUser.id}</p>
-                    </div>
-                    <div>
-                      <Label>Phone Number</Label>
-                      <p className="text-sm">{selectedUser.phone || 'Not provided'}</p>
-                    </div>
-                    <div>
-                      <Label>Created</Label>
-                      <p className="text-sm">{formatDate(selectedUser.createdAt)}</p>
-                    </div>
-                    <div>
-                      <Label>Last Login</Label>
-                      <p className="text-sm">
-                        {selectedUser.lastLogin ? formatDate(selectedUser.lastLogin) : 'Never'}
-                      </p>
-                    </div>
-                  </div>
-                </TabsContent>
-                
-                <TabsContent value="permissions">
-                  <div className="space-y-2">
-                    {selectedUser.permissions && selectedUser.permissions.length > 0 ? (
-                      selectedUser.permissions.map((permission, index) => (
-                        <Badge key={index} variant="outline">{permission}</Badge>
-                      ))
-                    ) : (
-                      <p className="text-sm text-muted-foreground">No specific permissions assigned</p>
-                    )}
-                  </div>
-                </TabsContent>
-                
-                <TabsContent value="activity">
-                  <p className="text-sm text-muted-foreground">User activity log will be displayed here.</p>
-                </TabsContent>
-              </Tabs>
+              
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div>
+                  <span className="text-muted-foreground">User ID</span>
+                  <p className="font-mono text-xs mt-0.5 truncate">{selectedUser.id}</p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Auth Provider</span>
+                  <p className="capitalize mt-0.5">{selectedUser.auth_provider}</p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Phone</span>
+                  <p className="mt-0.5">{selectedUser.phone || 'Not provided'}</p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Status</span>
+                  <p className="mt-0.5">
+                    <Badge 
+                      variant={selectedUser.is_active ? 'default' : 'secondary'}
+                      className={selectedUser.is_active 
+                        ? 'bg-green-100 text-green-800' 
+                        : 'bg-red-100 text-red-800'
+                      }
+                    >
+                      {selectedUser.is_active ? 'Active' : 'Inactive'}
+                    </Badge>
+                  </p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Email Verified</span>
+                  <p className="mt-0.5">
+                    {selectedUser.email_verified 
+                      ? <span className="text-green-600">✓ Verified</span>
+                      : <span className="text-muted-foreground">Not verified</span>
+                    }
+                  </p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Phone Verified</span>
+                  <p className="mt-0.5">
+                    {selectedUser.phone_verified 
+                      ? <span className="text-green-600">✓ Verified</span>
+                      : <span className="text-muted-foreground">Not verified</span>
+                    }
+                  </p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Joined</span>
+                  <p className="mt-0.5">{formatDate(selectedUser.created_at)}</p>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Last Updated</span>
+                  <p className="mt-0.5">{formatDate(selectedUser.updated_at)}</p>
+                </div>
+              </div>
             </div>
           )}
         </DialogContent>
@@ -934,5 +530,4 @@ const AdminUserManagementPage: React.FC = () => {
   )
 }
 
-export default AdminUserManagementPage
-
+export default RegularUserManagementPage

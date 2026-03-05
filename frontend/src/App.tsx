@@ -30,6 +30,8 @@ import AdminScannerUserManagementPage from './pages/admin/AdminScannerUserManage
 import AdminTicketValidationPage from './pages/admin/AdminTicketValidationPage'
 import AdminAnalyticsPage from './pages/admin/AdminAnalyticsPage'
 import AdminSettingsPage from './pages/admin/AdminSettingsPage'
+import AdminOrganizersPage from './pages/admin/AdminOrganizersPage'
+import AdminPaymentsPage from './pages/admin/AdminPaymentsPage'
 import ProtectedRoute from './components/auth/ProtectedRoute'
 import AdminProtectedRoute from './components/auth/AdminProtectedRoute'
 import RoleBasedRedirect from './components/auth/RoleBasedRedirect'
@@ -246,6 +248,20 @@ const AppContent: React.FC = () => {
         </AdminProtectedRoute>
       } />
 
+      <Route path="/admin/organizers" element={
+        <AdminProtectedRoute>
+          <AdminLayout>
+            <AdminOrganizersPage />
+          </AdminLayout>
+        </AdminProtectedRoute>
+      } />
+      <Route path="/admin/payments" element={
+        <AdminProtectedRoute>
+          <AdminLayout>
+            <AdminPaymentsPage />
+          </AdminLayout>
+        </AdminProtectedRoute>
+      } />
       <Route path="/admin/admin-users" element={
         <AdminProtectedRoute requiredPermissions={[AdminPermission.ADMIN_CREATE]}>
           <AdminLayout>

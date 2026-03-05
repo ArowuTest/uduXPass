@@ -31,15 +31,16 @@ import {
 // TypeScript interfaces
 interface AdminUser {
   id: string
-  firstName: string
-  lastName: string
+  first_name: string
+  last_name: string
   email: string
   phone?: string
-  role: 'admin' | 'super_admin' | 'moderator'
-  status: 'active' | 'inactive' | 'suspended'
-  createdAt: string
-  lastLogin?: string
-  permissions?: string[]
+  role: 'admin' | 'super_admin' | 'event_manager' | 'support' | 'analyst'
+  is_active: boolean
+  created_at: string
+  last_login?: string
+  two_factor_enabled?: boolean
+  must_change_password?: boolean
 }
 
 interface CreateUserData {
@@ -96,7 +97,7 @@ const AdminUserManagementPage: React.FC = () => {
   const fetchUsers = async (): Promise<void> => {
     try {
       const adminToken = localStorage.getItem('adminToken')
-      const response = await fetch('/v1/admin/users', {
+      const response = await fetch('/v1/admin/admin-users', {
         headers: {
           'Authorization': `Bearer ${adminToken}`,
           'Content-Type': 'application/json'
@@ -104,8 +105,8 @@ const AdminUserManagementPage: React.FC = () => {
       })
       
       if (response.ok) {
-        const result: { data: PaginatedResponse<AdminUser> } = await response.json()
-        setUsers(result.data.data || [])
+        const result: { data: { adminUsers: AdminUser[], total: number } } = await response.json()
+        setUsers(result.data.adminUsers || [])
       }
     } catch (error) {
       console.error('Failed to fetch users:', error)
@@ -119,8 +120,8 @@ const AdminUserManagementPage: React.FC = () => {
 
     if (searchTerm) {
       filtered = filtered.filter(user => 
-        user.firstName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        user.lastName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (user.first_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (user.last_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         user.email.toLowerCase().includes(searchTerm.toLowerCase())
       )
     }
@@ -130,7 +131,8 @@ const AdminUserManagementPage: React.FC = () => {
     }
 
     if (statusFilter !== 'all') {
-      filtered = filtered.filter(user => user.status === statusFilter)
+      if (statusFilter === 'active') filtered = filtered.filter(user => user.is_active)
+      else if (statusFilter === 'inactive') filtered = filtered.filter(user => !user.is_active)
     }
 
     setFilteredUsers(filtered)
@@ -390,12 +392,12 @@ const AdminUserManagementPage: React.FC = () => {
 
   const getUserStats = () => {
     const total = users.length
-    const active = users.filter(u => u.status === 'active').length
+    const active = users.filter(u => u.is_active).length
     const admins = users.filter(u => u.role === 'admin').length
     const superAdmins = users.filter(u => u.role === 'super_admin').length
-    const suspended = users.filter(u => u.status === 'suspended').length
+    const inactive = users.filter(u => !u.is_active).length
     
-    return { total, active, admins, superAdmins, suspended }
+    return { total, active, admins, superAdmins, suspended: inactive }
   }
 
   const stats = getUserStats()
@@ -581,7 +583,7 @@ const AdminUserManagementPage: React.FC = () => {
                           <User className="h-5 w-5 text-amber-500" />
                         </div>
                         <div>
-                          <div className="font-medium">{user.firstName} {user.lastName}</div>
+                          <div className="font-medium">{user.first_name} {user.last_name}</div>
                           <div className="text-sm text-muted-foreground">ID: {user.id}</div>
                         </div>
                       </div>
@@ -601,16 +603,16 @@ const AdminUserManagementPage: React.FC = () => {
                       </div>
                     </td>
                     <td className="p-4">{getRoleBadge(user.role)}</td>
-                    <td className="p-4">{getStatusBadge(user.status)}</td>
+                    <td className="p-4">{getStatusBadge(user.is_active ? 'active' : 'inactive')}</td>
                     <td className="p-4">
                       <div className="flex items-center text-sm">
                         <Calendar className="h-3 w-3 mr-1 text-muted-foreground" />
-                        {formatDate(user.createdAt)}
+                        {formatDate(user.created_at)}
                       </div>
                     </td>
                     <td className="p-4">
                       <div className="text-sm">
-                        {user.lastLogin ? formatDate(user.lastLogin) : 'Never'}
+                        {user.last_login ? formatDate(user.last_login) : 'Never'}
                       </div>
                     </td>
                     <td className="p-4">
