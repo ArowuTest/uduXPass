@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
+import { eventsAPI } from '@/services/api'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -97,43 +98,38 @@ const AdminEventDetailPageEnhanced: React.FC = () => {
   const [saving, setSaving] = useState(false)
   const [publishing, setPublishing] = useState(false)
 
-  // Mock event data - in real app this would come from API
-  const mockEvent: Event = {
-    id: 'event-3',
-    name: 'Wizkid Live in Lagos',
-    description: 'The Lagos grand finale of the Wizkid tour featuring special guest appearances and exclusive performances. Experience the biggest Afrobeats concert of the year at the iconic Eko Atlantic City.',
-    startDate: '2025-10-18T20:00:00Z',
-    venue: {
-      name: 'Eko Atlantic City',
-      city: 'Lagos',
-      address: 'Eko Atlantic City, Victoria Island, Lagos'
-    },
-    status: 'upcoming',
-    ticketsSold: 280,
-    revenue: 3200000,
-    capacity: 1700,
-    ticketTiers: [
-      {
-        name: 'VIP Diamond',
-        price: 75000,
-        quantity: 200,
-        sold: 45
-      },
-      {
-        name: 'Golden Circle',
-        price: 30000,
-        quantity: 1500,
-        sold: 235
-      }
-    ]
-  }
-
   useEffect(() => {
-    // Simulate API call
-    setTimeout(() => {
-      setEvent(mockEvent)
-      setLoading(false)
-    }, 1000)
+    if (!id) return
+    setLoading(true)
+    eventsAPI.getById(id)
+      .then((response: any) => {
+        const raw = (response.data as any)?.data || response.data
+        if (raw) {
+          setEvent({
+            id: raw.id,
+            name: raw.name,
+            description: raw.description || '',
+            startDate: raw.event_date,
+            venue: {
+              name: raw.venue_name || '',
+              city: raw.venue_city || '',
+              address: raw.venue_address || ''
+            },
+            status: raw.status,
+            ticketsSold: raw.stats?.sold_tickets || 0,
+            revenue: raw.stats?.confirmed_revenue || 0,
+            capacity: raw.venue_capacity || 0,
+            ticketTiers: (raw.ticket_tiers || []).map((t: any) => ({
+              name: t.name,
+              price: t.price,
+              quantity: t.quota || t.available || 0,
+              sold: t.sold || 0
+            }))
+          })
+        }
+      })
+      .catch((err: any) => console.error('Failed to load event:', err))
+      .finally(() => setLoading(false))
   }, [id])
 
   const handlePaymentSettingsChange = (key: string, value: any) => {

@@ -285,6 +285,7 @@ const ProfilePage: React.FC = () => {
                           value={profileForm.email}
                           disabled
                           className="brand-bg-primary"
+                          style={{ color: 'var(--text-secondary)', opacity: 1, WebkitTextFillColor: 'var(--text-secondary)' }}
                         />
                         <p className="text-sm brand-text-muted mt-1">Email cannot be changed</p>
                       </div>

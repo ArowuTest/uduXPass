@@ -211,6 +211,9 @@ const CheckoutPage: React.FC = () => {
   };
 
   const totalPrice = getTotalPrice();
+  const serviceFeeRate = event?.service_fee_percentage ?? 5;
+  const serviceFee = Math.round(totalPrice * serviceFeeRate / 100);
+  const grandTotal = totalPrice + serviceFee;
   const isUrgent = timeLeft < 120;
 
   if (items.length === 0) {
@@ -507,13 +510,13 @@ const CheckoutPage: React.FC = () => {
                   <span>{formatCurrency(totalPrice)}</span>
                 </div>
                 <div className="flex justify-between text-sm" style={{ color: 'var(--text-secondary)' }}>
-                  <span>Service Fee</span>
-                  <span>{formatCurrency(0)}</span>
+                  <span>Service Fee ({serviceFeeRate}%)</span>
+                  <span>{formatCurrency(serviceFee)}</span>
                 </div>
                 <div className="brand-divider" />
                 <div className="flex justify-between font-bold text-xl">
                   <span style={{ color: 'var(--text-primary)' }}>Total</span>
-                  <span style={{ color: 'var(--brand-amber)' }}>{formatCurrency(totalPrice)}</span>
+                  <span style={{ color: 'var(--brand-amber)' }}>{formatCurrency(grandTotal)}</span>
                 </div>
               </div>
               

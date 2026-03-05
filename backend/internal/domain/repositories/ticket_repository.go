@@ -275,16 +275,16 @@ type PaymentFilter struct {
 
 // Statistics and availability types
 type TicketTierAvailability struct {
-	TicketTierID uuid.UUID `json:"ticket_tier_id"`
-	Name         string    `json:"name"`
-	Price        float64   `json:"price"`
-	Currency     string    `json:"currency"`
-	Quota        *int      `json:"quota"`
-	Sold         int       `json:"sold"`
-	Reserved     int       `json:"reserved"`
-	Available    int       `json:"available"`
-	IsOnSale     bool      `json:"is_on_sale"`
-	SaleStatus   string    `json:"sale_status"`
+	TicketTierID uuid.UUID `json:"ticket_tier_id" db:"ticket_tier_id"`
+	Name         string    `json:"name" db:"name"`
+	Price        float64   `json:"price" db:"price"`
+	Currency     string    `json:"currency" db:"currency"`
+	Quota        *int      `json:"quota" db:"quota"`
+	Sold         int       `json:"sold" db:"sold"`
+	Reserved     int       `json:"reserved" db:"reserved"`
+	Available    int       `json:"available" db:"available"`
+	IsOnSale     bool      `json:"is_on_sale" db:"is_on_sale"`
+	SaleStatus   string    `json:"sale_status" db:"sale_status"`
 }
 
 type PaymentStats struct {
