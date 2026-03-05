@@ -17,7 +17,6 @@ import SessionHistory from "./pages/SessionHistory";
 // Protected Route Component
 function ProtectedRoute({ component: Component }: { component: React.ComponentType }) {
   const { isAuthenticated, isLoading } = useAuth();
-
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -28,25 +27,32 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
       </div>
     );
   }
-
   if (!isAuthenticated) {
     return <Redirect to="/login" />;
   }
-
   return <Component />;
 }
+
+// Named wrappers — MUST be defined outside Router to keep stable identity across renders
+// (anonymous arrow functions in Route component prop cause unmount/remount on every render)
+const DashboardPage = () => <ProtectedRoute component={Dashboard} />;
+const ScannerPage = () => <ProtectedRoute component={Scanner} />;
+const ValidationSuccessPage = () => <ProtectedRoute component={ValidationSuccess} />;
+const ValidationErrorPage = () => <ProtectedRoute component={ValidationError} />;
+const CreateSessionPage = () => <ProtectedRoute component={CreateSession} />;
+const SessionHistoryPage = () => <ProtectedRoute component={SessionHistory} />;
 
 function Router() {
   return (
     <Switch>
       <Route path="/" component={() => <Redirect to="/dashboard" />} />
       <Route path="/login" component={Login} />
-      <Route path="/dashboard" component={() => <ProtectedRoute component={Dashboard} />} />
-      <Route path="/scan" component={() => <ProtectedRoute component={Scanner} />} />
-      <Route path="/validation-success" component={() => <ProtectedRoute component={ValidationSuccess} />} />
-      <Route path="/validation-error" component={() => <ProtectedRoute component={ValidationError} />} />
-      <Route path="/create-session" component={() => <ProtectedRoute component={CreateSession} />} />
-      <Route path="/history" component={() => <ProtectedRoute component={SessionHistory} />} />
+      <Route path="/dashboard" component={DashboardPage} />
+      <Route path="/scan" component={ScannerPage} />
+      <Route path="/validation-success" component={ValidationSuccessPage} />
+      <Route path="/validation-error" component={ValidationErrorPage} />
+      <Route path="/create-session" component={CreateSessionPage} />
+      <Route path="/history" component={SessionHistoryPage} />
       <Route path="/404" component={NotFound} />
       {/* Final fallback route */}
       <Route component={NotFound} />
@@ -58,7 +64,6 @@ function Router() {
 // - First choose a default theme according to your design style (dark or light bg), than change color palette in index.css
 //   to keep consistent foreground/background color across components
 // - If you want to make theme switchable, pass `switchable` ThemeProvider and use `useTheme` hook
-
 function App() {
   return (
     <ErrorBoundary>
@@ -75,5 +80,4 @@ function App() {
     </ErrorBoundary>
   );
 }
-
 export default App;

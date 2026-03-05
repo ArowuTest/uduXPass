@@ -259,14 +259,69 @@ func (h *AdminHandlerExtended) GetEvent(c *gin.Context) {
 
 func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 	eventIDStr := c.Param("id")
-	_, err := uuid.Parse(eventIDStr)
+	eventID, err := uuid.Parse(eventIDStr)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid event ID"})
 		return
 	}
-
-	// TODO: Implement UpdateEvent method in event service
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Update event not implemented yet"})
+	ctx := c.Request.Context()
+	event, err := h.eventRepo.GetByID(ctx, eventID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+		return
+	}
+	var req struct {
+		Name          *string `json:"name,omitempty"`
+		Description   *string `json:"description,omitempty"`
+		VenueName     *string `json:"venue_name,omitempty"`
+		VenueAddress  *string `json:"venue_address,omitempty"`
+		VenueCity     *string `json:"venue_city,omitempty"`
+		VenueState    *string `json:"venue_state,omitempty"`
+		VenueCountry  *string `json:"venue_country,omitempty"`
+		VenueCapacity *int    `json:"venue_capacity,omitempty"`
+		EventImageURL *string `json:"event_image_url,omitempty"`
+		Status        *string `json:"status,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if req.Name != nil {
+		event.Name = *req.Name
+	}
+	if req.Description != nil {
+		event.Description = req.Description
+	}
+	if req.VenueName != nil {
+		event.VenueName = *req.VenueName
+	}
+	if req.VenueAddress != nil {
+		event.VenueAddress = *req.VenueAddress
+	}
+	if req.VenueCity != nil {
+		event.VenueCity = *req.VenueCity
+	}
+	if req.VenueState != nil {
+		event.VenueState = req.VenueState
+	}
+	if req.VenueCountry != nil {
+		event.VenueCountry = req.VenueCountry
+	}
+	if req.VenueCapacity != nil {
+		event.VenueCapacity = req.VenueCapacity
+	}
+	if req.EventImageURL != nil {
+		event.EventImageURL = req.EventImageURL
+	}
+	if req.Status != nil {
+		event.Status = entities.EventStatus(*req.Status)
+	}
+	event.UpdatedAt = time.Now()
+	if err := h.eventRepo.Update(ctx, event); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update event: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": event})
 }
 
 func (h *AdminHandlerExtended) DeleteEvent(c *gin.Context) {
@@ -306,14 +361,25 @@ func (h *AdminHandlerExtended) PublishEvent(c *gin.Context) {
 
 func (h *AdminHandlerExtended) GetEventAnalytics(c *gin.Context) {
 	eventIDStr := c.Param("id")
-	_, err := uuid.Parse(eventIDStr)
+	eventID, err := uuid.Parse(eventIDStr)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid event ID"})
 		return
 	}
-
-	// TODO: Implement GetEventAnalytics method in event service
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Event analytics not implemented yet"})
+	ctx := c.Request.Context()
+	stats, err := h.eventRepo.GetEventStats(ctx, eventID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get event analytics: " + err.Error()})
+		return
+	}
+	scanStats, _ := h.scannerUserRepo.GetEventScanStats(ctx, eventID)
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"stats":      stats,
+			"scan_stats": scanStats,
+		},
+	})
 }
 
 // User Management Methods
@@ -445,11 +511,63 @@ func (h *AdminHandlerExtended) GetOrder(c *gin.Context) {
 }
 
 func (h *AdminHandlerExtended) UpdateOrder(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	orderIDStr := c.Param("id")
+	orderID, err := uuid.Parse(orderIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid order ID"})
+		return
+	}
+	var req struct {
+		Status string  `json:"status"`
+		Notes  *string `json:"notes,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	// Map frontend status values to backend entity statuses
+	statusMap := map[string]entities.OrderStatus{
+		"completed": entities.OrderStatusPaid,
+		"confirmed": entities.OrderStatusConfirmed,
+		"cancelled": entities.OrderStatusCancelled,
+		"pending":   entities.OrderStatusPending,
+		"paid":      entities.OrderStatusPaid,
+		"refunded":  entities.OrderStatusRefunded,
+	}
+	backendStatus, ok := statusMap[req.Status]
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid status value: " + req.Status})
+		return
+	}
+	ctx := c.Request.Context()
+	if err := h.orderRepo.UpdateStatus(ctx, orderID, backendStatus); err != nil {
+		if err == entities.ErrOrderNotFound {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Order not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update order: " + err.Error()})
+		return
+	}
+	order, _ := h.orderRepo.GetByID(ctx, orderID)
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "Order status updated to " + req.Status,
+		"data":    order,
+	})
 }
 
 func (h *AdminHandlerExtended) DeleteOrder(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	orderIDStr := c.Param("id")
+	orderID, err := uuid.Parse(orderIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid order ID"})
+		return
+	}
+	if err := h.orderRepo.Delete(c.Request.Context(), orderID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete order: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Order deleted"})
 }
 
 // Ticket Management Methods
@@ -844,7 +962,46 @@ func (h *AdminHandlerExtended) GetScannerUser(c *gin.Context) {
 }
 
 func (h *AdminHandlerExtended) UpdateScannerUser(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	scannerIDStr := c.Param("id")
+	scannerID, err := uuid.Parse(scannerIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid scanner user ID"})
+		return
+	}
+	ctx := c.Request.Context()
+	scanner, err := h.scannerUserRepo.GetByID(ctx, scannerID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Scanner user not found"})
+		return
+	}
+	var req struct {
+		Name   *string                  `json:"name,omitempty"`
+		Email  *string                  `json:"email,omitempty"`
+		Role   *entities.ScannerRole   `json:"role,omitempty"`
+		Status *entities.ScannerStatus `json:"status,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if req.Name != nil {
+		scanner.Name = *req.Name
+	}
+	if req.Email != nil {
+		scanner.Email = *req.Email
+	}
+	if req.Role != nil {
+		scanner.Role = *req.Role
+	}
+	if req.Status != nil {
+		scanner.Status = *req.Status
+	}
+	scanner.UpdatedAt = time.Now()
+	if err := h.scannerUserRepo.Update(ctx, scanner); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update scanner user: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": scanner})
 }
 
 // GetScannerUserEvents returns all events assigned to a scanner user
@@ -933,15 +1090,80 @@ func (h *AdminHandlerExtended) UnassignScannerUserEvent(c *gin.Context) {
 }
 
 func (h *AdminHandlerExtended) DeleteScannerUser(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	scannerIDStr := c.Param("id")
+	scannerID, err := uuid.Parse(scannerIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid scanner user ID"})
+		return
+	}
+	if err := h.scannerUserRepo.Delete(c.Request.Context(), scannerID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete scanner user: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Scanner user deleted"})
 }
 
 func (h *AdminHandlerExtended) ResetScannerUserPassword(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	scannerIDStr := c.Param("id")
+	scannerID, err := uuid.Parse(scannerIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid scanner user ID"})
+		return
+	}
+	var req struct {
+		NewPassword string `json:"new_password" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "new_password is required"})
+		return
+	}
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
+		return
+	}
+	ctx := c.Request.Context()
+	scanner, err := h.scannerUserRepo.GetByID(ctx, scannerID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Scanner user not found"})
+		return
+	}
+	scanner.PasswordHash = string(hashedPassword)
+	scanner.UpdatedAt = time.Now()
+	if err := h.scannerUserRepo.Update(ctx, scanner); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset password: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Password reset successfully"})
 }
 
 func (h *AdminHandlerExtended) UpdateScannerUserStatus(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	scannerIDStr := c.Param("id")
+	scannerID, err := uuid.Parse(scannerIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid scanner user ID"})
+		return
+	}
+	var req struct {
+		Status entities.ScannerStatus `json:"status" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	ctx := c.Request.Context()
+	scanner, err := h.scannerUserRepo.GetByID(ctx, scannerID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Scanner user not found"})
+		return
+	}
+	scanner.Status = req.Status
+	scanner.UpdatedAt = time.Now()
+	if err := h.scannerUserRepo.Update(ctx, scanner); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update scanner status: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": scanner})
 }
 
 // Settings Methods

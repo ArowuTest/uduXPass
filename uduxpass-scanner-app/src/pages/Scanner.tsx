@@ -16,7 +16,7 @@ import { ArrowLeft, WifiOff, Keyboard, Camera, Loader2, AlertCircle, X } from 'l
 import { toast } from 'sonner';
 import { isOnline } from '@/lib/registerServiceWorker';
 import { validateTicketOffline, shouldUseOfflineValidation } from '@/lib/offlineValidation';
-import { useValidationResult } from '@/contexts/ValidationResultContext';
+import { useValidationResult, writeValidationResult } from '@/contexts/ValidationResultContext';
 
 export default function Scanner() {
   const [, setLocation] = useLocation();
@@ -29,6 +29,7 @@ export default function Scanner() {
   useEffect(() => { setLocationRef.current = setLocation; }, [setLocation]);
 
   const [activeSession, setActiveSession] = useState<ScanningSession | null>(null);
+  const activeSessionRef = useRef<ScanningSession | null>(null); // always up-to-date ref
   const [isScanning, setIsScanning] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -57,6 +58,7 @@ export default function Scanner() {
     try {
       const session = await scannerApi.getCurrentSession();
       if (session) {
+        activeSessionRef.current = session;
         setActiveSession(session);
         setTimeout(() => startScanner(), 300);
       } else {
@@ -99,7 +101,8 @@ export default function Scanner() {
   };
 
   const processValidation = useCallback(async (decodedText: string) => {
-    if (!activeSession || processingRef.current) return;
+    const session = activeSessionRef.current; // use ref to avoid stale closure
+    if (!session || processingRef.current) return;
     processingRef.current = true;
     setIsProcessing(true);
     if ('vibrate' in navigator) navigator.vibrate(100);
@@ -107,17 +110,17 @@ export default function Scanner() {
     try {
       let result: any;
       if (shouldUseOfflineValidation()) {
-        result = await validateTicketOffline(decodedText, activeSession.id);
+        result = await validateTicketOffline(decodedText, session.id);
         if (result.offline) toast.info('Offline mode — validation will sync when online');
       } else {
         result = await scannerApi.validateTicket({
           ticket_code: decodedText,
-          event_id: activeSession.event_id,
+          event_id: session.event_id,
         });
       }
 
       if (result.success && result.valid) {
-        setResultRef.current({
+        const successData = {
           success: true,
           valid: true,
           already_validated: result.already_validated || false,
@@ -127,10 +130,12 @@ export default function Scanner() {
           holder_name: result.holder_name,
           ticket_tier: result.ticket_type,
           validated_at: result.validation_time,
-        });
+        };
+        writeValidationResult(successData); // set in sessionStorage synchronously before navigation
+        setResultRef.current(successData);
         setLocationRef.current('/validation-success');
       } else {
-        setResultRef.current({
+        const errorData = {
           success: false,
           valid: false,
           already_validated: result.already_validated || false,
@@ -138,24 +143,28 @@ export default function Scanner() {
           serial_number: result.serial_number,
           ticket_id: result.ticket_id,
           error: result.already_validated ? 'ALREADY_VALIDATED' : 'INVALID',
-        });
+        };
+        writeValidationResult(errorData); // set in sessionStorage synchronously before navigation
+        setResultRef.current(errorData);
         setLocationRef.current('/validation-error');
       }
     } catch (err: any) {
       const msg = err?.response?.data?.error || err?.message || 'Failed to validate ticket';
-      setResultRef.current({
+      const sysErrorData = {
         success: false,
         valid: false,
         already_validated: false,
         message: msg,
         error: 'SYSTEM_ERROR',
-      });
+      };
+      writeValidationResult(sysErrorData); // set in sessionStorage synchronously before navigation
+      setResultRef.current(sysErrorData);
       setLocationRef.current('/validation-error');
     } finally {
       processingRef.current = false;
       setIsProcessing(false);
     }
-  }, [activeSession]);
+  }, []); // no deps needed — uses activeSessionRef
 
   const onScanSuccess = async (decodedText: string) => {
     await stopScanner();

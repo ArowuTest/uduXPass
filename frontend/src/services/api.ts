@@ -51,7 +51,7 @@ const getAuthHeaders = (): Record<string, string> => {
 };
 
 // FIXED: adminApiRequest function - was missing entirely
-const adminApiRequest = async <T = any>(
+export const adminApiRequest = async <T = any>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<ApiResponse<T>> => {

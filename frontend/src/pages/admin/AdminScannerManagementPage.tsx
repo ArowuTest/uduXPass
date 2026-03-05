@@ -1,13 +1,13 @@
 import React, { useEffect } from 'react'
-import { useLocation } from 'wouter'
+import { useNavigate } from 'react-router-dom'
 
 // This page has been consolidated into AdminScannerUserManagementPage.
 // Redirect any direct navigations to the correct route.
 const AdminScannerManagementPage: React.FC = () => {
-  const [, setLocation] = useLocation()
+  const navigate = useNavigate()
   useEffect(() => {
-    setLocation('/admin/scanner-users')
-  }, [setLocation])
+    navigate('/admin/scanner-users', { replace: true })
+  }, [navigate])
   return null
 }
 

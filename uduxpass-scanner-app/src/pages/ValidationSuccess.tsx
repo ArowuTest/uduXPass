@@ -8,19 +8,19 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
-import { useValidationResult } from '@/contexts/ValidationResultContext';
+import { readValidationResult, writeValidationResult } from '@/contexts/ValidationResultContext';
 import { CheckCircle2, Scan, LayoutDashboard, Clock, Hash, User, Tag } from 'lucide-react';
 
 export default function ValidationSuccess() {
   const [, setLocation] = useLocation();
-  const { result, clearResult } = useValidationResult();
   const [countdown, setCountdown] = useState(5);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const redirectedRef = useRef(false);
-  const resultRef = useRef(result);
+  // Read from sessionStorage synchronously on mount — guaranteed to be set before navigation
+  const dataRef = useRef(readValidationResult());
 
   useEffect(() => {
-    if (!resultRef.current) {
+    if (!dataRef.current) {
       setLocation('/scan');
       return;
     }
@@ -36,25 +36,25 @@ export default function ValidationSuccess() {
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auto-redirect when countdown reaches 0 — separate effect to avoid setState-in-render
+  // Auto-redirect when countdown reaches 0
   useEffect(() => {
     if (countdown === 0 && !redirectedRef.current) {
       redirectedRef.current = true;
       if (timerRef.current) clearInterval(timerRef.current);
-      clearResult();
+      writeValidationResult(null);
       setLocation('/scan');
     }
   }, [countdown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleScanNext = () => {
     if (timerRef.current) clearInterval(timerRef.current);
-    clearResult();
+    writeValidationResult(null);
     setLocation('/scan');
   };
 
   const handleDashboard = () => {
     if (timerRef.current) clearInterval(timerRef.current);
-    clearResult();
+    writeValidationResult(null);
     setLocation('/dashboard');
   };
 
@@ -65,7 +65,7 @@ export default function ValidationSuccess() {
     } catch { return iso; }
   };
 
-  const data = resultRef.current;
+  const data = dataRef.current;
 
   return (
     <div

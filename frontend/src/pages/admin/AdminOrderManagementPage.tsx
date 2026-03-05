@@ -179,20 +179,30 @@ const AdminOrderManagementPage: React.FC = () => {
   const handleUpdateOrderStatus = async (orderId: string, newStatus: string): Promise<void> => {
     try {
       const adminToken = localStorage.getItem('adminToken')
-      const response = await fetch(`/v1/admin/orders/${orderId}`, {
-        method: 'PUT',
+      // When marking as completed/paid, use the confirm-payment endpoint which also generates tickets
+      const isPaymentConfirmation = newStatus === 'completed' || newStatus === 'paid'
+      const url = isPaymentConfirmation
+        ? `/v1/admin/orders/${orderId}/confirm-payment`
+        : `/v1/admin/orders/${orderId}`
+      const method = isPaymentConfirmation ? 'POST' : 'PUT'
+      const body = isPaymentConfirmation
+        ? JSON.stringify({ payment_reference: `MANUAL-${Date.now()}`, amount: 0 })
+        : JSON.stringify({ status: newStatus })
+      const response = await fetch(url, {
+        method,
         headers: {
           'Authorization': `Bearer ${adminToken}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ status: newStatus })
+        body
       })
       
       if (response.ok) {
         fetchOrders(currentPage)
-        alert('Order status updated successfully!')
+        alert(isPaymentConfirmation ? 'Payment confirmed and tickets generated!' : 'Order status updated successfully!')
       } else {
-        alert('Failed to update order status')
+        const errData = await response.json().catch(() => ({}))
+        alert('Failed to update order: ' + (errData.error || response.statusText))
       }
     } catch (error) {
       console.error('Failed to update order status:', error)

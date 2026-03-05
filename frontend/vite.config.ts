@@ -16,7 +16,8 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     hmr: {
-      clientPort: 5173,
+      protocol: 'wss',
+      clientPort: 443,
     },
     allowedHosts: [
       '.manuspre.computer',

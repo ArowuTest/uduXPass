@@ -8,15 +8,15 @@
 
 import { useEffect, useRef } from 'react';
 import { useLocation } from 'wouter';
-import { useValidationResult } from '@/contexts/ValidationResultContext';
+import { readValidationResult, writeValidationResult } from '@/contexts/ValidationResultContext';
 import { XCircle, AlertTriangle, Scan, LayoutDashboard, Hash, AlertCircle } from 'lucide-react';
 
 export default function ValidationError() {
   const [, setLocation] = useLocation();
-  const { result, clearResult } = useValidationResult();
-  const resultRef = useRef(result);
+  // Read from sessionStorage synchronously on mount
+  const dataRef = useRef(readValidationResult());
 
-  const data = resultRef.current;
+  const data = dataRef.current;
   const isAlreadyValidated = data?.already_validated || data?.error === 'ALREADY_VALIDATED';
   const isSystemError = data?.error === 'SYSTEM_ERROR';
 
@@ -25,12 +25,12 @@ export default function ValidationError() {
   }, []);
 
   const handleScanNext = () => {
-    clearResult();
+    writeValidationResult(null);
     setLocation('/scan');
   };
 
   const handleDashboard = () => {
-    clearResult();
+    writeValidationResult(null);
     setLocation('/dashboard');
   };
 
