@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { eventsAPI } from '@/services/api'
+import { eventsAPI, adminApiRequest } from '@/services/api'
+import { toast } from 'sonner'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -150,31 +151,48 @@ const AdminEventDetailPageEnhanced: React.FC = () => {
   }
 
   const handleSavePaymentSettings = async () => {
+    if (!event) return
     setSaving(true)
-    
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 1500))
-    
-    alert('✅ Payment settings saved successfully! Event is now configured for ticket sales.')
-    setSaving(false)
+    try {
+      const response = await adminApiRequest(`/admin/events/${event.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          enable_momo: paymentSettings.mobileMoney,
+          enable_paystack: paymentSettings.paystack.enabled,
+        }),
+      }) as any
+      if (response?.success !== false) {
+        toast.success('Payment settings saved successfully!')
+      } else {
+        toast.error(response?.error || 'Failed to save payment settings')
+      }
+    } catch (err) {
+      console.error('Failed to save payment settings:', err)
+      toast.error('Failed to save payment settings')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const handlePublishEvent = async () => {
+    if (!event) return
     setPublishing(true)
-    
-    // Simulate API call to publish event
-    await new Promise(resolve => setTimeout(resolve, 2000))
-    
-    // Update event status
-    if (event) {
-      setEvent({
-        ...event,
-        status: 'published'
-      })
+    try {
+      const response = await adminApiRequest(`/admin/events/${event.id}/publish`, {
+        method: 'POST',
+      }) as any
+      if (response?.success !== false) {
+        setEvent({ ...event, status: 'published' })
+        toast.success('Event published successfully! Customers can now purchase tickets.')
+      } else {
+        toast.error(response?.error || 'Failed to publish event')
+      }
+    } catch (err) {
+      console.error('Failed to publish event:', err)
+      toast.error('Failed to publish event')
+    } finally {
+      setPublishing(false)
     }
-    
-    alert('🎉 Event published successfully! Customers can now purchase tickets.')
-    setPublishing(false)
   }
 
   const formatCurrency = (amount: number) => {

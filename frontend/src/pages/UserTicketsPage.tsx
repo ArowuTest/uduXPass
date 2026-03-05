@@ -11,9 +11,20 @@ interface Ticket {
   id: string;
   serial_number: string;
   qr_code_data: string;
+  qr_code_image_url?: string;
   status: 'active' | 'redeemed' | 'cancelled';
   redeemed_at?: string;
   created_at: string;
+  // Enrichment fields from backend JOIN
+  event_name?: string;
+  event_date?: string;
+  venue_city?: string;
+  venue_name?: string;
+  tier_name?: string;
+  tier_price?: number;
+  customer_first_name?: string;
+  customer_last_name?: string;
+  // Legacy nested shape (kept for TicketCard compatibility)
   event?: {
     title: string;
     venue: string;
@@ -39,10 +50,23 @@ export default function UserTicketsPage() {
     try {
       setLoading(true);
       const response = await ticketsAPI.getUserTickets();
-      // Backend returns { data: { items: [...] } } or { data: { tickets: [...] } }
+      // Backend returns { data: { items: [...] } } — double-wrapped via adminApiRequest
       const respData = (response.data as any)?.data || response.data;
-      const items = (respData as any)?.items || (respData as any)?.tickets || respData || [];
-      setTickets(Array.isArray(items) ? items : []);
+      const rawItems = (respData as any)?.items || (respData as any)?.tickets || respData || [];
+      const items: Ticket[] = (Array.isArray(rawItems) ? rawItems : []).map((t: any) => ({
+        ...t,
+        // Map flat enrichment fields to nested shape expected by TicketCard
+        event: {
+          title: t.event_name || 'Event Ticket',
+          venue: t.venue_name ? `${t.venue_name}${t.venue_city ? ', ' + t.venue_city : ''}` : (t.venue_city || ''),
+          start_date: t.event_date || t.created_at,
+        },
+        tier: {
+          name: t.tier_name || 'Standard',
+          price: t.tier_price || 0,
+        },
+      }));
+      setTickets(items);
     } catch (error: any) {
       console.error('Failed to load tickets:', error);
       toast.error(error.response?.data?.message || 'Failed to load tickets');

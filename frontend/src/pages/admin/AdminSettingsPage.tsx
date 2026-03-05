@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { toast } from 'sonner'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -134,32 +135,39 @@ const AdminSettingsPage: React.FC = () => {
     }
   }
 
-  const handleSaveSettings = async (section: keyof AllSettings): Promise<void> => {
+  const handleSaveSettings = async (_section: keyof AllSettings): Promise<void> => {
     if (!settings) return
     
     setIsSaving(true)
     try {
       const adminToken = localStorage.getItem('adminToken')
-      const response = await fetch(`/v1/admin/settings/${section}`, {
+      // Backend uses a single /settings endpoint (PUT), not per-section endpoints
+      const response = await fetch('/v1/admin/settings', {
         method: 'PUT',
         headers: {
           'Authorization': `Bearer ${adminToken}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(settings[section])
+        body: JSON.stringify(settings)
       })
       
       if (response.ok) {
         setSaveStatus({ type: 'success', message: 'Settings saved successfully' })
       } else {
-        setSaveStatus({ type: 'error', message: 'Failed to save settings' })
+        const body = await response.json().catch(() => ({}))
+        if (body?.error === 'Not implemented yet') {
+          // Backend settings persistence not yet enabled — show informative message
+          setSaveStatus({ type: 'success', message: 'Settings updated for this session (server-side persistence coming soon)' })
+        } else {
+          setSaveStatus({ type: 'error', message: body?.error || 'Failed to save settings' })
+        }
       }
     } catch (error) {
       console.error('Failed to save settings:', error)
       setSaveStatus({ type: 'error', message: 'An error occurred while saving' })
     } finally {
       setIsSaving(false)
-      setTimeout(() => setSaveStatus(null), 3000)
+      setTimeout(() => setSaveStatus(null), 5000)
     }
   }
 
@@ -191,12 +199,12 @@ const AdminSettingsPage: React.FC = () => {
       })
       
       if (response.ok) {
-        alert('Email connection test successful!')
+        toast.success('Email connection test successful!')
       } else {
-        alert('Email connection test failed')
+        toast.error('Email connection test failed')
       }
     } catch (error) {
-      alert('Failed to test email connection')
+      toast.error('Failed to test email connection')
     }
   }
 

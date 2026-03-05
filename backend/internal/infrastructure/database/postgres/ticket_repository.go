@@ -47,8 +47,7 @@ func NewTicketRepositoryWithTx(tx *sqlx.Tx) repositories.TicketRepository {
 }
 
 // ticketSelectColumns is the canonical SELECT list for a single ticket row.
-// It selects columns from the tickets table plus event_id from the JOIN chain.
-// event_id is needed by the scanner service serial-number lookup path.
+// It selects columns from the tickets table plus enrichment fields from JOINs.
 const ticketSelectColumns = `
 	t.id,
 	t.order_line_id,
@@ -60,14 +59,24 @@ const ticketSelectColumns = `
 	t.redeemed_at,
 	t.redeemed_by,
 	t.created_at,
-	t.updated_at`
+	t.updated_at,
+	e.name AS event_name,
+	e.event_date,
+	e.venue_city,
+	e.venue_name,
+	tt.name AS tier_name,
+	tt.price AS tier_price,
+	COALESCE(o.customer_first_name, u.first_name) AS customer_first_name,
+	COALESCE(o.customer_last_name, u.last_name) AS customer_last_name,
+	COALESCE(o.customer_email, o.email) AS customer_email`
 
 // ticketJoinClause is the standard JOIN chain from tickets through to orders.
 const ticketJoinClause = `
 	JOIN order_lines ol ON t.order_line_id = ol.id
 	JOIN ticket_tiers tt ON ol.ticket_tier_id = tt.id
 	JOIN events e ON tt.event_id = e.id
-	JOIN orders o ON ol.order_id = o.id`
+	JOIN orders o ON ol.order_id = o.id
+	LEFT JOIN users u ON o.user_id = u.id`
 
 // Create inserts a single ticket using only the entity's actual DB columns.
 func (r *ticketRepository) Create(ctx context.Context, ticket *entities.Ticket) error {

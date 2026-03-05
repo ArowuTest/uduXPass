@@ -46,7 +46,7 @@ const CheckoutPage: React.FC = () => {
     firstName: (user as any)?.first_name || '',
     lastName: (user as any)?.last_name || '',
     email: user?.email || '',
-    phone: ''
+    phone: (user as any)?.phone || ''
   });
   const [errors, setErrors] = useState<Partial<CustomerInfo>>({});
   const [purchaseCompleted, setPurchaseCompleted] = useState(false);

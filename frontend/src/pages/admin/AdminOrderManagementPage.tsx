@@ -12,22 +12,14 @@ import {
   Search,
   Filter,
   Eye,
-  Edit,
   Download,
   RefreshCw,
   Clock,
-  User,
-  Calendar,
-  DollarSign,
   CheckCircle,
   XCircle,
-  AlertTriangle,
-  Package,
   CreditCard,
   Mail,
   Phone,
-  MapPin,
-  Ticket,
   MoreHorizontal
 } from 'lucide-react'
 
@@ -56,24 +48,8 @@ interface Order {
   paymentDate?: string
   created_at: string
   createdAt?: string
-}
-
-interface PaginatedResponse<T> {
-  data: T[]
-  pagination: {
-    page: number
-    limit: number
-    total: number
-    totalPages: number
-  }
-}
-
-interface OrdersQueryParams {
-  page?: number
-  limit?: number
-  status?: string
-  paymentStatus?: string
-  search?: string
+  ticketQuantity?: number
+  ticketTier?: string
 }
 
 const AdminOrderManagementPage: React.FC = () => {
@@ -86,19 +62,23 @@ const AdminOrderManagementPage: React.FC = () => {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
   const [showOrderDialog, setShowOrderDialog] = useState<boolean>(false)
   const [isExporting, setIsExporting] = useState<boolean>(false)
+  const [currentPage, setCurrentPage] = useState<number>(1)
+  const [totalPages, setTotalPages] = useState<number>(1)
+  const [totalOrderCount, setTotalOrderCount] = useState<number>(0)
 
   useEffect(() => {
-    fetchOrders()
+    fetchOrders(1)
   }, [])
 
   useEffect(() => {
     filterOrders()
   }, [orders, searchTerm, statusFilter, paymentFilter])
 
-  const fetchOrders = async (): Promise<void> => {
+  const fetchOrders = async (page: number = 1): Promise<void> => {
+    setIsLoading(true)
     try {
       const adminToken = localStorage.getItem('adminToken')
-      const response = await fetch('/v1/admin/orders?limit=100', {
+      const response = await fetch(`/v1/admin/orders?limit=100&page=${page}`, {
         headers: {
           'Authorization': `Bearer ${adminToken}`,
           'Content-Type': 'application/json'
@@ -108,6 +88,12 @@ const AdminOrderManagementPage: React.FC = () => {
       if (response.ok) {
         const result: { data: { orders: any[], pagination: any }, success: boolean } = await response.json()
         const rawOrders = result.data?.orders || []
+        const pag = result.data?.pagination
+        if (pag) {
+          setCurrentPage(pag.page || page)
+          setTotalPages(pag.total_pages || 1)
+          setTotalOrderCount(pag.total || rawOrders.length)
+        }
         // Map backend snake_case to frontend camelCase
         const mappedOrders: Order[] = rawOrders.map((o: any) => ({
           ...o,
@@ -137,10 +123,10 @@ const AdminOrderManagementPage: React.FC = () => {
 
     if (searchTerm) {
       filtered = filtered.filter(order => 
-        order.orderCode.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        order.customerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        order.customerEmail.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        order.eventName.toLowerCase().includes(searchTerm.toLowerCase())
+        (order.orderCode || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (order.customerName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (order.customerEmail || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (order.eventName || '').toLowerCase().includes(searchTerm.toLowerCase())
       )
     }
 
@@ -167,7 +153,22 @@ const AdminOrderManagementPage: React.FC = () => {
       
       if (response.ok) {
         const result: { data: Order } = await response.json()
-        setSelectedOrder(result.data)
+        const raw = result.data as any
+        const mapped: Order = {
+          ...raw,
+          orderCode: raw.code,
+          customerName: `${raw.customer_first_name || ''} ${raw.customer_last_name || ''}`.trim() || raw.customer_email,
+          customerEmail: raw.customer_email,
+          eventName: raw.event_title || 'N/A',
+          totalAmount: raw.total_amount,
+          paymentStatus: raw.status === 'paid' ? 'paid' : 'pending',
+          status: raw.status === 'paid' ? 'completed' : raw.status,
+          paymentMethod: raw.payment_method,
+          paymentReference: raw.payment_reference,
+          paymentDate: raw.paid_at,
+          createdAt: raw.created_at,
+        }
+        setSelectedOrder(mapped)
         setShowOrderDialog(true)
       }
     } catch (error) {
@@ -188,7 +189,7 @@ const AdminOrderManagementPage: React.FC = () => {
       })
       
       if (response.ok) {
-        fetchOrders() // Refresh the list
+        fetchOrders(currentPage)
         alert('Order status updated successfully!')
       } else {
         alert('Failed to update order status')
@@ -199,7 +200,6 @@ const AdminOrderManagementPage: React.FC = () => {
     }
   }
 
-  // NEW: Export Orders functionality
   const handleExportOrders = async (): Promise<void> => {
     setIsExporting(true)
     try {
@@ -230,7 +230,6 @@ const AdminOrderManagementPage: React.FC = () => {
     }
   }
 
-  // NEW: Refund Order functionality
   const handleRefundOrder = async (orderId: string): Promise<void> => {
     if (confirm('Are you sure you want to refund this order? This action cannot be undone.')) {
       try {
@@ -244,7 +243,7 @@ const AdminOrderManagementPage: React.FC = () => {
         })
         
         if (response.ok) {
-          fetchOrders()
+          fetchOrders(currentPage)
           alert('Order refunded successfully!')
         } else {
           alert('Failed to refund order')
@@ -256,7 +255,6 @@ const AdminOrderManagementPage: React.FC = () => {
     }
   }
 
-  // NEW: Cancel Order functionality
   const handleCancelOrder = async (orderId: string): Promise<void> => {
     if (confirm('Are you sure you want to cancel this order?')) {
       try {
@@ -270,7 +268,7 @@ const AdminOrderManagementPage: React.FC = () => {
         })
         
         if (response.ok) {
-          fetchOrders()
+          fetchOrders(currentPage)
           alert('Order cancelled successfully!')
         } else {
           alert('Failed to cancel order')
@@ -286,10 +284,11 @@ const AdminOrderManagementPage: React.FC = () => {
     return new Intl.NumberFormat('en-NG', {
       style: 'currency',
       currency: 'NGN'
-    }).format(amount)
+    }).format(amount || 0)
   }
 
   const formatDate = (dateString: string): string => {
+    if (!dateString) return 'N/A'
     return new Date(dateString).toLocaleDateString('en-NG', {
       year: 'numeric',
       month: 'short',
@@ -300,156 +299,103 @@ const AdminOrderManagementPage: React.FC = () => {
   }
 
   const getStatusBadge = (status: string): JSX.Element => {
-    const statusConfig: Record<string, { color: string; label: string; icon: React.ComponentType<any> }> = {
-      pending: { color: 'bg-yellow-100 text-yellow-800', label: 'Pending', icon: Clock },
-      confirmed: { color: 'bg-blue-100 text-blue-800', label: 'Confirmed', icon: CheckCircle },
-      completed: { color: 'bg-green-100 text-green-800', label: 'Completed', icon: CheckCircle },
-      cancelled: { color: 'bg-red-100 text-red-800', label: 'Cancelled', icon: XCircle },
-      refunded: { color: 'brand-bg-secondary brand-text-primary', label: 'Refunded', icon: RefreshCw }
-    }
-    
-    const config = statusConfig[status] || { color: 'brand-bg-secondary brand-text-primary', label: status, icon: AlertTriangle }
-    const Icon = config.icon
-    
-    return (
-      <Badge className={`${config.color} flex items-center gap-1`}>
-        <Icon className="h-3 w-3" />
-        {config.label}
-      </Badge>
-    )
-  }
-
-  const getPaymentStatusBadge = (status: string): JSX.Element => {
     const statusConfig: Record<string, { color: string; label: string }> = {
       pending: { color: 'bg-yellow-100 text-yellow-800', label: 'Pending' },
-      paid: { color: 'bg-green-100 text-green-800', label: 'Paid' },
-      failed: { color: 'bg-red-100 text-red-800', label: 'Failed' },
-      refunded: { color: 'brand-bg-secondary brand-text-primary', label: 'Refunded' }
+      confirmed: { color: 'bg-blue-100 text-blue-800', label: 'Confirmed' },
+      completed: { color: 'bg-green-100 text-green-800', label: 'Completed' },
+      cancelled: { color: 'bg-red-100 text-red-800', label: 'Cancelled' },
+      refunded: { color: 'bg-purple-100 text-purple-800', label: 'Refunded' }
     }
     
-    const config = statusConfig[status] || { color: 'brand-bg-secondary brand-text-primary', label: status }
+    const config = statusConfig[status] || { color: 'bg-gray-100 text-gray-800', label: status || 'Unknown' }
     return (
-      <Badge className={config.color}>
+      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${config.color}`}>
         {config.label}
-      </Badge>
+      </span>
     )
   }
 
-  const getOrderStats = () => {
-    const total = orders.length
-    const pending = orders.filter(o => o.status === 'pending').length
-    const completed = orders.filter(o => o.status === 'completed').length
-    const cancelled = orders.filter(o => o.status === 'cancelled').length
-    const totalRevenue = orders
-      .filter(o => o.paymentStatus === 'paid')
-      .reduce((sum, o) => sum + o.totalAmount, 0)
+  const getPaymentStatusBadge = (status?: string): JSX.Element => {
+    const statusConfig: Record<string, { color: string; label: string }> = {
+      paid: { color: 'bg-green-100 text-green-800', label: 'Paid' },
+      pending: { color: 'bg-yellow-100 text-yellow-800', label: 'Pending' },
+      failed: { color: 'bg-red-100 text-red-800', label: 'Failed' },
+      refunded: { color: 'bg-purple-100 text-purple-800', label: 'Refunded' }
+    }
     
-    return { total, pending, completed, cancelled, totalRevenue }
-  }
-
-  const stats = getOrderStats()
-
-  if (isLoading) {
+    const config = statusConfig[status || ''] || { color: 'bg-gray-100 text-gray-800', label: status || 'Unknown' }
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 mx-auto"></div>
-          <p className="mt-2">Loading orders...</p>
-        </div>
-      </div>
+      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${config.color}`}>
+        {config.label}
+      </span>
     )
   }
+
+  // Summary stats from loaded orders
+  const totalRevenue = orders.reduce((sum, o) => sum + (o.totalAmount || 0), 0)
+  const completedOrders = orders.filter(o => o.status === 'completed').length
+  const pendingOrders = orders.filter(o => o.status === 'pending').length
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-6">
       {/* Header */}
-      <div className="flex justify-between items-center">
+      <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Order Management</h1>
-          <p className="text-muted-foreground">
-            Manage customer orders and process payments
-          </p>
+          <h1 className="text-3xl font-bold">Order Management</h1>
+          <p className="text-muted-foreground">Manage and track customer orders</p>
         </div>
         <div className="flex items-center space-x-2">
-          <Button variant="outline" onClick={fetchOrders}>
+          <Button variant="outline" onClick={() => fetchOrders(currentPage)}>
             <RefreshCw className="h-4 w-4 mr-2" />
             Refresh
           </Button>
-          <Button 
-            variant="outline" 
-            onClick={handleExportOrders}
-            disabled={isExporting}
-          >
+          <Button variant="outline" onClick={handleExportOrders} disabled={isExporting}>
             <Download className="h-4 w-4 mr-2" />
-            {isExporting ? 'Exporting...' : 'Export Orders'}
+            {isExporting ? 'Exporting...' : 'Export CSV'}
           </Button>
         </div>
       </div>
 
-      {/* Stats Cards */}
-      <div className="grid gap-4 md:grid-cols-5">
+      {/* Summary Cards */}
+      <div className="grid gap-4 md:grid-cols-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Total Orders</CardTitle>
             <ShoppingCart className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{stats.total}</div>
-            <p className="text-xs text-muted-foreground">
-              All time orders
-            </p>
+            <div className="text-2xl font-bold">{totalOrderCount || orders.length}</div>
+            <p className="text-xs text-muted-foreground">This page: {orders.length}</p>
           </CardContent>
         </Card>
-        
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Pending</CardTitle>
-            <Clock className="h-4 w-4 text-muted-foreground" />
+            <CardTitle className="text-sm font-medium">Revenue (Page)</CardTitle>
+            <CreditCard className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-yellow-600">{stats.pending}</div>
-            <p className="text-xs text-muted-foreground">
-              Awaiting processing
-            </p>
+            <div className="text-2xl font-bold">{formatCurrency(totalRevenue)}</div>
+            <p className="text-xs text-muted-foreground">From loaded orders</p>
           </CardContent>
         </Card>
-        
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Completed</CardTitle>
             <CheckCircle className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-600">{stats.completed}</div>
-            <p className="text-xs text-muted-foreground">
-              Successfully completed
-            </p>
+            <div className="text-2xl font-bold">{completedOrders}</div>
+            <p className="text-xs text-muted-foreground">Fulfilled orders</p>
           </CardContent>
         </Card>
-        
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Cancelled</CardTitle>
-            <XCircle className="h-4 w-4 text-muted-foreground" />
+            <CardTitle className="text-sm font-medium">Pending</CardTitle>
+            <Clock className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-red-600">{stats.cancelled}</div>
-            <p className="text-xs text-muted-foreground">
-              Cancelled orders
-            </p>
-          </CardContent>
-        </Card>
-        
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Revenue</CardTitle>
-            <DollarSign className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-green-600">{formatCurrency(stats.totalRevenue)}</div>
-            <p className="text-xs text-muted-foreground">
-              From paid orders
-            </p>
+            <div className="text-2xl font-bold">{pendingOrders}</div>
+            <p className="text-xs text-muted-foreground">Awaiting processing</p>
           </CardContent>
         </Card>
       </div>
@@ -457,12 +403,12 @@ const AdminOrderManagementPage: React.FC = () => {
       {/* Filters */}
       <Card>
         <CardContent className="pt-6">
-          <div className="flex items-center space-x-4">
+          <div className="flex flex-col md:flex-row gap-4">
             <div className="flex-1">
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
-                  placeholder="Search orders by code, customer, or event..."
+                  placeholder="Search by order code, customer, or event..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="pl-10"
@@ -470,11 +416,12 @@ const AdminOrderManagementPage: React.FC = () => {
               </div>
             </div>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="Filter by status" />
+              <SelectTrigger className="w-full md:w-48">
+                <Filter className="h-4 w-4 mr-2" />
+                <SelectValue placeholder="Order Status" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="all">All Statuses</SelectItem>
                 <SelectItem value="pending">Pending</SelectItem>
                 <SelectItem value="confirmed">Confirmed</SelectItem>
                 <SelectItem value="completed">Completed</SelectItem>
@@ -483,13 +430,13 @@ const AdminOrderManagementPage: React.FC = () => {
               </SelectContent>
             </Select>
             <Select value={paymentFilter} onValueChange={setPaymentFilter}>
-              <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="Filter by payment" />
+              <SelectTrigger className="w-full md:w-48">
+                <SelectValue placeholder="Payment Status" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Payments</SelectItem>
-                <SelectItem value="pending">Pending</SelectItem>
                 <SelectItem value="paid">Paid</SelectItem>
+                <SelectItem value="pending">Pending</SelectItem>
                 <SelectItem value="failed">Failed</SelectItem>
                 <SelectItem value="refunded">Refunded</SelectItem>
               </SelectContent>
@@ -501,105 +448,152 @@ const AdminOrderManagementPage: React.FC = () => {
       {/* Orders Table */}
       <Card>
         <CardHeader>
-          <CardTitle>Orders ({filteredOrders.length})</CardTitle>
+          <CardTitle>Orders ({filteredOrders.length}{totalOrderCount > orders.length ? ` of ${totalOrderCount} total` : ''})</CardTitle>
           <CardDescription>
             Manage customer orders and track payments
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="border-b">
-                <tr>
-                  <th className="text-left p-4">Order</th>
-                  <th className="text-left p-4">Customer</th>
-                  <th className="text-left p-4">Event</th>
-                  <th className="text-left p-4">Amount</th>
-                  <th className="text-left p-4">Status</th>
-                  <th className="text-left p-4">Payment</th>
-                  <th className="text-left p-4">Date</th>
-                  <th className="text-left p-4">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredOrders.map((order) => (
-                  <tr key={order.id} className="border-b hover:brand-bg-primary">
-                    <td className="p-4">
-                      <div>
-                        <div className="font-medium">{order.orderCode}</div>
-                        <div className="text-sm text-muted-foreground">
-                          {order.ticketQuantity} ticket{order.ticketQuantity > 1 ? 's' : ''}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="space-y-1">
-                        <div className="font-medium">{order.customerName}</div>
-                        <div className="text-sm text-muted-foreground flex items-center">
-                          <Mail className="h-3 w-3 mr-1" />
-                          {order.customerEmail}
-                        </div>
-                        {order.customerPhone && (
-                          <div className="text-sm text-muted-foreground flex items-center">
-                            <Phone className="h-3 w-3 mr-1" />
-                            {order.customerPhone}
-                          </div>
-                        )}
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div>
-                        <div className="font-medium">{order.eventName}</div>
-                        <div className="text-sm text-muted-foreground">{order.ticketTier}</div>
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="font-medium">{formatCurrency(order.totalAmount)}</div>
-                    </td>
-                    <td className="p-4">{getStatusBadge(order.status)}</td>
-                    <td className="p-4">{getPaymentStatusBadge(order.paymentStatus)}</td>
-                    <td className="p-4">
-                      <div className="text-sm">
-                        {formatDate(order.createdAt)}
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="flex items-center space-x-2">
-                        <Button 
-                          variant="ghost" 
-                          size="sm"
-                          onClick={() => handleViewOrder(order.id)}
-                        >
-                          <Eye className="h-4 w-4" />
-                        </Button>
-                        <Select onValueChange={(value) => {
-                          if (value === 'refund') {
-                            handleRefundOrder(order.id)
-                          } else if (value === 'cancel') {
-                            handleCancelOrder(order.id)
-                          } else {
-                            handleUpdateOrderStatus(order.id, value)
-                          }
-                        }}>
-                          <SelectTrigger className="w-8 h-8 p-0">
-                            <MoreHorizontal className="h-4 w-4" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="confirmed">Mark Confirmed</SelectItem>
-                            <SelectItem value="completed">Mark Completed</SelectItem>
-                            <SelectItem value="cancel">Cancel Order</SelectItem>
-                            {order.paymentStatus === 'paid' && (
-                              <SelectItem value="refund">Process Refund</SelectItem>
-                            )}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {isLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" />
+              <span className="ml-2 text-muted-foreground">Loading orders...</span>
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead className="border-b">
+                    <tr>
+                      <th className="text-left p-4">Order</th>
+                      <th className="text-left p-4">Customer</th>
+                      <th className="text-left p-4">Event</th>
+                      <th className="text-left p-4">Amount</th>
+                      <th className="text-left p-4">Status</th>
+                      <th className="text-left p-4">Payment</th>
+                      <th className="text-left p-4">Date</th>
+                      <th className="text-left p-4">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredOrders.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="text-center py-12 text-muted-foreground">
+                          No orders found
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredOrders.map((order) => (
+                        <tr key={order.id} className="border-b hover:bg-muted/30">
+                          <td className="p-4">
+                            <div>
+                              <div className="font-medium font-mono text-sm">{order.orderCode || order.code}</div>
+                              {order.ticketQuantity && (
+                                <div className="text-xs text-muted-foreground">
+                                  {order.ticketQuantity} ticket{order.ticketQuantity > 1 ? 's' : ''}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-4">
+                            <div className="space-y-1">
+                              <div className="font-medium">{order.customerName}</div>
+                              <div className="text-sm text-muted-foreground flex items-center">
+                                <Mail className="h-3 w-3 mr-1" />
+                                {order.customerEmail}
+                              </div>
+                              {order.customer_phone && (
+                                <div className="text-sm text-muted-foreground flex items-center">
+                                  <Phone className="h-3 w-3 mr-1" />
+                                  {order.customer_phone}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-4">
+                            <div>
+                              <div className="font-medium">{order.eventName}</div>
+                              {order.ticketTier && (
+                                <div className="text-sm text-muted-foreground">{order.ticketTier}</div>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-4">
+                            <div className="font-medium">{formatCurrency(order.totalAmount || order.total_amount)}</div>
+                          </td>
+                          <td className="p-4">{getStatusBadge(order.status)}</td>
+                          <td className="p-4">{getPaymentStatusBadge(order.paymentStatus)}</td>
+                          <td className="p-4">
+                            <div className="text-sm">
+                              {formatDate(order.createdAt || order.created_at)}
+                            </div>
+                          </td>
+                          <td className="p-4">
+                            <div className="flex items-center space-x-2">
+                              <Button 
+                                variant="ghost" 
+                                size="sm"
+                                onClick={() => handleViewOrder(order.id)}
+                              >
+                                <Eye className="h-4 w-4" />
+                              </Button>
+                              <Select onValueChange={(value) => {
+                                if (value === 'refund') {
+                                  handleRefundOrder(order.id)
+                                } else if (value === 'cancel') {
+                                  handleCancelOrder(order.id)
+                                } else {
+                                  handleUpdateOrderStatus(order.id, value)
+                                }
+                              }}>
+                                <SelectTrigger className="w-8 h-8 p-0">
+                                  <MoreHorizontal className="h-4 w-4" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="confirmed">Mark Confirmed</SelectItem>
+                                  <SelectItem value="completed">Mark Completed</SelectItem>
+                                  <SelectItem value="cancel">Cancel Order</SelectItem>
+                                  {order.paymentStatus === 'paid' && (
+                                    <SelectItem value="refund">Process Refund</SelectItem>
+                                  )}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              {/* Pagination Controls */}
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between px-4 py-3 border-t">
+                  <p className="text-sm text-muted-foreground">
+                    Page {currentPage} of {totalPages} &mdash; {totalOrderCount} total orders
+                  </p>
+                  <div className="flex items-center space-x-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={currentPage <= 1}
+                      onClick={() => fetchOrders(currentPage - 1)}
+                    >
+                      Previous
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={currentPage >= totalPages}
+                      onClick={() => fetchOrders(currentPage + 1)}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </CardContent>
       </Card>
 
@@ -617,14 +611,12 @@ const AdminOrderManagementPage: React.FC = () => {
             <div className="space-y-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-lg font-semibold">Order {selectedOrder.orderCode}</h3>
-                  <p className="text-muted-foreground">{formatDate(selectedOrder.createdAt)}</p>
+                  <h3 className="text-lg font-semibold">Order {selectedOrder.orderCode || selectedOrder.code}</h3>
+                  <p className="text-muted-foreground">{formatDate(selectedOrder.createdAt || selectedOrder.created_at)}</p>
                 </div>
-                <div className="text-right">
+                <div className="text-right space-y-1">
                   {getStatusBadge(selectedOrder.status)}
-                  <div className="mt-1">
-                    {getPaymentStatusBadge(selectedOrder.paymentStatus)}
-                  </div>
+                  <div>{getPaymentStatusBadge(selectedOrder.paymentStatus)}</div>
                 </div>
               </div>
 
@@ -643,15 +635,15 @@ const AdminOrderManagementPage: React.FC = () => {
                     </div>
                     <div>
                       <Label>Ticket Tier</Label>
-                      <p className="text-sm">{selectedOrder.ticketTier}</p>
+                      <p className="text-sm">{selectedOrder.ticketTier || 'N/A'}</p>
                     </div>
                     <div>
                       <Label>Quantity</Label>
-                      <p className="text-sm">{selectedOrder.ticketQuantity} ticket(s)</p>
+                      <p className="text-sm">{selectedOrder.ticketQuantity || 'N/A'}</p>
                     </div>
                     <div>
                       <Label>Total Amount</Label>
-                      <p className="text-sm font-medium">{formatCurrency(selectedOrder.totalAmount)}</p>
+                      <p className="text-sm font-medium">{formatCurrency(selectedOrder.totalAmount || selectedOrder.total_amount)}</p>
                     </div>
                   </div>
                 </TabsContent>
@@ -664,11 +656,11 @@ const AdminOrderManagementPage: React.FC = () => {
                     </div>
                     <div>
                       <Label>Email</Label>
-                      <p className="text-sm">{selectedOrder.customerEmail}</p>
+                      <p className="text-sm">{selectedOrder.customerEmail || selectedOrder.customer_email}</p>
                     </div>
                     <div>
                       <Label>Phone</Label>
-                      <p className="text-sm">{selectedOrder.customerPhone || 'Not provided'}</p>
+                      <p className="text-sm">{selectedOrder.customer_phone || 'Not provided'}</p>
                     </div>
                   </div>
                 </TabsContent>
@@ -677,16 +669,16 @@ const AdminOrderManagementPage: React.FC = () => {
                   <div className="grid gap-4 md:grid-cols-2">
                     <div>
                       <Label>Payment Method</Label>
-                      <p className="text-sm">{selectedOrder.paymentMethod || 'Not specified'}</p>
+                      <p className="text-sm">{selectedOrder.paymentMethod || selectedOrder.payment_method || 'Not specified'}</p>
                     </div>
                     <div>
                       <Label>Payment Reference</Label>
-                      <p className="text-sm">{selectedOrder.paymentReference || 'Not available'}</p>
+                      <p className="text-sm">{selectedOrder.paymentReference || selectedOrder.payment_reference || 'Not available'}</p>
                     </div>
                     <div>
                       <Label>Payment Date</Label>
                       <p className="text-sm">
-                        {selectedOrder.paymentDate ? formatDate(selectedOrder.paymentDate) : 'Not paid'}
+                        {(selectedOrder.paymentDate || selectedOrder.paid_at) ? formatDate(selectedOrder.paymentDate || selectedOrder.paid_at!) : 'Not paid'}
                       </p>
                     </div>
                   </div>
@@ -701,4 +693,3 @@ const AdminOrderManagementPage: React.FC = () => {
 }
 
 export default AdminOrderManagementPage
-

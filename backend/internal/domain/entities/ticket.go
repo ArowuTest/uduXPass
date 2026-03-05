@@ -29,6 +29,16 @@ type Ticket struct {
 	RedeemedBy      *string       `json:"redeemed_by,omitempty" db:"redeemed_by"`
 	CreatedAt       time.Time     `json:"created_at" db:"created_at"`
 	UpdatedAt       time.Time     `json:"updated_at" db:"updated_at"`
+	// Enrichment fields — populated via JOIN in List/GetByUser queries
+	EventName         *string    `json:"event_name,omitempty" db:"event_name"`
+	EventDate         *time.Time `json:"event_date,omitempty" db:"event_date"`
+	VenueCity         *string    `json:"venue_city,omitempty" db:"venue_city"`
+	VenueName         *string    `json:"venue_name,omitempty" db:"venue_name"`
+	TierName          *string    `json:"tier_name,omitempty" db:"tier_name"`
+	TierPrice         *float64   `json:"tier_price,omitempty" db:"tier_price"`
+	CustomerFirstName *string    `json:"customer_first_name,omitempty" db:"customer_first_name"`
+	CustomerLastName  *string    `json:"customer_last_name,omitempty" db:"customer_last_name"`
+	CustomerEmail     *string    `json:"customer_email,omitempty" db:"customer_email"`
 }
 
 // NewTicket creates a new ticket with default values
