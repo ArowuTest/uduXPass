@@ -425,8 +425,99 @@ func (r *eventRepository) ExistsBySlug(ctx context.Context, organizerID uuid.UUI
 }
 
 func (r *eventRepository) GetEventStats(ctx context.Context, eventID uuid.UUID) (*repositories.EventStats, error) {
-	// Implementation for event statistics
-	return &repositories.EventStats{}, nil
+	stats := &repositories.EventStats{EventID: eventID}
+
+	// Aggregate order stats for this event
+	orderStatsQuery := `
+		SELECT
+			COUNT(*) AS total_orders,
+			COUNT(CASE WHEN status = 'paid' THEN 1 END) AS paid_orders,
+			COUNT(CASE WHEN status = 'pending' THEN 1 END) AS pending_orders,
+			COUNT(CASE WHEN status = 'cancelled' THEN 1 END) AS cancelled_orders,
+			COUNT(CASE WHEN status = 'refunded' THEN 1 END) AS refunded_orders,
+			COALESCE(SUM(total_amount), 0) AS total_revenue,
+			COALESCE(SUM(CASE WHEN status = 'paid' THEN total_amount ELSE 0 END), 0) AS confirmed_revenue,
+			COALESCE(SUM(CASE WHEN status = 'pending' THEN total_amount ELSE 0 END), 0) AS pending_revenue,
+			COALESCE(SUM(CASE WHEN status = 'refunded' THEN total_amount ELSE 0 END), 0) AS refunded_revenue,
+			MAX(CASE WHEN status = 'paid' THEN created_at END) AS last_sale_at
+		FROM orders
+		WHERE event_id = $1 AND is_active = true`
+
+	var orderRow struct {
+		TotalOrders      int        `db:"total_orders"`
+		PaidOrders       int        `db:"paid_orders"`
+		PendingOrders    int        `db:"pending_orders"`
+		CancelledOrders  int        `db:"cancelled_orders"`
+		RefundedOrders   int        `db:"refunded_orders"`
+		TotalRevenue     float64    `db:"total_revenue"`
+		ConfirmedRevenue float64    `db:"confirmed_revenue"`
+		PendingRevenue   float64    `db:"pending_revenue"`
+		RefundedRevenue  float64    `db:"refunded_revenue"`
+		LastSaleAt       *time.Time `db:"last_sale_at"`
+	}
+	if err := r.db.GetContext(ctx, &orderRow, orderStatsQuery, eventID); err != nil {
+		return nil, fmt.Errorf("failed to get event order stats: %w", err)
+	}
+	stats.TotalOrders = orderRow.TotalOrders
+	stats.PaidOrders = orderRow.PaidOrders
+	stats.PendingOrders = orderRow.PendingOrders
+	stats.CancelledOrders = orderRow.CancelledOrders
+	stats.RefundedOrders = orderRow.RefundedOrders
+	stats.TotalRevenue = orderRow.TotalRevenue
+	stats.ConfirmedRevenue = orderRow.ConfirmedRevenue
+	stats.PendingRevenue = orderRow.PendingRevenue
+	stats.RefundedRevenue = orderRow.RefundedRevenue
+	stats.LastSaleAt = orderRow.LastSaleAt
+
+	// Aggregate ticket stats via order_lines -> orders join
+	ticketStatsQuery := `
+		SELECT
+			COUNT(*) AS total_tickets,
+			COUNT(CASE WHEN t.status = 'active' THEN 1 END) AS sold_tickets,
+			COUNT(CASE WHEN t.status = 'redeemed' THEN 1 END) AS redeemed_tickets,
+			COUNT(CASE WHEN t.status = 'cancelled' THEN 1 END) AS voided_tickets,
+			MAX(CASE WHEN t.status = 'redeemed' THEN t.redeemed_at END) AS last_redemption_at
+		FROM tickets t
+		JOIN order_lines ol ON t.order_line_id = ol.id
+		JOIN orders o ON ol.order_id = o.id
+		WHERE o.event_id = $1 AND o.is_active = true`
+
+	var ticketRow struct {
+		TotalTickets     int        `db:"total_tickets"`
+		SoldTickets      int        `db:"sold_tickets"`
+		RedeemedTickets  int        `db:"redeemed_tickets"`
+		VoidedTickets    int        `db:"voided_tickets"`
+		LastRedemptionAt *time.Time `db:"last_redemption_at"`
+	}
+	if err := r.db.GetContext(ctx, &ticketRow, ticketStatsQuery, eventID); err != nil {
+		return nil, fmt.Errorf("failed to get event ticket stats: %w", err)
+	}
+	stats.SoldTickets = ticketRow.SoldTickets + ticketRow.RedeemedTickets
+	stats.RedeemedTickets = ticketRow.RedeemedTickets
+	stats.VoidedTickets = ticketRow.VoidedTickets
+	stats.LastRedemptionAt = ticketRow.LastRedemptionAt
+
+	// Get total capacity and available tickets from ticket_tiers
+	capacityQuery := `
+		SELECT
+			COALESCE(SUM(quota), 0) AS total_tickets,
+			COALESCE(SUM(GREATEST(quota - sold, 0)), 0) AS available_tickets,
+			COALESCE(SUM(sold), 0) AS reserved_tickets
+		FROM ticket_tiers
+		WHERE event_id = $1 AND is_active = true AND quota IS NOT NULL`
+
+	var capRow struct {
+		TotalTickets     int `db:"total_tickets"`
+		AvailableTickets int `db:"available_tickets"`
+		ReservedTickets  int `db:"reserved_tickets"`
+	}
+	if err := r.db.GetContext(ctx, &capRow, capacityQuery, eventID); err == nil {
+		stats.TotalTickets = capRow.TotalTickets
+		stats.AvailableTickets = capRow.AvailableTickets
+		stats.ReservedTickets = capRow.ReservedTickets
+	}
+
+	return stats, nil
 }
 
 func (r *eventRepository) UpdateStatus(ctx context.Context, eventID uuid.UUID, status entities.EventStatus) error {

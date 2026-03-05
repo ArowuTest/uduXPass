@@ -161,6 +161,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Organizers(),
 		dbManager.Events(),
 		dbManager.AdminUsers(),
+		dbManager.GetDB(),
 	)
 	scannerHandler := handlers.NewScannerHandler(
 		scannerAuthService,

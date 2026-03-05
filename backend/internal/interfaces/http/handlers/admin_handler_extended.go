@@ -1,12 +1,13 @@
 package handlers
-
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"golang.org/x/crypto/bcrypt"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
@@ -25,6 +26,7 @@ type AdminHandlerExtended struct {
 	organizerRepo    repositories.OrganizerRepository
 	eventRepo        repositories.EventRepository
 	adminUserRepo    repositories.AdminUserRepository
+	db               *sqlx.DB
 }
 
 // NewAdminHandlerExtended creates a new extended admin handler
@@ -38,6 +40,7 @@ func NewAdminHandlerExtended(
 	organizerRepo repositories.OrganizerRepository,
 	eventRepo repositories.EventRepository,
 	adminUserRepo repositories.AdminUserRepository,
+	db *sqlx.DB,
 ) *AdminHandlerExtended {
 	return &AdminHandlerExtended{
 		adminAuthService: adminAuthService,
@@ -49,6 +52,7 @@ func NewAdminHandlerExtended(
 		organizerRepo:    organizerRepo,
 		eventRepo:        eventRepo,
 		adminUserRepo:    adminUserRepo,
+		db:               db,
 	}
 }
 
@@ -87,7 +91,6 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 	// Parse pagination parameters
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-
 	if page < 1 {
 		page = 1
 	}
@@ -95,23 +98,103 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 		limit = 20
 	}
 
-	// Use GetPublicEvents for now - TODO: Add admin-specific list method
-	req := &events.GetPublicEventsRequest{
-		Page:  page,
-		Limit: limit,
+	// Fetch events list from the event repository (all statuses for admin)
+	filter := repositories.EventFilter{
+		BaseFilter: repositories.BaseFilter{
+			Page:  page,
+			Limit: limit,
+		},
 	}
-
-	response, err := h.eventService.GetPublicEvents(ctx, req)
+	eventList, pagination, err := h.eventRepo.List(ctx, filter)
 	if err != nil {
 		handleError(c, err)
 		return
 	}
 
+	// Enrich each event with per-event stats via a single bulk query
+	// Build a map of eventID -> stats using a single aggregation query
+	type eventStatsRow struct {
+		EventID    string  `db:"event_id"`
+		TicketsSold int    `db:"tickets_sold"`
+		Revenue    float64 `db:"revenue"`
+	}
+	bulkStatsQuery := `
+		SELECT
+			o.event_id::text AS event_id,
+			COUNT(t.id) AS tickets_sold,
+			COALESCE(SUM(CASE WHEN o.status = 'paid' THEN o.total_amount ELSE 0 END), 0) AS revenue
+		FROM orders o
+		LEFT JOIN order_lines ol ON ol.order_id = o.id
+		LEFT JOIN tickets t ON t.order_line_id = ol.id
+		WHERE o.is_active = true
+		GROUP BY o.event_id`
+
+	var statsRows []eventStatsRow
+	_ = h.db.SelectContext(ctx, &statsRows, bulkStatsQuery) // ignore error — stats are optional
+
+	statsMap := map[string]eventStatsRow{}
+	for _, row := range statsRows {
+		statsMap[row.EventID] = row
+	}
+
+	// Build enriched event list
+	type adminEventItem struct {
+		ID            interface{} `json:"id"`
+		Name          string      `json:"name"`
+		Slug          string      `json:"slug"`
+		Description   interface{} `json:"description,omitempty"`
+		EventDate     interface{} `json:"event_date"`
+		VenueName     string      `json:"venue_name"`
+		VenueCity     string      `json:"venue_city"`
+		VenueState    interface{} `json:"venue_state,omitempty"`
+		VenueCountry  interface{} `json:"venue_country,omitempty"`
+		VenueCapacity interface{} `json:"venue_capacity,omitempty"`
+		EventImageURL interface{} `json:"event_image_url,omitempty"`
+		Status        interface{} `json:"status"`
+		SaleStart     interface{} `json:"sale_start,omitempty"`
+		SaleEnd       interface{} `json:"sale_end,omitempty"`
+		CreatedAt     interface{} `json:"created_at"`
+		UpdatedAt     interface{} `json:"updated_at"`
+		TicketsSold   int         `json:"ticketsSold"`
+		Revenue       float64     `json:"revenue"`
+		Capacity      int         `json:"capacity"`
+	}
+
+	enrichedEvents := make([]adminEventItem, 0, len(eventList))
+	for _, ev := range eventList {
+		row := statsMap[ev.ID.String()]
+		cap := 0
+		if ev.VenueCapacity != nil {
+			cap = *ev.VenueCapacity
+		}
+		enrichedEvents = append(enrichedEvents, adminEventItem{
+			ID:            ev.ID,
+			Name:          ev.Name,
+			Slug:          ev.Slug,
+			Description:   ev.Description,
+			EventDate:     ev.EventDate,
+			VenueName:     ev.VenueName,
+			VenueCity:     ev.VenueCity,
+			VenueState:    ev.VenueState,
+			VenueCountry:  ev.VenueCountry,
+			VenueCapacity: ev.VenueCapacity,
+			EventImageURL: ev.EventImageURL,
+			Status:        ev.Status,
+			SaleStart:     ev.SaleStart,
+			SaleEnd:       ev.SaleEnd,
+			CreatedAt:     ev.CreatedAt,
+			UpdatedAt:     ev.UpdatedAt,
+			TicketsSold:   row.TicketsSold,
+			Revenue:       row.Revenue,
+			Capacity:      cap,
+		})
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"events":     response.Events,
-			"pagination": response.Pagination,
+			"events":     enrichedEvents,
+			"pagination": pagination,
 		},
 	})
 }
@@ -863,11 +946,72 @@ func (h *AdminHandlerExtended) UpdateScannerUserStatus(c *gin.Context) {
 // Settings Methods
 
 func (h *AdminHandlerExtended) GetSettings(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	ctx := c.Request.Context()
+
+	// Fetch all settings from the system_settings table
+	rows, err := h.db.QueryContext(ctx, `SELECT key, value FROM system_settings ORDER BY key`)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch settings"})
+		return
+	}
+	defer rows.Close()
+
+	settingsMap := map[string]interface{}{}
+	for rows.Next() {
+		var key string
+		var rawValue []byte
+		if err := rows.Scan(&key, &rawValue); err != nil {
+			continue
+		}
+		var val interface{}
+		if err := json.Unmarshal(rawValue, &val); err != nil {
+			// Store as string if not valid JSON
+			settingsMap[key] = string(rawValue)
+		} else {
+			settingsMap[key] = val
+		}
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read settings"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    settingsMap,
+	})
 }
 
 func (h *AdminHandlerExtended) UpdateSettings(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	ctx := c.Request.Context()
+
+	var payload map[string]interface{}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		return
+	}
+
+	for key, val := range payload {
+		valBytes, err := json.Marshal(val)
+		if err != nil {
+			continue
+		}
+		_, err = h.db.ExecContext(ctx,
+			`INSERT INTO system_settings (key, value, updated_at)
+			 VALUES ($1, $2, NOW())
+			 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+			key, valBytes,
+		)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save setting: " + key})
+			return
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "Settings saved successfully",
+	})
 }
 
 // Export Methods
