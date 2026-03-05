@@ -1,6 +1,7 @@
 package handlers
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -951,7 +952,8 @@ func (h *AdminHandlerExtended) GetSettings(c *gin.Context) {
 	// Fetch all settings from the system_settings table
 	rows, err := h.db.QueryContext(ctx, `SELECT key, value FROM system_settings ORDER BY key`)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch settings"})
+		fmt.Printf("[GetSettings] QueryContext error: %v\n", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch settings", "detail": err.Error()})
 		return
 	}
 	defer rows.Close()
@@ -972,7 +974,8 @@ func (h *AdminHandlerExtended) GetSettings(c *gin.Context) {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read settings"})
+		fmt.Printf("[GetSettings] rows.Err: %v\n", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read settings", "detail": err.Error()})
 		return
 	}
 

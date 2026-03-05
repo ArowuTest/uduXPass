@@ -596,7 +596,7 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 		}
 		
 	// Check if role is scanner-related
-	if claims.Role != "scanner" && claims.Role != "scanner_operator" && claims.Role != "scanner_supervisor" {
+	if claims.Role != "scanner" && claims.Role != "scanner_operator" && claims.Role != "scanner_supervisor" && claims.Role != "lead_scanner" {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Scanner access required"})
 		c.Abort()
 		return
