@@ -243,7 +243,7 @@ type TicketStats struct {
 	TotalTickets     int     `json:"total_tickets" db:"total_tickets"`
 	ActiveTickets    int     `json:"active_tickets" db:"active_tickets"`
 	RedeemedTickets  int     `json:"redeemed_tickets" db:"redeemed_tickets"`
-	CancelledTickets int     `json:"cancelled_tickets" db:"cancelled_tickets"`
+	VoidedTickets    int     `json:"voided_tickets" db:"voided_tickets"`
 	TotalValue       float64 `json:"total_value" db:"total_value"`
 }
 

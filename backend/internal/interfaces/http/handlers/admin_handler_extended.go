@@ -593,6 +593,46 @@ func (h *AdminHandlerExtended) GetTickets(c *gin.Context) {
 		},
 	}
 
+	// Apply status filter — critical for admin reconciliation (Bug #3 fix)
+	if statusStr := c.Query("status"); statusStr != "" {
+		status := entities.TicketStatus(statusStr)
+		filter.Status = &status
+	}
+
+	// Apply event filter
+	if eventIDStr := c.Query("event_id"); eventIDStr != "" {
+		if eventID, err := uuid.Parse(eventIDStr); err == nil {
+			filter.EventID = &eventID
+		}
+	}
+
+	// Apply user filter
+	if userIDStr := c.Query("user_id"); userIDStr != "" {
+		if userID, err := uuid.Parse(userIDStr); err == nil {
+			filter.UserID = &userID
+		}
+	}
+
+	// Apply order filter
+	if orderIDStr := c.Query("order_id"); orderIDStr != "" {
+		if orderID, err := uuid.Parse(orderIDStr); err == nil {
+			filter.OrderID = &orderID
+		}
+	}
+
+	// Apply search filter
+	if search := c.Query("search"); search != "" {
+		filter.Search = search
+	}
+
+	// Apply sort parameters
+	if sortBy := c.Query("sort_by"); sortBy != "" {
+		filter.SortBy = sortBy
+	}
+	if sortOrder := c.Query("sort_order"); sortOrder != "" {
+		filter.SortOrder = repositories.SortOrder(sortOrder)
+	}
+
 	tickets, pagination, err := h.ticketRepo.List(ctx, filter)
 	if err != nil {
 		handleError(c, err)

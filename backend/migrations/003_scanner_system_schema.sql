@@ -95,10 +95,16 @@ CREATE TABLE ticket_validations (
     ticket_id UUID NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
     scanner_id UUID NOT NULL REFERENCES scanner_users(id) ON DELETE CASCADE,
     session_id UUID NOT NULL REFERENCES scanner_sessions(id) ON DELETE CASCADE,
-    validation_result VARCHAR(20) NOT NULL CHECK (validation_result IN ('valid', 'invalid', 'duplicate', 'emergency_override')),
+    validation_result VARCHAR(20) NOT NULL CHECK (validation_result IN (
+        'valid', 'invalid', 'duplicate', 'emergency_override',
+        'already_redeemed', 'not_found', 'invalid_signature', 'malformed_claims',
+        'wrong_event', 'voided', 'invalid_status', 'expired'
+    )),
     validation_timestamp TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-    notes TEXT,
-    UNIQUE(ticket_id) -- Prevent duplicate validations
+    notes TEXT
+    -- Note: No UNIQUE constraint on ticket_id — multiple scan attempts per ticket are
+    -- intentionally allowed for full audit trail (fraud detection, duplicate scan logging).
+    -- Uniqueness of valid redemption is enforced at the application layer via ticket status.
 );
 
 -- Create indexes for performance

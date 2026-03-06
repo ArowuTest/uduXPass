@@ -475,7 +475,7 @@ func (r *eventRepository) GetEventStats(ctx context.Context, eventID uuid.UUID) 
 			COUNT(*) AS total_tickets,
 			COUNT(CASE WHEN t.status = 'active' THEN 1 END) AS sold_tickets,
 			COUNT(CASE WHEN t.status = 'redeemed' THEN 1 END) AS redeemed_tickets,
-			COUNT(CASE WHEN t.status = 'cancelled' THEN 1 END) AS voided_tickets,
+			COUNT(CASE WHEN t.status = 'voided' THEN 1 END) AS voided_tickets,
 			MAX(CASE WHEN t.status = 'redeemed' THEN t.redeemed_at END) AS last_redemption_at
 		FROM tickets t
 		JOIN order_lines ol ON t.order_line_id = ol.id

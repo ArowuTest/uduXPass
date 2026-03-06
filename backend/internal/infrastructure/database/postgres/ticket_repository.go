@@ -353,7 +353,7 @@ func (r *ticketRepository) GetTicketStats(ctx context.Context, filter repositori
 			COUNT(*) as total_tickets,
 			COUNT(CASE WHEN t.status = 'active' THEN 1 END) as active_tickets,
 			COUNT(CASE WHEN t.status = 'redeemed' THEN 1 END) as redeemed_tickets,
-			COUNT(CASE WHEN t.status = 'cancelled' THEN 1 END) as cancelled_tickets,
+			COUNT(CASE WHEN t.status = 'voided' THEN 1 END) as voided_tickets,
 			COALESCE(SUM(tt.price), 0) as total_value
 		FROM tickets t
 		%s
@@ -849,7 +849,7 @@ func (r *ticketRepository) GetStats(ctx context.Context, filter repositories.Tic
 			COALESCE(COUNT(*), 0) as total_tickets,
 			COALESCE(COUNT(CASE WHEN t.status = 'active'    THEN 1 END), 0) as active_tickets,
 			COALESCE(COUNT(CASE WHEN t.status = 'redeemed'  THEN 1 END), 0) as redeemed_tickets,
-			COALESCE(COUNT(CASE WHEN t.status = 'cancelled' THEN 1 END), 0) as cancelled_tickets,
+			COALESCE(COUNT(CASE WHEN t.status = 'voided'    THEN 1 END), 0) as voided_tickets,
 			COALESCE(COUNT(CASE WHEN t.status = 'refunded'  THEN 1 END), 0) as refunded_tickets,
 			COALESCE(COUNT(CASE WHEN o.status = 'paid'      THEN 1 END), 0) as paid_tickets,
 			COALESCE(SUM(CASE WHEN o.status = 'paid' THEN tt.price ELSE 0 END), 0) as total_value,

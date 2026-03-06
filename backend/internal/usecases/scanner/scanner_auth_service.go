@@ -417,10 +417,14 @@ func (s *ScannerAuthService) verifyTicketJWT(tokenString string) (*ticketJWTClai
 }
 
 // recordValidationEvent records a ticket validation event in the ticket_validations table.
-func (s *ScannerAuthService) recordValidationEvent(ctx context.Context, ticketID, scannerID, sessionID uuid.UUID, result string, notes *string) {
+func (s *ScannerAuthService) recordValidationEvent(ctx context.Context, ticketID uuid.UUID, scannerID, sessionID uuid.UUID, result string, notes *string) {
+	var tid *uuid.UUID
+	if ticketID != uuid.Nil {
+		tid = &ticketID
+	}
 	validation := &entities.TicketValidation{
 		ID:                  uuid.New(),
-		TicketID:            ticketID,
+		TicketID:            tid,
 		ScannerID:           scannerID,
 		SessionID:           sessionID,
 		ValidationResult:    result,
@@ -428,12 +432,12 @@ func (s *ScannerAuthService) recordValidationEvent(ctx context.Context, ticketID
 		Notes:               notes,
 	}
 	if err := s.repoManager.ScannerUsers().ValidateTicket(ctx, validation); err != nil {
-		fmt.Printf("Warning: failed to record validation event for ticket %s: %v\n", ticketID, err)
+		fmt.Printf("Warning: failed to record validation event for ticket %v: %v\n", ticketID, err)
 	}
 }
 
 // recordInvalidScan records a validation event for a scan that failed before a ticket ID was known.
-// Uses a nil UUID for the ticket ID since no valid ticket was identified.
+// Uses NULL for the ticket ID since no valid ticket was identified.
 func (s *ScannerAuthService) recordInvalidScan(ctx context.Context, scannerID, sessionID uuid.UUID, notes *string, result string) {
 	s.recordValidationEvent(ctx, uuid.Nil, scannerID, sessionID, result, notes)
 }

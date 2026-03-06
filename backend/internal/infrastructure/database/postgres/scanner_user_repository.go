@@ -580,9 +580,14 @@ func (r *scannerUserRepository) EndSession(ctx context.Context, sessionID uuid.U
 }
 
 func (r *scannerUserRepository) UpdateSessionStats(ctx context.Context, sessionID uuid.UUID, scansCount, validScans, invalidScans int, totalRevenue float64) error {
+	// Use atomic increments to prevent race conditions and stat overwrites.
+	// Multiple concurrent scans must not clobber each other's counts.
 	query := `
 		UPDATE scanner_sessions 
-		SET scans_count = $2, valid_scans = $3, invalid_scans = $4, total_revenue = $5
+		SET scans_count    = scans_count    + $2,
+		    valid_scans    = valid_scans    + $3,
+		    invalid_scans  = invalid_scans  + $4,
+		    total_revenue  = total_revenue  + $5
 		WHERE id = $1`
 
 	_, err := r.db.ExecContext(ctx, query, sessionID, scansCount, validScans, invalidScans, totalRevenue)

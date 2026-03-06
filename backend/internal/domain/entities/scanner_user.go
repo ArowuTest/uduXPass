@@ -109,7 +109,7 @@ type ScannerLoginHistory struct {
 // TicketValidation represents a ticket validation attempt
 type TicketValidation struct {
 	ID                   uuid.UUID `json:"id" db:"id"`
-	TicketID             uuid.UUID `json:"ticket_id" db:"ticket_id"`
+	TicketID             *uuid.UUID `json:"ticket_id,omitempty" db:"ticket_id"`
 	ScannerID            uuid.UUID `json:"scanner_id" db:"scanner_id"`
 	SessionID            uuid.UUID `json:"session_id" db:"session_id"`
 	ValidationResult     string    `json:"validation_result" db:"validation_result"`
