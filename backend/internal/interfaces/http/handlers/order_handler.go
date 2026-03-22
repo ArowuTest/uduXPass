@@ -251,6 +251,78 @@ func (h *OrderHandler) GetUserOrders(c *gin.Context) {
 	})
 }
 
+// CancelOrder handles order cancellation by the authenticated user or admin
+// POST /v1/orders/:id/cancel
+func (h *OrderHandler) CancelOrder(c *gin.Context) {
+	orderIDStr := c.Param("id")
+	orderID, err := uuid.Parse(orderIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"message": "Invalid order ID",
+		})
+		return
+	}
+
+	// Get user ID and role from context
+	userID, exists := c.Get("userID")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"success": false,
+			"message": "User not authenticated",
+		})
+		return
+	}
+
+	// Parse optional cancellation reason
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	c.ShouldBindJSON(&body) // reason is optional
+
+	// Fetch the order to verify ownership before cancelling
+	order, _, err := h.orderService.GetOrderWithLines(c.Request.Context(), orderID)
+	if err != nil {
+		handleError(c, err)
+		return
+	}
+
+	// Verify the order belongs to the requesting user (unless admin/super_admin)
+	userRole, _ := c.Get("userRole")
+	if userRole != "admin" && userRole != "super_admin" {
+		userIDStr, _ := userID.(string)
+		if order.UserID == nil || order.UserID.String() != userIDStr {
+			c.JSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"message": "You do not have permission to cancel this order",
+			})
+			return
+		}
+		// Only pending orders can be self-cancelled; paid orders require admin refund flow
+		if order.Status != "pending" {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{
+				"success": false,
+				"message": fmt.Sprintf("Cannot cancel an order with status '%s'. Only pending orders can be self-cancelled.", order.Status),
+			})
+			return
+		}
+	}
+
+	if err := h.orderService.CancelOrder(c.Request.Context(), orderID, body.Reason); err != nil {
+		handleError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "Order cancelled successfully",
+		"data": gin.H{
+			"order_id": orderID,
+			"status":   "cancelled",
+		},
+	})
+}
+
 // Helper function to parse int parameters
 func parseIntParam(s string) (int, error) {
 	var i int

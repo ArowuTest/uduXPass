@@ -329,14 +329,42 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 
 func (h *AdminHandlerExtended) DeleteEvent(c *gin.Context) {
 	eventIDStr := c.Param("id")
-	_, err := uuid.Parse(eventIDStr)
+	eventID, err := uuid.Parse(eventIDStr)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid event ID"})
 		return
 	}
+	ctx := c.Request.Context()
 
-	// TODO: Implement DeleteEvent method in event service
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Delete event not implemented yet"})
+	// Verify event exists
+	event, err := h.eventRepo.GetByID(ctx, eventID)
+	if err != nil {
+		handleError(c, err)
+		return
+	}
+
+	// Guard: prevent deletion of published events that have paid orders
+	// (they have issued tickets — require explicit cancellation of all orders first)
+	if event.Status == "published" {
+		var paidOrderCount int
+		countQuery := `SELECT COUNT(*) FROM orders WHERE event_id = $1 AND status IN ('paid', 'completed')`
+		if err := h.db.GetContext(ctx, &paidOrderCount, countQuery, eventID); err == nil && paidOrderCount > 0 {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{
+				"error": fmt.Sprintf("Cannot delete a published event with %d paid order(s). Cancel all orders first.", paidOrderCount),
+			})
+			return
+		}
+	}
+
+	if err := h.eventRepo.Delete(ctx, eventID); err != nil {
+		handleError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": fmt.Sprintf("Event '%s' deleted successfully.", event.Name),
+	})
 }
 
 func (h *AdminHandlerExtended) PublishEvent(c *gin.Context) {
@@ -940,7 +968,109 @@ func (h *AdminHandlerExtended) GetSalesAnalytics(c *gin.Context) {
 }
 
 func (h *AdminHandlerExtended) GetUserAnalytics(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	ctx := c.Request.Context()
+
+	// Parse optional date range (default: last 30 days)
+	startDateStr := c.Query("start_date")
+	endDateStr := c.Query("end_date")
+	startDate := time.Now().AddDate(0, -1, 0)
+	endDate := time.Now()
+	if startDateStr != "" {
+		if t, err := time.Parse("2006-01-02", startDateStr); err == nil {
+			startDate = t
+		}
+	}
+	if endDateStr != "" {
+		if t, err := time.Parse("2006-01-02", endDateStr); err == nil {
+			endDate = t
+		}
+	}
+
+	// --- Total & active user counts ---
+	type UserSummary struct {
+		TotalUsers  int `db:"total_users"`
+		ActiveUsers int `db:"active_users"`
+		NewUsers    int `db:"new_users"`
+	}
+	var summary UserSummary
+	_ = h.db.GetContext(ctx, &summary, `
+		SELECT
+			COUNT(*) AS total_users,
+			COUNT(*) FILTER (WHERE is_active = true) AS active_users,
+			COUNT(*) FILTER (WHERE created_at >= $1 AND created_at <= $2) AS new_users
+		FROM users`, startDate, endDate)
+
+	// --- Auth provider breakdown ---
+	type ProviderRow struct {
+		Provider string `db:"auth_provider"`
+		Count    int    `db:"count"`
+	}
+	var providerBreakdown []ProviderRow
+	_ = h.db.SelectContext(ctx, &providerBreakdown, `
+		SELECT auth_provider, COUNT(*) AS count
+		FROM users
+		GROUP BY auth_provider
+		ORDER BY count DESC`)
+	if providerBreakdown == nil {
+		providerBreakdown = []ProviderRow{}
+	}
+
+	// --- Daily new user registrations over the period ---
+	type DailyRow struct {
+		Date  string `db:"reg_date"`
+		Count int    `db:"count"`
+	}
+	var dailyRegistrations []DailyRow
+	_ = h.db.SelectContext(ctx, &dailyRegistrations, `
+		SELECT
+			TO_CHAR(DATE(created_at), 'YYYY-MM-DD') AS reg_date,
+			COUNT(*) AS count
+		FROM users
+		WHERE created_at >= $1 AND created_at <= $2
+		GROUP BY DATE(created_at)
+		ORDER BY reg_date ASC`, startDate, endDate)
+	if dailyRegistrations == nil {
+		dailyRegistrations = []DailyRow{}
+	}
+
+	// --- Verified vs unverified ---
+	type VerificationRow struct {
+		EmailVerified int `db:"email_verified_count"`
+		PhoneVerified int `db:"phone_verified_count"`
+	}
+	var verification VerificationRow
+	_ = h.db.GetContext(ctx, &verification, `
+		SELECT
+			COUNT(*) FILTER (WHERE email_verified = true) AS email_verified_count,
+			COUNT(*) FILTER (WHERE phone_verified = true) AS phone_verified_count
+		FROM users`)
+
+	// --- Users with at least one paid order (buyers) ---
+	var buyerCount int
+	_ = h.db.GetContext(ctx, &buyerCount, `
+		SELECT COUNT(DISTINCT user_id)
+		FROM orders
+		WHERE status IN ('paid', 'completed') AND user_id IS NOT NULL`)
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"period": gin.H{
+				"start_date": startDate.Format("2006-01-02"),
+				"end_date":   endDate.Format("2006-01-02"),
+			},
+			"summary": gin.H{
+				"total_users":         summary.TotalUsers,
+				"active_users":        summary.ActiveUsers,
+				"new_users_in_period": summary.NewUsers,
+				"email_verified":      verification.EmailVerified,
+				"phone_verified":      verification.PhoneVerified,
+				"buyers":              buyerCount,
+			},
+			"auth_provider_breakdown": providerBreakdown,
+			"daily_registrations":     dailyRegistrations,
+		},
+	})
 }
 
 // Scanner User Management Methods

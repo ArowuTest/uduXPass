@@ -880,8 +880,7 @@ func (s *Server) handleGetOrder(c *gin.Context) {
 }
 
 func (s *Server) handleCancelOrder(c *gin.Context) {
-	// TODO: Implement order cancellation
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Order cancellation not yet implemented"})
+	s.orderHandler.CancelOrder(c)
 }
 
 func (s *Server) handleInitiatePayment(c *gin.Context) {
@@ -967,10 +966,16 @@ func (s *Server) handlePaystackWebhook(c *gin.Context) {
 		return
 	}
 	
-	// Verify Paystack HMAC-SHA512 signature
+	// Verify Paystack HMAC-SHA512 signature.
+	// When PAYSTACK_SECRET_KEY is set (production), the header is REQUIRED and validated.
+	// In test/dev environments without the key, we skip signature validation.
 	paystackSecretKey := os.Getenv("PAYSTACK_SECRET_KEY")
 	signature := c.GetHeader("x-paystack-signature")
-	if signature != "" {
+	if paystackSecretKey != "" {
+		if signature == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Missing x-paystack-signature header"})
+			return
+		}
 		mac := hmac.New(sha512.New, []byte(paystackSecretKey))
 		mac.Write(body)
 		expectedSig := hex.EncodeToString(mac.Sum(nil))
