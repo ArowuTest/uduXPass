@@ -161,6 +161,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Organizers(),
 		dbManager.Events(),
 		dbManager.AdminUsers(),
+		dbManager.TicketTiers(),
 		dbManager.GetDB(),
 	)
 	scannerHandler := handlers.NewScannerHandler(
@@ -405,14 +406,20 @@ func (s *Server) setupRoutes() {
 			adminProtected := admin.Group("")
 			adminProtected.Use(s.adminAuthMiddleware())
 			{
-				// Event management
-				adminProtected.GET("/events", s.adminHandler.GetEvents)
-				adminProtected.POST("/events", s.adminHandler.CreateEvent)
-				adminProtected.GET("/events/:id", s.adminHandler.GetEvent)
-				adminProtected.PUT("/events/:id", s.adminHandler.UpdateEvent)
-				adminProtected.DELETE("/events/:id", s.adminHandler.DeleteEvent)
-				adminProtected.POST("/events/:id/publish", s.adminHandler.PublishEvent)
-				adminProtected.GET("/events/:id/analytics", s.adminHandler.GetEventAnalytics)
+					// Event management
+					adminProtected.GET("/events", s.adminHandler.GetEvents)
+					adminProtected.POST("/events", s.adminHandler.CreateEvent)
+					adminProtected.GET("/events/:id", s.adminHandler.GetEvent)
+					adminProtected.PUT("/events/:id", s.adminHandler.UpdateEvent)
+					adminProtected.DELETE("/events/:id", s.adminHandler.DeleteEvent)
+					adminProtected.POST("/events/:id/publish", s.adminHandler.PublishEvent)
+					adminProtected.GET("/events/:id/analytics", s.adminHandler.GetEventAnalytics)
+
+					// Ticket tier management (per-event)
+					adminProtected.GET("/events/:id/ticket-tiers", s.adminHandler.ListTicketTiers)
+					adminProtected.POST("/events/:id/ticket-tiers", s.adminHandler.CreateTicketTier)
+					adminProtected.PATCH("/events/:id/ticket-tiers/:tier_id", s.adminHandler.UpdateTicketTier)
+					adminProtected.DELETE("/events/:id/ticket-tiers/:tier_id", s.adminHandler.DeleteTicketTier)
 				
 				// User management
 				adminProtected.GET("/users", s.adminHandler.GetUsers)

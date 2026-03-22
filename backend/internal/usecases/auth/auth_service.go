@@ -148,7 +148,9 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest) (*AuthRespon
 	
 	valid, err := s.passwordSvc.VerifyPassword(req.Password, *user.PasswordHash)
 	if err != nil {
-		return nil, fmt.Errorf("failed to verify password: %w", err)
+		// Treat any password verification error as invalid credentials
+		// to avoid leaking internal bcrypt errors to the client
+		return nil, entities.NewValidationError("password", "Invalid email or password")
 	}
 	
 	if !valid {

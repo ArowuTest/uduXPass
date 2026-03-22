@@ -27,6 +27,7 @@ type AdminHandlerExtended struct {
 	organizerRepo    repositories.OrganizerRepository
 	eventRepo        repositories.EventRepository
 	adminUserRepo    repositories.AdminUserRepository
+	ticketTierRepo   repositories.TicketTierRepository
 	db               *sqlx.DB
 }
 
@@ -41,6 +42,7 @@ func NewAdminHandlerExtended(
 	organizerRepo repositories.OrganizerRepository,
 	eventRepo repositories.EventRepository,
 	adminUserRepo repositories.AdminUserRepository,
+	ticketTierRepo repositories.TicketTierRepository,
 	db *sqlx.DB,
 ) *AdminHandlerExtended {
 	return &AdminHandlerExtended{
@@ -53,6 +55,7 @@ func NewAdminHandlerExtended(
 		organizerRepo:    organizerRepo,
 		eventRepo:        eventRepo,
 		adminUserRepo:    adminUserRepo,
+		ticketTierRepo:   ticketTierRepo,
 		db:               db,
 	}
 }
@@ -860,7 +863,80 @@ func (h *AdminHandlerExtended) GetDashboard(c *gin.Context) {
 }
 
 func (h *AdminHandlerExtended) GetSalesAnalytics(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	ctx := c.Request.Context()
+
+	// Parse optional date range filters
+	startDateStr := c.Query("start_date")
+	endDateStr := c.Query("end_date")
+
+	startDate := time.Now().AddDate(0, -1, 0)
+	endDate := time.Now()
+	if startDateStr != "" {
+		if t, err := time.Parse("2006-01-02", startDateStr); err == nil {
+			startDate = t
+		}
+	}
+	if endDateStr != "" {
+		if t, err := time.Parse("2006-01-02", endDateStr); err == nil {
+			endDate = t
+		}
+	}
+
+	// Daily sales breakdown
+	type SalesRow struct {
+		Date         string  `db:"sale_date"`
+		OrderCount   int     `db:"order_count"`
+		TotalRevenue float64 `db:"total_revenue"`
+	}
+	var dailySales []SalesRow
+	dailyQuery := `
+		SELECT
+			TO_CHAR(DATE(created_at), 'YYYY-MM-DD') AS sale_date,
+			COUNT(*) AS order_count,
+			COALESCE(SUM(total_amount), 0) AS total_revenue
+		FROM orders
+		WHERE status IN ('confirmed', 'completed', 'paid')
+			AND created_at >= $1
+			AND created_at <= $2
+		GROUP BY DATE(created_at)
+		ORDER BY sale_date ASC
+	`
+	_ = h.db.SelectContext(ctx, &dailySales, dailyQuery, startDate, endDate)
+	if dailySales == nil {
+		dailySales = []SalesRow{}
+	}
+
+	// Summary totals
+	type SummaryRow struct {
+		TotalOrders  int     `db:"total_orders"`
+		TotalRevenue float64 `db:"total_revenue"`
+	}
+	var summary SummaryRow
+	summaryQuery := `
+		SELECT
+			COUNT(*) AS total_orders,
+			COALESCE(SUM(total_amount), 0) AS total_revenue
+		FROM orders
+		WHERE status IN ('confirmed', 'completed', 'paid')
+			AND created_at >= $1
+			AND created_at <= $2
+	`
+	_ = h.db.GetContext(ctx, &summary, summaryQuery, startDate, endDate)
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"period": gin.H{
+				"start_date": startDate.Format("2006-01-02"),
+				"end_date":   endDate.Format("2006-01-02"),
+			},
+			"summary": gin.H{
+				"total_orders":  summary.TotalOrders,
+				"total_revenue": summary.TotalRevenue,
+			},
+			"daily_sales": dailySales,
+		},
+	})
 }
 
 func (h *AdminHandlerExtended) GetUserAnalytics(c *gin.Context) {
@@ -1412,4 +1488,243 @@ c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
 // Logout handles POST /admin/auth/logout - JWT is stateless, just return success
 func (h *AdminHandlerExtended) Logout(c *gin.Context) {
 c.JSON(http.StatusOK, gin.H{"success": true, "message": "Logged out successfully"})
+}
+
+// ─── Ticket Tier Management ───────────────────────────────────────────────────
+
+// CreateTicketTier handles POST /v1/admin/events/:id/ticket-tiers
+// Adds a new ticket tier to an existing event.
+func (h *AdminHandlerExtended) CreateTicketTier(c *gin.Context) {
+	eventIDStr := c.Param("id")
+	eventID, err := uuid.Parse(eventIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid event ID"})
+		return
+	}
+
+	// Verify event exists
+	ctx := c.Request.Context()
+	_, err = h.eventRepo.GetByID(ctx, eventID)
+	if err != nil {
+		if entities.IsNotFoundError(err) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch event"})
+		return
+	}
+
+	var req struct {
+		Name        string     `json:"name" binding:"required"`
+		Description *string    `json:"description,omitempty"`
+		Price       float64    `json:"price" binding:"gte=0"`
+		Quota       int        `json:"quota" binding:"required,gt=0"`
+		MinPurchase int        `json:"min_per_order,omitempty"`
+		MaxPurchase int        `json:"max_per_order,omitempty"`
+		SaleStart   *time.Time `json:"sale_start,omitempty"`
+		SaleEnd     *time.Time `json:"sale_end,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": err.Error()})
+		return
+	}
+
+	// Apply sensible defaults for purchase limits
+	minPurchase := req.MinPurchase
+	if minPurchase <= 0 {
+		minPurchase = 1
+	}
+	maxPurchase := req.MaxPurchase
+	if maxPurchase <= 0 {
+		maxPurchase = 10
+	}
+
+	tier := &entities.TicketTier{
+		ID:          uuid.New(),
+		EventID:     eventID,
+		Name:        req.Name,
+		Description: req.Description,
+		Price:       req.Price,
+		Quota:       req.Quota,
+		Sold:        0,
+		MinPurchase: minPurchase,
+		MaxPurchase: maxPurchase,
+		SaleStart:   req.SaleStart,
+		SaleEnd:     req.SaleEnd,
+		IsActive:    true,
+		CreatedAt:   time.Now(),
+		UpdatedAt:   time.Now(),
+	}
+
+	if err := h.ticketTierRepo.Create(ctx, tier); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create ticket tier", "message": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{
+		"success": true,
+		"message": "Ticket tier created successfully",
+		"data":    tier,
+	})
+}
+
+// ListTicketTiers handles GET /v1/admin/events/:id/ticket-tiers
+// Returns all ticket tiers for an event (including inactive ones for admin view).
+func (h *AdminHandlerExtended) ListTicketTiers(c *gin.Context) {
+	eventIDStr := c.Param("id")
+	eventID, err := uuid.Parse(eventIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid event ID"})
+		return
+	}
+
+	ctx := c.Request.Context()
+	tiers, err := h.ticketTierRepo.GetByEvent(ctx, eventID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch ticket tiers", "message": err.Error()})
+		return
+	}
+
+	if tiers == nil {
+		tiers = []*entities.TicketTier{}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    tiers,
+	})
+}
+
+// UpdateTicketTier handles PATCH /v1/admin/events/:id/ticket-tiers/:tier_id
+// Updates an existing ticket tier.
+func (h *AdminHandlerExtended) UpdateTicketTier(c *gin.Context) {
+	tierIDStr := c.Param("tier_id")
+	tierID, err := uuid.Parse(tierIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tier ID"})
+		return
+	}
+
+	ctx := c.Request.Context()
+	tier, err := h.ticketTierRepo.GetByID(ctx, tierID)
+	if err != nil {
+		if entities.IsNotFoundError(err) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Ticket tier not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch ticket tier"})
+		return
+	}
+
+	var req struct {
+		Name        *string    `json:"name,omitempty"`
+		Description *string    `json:"description,omitempty"`
+		Price       *float64   `json:"price,omitempty"`
+		Quota       *int       `json:"quota,omitempty"`
+		MinPurchase *int       `json:"min_per_order,omitempty"`
+		MaxPurchase *int       `json:"max_per_order,omitempty"`
+		SaleStart   *time.Time `json:"sale_start,omitempty"`
+		SaleEnd     *time.Time `json:"sale_end,omitempty"`
+		IsActive    *bool      `json:"is_active,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": err.Error()})
+		return
+	}
+
+	if req.Name != nil {
+		tier.Name = *req.Name
+	}
+	if req.Description != nil {
+		tier.Description = req.Description
+	}
+	if req.Price != nil {
+		if err := tier.UpdatePrice(*req.Price); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if req.Quota != nil {
+		if err := tier.SetQuota(*req.Quota); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if req.MinPurchase != nil && req.MaxPurchase != nil {
+		if err := tier.SetPurchaseLimits(*req.MinPurchase, *req.MaxPurchase); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if req.SaleStart != nil && req.SaleEnd != nil {
+		if err := tier.SetSalePeriod(*req.SaleStart, *req.SaleEnd); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if req.IsActive != nil {
+		if *req.IsActive {
+			tier.Activate()
+		} else {
+			tier.Deactivate()
+		}
+	}
+	tier.UpdatedAt = time.Now()
+
+	if err := h.ticketTierRepo.Update(ctx, tier); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update ticket tier", "message": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "Ticket tier updated successfully",
+		"data":    tier,
+	})
+}
+
+// DeleteTicketTier handles DELETE /v1/admin/events/:id/ticket-tiers/:tier_id
+// Deactivates a ticket tier (soft delete — cannot delete tiers with sold tickets).
+func (h *AdminHandlerExtended) DeleteTicketTier(c *gin.Context) {
+	tierIDStr := c.Param("tier_id")
+	tierID, err := uuid.Parse(tierIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tier ID"})
+		return
+	}
+
+	ctx := c.Request.Context()
+	tier, err := h.ticketTierRepo.GetByID(ctx, tierID)
+	if err != nil {
+		if entities.IsNotFoundError(err) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Ticket tier not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch ticket tier"})
+		return
+	}
+
+	// Prevent deletion of tiers with sold tickets — deactivate instead
+	if tier.Sold > 0 {
+		tier.Deactivate()
+		if err := h.ticketTierRepo.Update(ctx, tier); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to deactivate ticket tier"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"message": "Ticket tier deactivated (has sold tickets — cannot be permanently deleted)",
+		})
+		return
+	}
+
+	if err := h.ticketTierRepo.Delete(ctx, tierID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete ticket tier", "message": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "Ticket tier deleted successfully",
+	})
 }

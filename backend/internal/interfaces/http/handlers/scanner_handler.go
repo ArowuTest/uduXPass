@@ -3,7 +3,7 @@ package handlers
 import (
 	"net/http"
 	"strconv"
-
+	"strings"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
@@ -190,10 +190,20 @@ func (h *ScannerHandler) StartSession(c *gin.Context) {
 
 	session, err := h.scannerService.StartSession(c.Request.Context(), scannerID.(uuid.UUID), req.EventID)
 	if err != nil {
+		// Business rule violations (not assigned, already active, etc.) return 403
+		// rather than 500 to give the client actionable feedback.
+		errMsg := err.Error()
+		if strings.Contains(errMsg, "not assigned") || strings.Contains(errMsg, "already active") {
+			c.JSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"message": errMsg,
+			})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"message": "Failed to start session",
-			"error":   err.Error(),
+			"error":   errMsg,
 		})
 		return
 	}

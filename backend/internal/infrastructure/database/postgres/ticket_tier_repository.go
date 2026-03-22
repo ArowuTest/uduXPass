@@ -82,6 +82,10 @@ func (r *ticketTierRepository) GetByID(ctx context.Context, id uuid.UUID) (*enti
 
 func (r *ticketTierRepository) GetByEvent(ctx context.Context, eventID uuid.UUID) ([]*entities.TicketTier, error) {
 	filter := repositories.TicketTierFilter{
+		BaseFilter: repositories.BaseFilter{
+			Page:  1,
+			Limit: 1000,
+		},
 		EventID: &eventID,
 	}
 	tiers, _, err := r.List(ctx, filter)
@@ -179,6 +183,14 @@ func (r *ticketTierRepository) Delete(ctx context.Context, id uuid.UUID) error {
 func (r *ticketTierRepository) List(ctx context.Context, filter repositories.TicketTierFilter) ([]*entities.TicketTier, *repositories.PaginationResult, error) {
 	var tiers []*entities.TicketTier
 	var totalCount int
+
+	// Apply default pagination to prevent divide-by-zero
+	if filter.Limit <= 0 {
+		filter.Limit = 20
+	}
+	if filter.Page <= 0 {
+		filter.Page = 1
+	}
 	
 	// Build WHERE clause
 	whereConditions := []string{"tt.is_active = true", "e.is_active = true"}
@@ -287,11 +299,8 @@ func (r *ticketTierRepository) List(ctx context.Context, filter repositories.Tic
 	offset := (filter.Page - 1) * filter.Limit
 	query := fmt.Sprintf(`
 		SELECT tt.id, tt.event_id, tt.name, tt.description, tt.price, tt.currency,
-			   tt.quota, tt.sold, tt.max_per_order, tt.sale_start, tt.sale_end,
-			   tt.is_active, tt.position, tt.meta_info, tt.created_at, tt.updated_at,
-			   e.name as event_title, e.slug as event_slug,
-			   tt.sold as sold_count,
-			   (tt.quota - tt.sold) as available_count
+			   tt.quota, tt.sold, tt.min_per_order, tt.max_per_order, tt.sale_start, tt.sale_end,
+			   tt.image_url, tt.meta_info, tt.is_active, tt.position, tt.created_at, tt.updated_at
 		FROM ticket_tiers tt
 		JOIN events e ON tt.event_id = e.id
 		WHERE %s 

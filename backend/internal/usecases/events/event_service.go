@@ -3,12 +3,26 @@ package events
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 )
+
+// generateSlug creates a URL-safe slug from a name string.
+// Non-alphanumeric characters are replaced with hyphens, and
+// consecutive hyphens are collapsed. The result is lowercased.
+var nonAlphanumeric = regexp.MustCompile(`[^a-z0-9]+`)
+
+func generateSlug(name string) string {
+	s := strings.ToLower(name)
+	s = nonAlphanumeric.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	return s
+}
 
 // EventService handles event management use cases
 type EventService struct {
@@ -53,7 +67,7 @@ type CreateEventRequest struct {
 	OrganizerID     uuid.UUID             `json:"organizer_id" validate:"required"`
 	TourID          *uuid.UUID            `json:"tour_id,omitempty"`
 	Name            string                `json:"name" validate:"required"`
-	Slug            string                `json:"slug" validate:"required"`
+	Slug            string                `json:"slug"`                      // Auto-generated from Name if omitted
 	Description     *string               `json:"description,omitempty"`
 	EventDate       time.Time             `json:"event_date" validate:"required"`
 	DoorsOpen       *time.Time            `json:"doors_open,omitempty"`
@@ -83,6 +97,11 @@ type CreateEventResponse struct {
 
 // CreateEvent creates a new event
 func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest) (*CreateEventResponse, error) {
+	// Auto-generate slug from name if not provided
+	if req.Slug == "" && req.Name != "" {
+		req.Slug = generateSlug(req.Name)
+	}
+
 	// Verify organizer exists
 	exists, err := s.organizerRepo.Exists(ctx, req.OrganizerID)
 	if err != nil {

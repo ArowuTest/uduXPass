@@ -58,6 +58,24 @@ func handleError(c *gin.Context, err error) {
 			})
 			return
 		}
+
+		// Bug #5 fix: ErrInvalidCredentials must return 401, not 500
+		if errors.Is(err, entities.ErrInvalidCredentials) {
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error": "Unauthorized",
+				"message": "invalid credentials",
+			})
+			return
+		}
+
+		// Business rule errors that should return 422 not 500
+		if errors.Is(err, entities.ErrEventNotActive) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{
+				"error": "Business rule violation",
+				"message": err.Error(),
+			})
+			return
+		}
 		
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": "Internal server error",

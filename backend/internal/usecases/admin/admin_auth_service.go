@@ -102,7 +102,7 @@ func (s *AdminAuthService) Login(ctx context.Context, req *AdminLoginRequest) (*
 	// Get admin by email
 	admin, err := s.adminRepo.GetByEmail(ctx, email)
 	if err != nil {
-		if errors.Is(err, entities.ErrAdminNotFound) {
+		if errors.Is(err, entities.ErrAdminNotFound) || entities.IsNotFoundError(err) {
 			return nil, entities.ErrInvalidCredentials
 		}
 		return nil, fmt.Errorf("failed to get admin: %w", err)
@@ -128,7 +128,9 @@ func (s *AdminAuthService) Login(ctx context.Context, req *AdminLoginRequest) (*
 	// Verify password
 	valid, err := s.passwordSvc.VerifyPassword(req.Password, admin.PasswordHash)
 	if err != nil {
-		return nil, fmt.Errorf("failed to verify password: %w", err)
+		// Treat any password verification error as invalid credentials
+		// to avoid leaking internal bcrypt errors to the client
+		return nil, entities.ErrInvalidCredentials
 	}
 
 	if !valid {
@@ -176,7 +178,7 @@ func (s *AdminAuthService) Login(ctx context.Context, req *AdminLoginRequest) (*
 func (s *AdminAuthService) CreateAdmin(ctx context.Context, req *CreateAdminRequest) (*CreateAdminResponse, error) {
 	// Check if admin already exists
 	existingAdmin, err := s.adminRepo.GetByEmail(ctx, req.Email)
-	if err != nil && !errors.Is(err, entities.ErrAdminNotFound) {
+	if err != nil && !errors.Is(err, entities.ErrAdminNotFound) && !entities.IsNotFoundError(err) {
 		return nil, fmt.Errorf("failed to check existing admin: %w", err)
 	}
 

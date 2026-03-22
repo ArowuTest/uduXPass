@@ -1,6 +1,7 @@
 package entities
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -8,23 +9,24 @@ import (
 
 // TicketTier represents product definitions for tickets
 type TicketTier struct {
-	ID           uuid.UUID  `json:"id" db:"id"`
-	EventID      uuid.UUID  `json:"event_id" db:"event_id"`
-	Name         string     `json:"name" db:"name"`
-	Description  *string    `json:"description,omitempty" db:"description"`
-	Price        float64    `json:"price" db:"price"`
-	Currency     string     `json:"currency" db:"currency"`
-	Quota        int        `json:"quota" db:"quota"`
-	Sold         int        `json:"sold" db:"sold"`
-	MinPurchase  int        `json:"min_per_order" db:"min_per_order"`
-	MaxPurchase  int        `json:"max_per_order" db:"max_per_order"`
-	SaleStart    *time.Time `json:"sale_start,omitempty" db:"sale_start"`
-	SaleEnd      *time.Time `json:"sale_end,omitempty" db:"sale_end"`
-	ImageURL     *string    `json:"image_url,omitempty" db:"image_url"`
-	Position     int        `json:"position" db:"position"`
-	IsActive     bool       `json:"is_active" db:"is_active"`
-	CreatedAt    time.Time  `json:"created_at" db:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at" db:"updated_at"`
+	ID           uuid.UUID       `json:"id" db:"id"`
+	EventID      uuid.UUID       `json:"event_id" db:"event_id"`
+	Name         string          `json:"name" db:"name"`
+	Description  *string         `json:"description,omitempty" db:"description"`
+	Price        float64         `json:"price" db:"price"`
+	Currency     string          `json:"currency" db:"currency"`
+	Quota        int             `json:"quota" db:"quota"`
+	Sold         int             `json:"sold" db:"sold"`
+	MinPurchase  int             `json:"min_per_order" db:"min_per_order"`
+	MaxPurchase  int             `json:"max_per_order" db:"max_per_order"`
+	SaleStart    *time.Time      `json:"sale_start,omitempty" db:"sale_start"`
+	SaleEnd      *time.Time      `json:"sale_end,omitempty" db:"sale_end"`
+	ImageURL     *string         `json:"image_url,omitempty" db:"image_url"`
+	MetaInfo     json.RawMessage `json:"meta_info,omitempty" db:"meta_info"`
+	Position     int             `json:"position" db:"position"`
+	IsActive     bool            `json:"is_active" db:"is_active"`
+	CreatedAt    time.Time       `json:"created_at" db:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at" db:"updated_at"`
 }
 
 // NewTicketTier creates a new ticket tier with default values
