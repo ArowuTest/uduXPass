@@ -1,0 +1,152 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import Link from "next/link";
+import {
+  LayoutDashboard, CalendarDays, ShoppingCart, Users, Scan,
+  CreditCard, Building, BarChart3, Settings, LogOut, Menu, X,
+  ChevronRight,
+} from "lucide-react";
+
+const NAV = [
+  { href: "/admin/dashboard", icon: LayoutDashboard, label: "Dashboard", perm: null },
+  { href: "/admin/events",    icon: CalendarDays,    label: "Events",    perm: "events_view" },
+  { href: "/admin/orders",    icon: ShoppingCart,    label: "Orders",    perm: "orders_view" },
+  { href: "/admin/users",     icon: Users,           label: "Admin Users", perm: "users_view" },
+  { href: "/admin/scanner-users", icon: Scan,        label: "Scanner Users", perm: "scanners_view" },
+  { href: "/admin/payments",  icon: CreditCard,      label: "Payments",  perm: "orders_view" },
+  { href: "/admin/organizers",icon: Building,        label: "Organizers",perm: null },
+  { href: "/admin/analytics", icon: BarChart3,       label: "Analytics", perm: "analytics_view" },
+  { href: "/admin/settings",  icon: Settings,        label: "Settings",  perm: null },
+];
+
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [adminName, setAdminName] = useState("Admin");
+
+  useEffect(() => {
+    const token = localStorage.getItem("adminToken");
+    if (!token && pathname !== "/admin/login") {
+      router.push("/admin/login");
+    }
+    try {
+      const raw = localStorage.getItem("adminUser");
+      if (raw) {
+        const u = JSON.parse(raw);
+        setAdminName(u.firstName || u.first_name || u.email || "Admin");
+      }
+    } catch {}
+  }, [pathname]);
+
+  const handleLogout = () => {
+    localStorage.removeItem("adminToken");
+    localStorage.removeItem("adminUser");
+    router.push("/admin/login");
+  };
+
+  // Don't render sidebar on login page
+  if (pathname === "/admin/login") return <>{children}</>;
+
+  return (
+    <div className="flex h-screen overflow-hidden" style={{ background: "var(--color-bg-primary, #0a0a1a)", color: "#f1f5f9" }}>
+      {/* Mobile overlay */}
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-40 bg-black/60 lg:hidden" onClick={() => setSidebarOpen(false)} />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed lg:relative inset-y-0 left-0 z-50 w-64 flex flex-col transition-transform duration-200 lg:translate-x-0 ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+        style={{
+          background: "#0f1729",
+          borderRight: "1px solid rgba(255,255,255,0.07)",
+        }}
+      >
+        {/* Logo */}
+        <div className="flex items-center justify-between px-6 py-5 border-b" style={{ borderColor: "rgba(255,255,255,0.07)" }}>
+          <Link href="/admin/dashboard" className="flex items-center gap-2">
+            <span className="text-xl font-black tracking-tight" style={{ fontFamily: "var(--font-display, sans-serif)", color: "#F59E0B" }}>
+              uduX<span style={{ color: "#f1f5f9" }}>Pass</span>
+            </span>
+            <span className="text-xs px-1.5 py-0.5 rounded font-semibold" style={{ background: "rgba(245,158,11,0.15)", color: "#F59E0B" }}>
+              Admin
+            </span>
+          </Link>
+          <button onClick={() => setSidebarOpen(false)} className="lg:hidden p-1" style={{ color: "#64748b" }}>
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Nav */}
+        <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-0.5">
+          {NAV.map(({ href, icon: Icon, label }) => {
+            const isActive = pathname === href || pathname.startsWith(href + "/");
+            return (
+              <Link
+                key={href}
+                href={href}
+                onClick={() => setSidebarOpen(false)}
+                className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150"
+                style={{
+                  background: isActive ? "rgba(245,158,11,0.12)" : "transparent",
+                  color: isActive ? "#F59E0B" : "#64748b",
+                  border: isActive ? "1px solid rgba(245,158,11,0.2)" : "1px solid transparent",
+                }}
+              >
+                <Icon size={17} />
+                {label}
+                {isActive && <ChevronRight size={14} className="ml-auto" />}
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* User + Logout */}
+        <div className="px-4 py-4 border-t" style={{ borderColor: "rgba(255,255,255,0.07)" }}>
+          <div className="flex items-center gap-3 mb-3 px-1">
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-bold"
+              style={{ background: "rgba(245,158,11,0.15)", color: "#F59E0B" }}>
+              {adminName.charAt(0).toUpperCase()}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold truncate" style={{ color: "#f1f5f9" }}>{adminName}</p>
+              <p className="text-xs" style={{ color: "#475569" }}>Admin</p>
+            </div>
+          </div>
+          <button
+            onClick={handleLogout}
+            className="flex items-center gap-2 w-full px-3 py-2 rounded-xl text-sm font-medium transition-colors hover:opacity-80"
+            style={{ color: "#f87171", background: "rgba(239,68,68,0.08)" }}
+          >
+            <LogOut size={15} /> Logout
+          </button>
+        </div>
+      </aside>
+
+      {/* Main */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Top bar */}
+        <header className="flex items-center justify-between px-6 py-4 border-b flex-shrink-0"
+          style={{ background: "#0f1729", borderColor: "rgba(255,255,255,0.07)" }}>
+          <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-2 rounded-lg"
+            style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}>
+            <Menu size={20} />
+          </button>
+          <div className="text-sm" style={{ color: "#475569" }}>
+            {new Date().toLocaleDateString("en-NG", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
+          </div>
+        </header>
+
+        {/* Page content */}
+        <main className="flex-1 overflow-y-auto p-6">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}

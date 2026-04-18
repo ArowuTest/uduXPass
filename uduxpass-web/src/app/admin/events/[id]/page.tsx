@@ -1,0 +1,248 @@
+"use client";
+/**
+ * Admin Event Detail Page — ported from frontend/src/pages/admin/AdminEventDetailPage.tsx
+ * All features: stats cards, tabs (overview, payments, tickets, settings), publish, save payment settings
+ */
+import { useState, useEffect } from "react";
+import { useRouter, useParams } from "next/navigation";
+import { ArrowLeft, Calendar, MapPin, Users, DollarSign, Globe, Save, CreditCard, Smartphone, Building2, CheckCircle } from "lucide-react";
+import { toast } from "sonner";
+
+interface Event {
+  id: string; name: string; description: string; startDate: string;
+  venue: { name: string; city: string; address: string };
+  status: string; ticketsSold: number; revenue: number; capacity: number;
+  ticketTiers: { name: string; price: number; quantity: number; sold: number }[];
+}
+
+const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16, padding: 20 };
+
+function Toggle({ label, desc, checked, onChange }: { label: string; desc: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="flex items-center justify-between py-3 border-b" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
+      <div>
+        <p className="text-sm font-medium" style={{ color: "#f1f5f9" }}>{label}</p>
+        <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>{desc}</p>
+      </div>
+      <label className="relative inline-flex items-center cursor-pointer">
+        <input type="checkbox" className="sr-only" checked={checked} onChange={e => onChange(e.target.checked)} />
+        <div className="w-11 h-6 rounded-full relative transition-colors" style={{ background: checked ? "#F59E0B" : "rgba(255,255,255,0.1)" }}>
+          <div className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform"
+            style={{ background: "#fff", transform: checked ? "translateX(20px)" : "translateX(0)" }} />
+        </div>
+      </label>
+    </div>
+  );
+}
+
+export default function AdminEventDetailPage() {
+  const router = useRouter();
+  const params = useParams();
+  const id = params?.id as string;
+  const [event, setEvent] = useState<Event | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [tab, setTab] = useState("overview");
+  const [paySettings, setPaySettings] = useState({ cardPayments: true, bankTransfer: false, mobileMoney: true, paystackEnabled: true });
+
+  useEffect(() => {
+    if (!id) return;
+    const token = localStorage.getItem("adminToken");
+    fetch(`/api/v1/events/${id}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json()).then(d => {
+        const raw = d?.data?.data || d?.data || null;
+        if (raw) {
+          setEvent({
+            id: raw.id, name: raw.name, description: raw.description || "",
+            startDate: raw.event_date,
+            venue: { name: raw.venue_name || "", city: raw.venue_city || "", address: raw.venue_address || "" },
+            status: raw.status,
+            ticketsSold: raw.stats?.sold_tickets || 0,
+            revenue: raw.stats?.confirmed_revenue || 0,
+            capacity: raw.venue_capacity || 0,
+            ticketTiers: (raw.ticket_tiers || []).map((t: any) => ({
+              name: t.name, price: t.price, quantity: t.quota || t.available || 0, sold: t.sold || 0,
+            })),
+          });
+        }
+      }).catch(console.error).finally(() => setLoading(false));
+  }, [id]);
+
+  const handlePublish = async () => {
+    if (!event) return;
+    setPublishing(true);
+    try {
+      const token = localStorage.getItem("adminToken");
+      const res = await fetch(`/api/v1/admin/events/${event.id}/publish`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) { setEvent({ ...event, status: "published" }); toast.success("Event published!"); }
+      else toast.error("Failed to publish event");
+    } catch { toast.error("Failed to publish event"); }
+    finally { setPublishing(false); }
+  };
+
+  const handleSavePayment = async () => {
+    if (!event) return;
+    setSaving(true);
+    try {
+      const token = localStorage.getItem("adminToken");
+      await fetch(`/api/v1/admin/events/${event.id}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ enable_momo: paySettings.mobileMoney, enable_paystack: paySettings.paystackEnabled }),
+      });
+      toast.success("Payment settings saved!");
+    } catch { toast.error("Failed to save"); }
+    finally { setSaving(false); }
+  };
+
+  const fmt = (n: number) => new Intl.NumberFormat().format(n || 0);
+  const fmtMoney = (n: number) => new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", minimumFractionDigits: 0 }).format(n || 0);
+  const fmtDate = (s?: string) => s ? new Date(s).toLocaleDateString("en-NG", { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "TBD";
+
+  if (loading) return (
+    <div className="flex justify-center py-16">
+      <div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin" style={{ borderColor: "#F59E0B", borderTopColor: "transparent" }} />
+    </div>
+  );
+  if (!event) return (
+    <div className="text-center py-16">
+      <p className="text-sm mb-4" style={{ color: "#64748b" }}>Event not found</p>
+      <button onClick={() => router.push("/admin/events")} className="px-4 py-2 rounded-xl text-sm font-semibold" style={{ background: "#F59E0B", color: "#0f1729" }}>Back to Events</button>
+    </div>
+  );
+
+  const TABS = ["overview", "payments", "tickets", "settings"];
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <button onClick={() => router.push("/admin/events")} className="flex items-center gap-1.5 text-sm mb-3" style={{ color: "#64748b" }}>
+            <ArrowLeft size={14} /> Back to Events
+          </button>
+          <h1 className="text-2xl font-bold" style={{ color: "#f1f5f9" }}>{event.name}</h1>
+          <p className="text-sm mt-1" style={{ color: "#64748b" }}>Event management and configuration</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-xs font-semibold px-3 py-1.5 rounded-full"
+            style={{ background: event.status === "published" ? "rgba(16,185,129,0.15)" : "rgba(245,158,11,0.15)", color: event.status === "published" ? "#10b981" : "#F59E0B" }}>
+            {event.status}
+          </span>
+          {event.status !== "published" && (
+            <button onClick={handlePublish} disabled={publishing} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold"
+              style={{ background: "#10b981", color: "#fff" }}>
+              <Globe size={14} />{publishing ? "Publishing..." : "Publish Event"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Stats row */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {[
+          { icon: Users, label: "Tickets Sold", value: `${fmt(event.ticketsSold)} / ${fmt(event.capacity)}`, color: "#3b82f6" },
+          { icon: DollarSign, label: "Revenue", value: fmtMoney(event.revenue), color: "#10b981" },
+          { icon: Calendar, label: "Event Date", value: fmtDate(event.startDate), color: "#a78bfa" },
+          { icon: MapPin, label: "Venue", value: event.venue.name || "TBD", color: "#F59E0B" },
+        ].map(s => (
+          <div key={s.label} style={card}>
+            <s.icon size={18} className="mb-2" style={{ color: s.color }} />
+            <p className="text-sm font-bold truncate" style={{ color: "#f1f5f9" }}>{s.value}</p>
+            <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>{s.label}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Tabs */}
+      <div className="flex gap-1 p-1 rounded-xl w-fit" style={{ background: "#141e35" }}>
+        {TABS.map(t => (
+          <button key={t} onClick={() => setTab(t)}
+            className="px-4 py-2 rounded-lg text-sm font-medium capitalize transition-all"
+            style={{
+              background: tab === t ? "#F59E0B" : "transparent",
+              color: tab === t ? "#0f1729" : "#64748b",
+            }}>
+            {t}
+          </button>
+        ))}
+      </div>
+
+      {/* Tab content */}
+      {tab === "overview" && (
+        <div style={card} className="space-y-4">
+          <h3 className="font-semibold text-sm" style={{ color: "#f1f5f9" }}>Event Details</h3>
+          <div>
+            <p className="text-xs font-medium mb-1" style={{ color: "#64748b" }}>Description</p>
+            <p className="text-sm" style={{ color: "#94a3b8" }}>{event.description || "No description provided"}</p>
+          </div>
+          <div>
+            <p className="text-xs font-medium mb-1" style={{ color: "#64748b" }}>Venue Address</p>
+            <p className="text-sm" style={{ color: "#94a3b8" }}>{event.venue.address || event.venue.city || "TBD"}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full"
+              style={{ background: event.status === "published" ? "rgba(16,185,129,0.15)" : "rgba(245,158,11,0.15)", color: event.status === "published" ? "#10b981" : "#F59E0B" }}>
+              {event.status}
+            </span>
+            {event.status === "published" && <span className="text-sm" style={{ color: "#10b981" }}>✅ Live — accepting ticket purchases</span>}
+          </div>
+        </div>
+      )}
+
+      {tab === "payments" && (
+        <div className="space-y-4">
+          <div style={card}>
+            <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Payment Methods</h3>
+            <Toggle label="Card Payments" desc="Accept Visa, Mastercard, Verve" checked={paySettings.cardPayments} onChange={v => setPaySettings(p => ({ ...p, cardPayments: v }))} />
+            <Toggle label="Bank Transfer" desc="Direct bank transfers" checked={paySettings.bankTransfer} onChange={v => setPaySettings(p => ({ ...p, bankTransfer: v }))} />
+            <Toggle label="Mobile Money" desc="MTN, Airtel, 9mobile wallets" checked={paySettings.mobileMoney} onChange={v => setPaySettings(p => ({ ...p, mobileMoney: v }))} />
+            <Toggle label="Paystack" desc="Primary payment processor" checked={paySettings.paystackEnabled} onChange={v => setPaySettings(p => ({ ...p, paystackEnabled: v }))} />
+          </div>
+          <div className="flex justify-end">
+            <button onClick={handleSavePayment} disabled={saving}
+              className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
+              style={{ background: "#F59E0B", color: "#0f1729" }}>
+              <Save size={14} />{saving ? "Saving..." : "Save Payment Settings"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {tab === "tickets" && (
+        <div style={card}>
+          <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Ticket Tiers</h3>
+          <div className="space-y-3">
+            {event.ticketTiers.length === 0 && <p className="text-sm" style={{ color: "#64748b" }}>No ticket tiers configured</p>}
+            {event.ticketTiers.map((tier, i) => (
+              <div key={i} className="flex items-center justify-between p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
+                <div>
+                  <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>{tier.name}</p>
+                  <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>
+                    {fmtMoney(tier.price)} · {fmt(tier.sold)} of {fmt(tier.quantity)} sold
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-bold" style={{ color: "#F59E0B" }}>{fmtMoney(tier.price * tier.sold)}</p>
+                  <p className="text-xs" style={{ color: "#64748b" }}>Revenue</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === "settings" && (
+        <div style={card}>
+          <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Event Settings</h3>
+          <Toggle label="Allow Refunds" desc="Enable ticket refunds for this event" checked={true} onChange={() => {}} />
+          <Toggle label="Show Remaining Tickets" desc="Display availability to customers" checked={true} onChange={() => {}} />
+          <Toggle label="Require Approval" desc="Manually approve ticket purchases" checked={false} onChange={() => {}} />
+        </div>
+      )}
+    </div>
+  );
+}

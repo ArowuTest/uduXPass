@@ -1,237 +1,195 @@
 "use client";
-
 /**
- * Scanner Dashboard — post-session analytics view.
- * Shows current session stats, validation history, and allows
- * navigating to assigned events or starting a new session.
+ * Scanner Dashboard — ported from uduxpass-scanner-app/src/pages/Dashboard.tsx
+ * Features: real-time session timer, stats (valid/invalid/total), create session, end session
  */
-
-import { useEffect, useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { motion } from "framer-motion";
-import { Scan, CheckCircle2, XCircle, AlertTriangle, RefreshCw,
-  Clock, Calendar, ChevronRight, LogOut, Play, BarChart2 } from "lucide-react";
-import { Card, Badge, Button, Spinner } from "@/components/ui";
-import { ROUTES, formatDate } from "@/lib/utils";
-import { staggerContainer, staggerItem } from "@/lib/motion";
-import { scannerApi } from "@/api";
+import { Scan, Clock, CheckCircle, XCircle, BarChart3, Play, Square, RefreshCw, LogOut, WifiOff } from "lucide-react";
 import { toast } from "sonner";
+import { scannerApiClient, ScanningSession, ScannerStats } from "@/lib/scanner/api";
 
-interface ScannerStats {
-  total_scanned: number; valid: number; duplicate: number;
-  invalid: number; session_count: number;
+function isOnline() { return typeof navigator !== "undefined" ? navigator.onLine : true; }
+function formatDuration(startTime: string): string {
+  const diff = Math.floor((Date.now() - new Date(startTime).getTime()) / 1000);
+  const h = Math.floor(diff / 3600);
+  const m = Math.floor((diff % 3600) / 60);
+  const s = diff % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m ${s}s`;
 }
-
-interface ValidationEntry {
-  id: string; ticket_serial: string; result: string;
-  scanned_at: string; tier_name?: string; event_name?: string;
-}
-
-interface AssignedEvent {
-  id: string; name: string; starts_at: string; venue_name: string; city: string;
-}
-
-const RESULT_BADGE: Record<string, { variant: "success" | "error" | "warning" | "default"; label: string }> = {
-  valid:     { variant: "success", label: "Valid" },
-  duplicate: { variant: "error",   label: "Duplicate" },
-  invalid:   { variant: "warning", label: "Invalid" },
-};
 
 export default function ScannerDashboardPage() {
   const router = useRouter();
-  const [loading, setLoading]     = useState(true);
-  const [stats, setStats]         = useState<ScannerStats | null>(null);
-  const [history, setHistory]     = useState<ValidationEntry[]>([]);
-  const [events, setEvents]       = useState<AssignedEvent[]>([]);
-  const [profile, setProfile]     = useState<{ first_name: string; last_name: string; username?: string } | null>(null);
-  const [activeSession, setActiveSession] = useState<{ id: string; event_id: string; event_name?: string } | null>(null);
+  const [session, setSession] = useState<ScanningSession | null>(null);
+  const [stats, setStats] = useState<ScannerStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(!isOnline());
+  const [elapsed, setElapsed] = useState("0m 0s");
+  const [ending, setEnding] = useState(false);
 
-  useEffect(() => {
-    const token = localStorage.getItem("scanner_token");
-    if (!token) { router.replace(ROUTES.SCANNER_LOGIN); return; }
-    loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const fetchData = useCallback(async () => {
+    try {
+      const [currentSession, scannerStats] = await Promise.all([
+        scannerApiClient.getCurrentSession(),
+        scannerApiClient.getStats().catch(() => null),
+      ]);
+      setSession(currentSession);
+      setStats(scannerStats);
+    } catch { toast.error("Failed to load scanner data"); }
+    finally { setLoading(false); }
   }, []);
 
-  const loadAll = async () => {
-    setLoading(true);
-    try {
-      const [statsRes, histRes, evRes, profRes, sesRes] = await Promise.allSettled([
-        scannerApi.getStats(),
-        scannerApi.getValidationHistory({ limit: 20 }),
-        scannerApi.getAssignedEvents(),
-        scannerApi.getProfile(),
-        scannerApi.getCurrentSession(),
-      ]);
+  useEffect(() => {
+    // Check auth
+    if (!scannerApiClient.isLoggedIn()) { router.push("/scanner/login"); return; }
+    fetchData();
+    const on  = () => setOffline(false);
+    const off = () => setOffline(true);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
+  }, []);
 
-      if (statsRes.status === "fulfilled") setStats(statsRes.value.data?.data ?? null);
-      if (histRes.status === "fulfilled")  setHistory(histRes.value.data?.data ?? []);
-      if (evRes.status === "fulfilled")    setEvents(evRes.value.data?.data?.events ?? []);
-      if (profRes.status === "fulfilled")  setProfile(profRes.value.data?.data ?? null);
-      if (sesRes.status === "fulfilled")   setActiveSession(sesRes.value.data?.data ?? null);
-    } catch {
-      toast.error("Failed to load dashboard data");
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Session timer
+  useEffect(() => {
+    if (!session?.is_active || !session.start_time) return;
+    const id = setInterval(() => setElapsed(formatDuration(session.start_time)), 1000);
+    return () => clearInterval(id);
+  }, [session]);
 
   const handleEndSession = async () => {
+    if (!confirm("Are you sure you want to end this scanning session?")) return;
+    setEnding(true);
     try {
-      await scannerApi.endSession();
-      setActiveSession(null);
-      toast.success("Session ended");
-      loadAll();
-    } catch { toast.error("Could not end session"); }
+      await scannerApiClient.endSession();
+      toast.success("Session ended successfully");
+      setSession(null);
+      fetchData();
+    } catch { toast.error("Failed to end session"); }
+    finally { setEnding(false); }
   };
 
-  const handleLogout = async () => {
-    await scannerApi.endSession().catch(() => {});
-    localStorage.removeItem("scanner_token");
-    router.push(ROUTES.SCANNER_LOGIN);
+  const handleLogout = () => {
+    scannerApiClient.logout();
+    router.push("/scanner/login");
   };
 
-  if (loading) return (
-    <div className="min-h-screen flex items-center justify-center">
-      <Spinner className="w-10 h-10" />
-    </div>
-  );
+  const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16, padding: 20 };
 
   return (
-    <div className="min-h-screen pb-12">
-      {/* Header */}
-      <div className="sticky top-0 z-30 bg-[var(--color-background)]/95 backdrop-blur-sm border-b border-[var(--color-border)] px-4 py-3">
-        <div className="max-w-lg mx-auto flex items-center justify-between">
+    <div className="min-h-screen" style={{ background: "#0a0a1a", color: "#f1f5f9" }}>
+      <div className="max-w-lg mx-auto px-4 pt-6 pb-12 space-y-5">
+        {/* Header */}
+        <div className="flex items-center justify-between">
           <div>
-            <div className="font-bold text-sm">
-              uduXPass <span className="text-[var(--color-primary)]">Scanner</span>
-            </div>
-            {profile && (
-              <div className="text-xs text-[var(--color-text-muted)]">
-                {profile.first_name} {profile.last_name}
-              </div>
-            )}
+            <p className="text-xs font-semibold tracking-widest uppercase mb-0.5" style={{ color: "#F59E0B" }}>Scanner</p>
+            <h1 className="text-xl font-bold" style={{ color: "#f1f5f9" }}>Dashboard</h1>
           </div>
           <div className="flex items-center gap-2">
-            <Link href={ROUTES.SCANNER_SCAN}>
-              <Button variant="primary" size="sm">
-                <Scan className="w-3.5 h-3.5 mr-1.5" /> Scan
-              </Button>
-            </Link>
-            <button onClick={handleLogout} className="p-2 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
-              <LogOut className="w-4 h-4" />
-            </button>
+            {offline && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold"
+                style={{ background: "rgba(245,158,11,0.15)", color: "#F59E0B", border: "1px solid rgba(245,158,11,0.3)" }}>
+                <WifiOff size={11} /> Offline
+              </div>
+            )}
+            <button onClick={fetchData} className="p-2 rounded-xl" style={{ background: "rgba(255,255,255,0.06)", color: "#94a3b8" }}><RefreshCw size={16} /></button>
+            <button onClick={handleLogout} className="p-2 rounded-xl" style={{ background: "rgba(239,68,68,0.08)", color: "#f87171" }}><LogOut size={16} /></button>
           </div>
         </div>
-      </div>
 
-      <motion.div variants={staggerContainer} initial="hidden" animate="visible"
-        className="max-w-lg mx-auto px-4 py-6 space-y-5">
+        {loading ? (
+          <div className="flex justify-center py-16">
+            <div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin" style={{ borderColor: "#F59E0B", borderTopColor: "transparent" }} />
+          </div>
+        ) : (
+          <>
+            {/* Active Session Card */}
+            {session?.is_active ? (
+              <div style={{ ...card, borderColor: "rgba(245,158,11,0.25)", background: "rgba(245,158,11,0.05)" }}>
+                <div className="flex items-start justify-between mb-4">
+                  <div>
+                    <div className="flex items-center gap-2 mb-1">
+                      <div className="w-2 h-2 rounded-full animate-pulse" style={{ background: "#10b981" }} />
+                      <span className="text-xs font-semibold" style={{ color: "#10b981" }}>ACTIVE SESSION</span>
+                    </div>
+                    <p className="text-base font-bold" style={{ color: "#f1f5f9" }}>{session.event_name || session.event?.name || "Event"}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-lg font-bold font-mono" style={{ color: "#F59E0B" }}>{elapsed}</p>
+                    <p className="text-xs" style={{ color: "#64748b" }}>Duration</p>
+                  </div>
+                </div>
 
-        {/* Active session banner */}
-        {activeSession && (
-          <motion.div variants={staggerItem}>
-            <div className="flex items-center justify-between bg-[var(--color-primary)]/15 border border-[var(--color-primary)]/30 rounded-xl px-4 py-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-2 h-2 rounded-full bg-[var(--color-primary)] animate-pulse" />
-                <div>
-                  <div className="text-xs font-semibold text-[var(--color-primary)]">Session Active</div>
-                  <div className="text-xs text-[var(--color-text-muted)]">{activeSession.event_name ?? "Event"}</div>
+                <div className="grid grid-cols-3 gap-3 mb-4">
+                  {[
+                    { icon: Scan,         label: "Total Scans",  value: session.scans_count || 0,   color: "#3b82f6" },
+                    { icon: CheckCircle,  label: "Valid",         value: session.valid_scans || 0,   color: "#10b981" },
+                    { icon: XCircle,      label: "Invalid",       value: session.invalid_scans || 0, color: "#f87171" },
+                  ].map(s => (
+                    <div key={s.label} className="text-center p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.04)" }}>
+                      <s.icon size={16} className="mx-auto mb-1" style={{ color: s.color }} />
+                      <p className="text-lg font-bold" style={{ color: "#f1f5f9" }}>{s.value}</p>
+                      <p className="text-xs" style={{ color: "#64748b" }}>{s.label}</p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex gap-2">
+                  <button onClick={() => router.push("/scanner/scan")}
+                    className="flex-1 flex items-center justify-center gap-2 h-12 rounded-2xl font-bold"
+                    style={{ background: "linear-gradient(135deg, #F59E0B, #D97706)", color: "#0f1729", fontSize: 14, fontFamily: "'Space Grotesk', sans-serif" }}>
+                    <Scan size={18} /> Start Scanning
+                  </button>
+                  <button onClick={handleEndSession} disabled={ending}
+                    className="flex items-center justify-center gap-2 h-12 px-4 rounded-2xl font-semibold disabled:opacity-60"
+                    style={{ background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.2)", color: "#f87171", fontSize: 14 }}>
+                    <Square size={16} />{ending ? "Ending..." : "End"}
+                  </button>
                 </div>
               </div>
-              <Button variant="ghost" size="sm" onClick={handleEndSession}>End</Button>
-            </div>
-          </motion.div>
-        )}
-
-        {/* Stats */}
-        {stats && (
-          <motion.div variants={staggerItem}>
-            <Card>
-              <div className="flex items-center gap-2 mb-4">
-                <BarChart2 className="w-4 h-4 text-[var(--color-primary)]" />
-                <h2 className="font-bold">Your Statistics</h2>
-              </div>
-              <div className="grid grid-cols-4 gap-3">
-                {[
-                  { label: "Scanned", value: stats.total_scanned, icon: Scan,         color: "text-[var(--color-text)]" },
-                  { label: "Valid",   value: stats.valid,          icon: CheckCircle2, color: "text-green-400" },
-                  { label: "Dupe",    value: stats.duplicate,      icon: XCircle,      color: "text-red-400" },
-                  { label: "Invalid", value: stats.invalid,        icon: AlertTriangle,color: "text-amber-400" },
-                ].map(s => (
-                  <div key={s.label} className="text-center p-2 bg-[var(--color-surface-2)] rounded-xl">
-                    <s.icon className={`w-4 h-4 mx-auto mb-1 ${s.color}`} />
-                    <div className={`text-2xl font-black ${s.color}`}>{s.value}</div>
-                    <div className="text-[10px] text-[var(--color-text-muted)] mt-0.5">{s.label}</div>
+            ) : (
+              <div style={card}>
+                <div className="text-center py-4">
+                  <div className="w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-3"
+                    style={{ background: "rgba(245,158,11,0.12)", border: "1px solid rgba(245,158,11,0.2)" }}>
+                    <Play size={24} style={{ color: "#F59E0B" }} />
                   </div>
-                ))}
+                  <p className="text-sm font-semibold mb-1" style={{ color: "#f1f5f9" }}>No Active Session</p>
+                  <p className="text-xs mb-4" style={{ color: "#64748b" }}>Start a scanning session to begin validating tickets</p>
+                  <button onClick={() => router.push("/scanner/create-session")}
+                    className="flex items-center justify-center gap-2 h-11 px-6 rounded-2xl font-bold mx-auto"
+                    style={{ background: "linear-gradient(135deg, #F59E0B, #D97706)", color: "#0f1729", fontSize: 14 }}>
+                    <Play size={16} /> Start Session
+                  </button>
+                </div>
               </div>
-            </Card>
-          </motion.div>
-        )}
+            )}
 
-        {/* Assigned events */}
-        {events.length > 0 && (
-          <motion.div variants={staggerItem}>
-            <Card>
-              <div className="flex items-center gap-2 mb-4">
-                <Calendar className="w-4 h-4 text-[var(--color-primary)]" />
-                <h2 className="font-bold">Your Events</h2>
-              </div>
-              <div className="space-y-2">
-                {events.map(ev => (
-                  <Link key={ev.id} href={`${ROUTES.SCANNER_SCAN}?event_id=${ev.id}`}
-                    className="flex items-center justify-between p-3 rounded-xl bg-[var(--color-surface-2)] hover:bg-[var(--color-surface-3)] transition-colors group">
-                    <div>
-                      <div className="text-sm font-medium">{ev.name}</div>
-                      <div className="text-xs text-[var(--color-text-muted)]">
-                        {ev.venue_name}, {ev.city} · {formatDate(ev.starts_at)}
-                      </div>
+            {/* Overall Stats */}
+            {stats && (
+              <div style={card}>
+                <div className="flex items-center gap-2 mb-4">
+                  <BarChart3 size={16} style={{ color: "#F59E0B" }} />
+                  <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Overall Statistics</p>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  {[
+                    { label: "Total Sessions", value: stats.total_sessions || 0 },
+                    { label: "Total Scans", value: stats.total_scans || 0 },
+                    { label: "Valid Scans", value: stats.valid_scans || 0 },
+                    { label: "Success Rate", value: `${(stats.success_rate || 0).toFixed(1)}%` },
+                  ].map(s => (
+                    <div key={s.label} className="p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.03)" }}>
+                      <p className="text-lg font-bold" style={{ color: "#f1f5f9" }}>{s.value}</p>
+                      <p className="text-xs" style={{ color: "#64748b" }}>{s.label}</p>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      {activeSession?.event_id === ev.id && (
-                        <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-primary)] animate-pulse" />
-                      )}
-                      <ChevronRight className="w-4 h-4 text-[var(--color-text-muted)] group-hover:text-[var(--color-text)] transition-colors" />
-                    </div>
-                  </Link>
-                ))}
+                  ))}
+                </div>
               </div>
-            </Card>
-          </motion.div>
+            )}
+          </>
         )}
-
-        {/* Recent validations */}
-        {history.length > 0 && (
-          <motion.div variants={staggerItem}>
-            <Card>
-              <div className="flex items-center gap-2 mb-4">
-                <Clock className="w-4 h-4 text-[var(--color-primary)]" />
-                <h2 className="font-bold">Recent Scans</h2>
-              </div>
-              <div className="space-y-2">
-                {history.map(entry => {
-                  const cfg = RESULT_BADGE[entry.result] ?? RESULT_BADGE.invalid;
-                  return (
-                    <div key={entry.id} className="flex items-center justify-between py-2.5 border-b border-[var(--color-border)]/40 last:border-0">
-                      <div>
-                        <div className="text-xs font-mono text-[var(--color-text)]">
-                          {entry.ticket_serial ?? "—"}
-                        </div>
-                        <div className="text-[10px] text-[var(--color-text-muted)] mt-0.5">
-                          {entry.tier_name} · {formatDate(entry.scanned_at)}
-                        </div>
-                      </div>
-                      <Badge variant={cfg.variant} className="text-[10px]">{cfg.label}</Badge>
-                    </div>
-                  );
-                })}
-              </div>
-            </Card>
-          </motion.div>
-        )}
-      </motion.div>
+      </div>
     </div>
   );
 }

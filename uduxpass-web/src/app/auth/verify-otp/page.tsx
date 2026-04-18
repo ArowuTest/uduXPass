@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
@@ -14,7 +14,7 @@ import { toast } from "sonner";
 
 type Step = "phone" | "otp";
 
-export default function VerifyOTPPage() {
+function VerifyOTPPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { setTokens } = useAuthStore();
@@ -183,5 +183,13 @@ export default function VerifyOTPPage() {
         </motion.p>
       </motion.div>
     </div>
+  );
+}
+
+export default function VerifyOTPPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center" style={{background:"#0a0a1a"}}><div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin" style={{borderColor:"#F59E0B",borderTopColor:"transparent"}} /></div>}>
+      <VerifyOTPPageInner />
+    </Suspense>
   );
 }

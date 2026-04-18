@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Clock, CreditCard, Smartphone, CheckCircle2, AlertTriangle } from "lucide-react";
@@ -31,7 +31,7 @@ function useCountdown(seconds: number) {
   return { remaining, formatted: `${mm}:${ss}`, expired: remaining === 0 };
 }
 
-export default function CheckoutPage() {
+function CheckoutPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { isAuthenticated } = useAuthStore();
@@ -254,5 +254,13 @@ export default function CheckoutPage() {
         </motion.div>
       </div>
     </div>
+  );
+}
+
+export default function CheckoutPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center" style={{background:"#0a0a1a"}}><div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin" style={{borderColor:"#F59E0B",borderTopColor:"transparent"}} /></div>}>
+      <CheckoutPageInner />
+    </Suspense>
   );
 }

@@ -1,0 +1,250 @@
+"use client";
+/**
+ * Admin Events Page — ported from frontend/src/pages/admin/AdminEventsPage.tsx
+ * All features preserved: search, status filter, event cards, API integration
+ */
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Calendar, MapPin, Plus, Search, Filter, Eye, Edit, RefreshCw, MoreHorizontal,
+} from "lucide-react";
+
+interface Event {
+  id: string;
+  title?: string;
+  name?: string;
+  event_date?: string;
+  startDate?: string;
+  venue?: { name: string; city: string } | string | null;
+  venue_name?: string;
+  venue_city?: string;
+  status: string;
+  ticketsSold?: number;
+  capacity?: number;
+  revenue?: number;
+}
+
+const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
+  published: { bg: "rgba(16,185,129,0.15)", text: "#10b981" },
+  draft:     { bg: "rgba(100,116,139,0.15)", text: "#94a3b8" },
+  upcoming:  { bg: "rgba(245,158,11,0.15)", text: "#F59E0B" },
+  completed: { bg: "rgba(139,92,246,0.15)", text: "#a78bfa" },
+  cancelled: { bg: "rgba(239,68,68,0.15)", text: "#f87171" },
+};
+
+function getVenueText(ev: Event): string {
+  if (ev.venue_name) return `${ev.venue_name}${ev.venue_city ? `, ${ev.venue_city}` : ""}`;
+  if (!ev.venue) return "TBD";
+  if (typeof ev.venue === "string") return ev.venue;
+  return `${ev.venue.name || "TBD"}${ev.venue.city ? `, ${ev.venue.city}` : ""}`;
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const c = STATUS_COLORS[status] || { bg: "rgba(255,255,255,0.1)", text: "#94a3b8" };
+  return (
+    <span className="text-xs font-semibold px-2 py-0.5 rounded-full" style={{ background: c.bg, color: c.text }}>
+      {status.charAt(0).toUpperCase() + status.slice(1)}
+    </span>
+  );
+}
+
+function fmt(n: number) { return new Intl.NumberFormat().format(n || 0); }
+function fmtMoney(n: number) {
+  return new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", minimumFractionDigits: 0 }).format(n || 0);
+}
+function fmtDate(s?: string) {
+  if (!s) return "TBD";
+  return new Date(s).toLocaleDateString("en-NG", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+const card: React.CSSProperties = {
+  background: "#141e35",
+  border: "1px solid rgba(255,255,255,0.07)",
+  borderRadius: 16,
+  padding: 20,
+};
+
+export default function AdminEventsPage() {
+  const router = useRouter();
+  const [events, setEvents] = useState<Event[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  const fetchEvents = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const token = localStorage.getItem("adminToken");
+      const res = await fetch("/api/v1/admin/events", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const result = await res.json();
+        setEvents(result.data?.events || result.data || []);
+      } else {
+        setError(`API error ${res.status}`);
+      }
+    } catch (e) {
+      setError("Network error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { fetchEvents(); }, []);
+
+  const filtered = events.filter(ev => {
+    const name = (ev.title || ev.name || "").toLowerCase();
+    const venue = getVenueText(ev).toLowerCase();
+    const matchSearch = !search || name.includes(search.toLowerCase()) || venue.includes(search.toLowerCase());
+    const matchStatus = statusFilter === "all" || ev.status === statusFilter;
+    return matchSearch && matchStatus;
+  });
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold tracking-widest uppercase mb-1" style={{ color: "#F59E0B" }}>Management</p>
+          <h1 className="text-2xl font-bold" style={{ color: "#f1f5f9" }}>Events</h1>
+          <p className="text-sm mt-1" style={{ color: "#64748b" }}>Manage and monitor all events</p>
+        </div>
+        <button
+          onClick={() => router.push("/admin/events/create")}
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold"
+          style={{ background: "#F59E0B", color: "#0f1729" }}
+        >
+          <Plus size={16} /> Create Event
+        </button>
+      </div>
+
+      {/* Stats row */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        {[
+          { label: "Total", value: fmt(events.length) },
+          { label: "Published", value: fmt(events.filter(e => e.status === "published").length) },
+          { label: "Draft", value: fmt(events.filter(e => e.status === "draft").length) },
+          { label: "Revenue", value: fmtMoney(events.reduce((s, e) => s + (e.revenue || 0), 0)) },
+        ].map(s => (
+          <div key={s.label} style={card}>
+            <p className="text-lg font-bold" style={{ color: "#f1f5f9" }}>{s.value}</p>
+            <p className="text-xs" style={{ color: "#64748b" }}>{s.label}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap gap-3">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#475569" }} />
+          <input
+            className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border"
+            style={{ background: "#141e35", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9", outline: "none" }}
+            placeholder="Search events..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+          />
+        </div>
+        <select
+          className="px-3 py-2.5 text-sm rounded-xl border"
+          style={{ background: "#141e35", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9" }}
+          value={statusFilter}
+          onChange={e => setStatusFilter(e.target.value)}
+        >
+          <option value="all">All Status</option>
+          <option value="published">Published</option>
+          <option value="draft">Draft</option>
+          <option value="upcoming">Upcoming</option>
+          <option value="completed">Completed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <button onClick={fetchEvents} className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm border"
+          style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
+          <RefreshCw size={14} /> Refresh
+        </button>
+      </div>
+
+      {error && (
+        <div className="p-3 rounded-xl text-sm" style={{ background: "rgba(239,68,68,0.1)", color: "#f87171" }}>
+          {error}
+        </div>
+      )}
+
+      {/* Events grid */}
+      {loading ? (
+        <div className="flex justify-center py-16">
+          <div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin" style={{ borderColor: "#F59E0B", borderTopColor: "transparent" }} />
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="text-center py-16">
+          <Calendar size={40} className="mx-auto mb-3" style={{ color: "#334155" }} />
+          <p className="text-sm" style={{ color: "#64748b" }}>
+            {search || statusFilter !== "all" ? "No events match your filters" : "No events yet"}
+          </p>
+          {!search && statusFilter === "all" && (
+            <button onClick={() => router.push("/admin/events/create")} className="mt-4 px-4 py-2 rounded-xl text-sm font-bold"
+              style={{ background: "#F59E0B", color: "#0f1729" }}>
+              Create First Event
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+          {filtered.map(ev => (
+            <div key={ev.id} style={card} className="hover:border-[rgba(245,158,11,0.3)] transition-colors">
+              <div className="flex items-start justify-between mb-3">
+                <div className="flex-1 min-w-0 mr-2">
+                  <p className="font-bold text-sm truncate" style={{ color: "#f1f5f9" }}>{ev.title || ev.name}</p>
+                  <p className="text-xs mt-0.5 flex items-center gap-1" style={{ color: "#64748b" }}>
+                    <Calendar size={11} />
+                    {fmtDate(ev.event_date || ev.startDate)}
+                  </p>
+                </div>
+                <StatusBadge status={ev.status} />
+              </div>
+
+              <p className="text-xs flex items-center gap-1 mb-4" style={{ color: "#475569" }}>
+                <MapPin size={11} />{getVenueText(ev)}
+              </p>
+
+              <div className="grid grid-cols-3 gap-3 text-center mb-4">
+                <div>
+                  <p className="text-base font-bold" style={{ color: "#3b82f6" }}>{fmt(ev.ticketsSold || 0)}</p>
+                  <p className="text-xs" style={{ color: "#475569" }}>Sold</p>
+                </div>
+                <div>
+                  <p className="text-base font-bold" style={{ color: "#10b981" }}>{fmtMoney(ev.revenue || 0)}</p>
+                  <p className="text-xs" style={{ color: "#475569" }}>Revenue</p>
+                </div>
+                <div>
+                  <p className="text-base font-bold" style={{ color: "#a78bfa" }}>{fmt(ev.capacity || 0)}</p>
+                  <p className="text-xs" style={{ color: "#475569" }}>Capacity</p>
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  onClick={() => router.push(`/admin/events/${ev.id}`)}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold border"
+                  style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8" }}
+                >
+                  <Eye size={13} /> View
+                </button>
+                <button
+                  onClick={() => router.push(`/admin/events/${ev.id}`)}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold border"
+                  style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8" }}
+                >
+                  <Edit size={13} /> Edit
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
