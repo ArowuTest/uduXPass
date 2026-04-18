@@ -85,18 +85,13 @@ type InitiatePaymentResponse struct {
 // InitiatePayment initiates payment for an order
 func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePaymentRequest) (*InitiatePaymentResponse, error) {
 	// Get order
-	fmt.Printf("[DEBUG] InitiatePayment: Looking for order ID: %s\n", req.OrderID.String())
 	order, err := s.orderRepo.GetByID(ctx, req.OrderID)
 	if err != nil {
-		fmt.Printf("[DEBUG] InitiatePayment: GetByID failed with error: %v\n", err)
 		return nil, entities.NewNotFoundError("order", "order not found")
 	}
-	fmt.Printf("[DEBUG] InitiatePayment: Order found: %s (status: %s, active: %v)\n", order.Code, order.Status, order.IsActive)
-	fmt.Printf("[DEBUG] InitiatePayment: ExpiresAt: %v, Now: %v, IsExpired: %v\n", order.ExpiresAt, time.Now(), order.IsExpired())
 
 	// Verify order can be paid
 	if !order.CanBePaid() {
-		fmt.Printf("[DEBUG] InitiatePayment: CanBePaid returned false (Status: %s, IsExpired: %v)\n", order.Status, order.IsExpired())
 		return nil, entities.NewBusinessRuleError("payment_not_allowed", "order cannot be paid (expired or already paid)", nil)
 	}
 
@@ -143,9 +138,15 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	}
 
 	if err != nil {
-		// Update payment status to failed
-		payment.MarkFailed()
-		s.paymentRepo.Update(ctx, payment)
+		// ISSUE-023 fix: MarkFailed() return value was silently discarded
+		if markErr := payment.MarkFailed(); markErr != nil {
+			// Payment may already be non-pending (e.g., retried) — log and continue
+			fmt.Printf("Warning: could not mark payment %s as failed (status=%s): %v\n",
+				payment.ID, payment.Status, markErr)
+		} else if updateErr := s.paymentRepo.Update(ctx, payment); updateErr != nil {
+			fmt.Printf("Warning: could not persist failed status for payment %s: %v\n",
+				payment.ID, updateErr)
+		}
 		return nil, fmt.Errorf("failed to initiate payment: %w", err)
 	}
 

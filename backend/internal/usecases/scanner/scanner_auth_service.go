@@ -43,10 +43,8 @@ func NewScannerAuthService(repoManager repositories.RepositoryManager, jwtSecret
 
 // Login authenticates a scanner user and returns JWT tokens.
 func (s *ScannerAuthService) Login(ctx context.Context, username, password, clientIP, userAgent string) (*entities.ScannerLoginResponse, error) {
-	fmt.Printf("DEBUG: Attempting to find scanner with username: %s\n", username)
 	scanner, err := s.repoManager.ScannerUsers().GetByUsername(ctx, username)
 	if err != nil {
-		fmt.Printf("DEBUG: GetByUsername failed with error: %v\n", err)
 		s.recordLoginAttempt(ctx, nil, clientIP, userAgent, false)
 		return &entities.ScannerLoginResponse{
 			Success: false,
@@ -54,7 +52,6 @@ func (s *ScannerAuthService) Login(ctx context.Context, username, password, clie
 		}, nil
 	}
 
-	fmt.Printf("DEBUG: Found scanner: %s, Status: %s\n", scanner.Username, scanner.Status)
 
 	// Check if account is locked
 	if scanner.IsLocked() {
@@ -83,7 +80,6 @@ func (s *ScannerAuthService) Login(ctx context.Context, username, password, clie
 		}, nil
 	}
 
-	fmt.Printf("DEBUG: Password verification successful!\n")
 
 	// Generate JWT tokens
 	accessToken, refreshToken, expiresIn, err := s.generateTokens(scanner)

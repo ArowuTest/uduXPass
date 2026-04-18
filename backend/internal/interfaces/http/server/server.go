@@ -81,7 +81,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	)
 	
 	passwordService := security.NewBcryptPasswordService(security.BcryptConfig{
-		Cost: 10, // Default bcrypt cost
+		Cost: 12, // ISSUE-024 fix: OWASP 2023 recommends min 12 (~250ms hash time)
 	})
 	
 	// Initialize use case services
@@ -239,44 +239,41 @@ func (s *Server) setupMiddleware() {
 	// Security response headers (ISSUE-011 fix: was defined but never applied)
 	s.router.Use(middleware.SecurityHeaders())
 
-	// CORS middleware
+	// CORS middleware — ISSUE-012 fix: wildcard only in development, never production
 	s.router.Use(func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
-		
+
 		// Determine if origin is allowed
 		allowOrigin := ""
 		if s.config.CORSAllowedOrigins != "" {
-			if s.config.CORSAllowedOrigins == "*" {
-				// Allow all origins (development only)
-				allowOrigin = "*"
-			} else {
-				// Check if origin is in allowed list
-				allowedOrigins := strings.Split(s.config.CORSAllowedOrigins, ",")
-				for _, allowed := range allowedOrigins {
-					if strings.TrimSpace(allowed) == origin {
-						allowOrigin = origin
-						break
-					}
+			// Explicit whitelist from env var (comma-separated)
+			allowedOrigins := strings.Split(s.config.CORSAllowedOrigins, ",")
+			for _, allowed := range allowedOrigins {
+				if strings.TrimSpace(allowed) == origin {
+					allowOrigin = origin
+					break
 				}
 			}
 		} else {
-			// Default behavior based on environment
-			if s.config.Environment == "development" || s.config.Environment == "sandbox" {
-				// Allow all origins in development/sandbox
-				allowOrigin = "*"
-			} else {
-				// Check against default allowed origins
-				defaultOrigins := []string{
+			// No env var configured — derive safe defaults by environment
+			switch s.config.Environment {
+			case "development", "sandbox", "test":
+				// Localhost origins allowed in dev/sandbox (wildcard avoided even here)
+				devOrigins := []string{
 					"http://localhost:3000",
 					"http://localhost:5173",
 					"http://localhost:8080",
+					"http://localhost:3001",
 				}
-				for _, allowed := range defaultOrigins {
+				for _, allowed := range devOrigins {
 					if allowed == origin {
 						allowOrigin = origin
 						break
 					}
 				}
+			default:
+				// production / staging: reject any unconfigured origin
+				// CORS_ALLOWED_ORIGINS must be set explicitly in .env
 			}
 		}
 		

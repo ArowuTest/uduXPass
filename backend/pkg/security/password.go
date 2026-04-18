@@ -82,22 +82,28 @@ func (s *BcryptPasswordService) ValidatePasswordStrength(password string) error 
 	if len(password) > 72 {
 		return fmt.Errorf("password must be at most 72 characters long")
 	}
-	
-	// Check for at least one uppercase letter
+
+	// Check for at least one uppercase, lowercase, digit, and special character
 	hasUpper := false
 	hasLower := false
 	hasDigit := false
-	
+	hasSpecial := false
+
 	for _, char := range password {
-		if char >= 'A' && char <= 'Z' {
+		switch {
+		case char >= 'A' && char <= 'Z':
 			hasUpper = true
-		} else if char >= 'a' && char <= 'z' {
+		case char >= 'a' && char <= 'z':
 			hasLower = true
-		} else if char >= '0' && char <= '9' {
+		case char >= '0' && char <= '9':
 			hasDigit = true
+		default:
+			// Any non-alphanumeric character counts as special
+			// (covers !@#$%^&*()_+-=[]{}|;':",.<>?/`~ etc.)
+			hasSpecial = true
 		}
 	}
-	
+
 	if !hasUpper {
 		return fmt.Errorf("password must contain at least one uppercase letter")
 	}
@@ -107,6 +113,10 @@ func (s *BcryptPasswordService) ValidatePasswordStrength(password string) error 
 	if !hasDigit {
 		return fmt.Errorf("password must contain at least one digit")
 	}
-	
+	// ISSUE-010 fix: add special character requirement per SRS NFR-Security-1
+	if !hasSpecial {
+		return fmt.Errorf("password must contain at least one special character (!@#$%^&* etc.)")
+	}
+
 	return nil
 }
