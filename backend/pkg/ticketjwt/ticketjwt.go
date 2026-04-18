@@ -1,0 +1,227 @@
+package ticketjwt
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+)
+
+// Claims are the fields embedded in every ticket QR code JWT.
+// Signed with RSA-2048 private key (backend only).
+// Verified with RSA public key (scanner — cannot forge).
+type Claims struct {
+	TicketID     string `json:"tid"`
+	EventID      string `json:"eid"`
+	SerialNumber string `json:"sn"`
+	OrderLineID  string `json:"olid"`
+	jwt.RegisteredClaims
+}
+
+// Signer signs ticket JWTs with an RSA-2048 private key.
+// Only the backend payment service holds a Signer.
+type Signer struct {
+	privateKey *rsa.PrivateKey
+}
+
+// Verifier verifies ticket JWTs using the RSA public key.
+// Scanners and any read-only service hold a Verifier — they cannot forge tokens.
+type Verifier struct {
+	publicKey *rsa.PublicKey
+}
+
+// NewSignerFromPEM creates a Signer from a PEM-encoded RSA private key.
+// The PEM may contain literal \n escape sequences (common when stored in env vars)
+// or actual newlines — both are handled.
+func NewSignerFromPEM(privateKeyPEM string) (*Signer, error) {
+	block, err := decodePEM(privateKeyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("ticketjwt: failed to decode private key PEM: %w", err)
+	}
+
+	var privateKey *rsa.PrivateKey
+
+	switch block.Type {
+	case "RSA PRIVATE KEY":
+		privateKey, err = x509.ParsePKCS1PrivateKey(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("ticketjwt: failed to parse PKCS1 private key: %w", err)
+		}
+	case "PRIVATE KEY":
+		key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("ticketjwt: failed to parse PKCS8 private key: %w", err)
+		}
+		var ok bool
+		privateKey, ok = key.(*rsa.PrivateKey)
+		if !ok {
+			return nil, errors.New("ticketjwt: PEM key is not an RSA private key")
+		}
+	default:
+		return nil, fmt.Errorf("ticketjwt: unsupported PEM block type: %s", block.Type)
+	}
+
+	return &Signer{privateKey: privateKey}, nil
+}
+
+// NewVerifierFromPEM creates a Verifier from a PEM-encoded RSA public key.
+func NewVerifierFromPEM(publicKeyPEM string) (*Verifier, error) {
+	block, err := decodePEM(publicKeyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("ticketjwt: failed to decode public key PEM: %w", err)
+	}
+
+	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("ticketjwt: failed to parse public key: %w", err)
+	}
+
+	rsaPub, ok := pub.(*rsa.PublicKey)
+	if !ok {
+		return nil, errors.New("ticketjwt: PEM key is not an RSA public key")
+	}
+
+	return &Verifier{publicKey: rsaPub}, nil
+}
+
+// NewVerifierFromSigner extracts a Verifier from a Signer.
+// Useful in tests and local development where both keys are available.
+func NewVerifierFromSigner(s *Signer) *Verifier {
+	return &Verifier{publicKey: &s.privateKey.PublicKey}
+}
+
+// Sign creates a signed RS256 JWT for a ticket QR code.
+// Tickets do not expire — validity is controlled by the ticket status in the DB.
+func (s *Signer) Sign(ticketID, eventID uuid.UUID, serialNumber string, orderLineID uuid.UUID) (string, error) {
+	claims := &Claims{
+		TicketID:     ticketID.String(),
+		EventID:      eventID.String(),
+		SerialNumber: serialNumber,
+		OrderLineID:  orderLineID.String(),
+		RegisteredClaims: jwt.RegisteredClaims{
+			IssuedAt: jwt.NewNumericDate(time.Now()),
+			Issuer:   "uduxpass-tickets",
+			Subject:  ticketID.String(),
+		},
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	signed, err := token.SignedString(s.privateKey)
+	if err != nil {
+		return "", fmt.Errorf("ticketjwt: failed to sign ticket JWT: %w", err)
+	}
+
+	return signed, nil
+}
+
+// Verify parses and validates a ticket QR code JWT using the RSA public key.
+// Returns the claims on success. Rejects tokens with wrong algorithm (alg confusion attack).
+func (v *Verifier) Verify(tokenString string) (*Claims, error) {
+	token, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (interface{}, error) {
+		// Enforce RS256 — reject HS256 / none / any other method
+		if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
+			return nil, fmt.Errorf("ticketjwt: unexpected signing method: %v", token.Header["alg"])
+		}
+		return v.publicKey, nil
+	})
+
+	if err != nil {
+		return nil, fmt.Errorf("ticketjwt: token verification failed: %w", err)
+	}
+
+	claims, ok := token.Claims.(*Claims)
+	if !ok || !token.Valid {
+		return nil, errors.New("ticketjwt: invalid token claims")
+	}
+
+	if claims.TicketID == "" || claims.EventID == "" {
+		return nil, errors.New("ticketjwt: token missing required claims (tid, eid)")
+	}
+
+	return claims, nil
+}
+
+// PublicKeyPEM returns the PEM-encoded RSA public key from a Signer.
+// Use this to distribute the public key to scanner apps.
+func (s *Signer) PublicKeyPEM() (string, error) {
+	pubBytes, err := x509.MarshalPKIXPublicKey(&s.privateKey.PublicKey)
+	if err != nil {
+		return "", fmt.Errorf("ticketjwt: failed to marshal public key: %w", err)
+	}
+
+	pemBlock := &pem.Block{
+		Type:  "PUBLIC KEY",
+		Bytes: pubBytes,
+	}
+
+	return string(pem.EncodeToMemory(pemBlock)), nil
+}
+
+// GenerateKeyPair generates a new RSA-2048 key pair and returns both as PEM strings.
+// Use this ONCE at setup to generate keys; store them securely in your secrets manager.
+func GenerateKeyPair() (privateKeyPEM, publicKeyPEM string, err error) {
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return "", "", fmt.Errorf("ticketjwt: failed to generate RSA key pair: %w", err)
+	}
+
+	// Encode private key
+	privateBytes := x509.MarshalPKCS1PrivateKey(privateKey)
+	privatePEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: privateBytes,
+	})
+
+	// Encode public key
+	publicBytes, err := x509.MarshalPKIXPublicKey(&privateKey.PublicKey)
+	if err != nil {
+		return "", "", fmt.Errorf("ticketjwt: failed to marshal public key: %w", err)
+	}
+	publicPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "PUBLIC KEY",
+		Bytes: publicBytes,
+	})
+
+	return string(privatePEM), string(publicPEM), nil
+}
+
+// LoadFromEnv loads signer/verifier from standard environment variables.
+// TICKET_JWT_PRIVATE_KEY_PEM — required for signing (payment service)
+// TICKET_JWT_PUBLIC_KEY_PEM  — required for verification (scanner service)
+func LoadSignerFromEnv() (*Signer, error) {
+	pem := os.Getenv("TICKET_JWT_PRIVATE_KEY_PEM")
+	if pem == "" {
+		return nil, errors.New("ticketjwt: TICKET_JWT_PRIVATE_KEY_PEM environment variable not set")
+	}
+	return NewSignerFromPEM(pem)
+}
+
+func LoadVerifierFromEnv() (*Verifier, error) {
+	pemStr := os.Getenv("TICKET_JWT_PUBLIC_KEY_PEM")
+	if pemStr == "" {
+		return nil, errors.New("ticketjwt: TICKET_JWT_PUBLIC_KEY_PEM environment variable not set")
+	}
+	return NewVerifierFromPEM(pemStr)
+}
+
+// decodePEM handles both real newlines and literal \n escape sequences,
+// which is common when PEM keys are stored in environment variables.
+func decodePEM(pemStr string) (*pem.Block, error) {
+	// Replace literal \n with actual newlines (env var encoding)
+	normalized := strings.ReplaceAll(pemStr, `\n`, "\n")
+
+	block, _ := pem.Decode([]byte(normalized))
+	if block == nil {
+		return nil, errors.New("failed to decode PEM block — check key format")
+	}
+
+	return block, nil
+}

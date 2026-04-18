@@ -32,6 +32,7 @@ import (
 	"github.com/uduxpass/backend/internal/usecases/scanner"
 	"github.com/uduxpass/backend/pkg/jwt"
 	"github.com/uduxpass/backend/pkg/security"
+	"github.com/uduxpass/backend/pkg/ticketjwt"
 )
 
 // Config holds server configuration
@@ -130,6 +131,16 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// MoMo provider - implemented via Paystack mobile money channel
 	momoProvider := payments.NewMoMoProvider(paystackSecretKey, frontendURL)
 	
+	// Load RSA key pair for ticket JWT signing (RS256)
+	// Private key: backend payment service only (signs tickets)
+	// Public key:  scanner service only (verifies, cannot forge)
+	ticketSigner, err := ticketjwt.LoadSignerFromEnv()
+	if err != nil {
+		panic(fmt.Sprintf("TICKET_JWT_PRIVATE_KEY_PEM not set or invalid: %v\n"+
+			"Run: go run ./cmd/genkeys to generate a key pair", err))
+	}
+	ticketVerifier := ticketjwt.NewVerifierFromSigner(ticketSigner)
+
 	paymentService := paymentservice.NewPaymentService(
 		dbManager.Payments(),
 		dbManager.Orders(),
@@ -141,12 +152,13 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		*paystackProvider,
 		dbManager.UnitOfWork(),
 		emailService,
-		config.JWTSecret,
+		ticketSigner,
 	)
 	
 	scannerAuthService := scanner.NewScannerAuthService(
 		dbManager,
 		config.JWTSecret,
+		ticketVerifier,
 	)
 	
 	// Initialize handlers

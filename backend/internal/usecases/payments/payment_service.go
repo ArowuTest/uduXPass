@@ -6,13 +6,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/domain/services"
 	"github.com/uduxpass/backend/internal/infrastructure/payments"
 	"github.com/uduxpass/backend/pkg/qrcode"
+	"github.com/uduxpass/backend/pkg/ticketjwt"
 )
 
 // PaymentService handles payment processing use cases
@@ -28,7 +28,7 @@ type PaymentService struct {
 	unitOfWork        repositories.UnitOfWork
 	qrGenerator       *qrcode.Generator
 	emailService      services.EmailService
-	jwtSecret         []byte
+	ticketSigner      *ticketjwt.Signer
 }
 
 // NewPaymentService creates a new payment service
@@ -42,8 +42,8 @@ func NewPaymentService(
 	momoProvider payments.MoMoProvider,
 	paystackProvider payments.PaystackProvider,
 	unitOfWork repositories.UnitOfWork,
-	emailService services.EmailService,
-	jwtSecret string,
+	emailService      services.EmailService,
+	ticketSigner      *ticketjwt.Signer,
 ) *PaymentService {
 	return &PaymentService{
 		paymentRepo:       paymentRepo,
@@ -57,7 +57,7 @@ func NewPaymentService(
 		unitOfWork:        unitOfWork,
 		qrGenerator:       qrcode.NewGenerator(),
 		emailService:      emailService,
-		jwtSecret:         []byte(jwtSecret),
+		ticketSigner:      ticketSigner,
 	}
 }
 
@@ -391,14 +391,7 @@ func (s *PaymentService) verifyPaystackPayment(ctx context.Context, payment *ent
 	return verified, response, nil
 }
 
-// ticketJWTClaims defines the claims embedded in each ticket's QR code JWT
-type ticketJWTClaims struct {
-	TicketID     string `json:"tid"`
-	EventID      string `json:"eid"`
-	SerialNumber string `json:"sn"`
-	OrderLineID  string `json:"olid"`
-	jwt.RegisteredClaims
-}
+// ticketJWTClaims — kept for reference; actual signing now uses pkg/ticketjwt (RS256).
 
 // generateTickets generates tickets for a paid order.
 // For each order line it:
@@ -505,24 +498,14 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 	return nil
 }
 
-// signTicketJWT creates a signed HS256 JWT for embedding in the ticket QR code.
-// The JWT contains the ticket ID, event ID, serial number, and order line ID.
-// Tickets do not expire — validity is controlled by the ticket's status in the DB.
+// signTicketJWT creates a signed RS256 JWT for embedding in the ticket QR code.
+// Uses RSA-2048 asymmetric signing: private key (backend only) signs;
+// scanner verifies with public key only — cannot forge tickets.
 func (s *PaymentService) signTicketJWT(ticketID, eventID uuid.UUID, serialNumber string, orderLineID uuid.UUID) (string, error) {
-	claims := ticketJWTClaims{
-		TicketID:     ticketID.String(),
-		EventID:      eventID.String(),
-		SerialNumber: serialNumber,
-		OrderLineID:  orderLineID.String(),
-		RegisteredClaims: jwt.RegisteredClaims{
-			IssuedAt: jwt.NewNumericDate(time.Now()),
-			Issuer:   "uduxpass-tickets",
-			Subject:  ticketID.String(),
-		},
+	if s.ticketSigner == nil {
+		return "", fmt.Errorf("ticket JWT signer not configured — set TICKET_JWT_PRIVATE_KEY_PEM")
 	}
-
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(s.jwtSecret)
+	return s.ticketSigner.Sign(ticketID, eventID, serialNumber, orderLineID)
 }
 
 // generateTicketSerialNumber generates a human-readable serial number.

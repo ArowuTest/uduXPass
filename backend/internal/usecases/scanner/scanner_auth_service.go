@@ -8,40 +8,36 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	pkgjwt "github.com/uduxpass/backend/pkg/jwt"
+	"github.com/uduxpass/backend/pkg/ticketjwt"
 )
 
-// ticketJWTClaims mirrors the claims structure used by the payment service when
-// signing ticket QR codes. The scanner verifies the signature before any DB lookup.
-type ticketJWTClaims struct {
-	TicketID     string `json:"tid"`
-	EventID      string `json:"eid"`
-	SerialNumber string `json:"sn"`
-	OrderLineID  string `json:"olid"`
-	jwt.RegisteredClaims
-}
+// ticketJWTClaims is an alias for the canonical claims type in pkg/ticketjwt.
+// Using the shared type ensures field names stay consistent across the codebase.
+type ticketJWTClaims = ticketjwt.Claims
 
 // ScannerAuthService handles scanner authentication, session management, and ticket validation.
 type ScannerAuthService struct {
-	repoManager     repositories.RepositoryManager
-	jwtService      pkgjwt.Service
-	ticketJWTSecret []byte // same secret used by PaymentService to sign ticket JWTs
+	repoManager      repositories.RepositoryManager
+	jwtService       pkgjwt.Service
+	ticketVerifier   *ticketjwt.Verifier // RSA public key only — cannot forge tickets
 }
 
 // NewScannerAuthService creates a new scanner authentication service.
-// jwtSecret is used both for scanner session JWTs and for verifying ticket QR code JWTs.
-func NewScannerAuthService(repoManager repositories.RepositoryManager, jwtSecret string) *ScannerAuthService {
+// jwtSecret is used for scanner session JWTs only.
+// ticketVerifier holds the RSA public key for verifying ticket QR code JWTs.
+// The verifier cannot sign — it is safe to run in the scanner service.
+func NewScannerAuthService(repoManager repositories.RepositoryManager, jwtSecret string, ticketVerifier *ticketjwt.Verifier) *ScannerAuthService {
 	jwtService := pkgjwt.NewJWTService(jwtSecret, 15*time.Minute, 7*24*time.Hour, "uduxpass-scanner")
 	return &ScannerAuthService{
-		repoManager:     repoManager,
-		jwtService:      jwtService,
-		ticketJWTSecret: []byte(jwtSecret),
+		repoManager:    repoManager,
+		jwtService:     jwtService,
+		ticketVerifier: ticketVerifier,
 	}
 }
 
@@ -388,32 +384,13 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 	return response, nil
 }
 
-// verifyTicketJWT parses and verifies the HMAC-SHA256 signature of a ticket QR code JWT.
-// Returns the claims on success, or an error if the token is invalid or tampered.
+// verifyTicketJWT parses and verifies the RS256 signature of a ticket QR code JWT.
+// Uses only the RSA public key — the scanner cannot forge tickets.
 func (s *ScannerAuthService) verifyTicketJWT(tokenString string) (*ticketJWTClaims, error) {
-	token, err := jwt.ParseWithClaims(tokenString, &ticketJWTClaims{}, func(token *jwt.Token) (interface{}, error) {
-		// Enforce HMAC signing method — reject asymmetric key attacks
-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
-		}
-		return s.ticketJWTSecret, nil
-	})
-
-	if err != nil {
-		return nil, fmt.Errorf("ticket JWT verification failed: %w", err)
+	if s.ticketVerifier == nil {
+		return nil, fmt.Errorf("ticket JWT verifier not configured — set TICKET_JWT_PUBLIC_KEY_PEM")
 	}
-
-	claims, ok := token.Claims.(*ticketJWTClaims)
-	if !ok || !token.Valid {
-		return nil, fmt.Errorf("invalid ticket JWT claims")
-	}
-
-	// Validate required claims are present
-	if claims.TicketID == "" || claims.EventID == "" {
-		return nil, fmt.Errorf("ticket JWT missing required claims")
-	}
-
-	return claims, nil
+	return s.ticketVerifier.Verify(tokenString)
 }
 
 // recordValidationEvent records a ticket validation event in the ticket_validations table.
