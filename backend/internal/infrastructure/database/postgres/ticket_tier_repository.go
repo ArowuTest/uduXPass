@@ -565,3 +565,53 @@ func (r *ticketTierRepository) IncrementSold(ctx context.Context, tierID uuid.UU
 
 	return nil
 }
+
+// AtomicClaimCapacity atomically claims capacity for a ticket tier (ISSUE-013 fix).
+//
+// Replaces the non-atomic two-step read-then-hold that was vulnerable to TOCTOU
+// race conditions under concurrent load (two goroutines could both read "3 available",
+// both proceed, and both create holds — overselling the tier).
+//
+// This implementation executes a SINGLE UPDATE that:
+//  1. Increments held_count by the requested quantity
+//  2. Only succeeds if (quota - sold - held_count) >= quantity
+//
+// The WHERE clause enforces atomicity — any concurrent claim that would violate the
+// capacity constraint will affect 0 rows and return ErrInsufficientTickets.
+//
+// Column assumptions (add via migration if not present):
+//   - ticket_tiers.held_count INT NOT NULL DEFAULT 0
+//   - ticket_tiers.sold       INT NOT NULL DEFAULT 0
+//   - ticket_tiers.quota      INT NOT NULL
+func (r *ticketTierRepository) AtomicClaimCapacity(ctx context.Context, tierID uuid.UUID, quantity int) error {
+	query := `
+		UPDATE ticket_tiers
+		SET    held_count = held_count + $1,
+		       updated_at = NOW()
+		WHERE  id         = $2
+		  AND  is_active  = true
+		  AND  is_on_sale = true
+		  AND  (quota - sold - held_count) >= $1`
+
+	result, err := r.db.ExecContext(ctx, query, quantity, tierID)
+	if err != nil {
+		return fmt.Errorf("atomic claim failed for tier %s: %w", tierID, err)
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to read rows affected for tier %s: %w", tierID, err)
+	}
+
+	switch rowsAffected {
+	case 0:
+		// Either tier not found, not on sale, or insufficient capacity
+		return entities.ErrInsufficientTickets
+	case 1:
+		return nil
+	default:
+		// Should never happen (WHERE id = $2 is unique)
+		return fmt.Errorf("unexpected rows affected (%d) for tier %s", rowsAffected, tierID)
+	}
+}
+

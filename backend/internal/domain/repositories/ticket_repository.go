@@ -111,6 +111,13 @@ type TicketTierRepository interface {
 
 	// IncrementSold atomically increments the sold count for a ticket tier by the given quantity
 	IncrementSold(ctx context.Context, tierID uuid.UUID, quantity int) error
+
+	// AtomicClaimCapacity atomically claims capacity for a ticket tier.
+	// It executes a single UPDATE ... WHERE (capacity - sold_count - held_count) >= quantity
+	// and returns ErrInsufficientTickets if the claim cannot be satisfied (ISSUE-013 fix).
+	// This replaces the two-step GetAvailableQuantity + CreateInventoryHold pattern
+	// which was susceptible to TOCTOU race conditions under concurrent load.
+	AtomicClaimCapacity(ctx context.Context, tierID uuid.UUID, quantity int) error
 }
 
 // PaymentRepository defines the interface for payment persistence operations

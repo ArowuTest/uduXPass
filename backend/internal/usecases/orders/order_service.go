@@ -37,7 +37,7 @@ func NewOrderService(
 		eventRepo:         eventRepo,
 		ticketTierRepo:    ticketTierRepo,
 		userRepo:          userRepo,
-		holdDuration:      15 * time.Minute, // 15 minutes hold
+		holdDuration:      10 * time.Minute, // SRS §3.2: 10-minute hold window (was 15)
 	}
 }
 
@@ -182,22 +182,22 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	// Process each order line
 	for _, lineItem := range req.GetOrderLines() {
 		// Get ticket tier
+		// Fetch tier price
 		ticketTier, err := s.ticketTierRepo.GetByID(ctx, lineItem.TicketTierID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get ticket tier: %w", err)
 		}
 
-		// Check availability
-		available, err := s.ticketTierRepo.GetAvailableQuantity(ctx, lineItem.TicketTierID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to check availability: %w", err)
+		// ISSUE-013 fix: Atomic check-and-claim replaces the two-step
+		// GetAvailableQuantity + CreateInventoryHold pattern that was
+		// susceptible to TOCTOU race conditions under concurrent load.
+		// AtomicClaimCapacity executes a single UPDATE ... WHERE remaining >= qty
+		// and returns ErrInsufficientTickets if the reservation fails.
+		if err := s.ticketTierRepo.AtomicClaimCapacity(ctx, lineItem.TicketTierID, lineItem.Quantity); err != nil {
+			return nil, err // ErrInsufficientTickets or DB error
 		}
 
-		if available < lineItem.Quantity {
-			return nil, entities.ErrInsufficientTickets
-		}
-
-		// Create inventory hold
+		// Create inventory hold record (audit trail — the atomic claim above is the gate)
 		inventoryHold := entities.NewInventoryHold(
 			order.ID,
 			lineItem.TicketTierID,
