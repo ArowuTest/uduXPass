@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
+import { useAuthStore } from "@/store/auth";
 import {
   LayoutDashboard, CalendarDays, ShoppingCart, Users, Scan,
   CreditCard, Building, BarChart3, Settings, LogOut, Menu, X,
@@ -26,24 +27,24 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [adminName, setAdminName] = useState("Admin");
+  const adminToken = useAuthStore(state => state.adminToken);
 
   useEffect(() => {
-    const token = localStorage.getItem("adminToken");
-    if (!token && pathname !== "/admin/login") {
+    if (!adminToken && pathname !== "/admin/login") {
       router.push("/admin/login");
     }
     try {
-      const raw = localStorage.getItem("adminUser");
+      const raw = typeof window !== "undefined" ? sessionStorage.getItem("adminUser") : null;
       if (raw) {
         const u = JSON.parse(raw);
         setAdminName(u.firstName || u.first_name || u.email || "Admin");
       }
     } catch {}
-  }, [pathname]);
+  }, [pathname, adminToken, router]);
 
   const handleLogout = () => {
-    localStorage.removeItem("adminToken");
-    localStorage.removeItem("adminUser");
+    useAuthStore.getState().clearAdmin();
+    if (typeof window !== "undefined") sessionStorage.removeItem("adminUser");
     router.push("/admin/login");
   };
 

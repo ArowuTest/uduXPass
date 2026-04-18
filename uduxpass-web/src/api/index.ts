@@ -156,18 +156,7 @@ export const ordersApi = {
     api.get(`/user/orders/${orderId}`),
   cancel:    (orderId: string) =>
     api.post(`/orders/${orderId}/cancel`),
-  initiatePayment: (
-    orderId: string,
-    method: "momo" | "card",
-    customerInfo: Record<string, string>,
-    callbackURL?: string,
-  ) =>
-    api.post("/payments/initiate", {
-      order_id:       orderId,
-      payment_method: method === "card" ? "paystack" : "momo",
-      customer_info:  customerInfo,
-      callback_url:   callbackURL,
-    }),
+  // FE-013: initiatePayment removed — use paymentsApi.initiate() instead (avoids API drift)
 };
 
 /* ── Tickets endpoints ──────────────────────────────────────────────────── */

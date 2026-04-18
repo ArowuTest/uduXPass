@@ -18,9 +18,7 @@ export default function ScannerLoginPage() {
     try {
       const res = await scannerApiClient.login({ username, password });
       if (res.access_token && res.scanner) {
-        localStorage.setItem("scanner_token", res.access_token);
-        if (res.refresh_token) localStorage.setItem("scanner_refresh_token", res.refresh_token);
-        localStorage.setItem("scanner_user", JSON.stringify(res.scanner));
+        // FE-002: token storage handled inside scannerApiClient.login()
         toast.success(`Welcome, ${res.scanner.name || res.scanner.username}!`);
         router.push("/scanner/dashboard");
       } else {

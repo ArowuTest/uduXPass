@@ -5,6 +5,7 @@
 
 import {
   getCachedTicket,
+  updateTicketStatus,
   saveOfflineValidation,
   addToSyncQueue,
   type OfflineTicket,
@@ -12,6 +13,7 @@ import {
 } from './offlineDB';
 // isOnline helper inlined
 function isOnline(): boolean { return typeof navigator !== 'undefined' ? navigator.onLine : true; }
+const isDev = process.env.NODE_ENV === 'development';
 
 export interface ValidationResult {
   success: boolean;
@@ -35,7 +37,7 @@ export async function validateTicketOffline(
   sessionId: string
 ): Promise<ValidationResult> {
   try {
-    console.log('[Offline] Validating ticket offline:', qrCode);
+    if (isDev) console.log('[Offline] Validating ticket offline:', qrCode);
 
     // Get cached ticket
     const cachedTicket = await getCachedTicket(qrCode);
@@ -121,9 +123,9 @@ export async function validateTicketOffline(
       };
     }
 
-    // Ticket is valid - mark as used locally
-    cachedTicket.status = 'used';
-    
+    // Ticket is valid — persist 'used' status to IndexedDB (FE-005)
+    await updateTicketStatus(qrCode, 'used');
+
     // Save validation
     const validation: OfflineValidation = {
       id: `val_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
@@ -149,7 +151,7 @@ export async function validateTicketOffline(
       retry_count: 0,
     });
 
-    console.log('[Offline] Ticket validated successfully offline');
+    if (isDev) console.log('[Offline] Ticket validated successfully offline');
 
     return {
       success: true,
@@ -164,7 +166,7 @@ export async function validateTicketOffline(
       },
     };
   } catch (error) {
-    console.error('[Offline] Validation error:', error);
+    if (isDev) console.error('[Offline] Validation error:', error);
     
     return {
       success: false,
@@ -196,7 +198,7 @@ export async function syncOfflineValidations(
   
   const unsyncedValidations = await getUnsyncedValidations();
   
-  console.log(`[Offline] Syncing ${unsyncedValidations.length} offline validations...`);
+  if (isDev) console.log(`[Offline] Syncing ${unsyncedValidations.length} offline validations...`);
   
   let synced = 0;
   let failed = 0;
@@ -211,16 +213,16 @@ export async function syncOfflineValidations(
       await markValidationSynced(validation.id);
       synced++;
       
-      console.log('[Offline] Synced validation:', validation.id);
+      if (isDev) console.log('[Offline] Synced validation:', validation.id);
     } catch (error) {
       failed++;
       const errorMsg = error instanceof Error ? error.message : 'Unknown error';
       errors.push(`${validation.qr_code}: ${errorMsg}`);
-      console.error('[Offline] Failed to sync validation:', validation.id, error);
+      if (isDev) console.error('[Offline] Failed to sync validation:', validation.id, error);
     }
   }
   
-  console.log(`[Offline] Sync complete: ${synced} synced, ${failed} failed`);
+  if (isDev) console.log(`[Offline] Sync complete: ${synced} synced, ${failed} failed`);
   
   return { synced, failed, errors };
 }

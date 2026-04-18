@@ -14,17 +14,23 @@ import { toast } from "sonner";
 type PaymentMethod = "card" | "momo";
 type CheckoutStep = "summary" | "payment" | "processing";
 
-// 10 minutes = 600 seconds (SRS FR-2.1)
-const HOLD_DURATION = 600;
+// FE-010: timer driven from server's expires_at when available (fallback 10 min)
+const FALLBACK_HOLD = 600;
 
-function useCountdown(seconds: number) {
-  const [remaining, setRemaining] = useState(seconds);
+function useCountdown(expiresAt: number | null) {
+  const calcRemaining = () => {
+    if (expiresAt) return Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+    return FALLBACK_HOLD;
+  };
+  const [remaining, setRemaining] = useState(calcRemaining);
   const ref = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    ref.current = setInterval(() => setRemaining(r => Math.max(0, r - 1)), 1000);
+    setRemaining(calcRemaining());
+    ref.current = setInterval(() => setRemaining(calcRemaining), 1000);
     return () => { if (ref.current) clearInterval(ref.current); };
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expiresAt]);
 
   const mm = String(Math.floor(remaining / 60)).padStart(2, "0");
   const ss = String(remaining % 60).padStart(2, "0");
@@ -46,7 +52,9 @@ function CheckoutPageInner() {
   const [error, setError] = useState("");
   const [eventData, setEventData] = useState<any>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
-  const { remaining, formatted, expired } = useCountdown(HOLD_DURATION);
+  // FE-010: hold server's expires_at (ms epoch) for accurate countdown
+  const [orderExpiresAt, setOrderExpiresAt] = useState<number | null>(null);
+  const { remaining, formatted, expired } = useCountdown(orderExpiresAt);
 
   // Redirect to login if not authenticated
   useEffect(() => {
@@ -88,7 +96,14 @@ function CheckoutPageInner() {
     setLoading(true);
     try {
       const res = await ordersApi.create({ event_id: eventId, items });
-      setOrderId(res.data.data.id);
+      const orderData = res.data.data;
+      setOrderId(orderData.id);
+      // FE-010: use server expires_at if present, else fall back to 10-min from now
+      if (orderData.expires_at) {
+        setOrderExpiresAt(new Date(orderData.expires_at).getTime());
+      } else {
+        setOrderExpiresAt(Date.now() + 600_000);
+      }
       setStep("payment");
     } catch (err: any) {
       setError(err?.response?.data?.message ?? "Failed to create order");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -18,33 +18,26 @@ interface OrderData {
   payment_method: string; paid_at: string;
 }
 
-const MOCK_ORDER: OrderData = {
-  id: "ord_demo", code: "UDUX-7A3F", event_name: "Davido: 5IVE THE CONCERT (Lagos)",
-  event_date: "2026-07-18T20:00:00Z", event_venue: "Eko Convention Centre, Lagos",
-  total_amount: 80000, payment_method: "card", paid_at: new Date().toISOString(),
-  tickets: [
-    { id: "tkt_1", serial_number: "UDUX-VIP-001234", tier_name: "VIP Experience", price: 40000 },
-    { id: "tkt_2", serial_number: "UDUX-VIP-001235", tier_name: "VIP Experience", price: 40000 },
-  ],
-};
-
-export default function OrderConfirmationPage() {
+function OrderConfirmationInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const orderId = searchParams.get("order_id");
   const [order, setOrder] = useState<OrderData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
   useEffect(() => {
-    const fetch = async () => {
-      if (!orderId) { setOrder(MOCK_ORDER); setLoading(false); return; }
+    const fetchOrder = async () => {
+      if (!orderId) { setError(true); setLoading(false); return; }
       try {
         const res = await ordersApi.getById(orderId);
         setOrder(res.data.data);
-      } catch { setOrder(MOCK_ORDER); }
+      } catch {
+        setError(true);
+      }
       finally { setLoading(false); }
     };
-    fetch();
+    fetchOrder();
   }, [orderId]);
 
   const handleShare = async () => {
@@ -56,7 +49,12 @@ export default function OrderConfirmationPage() {
   };
 
   if (loading) return <div className="min-h-screen flex items-center justify-center"><Spinner className="w-10 h-10" /></div>;
-  if (!order) return null;
+  if (error || !order) return (
+    <div className="min-h-screen flex flex-col items-center justify-center gap-4 text-center px-4">
+      <p className="text-[var(--color-text-muted)]">Order not found or could not be loaded.</p>
+      <Button variant="outline" onClick={() => router.push(ROUTES.DASHBOARD)}>Back to Dashboard</Button>
+    </div>
+  );
 
   return (
     <div className="min-h-screen py-12 px-4">
@@ -117,10 +115,18 @@ export default function OrderConfirmationPage() {
           </Button>
           <div className="grid grid-cols-2 gap-3">
             <Button variant="outline" onClick={handleShare}><Share2 className="w-4 h-4 mr-2" />Share</Button>
-            <Button variant="outline" onClick={() => toast.info("PDF download coming soon")}><Download className="w-4 h-4 mr-2" />PDF</Button>
+            <Button variant="outline" onClick={() => window.print()}><Download className="w-4 h-4 mr-2" />PDF</Button>
           </div>
         </motion.div>
       </motion.div>
     </div>
+  );
+}
+
+export default function OrderConfirmationPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><Spinner className="w-10 h-10" /></div>}>
+      <OrderConfirmationInner />
+    </Suspense>
   );
 }

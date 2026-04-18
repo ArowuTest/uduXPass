@@ -13,6 +13,8 @@ const STORES = {
   SYNC_QUEUE: 'sync_queue',
 } as const;
 
+const isDev = process.env.NODE_ENV === 'development';
+
 export interface OfflineTicket {
   qr_code: string;
   ticket_id: string;
@@ -49,18 +51,18 @@ export async function initOfflineDB(): Promise<IDBDatabase> {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
 
     request.onerror = () => {
-      console.error('[OfflineDB] Failed to open database:', request.error);
+      if (isDev) console.error('[OfflineDB] Failed to open database:', request.error);
       reject(request.error);
     };
 
     request.onsuccess = () => {
-      console.log('[OfflineDB] Database opened successfully');
+      if (isDev) console.log('[OfflineDB] Database opened successfully');
       resolve(request.result);
     };
 
     request.onupgradeneeded = (event) => {
       const db = (event.target as IDBOpenDBRequest).result;
-      console.log('[OfflineDB] Upgrading database schema...');
+      if (isDev) console.log('[OfflineDB] Upgrading database schema...');
 
       // Tickets store - for offline validation
       if (!db.objectStoreNames.contains(STORES.TICKETS)) {
@@ -68,7 +70,7 @@ export async function initOfflineDB(): Promise<IDBDatabase> {
         ticketStore.createIndex('event_id', 'event_id', { unique: false });
         ticketStore.createIndex('status', 'status', { unique: false });
         ticketStore.createIndex('cached_at', 'cached_at', { unique: false });
-        console.log('[OfflineDB] Created tickets store');
+        if (isDev) console.log('[OfflineDB] Created tickets store');
       }
 
       // Validations store - for offline scan history
@@ -77,7 +79,7 @@ export async function initOfflineDB(): Promise<IDBDatabase> {
         validationStore.createIndex('session_id', 'session_id', { unique: false });
         validationStore.createIndex('synced', 'synced', { unique: false });
         validationStore.createIndex('validated_at', 'validated_at', { unique: false });
-        console.log('[OfflineDB] Created validations store');
+        if (isDev) console.log('[OfflineDB] Created validations store');
       }
 
       // Sync queue store - for pending syncs
@@ -85,7 +87,7 @@ export async function initOfflineDB(): Promise<IDBDatabase> {
         const syncStore = db.createObjectStore(STORES.SYNC_QUEUE, { keyPath: 'id' });
         syncStore.createIndex('created_at', 'created_at', { unique: false });
         syncStore.createIndex('retry_count', 'retry_count', { unique: false });
-        console.log('[OfflineDB] Created sync queue store');
+        if (isDev) console.log('[OfflineDB] Created sync queue store');
       }
     };
   });
@@ -104,14 +106,38 @@ export async function cacheTicket(ticket: OfflineTicket): Promise<void> {
     const request = store.put(ticket);
     
     request.onsuccess = () => {
-      console.log('[OfflineDB] Ticket cached:', ticket.qr_code);
+      if (isDev) console.log('[OfflineDB] Ticket cached:', ticket.qr_code);
       resolve();
     };
     
     request.onerror = () => {
-      console.error('[OfflineDB] Failed to cache ticket:', request.error);
+      if (isDev) console.error('[OfflineDB] Failed to cache ticket:', request.error);
       reject(request.error);
     };
+  });
+}
+
+/**
+ * FE-005: Update cached ticket status in-place (e.g. mark as 'used' after offline scan)
+ */
+export async function updateTicketStatus(
+  qrCode: string,
+  status: OfflineTicket['status']
+): Promise<void> {
+  const db = await initOfflineDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORES.TICKETS], 'readwrite');
+    const store = tx.objectStore(STORES.TICKETS);
+    const getReq = store.get(qrCode);
+    getReq.onsuccess = () => {
+      const ticket: OfflineTicket | undefined = getReq.result;
+      if (!ticket) { resolve(); return; }
+      ticket.status = status;
+      const putReq = store.put(ticket);
+      putReq.onsuccess = () => resolve();
+      putReq.onerror  = () => reject(putReq.error);
+    };
+    getReq.onerror = () => reject(getReq.error);
   });
 }
 
@@ -132,7 +158,7 @@ export async function getCachedTicket(qrCode: string): Promise<OfflineTicket | n
     };
     
     request.onerror = () => {
-      console.error('[OfflineDB] Failed to get ticket:', request.error);
+      if (isDev) console.error('[OfflineDB] Failed to get ticket:', request.error);
       reject(request.error);
     };
   });
@@ -157,13 +183,13 @@ export async function cacheEventTickets(tickets: OfflineTicket[]): Promise<void>
       request.onsuccess = () => {
         completed++;
         if (completed === total) {
-          console.log(`[OfflineDB] Cached ${total} tickets`);
+          if (isDev) console.log(`[OfflineDB] Cached ${total} tickets`);
           resolve();
         }
       };
       
       request.onerror = () => {
-        console.error('[OfflineDB] Failed to cache ticket:', request.error);
+        if (isDev) console.error('[OfflineDB] Failed to cache ticket:', request.error);
         reject(request.error);
       };
     });
@@ -187,12 +213,12 @@ export async function saveOfflineValidation(validation: OfflineValidation): Prom
     const request = store.put(validation);
     
     request.onsuccess = () => {
-      console.log('[OfflineDB] Validation saved:', validation.id);
+      if (isDev) console.log('[OfflineDB] Validation saved:', validation.id);
       resolve();
     };
     
     request.onerror = () => {
-      console.error('[OfflineDB] Failed to save validation:', request.error);
+      if (isDev) console.error('[OfflineDB] Failed to save validation:', request.error);
       reject(request.error);
     };
   });
@@ -216,7 +242,7 @@ export async function getUnsyncedValidations(): Promise<OfflineValidation[]> {
     };
     
     request.onerror = () => {
-      console.error('[OfflineDB] Failed to get unsynced validations:', request.error);
+      if (isDev) console.error('[OfflineDB] Failed to get unsynced validations:', request.error);
       reject(request.error);
     };
   });
@@ -241,7 +267,7 @@ export async function markValidationSynced(validationId: string): Promise<void> 
         const putRequest = store.put(validation);
         
         putRequest.onsuccess = () => {
-          console.log('[OfflineDB] Validation marked as synced:', validationId);
+          if (isDev) console.log('[OfflineDB] Validation marked as synced:', validationId);
           resolve();
         };
         
@@ -277,12 +303,12 @@ export async function addToSyncQueue(item: Omit<SyncQueueItem, 'id'>): Promise<v
     const request = store.put(queueItem);
     
     request.onsuccess = () => {
-      console.log('[OfflineDB] Added to sync queue:', queueItem.id);
+      if (isDev) console.log('[OfflineDB] Added to sync queue:', queueItem.id);
       resolve();
     };
     
     request.onerror = () => {
-      console.error('[OfflineDB] Failed to add to sync queue:', request.error);
+      if (isDev) console.error('[OfflineDB] Failed to add to sync queue:', request.error);
       reject(request.error);
     };
   });
@@ -305,7 +331,7 @@ export async function getSyncQueue(): Promise<SyncQueueItem[]> {
     };
     
     request.onerror = () => {
-      console.error('[OfflineDB] Failed to get sync queue:', request.error);
+      if (isDev) console.error('[OfflineDB] Failed to get sync queue:', request.error);
       reject(request.error);
     };
   });
@@ -324,12 +350,12 @@ export async function removeFromSyncQueue(itemId: string): Promise<void> {
     const request = store.delete(itemId);
     
     request.onsuccess = () => {
-      console.log('[OfflineDB] Removed from sync queue:', itemId);
+      if (isDev) console.log('[OfflineDB] Removed from sync queue:', itemId);
       resolve();
     };
     
     request.onerror = () => {
-      console.error('[OfflineDB] Failed to remove from sync queue:', request.error);
+      if (isDev) console.error('[OfflineDB] Failed to remove from sync queue:', request.error);
       reject(request.error);
     };
   });
@@ -362,7 +388,7 @@ export async function clearOfflineData(): Promise<void> {
     
     Promise.all(promises)
       .then(() => {
-        console.log('[OfflineDB] All offline data cleared');
+        if (isDev) console.log('[OfflineDB] All offline data cleared');
         resolve();
       })
       .catch(reject);
@@ -434,6 +460,7 @@ export async function getOfflineStats(): Promise<{
 export const offlineDB = {
   initOfflineDB,
   cacheTicket,
+  updateTicketStatus,
   getCachedTicket,
   cacheEventTickets,
   saveOfflineValidation,

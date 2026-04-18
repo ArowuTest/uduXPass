@@ -4,7 +4,8 @@
  * All features: 5-tab settings (platform, payment, email, notifications, security)
  */
 import { useState, useEffect } from "react";
-import { Globe, CreditCard, Mail, Bell, Shield, Save, RefreshCw, Eye, EyeOff, AlertTriangle, CheckCircle } from "lucide-react";
+import { Globe, CreditCard, Mail, Bell, Shield, Save, RefreshCw, Eye, EyeOff, AlertTriangle, CheckCircle, KeyRound, QrCode, Copy } from "lucide-react";
+import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
 
 interface PlatformSettings { platform_name: string; platform_description: string; support_email: string; support_phone: string; maintenance_mode: boolean; registration_enabled: boolean; logo_url: string; }
@@ -45,7 +46,11 @@ function Toggle({ label, desc, checked, onChange }: { label: string; desc: strin
   );
 }
 
+// ── TOTP enrollment state ─────────────────────────────────────────────────
+interface TotpSetup { qr_url: string; secret: string; }
+
 export default function AdminSettingsPage() {
+  const { adminToken } = useAuthStore();
   const [settings, setSettings] = useState<AllSettings>(DEFAULTS);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -53,11 +58,18 @@ export default function AdminSettingsPage() {
   const [tab, setTab] = useState("platform");
   const [saveMsg, setSaveMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
+  // TOTP enrollment (FE-008)
+  const [totpSetup, setTotpSetup]     = useState<TotpSetup | null>(null);
+  const [totpCode, setTotpCode]       = useState("");
+  const [totpLoading, setTotpLoading] = useState(false);
+  const [totpMsg, setTotpMsg]         = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  const authHeader: Record<string, string> = adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
+
   const fetchSettings = async () => {
     setLoading(true);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch("/api/v1/admin/settings", { headers: { Authorization: `Bearer ${token}` } });
+      const res = await fetch("/api/v1/admin/settings", { headers: authHeader });
       if (res.ok) {
         const r = await res.json();
         setSettings(r.data || DEFAULTS);
@@ -70,13 +82,49 @@ export default function AdminSettingsPage() {
 
   useEffect(() => { fetchSettings(); }, []);
 
+  /** FE-008: Generate TOTP QR via backend */
+  const handleTotpSetup = async () => {
+    setTotpLoading(true); setTotpMsg(null);
+    try {
+      const res = await fetch("/api/v1/admin/auth/totp/setup", {
+        method: "POST",
+        headers: { ...authHeader, "Content-Type": "application/json" },
+      });
+      const body = await res.json();
+      if (res.ok) { setTotpSetup(body.data); }
+      else { setTotpMsg({ type: "error", text: body.error || "Failed to generate TOTP" }); }
+    } catch { setTotpMsg({ type: "error", text: "Network error" }); }
+    finally { setTotpLoading(false); }
+  };
+
+  /** FE-008: Verify TOTP code to complete enrollment */
+  const handleTotpVerify = async () => {
+    if (totpCode.length !== 6) { setTotpMsg({ type: "error", text: "Enter the 6-digit code" }); return; }
+    setTotpLoading(true); setTotpMsg(null);
+    try {
+      const res = await fetch("/api/v1/admin/auth/totp/verify", {
+        method: "POST",
+        headers: { ...authHeader, "Content-Type": "application/json" },
+        body: JSON.stringify({ code: totpCode }),
+      });
+      const body = await res.json();
+      if (res.ok) {
+        setTotpMsg({ type: "success", text: "2FA enabled successfully!" });
+        setTotpSetup(null); setTotpCode("");
+        setSettings(p => ({ ...p, security: { ...p.security, two_factor_enabled: true } }));
+      } else {
+        setTotpMsg({ type: "error", text: body.error || "Invalid code — try again" });
+      }
+    } catch { setTotpMsg({ type: "error", text: "Network error" }); }
+    finally { setTotpLoading(false); }
+  };
+
   const handleSave = async () => {
     setSaving(true);
     try {
-      const token = localStorage.getItem("adminToken");
       const res = await fetch("/api/v1/admin/settings", {
         method: "PUT",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: { ...authHeader, "Content-Type": "application/json" },
         body: JSON.stringify(settings),
       });
       const body = await res.json().catch(() => ({}));
@@ -238,6 +286,73 @@ export default function AdminSettingsPage() {
         <div style={card} className="space-y-4">
           <h3 className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Security Configuration</h3>
           <Toggle label="Two-Factor Authentication" desc="Require 2FA for admin accounts" checked={settings.security.two_factor_enabled} onChange={v => set("security", "two_factor_enabled", v)} />
+
+          {/* FE-008: TOTP Enrollment flow */}
+          <div className="rounded-xl border p-4 space-y-3" style={{ borderColor: "rgba(255,255,255,0.08)", background: "#0f1729" }}>
+            <div className="flex items-center gap-2">
+              <KeyRound size={15} style={{ color: "#F59E0B" }} />
+              <span className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Authenticator App (TOTP)</span>
+              {settings.security.two_factor_enabled && (
+                <span className="ml-auto text-xs px-2 py-0.5 rounded-full" style={{ background: "rgba(16,185,129,0.15)", color: "#10b981" }}>Enabled</span>
+              )}
+            </div>
+            <p className="text-xs" style={{ color: "#64748b" }}>
+              Scan the QR code with Google Authenticator, Authy, or any TOTP-compatible app.
+            </p>
+
+            {totpMsg && (
+              <div className="flex items-center gap-2 p-2 rounded-lg text-xs"
+                style={{ background: totpMsg.type === "success" ? "rgba(16,185,129,0.1)" : "rgba(239,68,68,0.1)", color: totpMsg.type === "success" ? "#10b981" : "#f87171" }}>
+                {totpMsg.type === "success" ? <CheckCircle size={13} /> : <AlertTriangle size={13} />}
+                {totpMsg.text}
+              </div>
+            )}
+
+            {!totpSetup ? (
+              <button onClick={handleTotpSetup} disabled={totpLoading}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-60"
+                style={{ background: "rgba(245,158,11,0.15)", color: "#F59E0B", border: "1px solid rgba(245,158,11,0.25)" }}>
+                <QrCode size={13} />
+                {totpLoading ? "Generating..." : settings.security.two_factor_enabled ? "Re-enroll Authenticator" : "Set Up Authenticator"}
+              </button>
+            ) : (
+              <div className="space-y-3">
+                {/* QR code rendered as an <img> from the backend-provided URL */}
+                <div className="flex flex-col items-center gap-2">
+                  <div className="bg-white p-2 rounded-xl">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={totpSetup.qr_url} alt="TOTP QR Code" width={160} height={160} />
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs" style={{ color: "#64748b" }}>
+                    Manual key:
+                    <code className="font-mono text-xs px-1.5 py-0.5 rounded" style={{ background: "#1e293b", color: "#f1f5f9" }}>{totpSetup.secret}</code>
+                    <button onClick={() => { navigator.clipboard.writeText(totpSetup.secret); toast.success("Copied!"); }}>
+                      <Copy size={12} style={{ color: "#94a3b8" }} />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text" inputMode="numeric" maxLength={6}
+                    placeholder="6-digit code" value={totpCode}
+                    onChange={e => setTotpCode(e.target.value.replace(/\D/g, ""))}
+                    className={`${iC} flex-1`} style={{ ...iS, letterSpacing: "0.3em", textAlign: "center" }}
+                  />
+                  <button onClick={handleTotpVerify} disabled={totpLoading || totpCode.length !== 6}
+                    className="px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-60"
+                    style={{ background: "#F59E0B", color: "#0f1729" }}>
+                    {totpLoading ? "..." : "Verify"}
+                  </button>
+                  <button onClick={() => { setTotpSetup(null); setTotpCode(""); setTotpMsg(null); }}
+                    className="px-3 py-2 rounded-xl text-xs"
+                    style={{ border: "1px solid rgba(255,255,255,0.1)", color: "#64748b" }}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-3 gap-4">
             <div><label className={lC}>Min Password Length</label><input type="number" min={6} max={32} className={iC} style={iS} value={settings.security.password_min_length} onChange={e => set("security", "password_min_length", parseInt(e.target.value))} /></div>
             <div><label className={lC}>Session Timeout (min)</label><input type="number" min={15} max={480} className={iC} style={iS} value={settings.security.session_timeout_minutes} onChange={e => set("security", "session_timeout_minutes", parseInt(e.target.value))} /></div>

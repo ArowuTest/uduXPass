@@ -1,48 +1,53 @@
 "use client";
 
 import { useEffect } from "react";
+import { usePathname } from "next/navigation";
 
 /**
- * Registers the service worker (sw.js) on scanner routes only.
- * Also wires up the SW message channel to deliver the scanner token
- * for background sync authentication.
+ * FE-017: Registers the service worker ONLY when the user is on a /scanner/* route.
+ * This prevents the SW from intercepting requests for unrelated routes.
+ * Also wires the SW message channel to deliver the scanner token for background sync.
  */
 export default function ServiceWorkerRegistrar() {
+  const pathname = usePathname();
+  const isScanner = pathname?.startsWith("/scanner");
+
   useEffect(() => {
+    if (!isScanner) return;
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
 
-    // Register the service worker
     navigator.serviceWorker
-      .register("/sw.js", { scope: "/" })
+      .register("/sw.js", { scope: "/scanner/" })
       .then((reg) => {
-        console.info("[SW] Registered. Scope:", reg.scope);
-        // Notify waiting SW to take over immediately
-        if (reg.waiting) {
-          reg.waiting.postMessage({ type: "SKIP_WAITING" });
+        if (process.env.NODE_ENV === "development") {
+          console.info("[SW] Registered for /scanner/. Scope:", reg.scope);
         }
+        if (reg.waiting) reg.waiting.postMessage({ type: "SKIP_WAITING" });
       })
       .catch((err) => {
-        console.warn("[SW] Registration failed:", err);
+        // non-fatal — offline mode degrades gracefully
+        if (process.env.NODE_ENV === "development") {
+          console.warn("[SW] Registration failed:", err);
+        }
       });
 
-    // When SW asks for scanner token (for background sync auth), deliver it
-    navigator.serviceWorker.addEventListener("message", (event) => {
+    // Deliver scanner token when SW requests it for background sync auth
+    const handleMessage = (event: MessageEvent) => {
       if (event.data?.type === "GET_SCANNER_TOKEN") {
-        const token = localStorage.getItem("scanner_token") ?? null;
+        // FE-002: token is in sessionStorage, not localStorage
+        const token = sessionStorage.getItem("scanner_token") ?? null;
         event.ports[0]?.postMessage({ token });
       }
-    });
-
-    // Listen for queue-count updates (badge indicator)
-    navigator.serviceWorker.addEventListener("message", (event) => {
       if (event.data?.type === "QUEUE_COUNT") {
-        // Dispatch custom event that scanner pages can listen to
         window.dispatchEvent(
           new CustomEvent("scanner-offline-queue", { detail: { count: event.data.count } })
         );
       }
-    });
-  }, []);
+    };
 
-  return null; // renders nothing
+    navigator.serviceWorker.addEventListener("message", handleMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", handleMessage);
+  }, [isScanner]);
+
+  return null;
 }

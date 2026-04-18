@@ -9,6 +9,7 @@ import { ROUTES } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { adminApi } from "@/api";
 import { toast } from "sonner";
+import { useAuthStore } from "@/store/auth";
 
 type Step = "credentials" | "totp";
 
@@ -28,7 +29,9 @@ export default function AdminLoginPage() {
     setLoading(true);
     try {
       const res = await adminApi.login(email, password);
-      localStorage.setItem("admin_token", res.data.data.access_token);
+      useAuthStore.getState().setAdminToken(res.data.data.access_token);
+      if (res.data.data.admin && typeof window !== "undefined")
+        sessionStorage.setItem("adminUser", JSON.stringify(res.data.data.admin));
       toast.success("Welcome, Admin!");
       router.push(ROUTES.ADMIN_DASHBOARD);
     } catch (err: any) {
@@ -48,7 +51,9 @@ export default function AdminLoginPage() {
     setLoading(true);
     try {
       const res = await adminApi.login(email, password, totp);
-      localStorage.setItem("admin_token", res.data.data.access_token);
+      useAuthStore.getState().setAdminToken(res.data.data.access_token);
+      if (res.data.data.admin && typeof window !== "undefined")
+        sessionStorage.setItem("adminUser", JSON.stringify(res.data.data.admin));
       toast.success("Welcome, Admin!");
       router.push(ROUTES.ADMIN_DASHBOARD);
     } catch (err: any) {

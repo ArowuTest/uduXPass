@@ -26,6 +26,28 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy",            value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy",         value: "camera=(self), microphone=(), geolocation=()" },
           { key: "Strict-Transport-Security",  value: "max-age=31536000; includeSubDomains" },
+          {
+            key: "Content-Security-Policy",
+            value: [
+              "default-src 'self'",
+              // Next.js requires 'unsafe-inline' for styles and inline scripts during hydration
+              "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+              "font-src 'self' https://fonts.gstatic.com",
+              // Images: self, data URIs (QR codes), blob (camera), approved CDNs
+              "img-src 'self' data: blob: https://images.unsplash.com https://res.cloudinary.com https://storage.googleapis.com",
+              // API calls + Paystack payment page
+              "connect-src 'self' https://api.uduxpass.com https://*.paystack.com wss://api.uduxpass.com",
+              // Paystack embedded checkout iframe
+              "frame-src https://checkout.paystack.com",
+              "media-src 'none'",
+              "object-src 'none'",
+              "base-uri 'self'",
+              "form-action 'self' https://checkout.paystack.com",
+              "frame-ancestors 'none'",
+              "upgrade-insecure-requests",
+            ].join("; "),
+          },
         ],
       },
       /* ── Scanner PWA: allow camera via Feature-Policy ─────────── */

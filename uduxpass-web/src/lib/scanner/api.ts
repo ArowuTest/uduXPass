@@ -1,16 +1,47 @@
 /**
  * Scanner API client — for uduxpass-web Next.js scanner pages
- * Mirrors uduxpass-scanner-app/src/lib/api.ts but uses fetch (no axios)
- * Tokens stored in localStorage (scanner_token) separate from admin/user tokens
+ * FE-002 fix: access token in Zustand memory; refresh token in sessionStorage
+ * (sessionStorage is cleared when the tab closes — safer than localStorage)
+ *
+ * Token hierarchy:
+ *  - Access token  → Zustand memory only (useAuthStore.scannerToken)
+ *  - Refresh token → sessionStorage only (not localStorage, not accessible cross-tab)
+ *  - User info     → sessionStorage only
  */
+import { useAuthStore } from "@/store/auth";
 
-const SCANNER_TOKEN_KEY  = "scanner_token";
 const SCANNER_RTOKEN_KEY = "scanner_refresh_token";
 const SCANNER_USER_KEY   = "scanner_user";
 
-function getToken() {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem(SCANNER_TOKEN_KEY);
+/** Get the live access token from Zustand memory */
+function getToken(): string | null {
+  return useAuthStore.getState().scannerToken;
+}
+
+/** Persist refresh token and user in sessionStorage (tab-scoped) */
+function saveSession(accessToken: string, refreshToken: string | undefined, user: unknown) {
+  useAuthStore.getState().setScannerToken(accessToken);
+  if (typeof window === "undefined") return;
+  if (refreshToken) sessionStorage.setItem(SCANNER_RTOKEN_KEY, refreshToken);
+  if (user)         sessionStorage.setItem(SCANNER_USER_KEY,   JSON.stringify(user));
+}
+
+/** Clear all scanner session data */
+function clearSession() {
+  useAuthStore.getState().clearScanner();
+  if (typeof window === "undefined") return;
+  sessionStorage.removeItem(SCANNER_RTOKEN_KEY);
+  sessionStorage.removeItem(SCANNER_USER_KEY);
+}
+
+/** Hydrate Zustand from sessionStorage on page reload */
+export function hydrateScannerSession() {
+  if (typeof window === "undefined") return;
+  // If Zustand already has a token (same session), nothing to do
+  if (useAuthStore.getState().scannerToken) return;
+  // On reload the Zustand store is empty; check if sessionStorage has a refresh token
+  // we can't restore the access token from sessionStorage (intentionally not stored)
+  // so we just note that the session needs to be refreshed when the next API call fires
 }
 
 async function scannerFetch(path: string, init: RequestInit = {}) {
@@ -25,7 +56,9 @@ async function scannerFetch(path: string, init: RequestInit = {}) {
 
   // Attempt token refresh on 401
   if (res.status === 401) {
-    const refreshToken = typeof window !== "undefined" ? localStorage.getItem(SCANNER_RTOKEN_KEY) : null;
+    const refreshToken = typeof window !== "undefined"
+      ? sessionStorage.getItem(SCANNER_RTOKEN_KEY)
+      : null;
     if (refreshToken) {
       try {
         const refreshRes = await fetch("/api/v1/scanner/auth/refresh", {
@@ -34,22 +67,19 @@ async function scannerFetch(path: string, init: RequestInit = {}) {
         });
         if (refreshRes.ok) {
           const refreshData = await refreshRes.json();
-          const newToken = refreshData.access_token || refreshData.data?.access_token;
+          const newToken: string | undefined =
+            refreshData.access_token || refreshData.data?.access_token;
           if (newToken) {
-            localStorage.setItem(SCANNER_TOKEN_KEY, newToken);
-            // Retry original request
+            useAuthStore.getState().setScannerToken(newToken);
+            // Retry original request with new token
             const retryHeaders = { ...headers, Authorization: `Bearer ${newToken}` };
             return fetch(`/api/v1${path}`, { ...init, headers: retryHeaders });
           }
         }
-      } catch {}
+      } catch { /* fall through to clear */ }
     }
-    // Clear auth on failed refresh
-    if (typeof window !== "undefined") {
-      localStorage.removeItem(SCANNER_TOKEN_KEY);
-      localStorage.removeItem(SCANNER_RTOKEN_KEY);
-      localStorage.removeItem(SCANNER_USER_KEY);
-    }
+    // Refresh failed or no token — clear session
+    clearSession();
   }
 
   return res;
@@ -101,15 +131,16 @@ export const scannerApiClient = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    return res.json();
+    const json: ScannerLoginResponse = await res.json();
+    // FE-002: persist tokens safely
+    if (json.access_token) {
+      saveSession(json.access_token, json.refresh_token, json.scanner);
+    }
+    return json;
   },
 
   logout: () => {
-    if (typeof window !== "undefined") {
-      localStorage.removeItem(SCANNER_TOKEN_KEY);
-      localStorage.removeItem(SCANNER_RTOKEN_KEY);
-      localStorage.removeItem(SCANNER_USER_KEY);
-    }
+    clearSession();
   },
 
   isLoggedIn: () => !!getToken(),
@@ -118,21 +149,25 @@ export const scannerApiClient = {
     const res = await scannerFetch("/scanner/events");
     const data = await res.json();
     const events = data?.data?.events || data?.events || [];
-    return events.map((e: any) => ({
-      id: e.event_id || e.id,
-      name: e.event_name || e.name,
-      description: e.description || "",
-      start_time: e.event_date || e.start_time,
-      end_time: e.end_time || "",
-      location: [e.venue_name, e.venue_city].filter(Boolean).join(", ") || e.location || "",
-      status: e.status || "published",
+    return events.map((e: Record<string, unknown>) => ({
+      id:         (e.event_id as string)   || (e.id as string),
+      name:       (e.event_name as string) || (e.name as string),
+      description:(e.description as string)|| "",
+      start_time: (e.event_date as string) || (e.start_time as string),
+      end_time:   (e.end_time as string)   || "",
+      location:   [(e.venue_name as string), (e.venue_city as string)].filter(Boolean).join(", ") || (e.location as string) || "",
+      status:     (e.status as string)     || "published",
     }));
   },
 
   createSession: async (data: CreateSessionRequest): Promise<ScanningSession> => {
     const res = await scannerFetch("/scanner/session/start", {
       method: "POST",
-      body: JSON.stringify({ event_id: data.event_id, ...(data.location && { location: data.location }), ...(data.notes && { notes: data.notes }) }),
+      body: JSON.stringify({
+        event_id: data.event_id,
+        ...(data.location && { location: data.location }),
+        ...(data.notes    && { notes:    data.notes }),
+      }),
     });
     const d = await res.json();
     return d?.data || d;
@@ -163,5 +198,14 @@ export const scannerApiClient = {
       body: JSON.stringify({ ticket_code: data.ticket_code, event_id: data.event_id, notes: data.notes }),
     });
     return res.json();
+  },
+
+  /** Read the cached scanner user from sessionStorage (set at login) */
+  getCachedUser: (): ScannerLoginResponse["scanner"] | null => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = sessionStorage.getItem(SCANNER_USER_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch { return null; }
   },
 };
