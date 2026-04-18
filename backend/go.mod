@@ -14,6 +14,8 @@ require (
 	github.com/jmoiron/sqlx v1.4.0
 	github.com/lib/pq v1.10.9
 	github.com/pquerna/otp v1.4.0
+	github.com/redis/go-redis/v9 v9.7.3
+	go.uber.org/zap v1.27.0
 	golang.org/x/crypto v0.14.0
 	golang.org/x/time v0.12.0
 )
