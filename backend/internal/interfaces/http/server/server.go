@@ -358,6 +358,7 @@ func (s *Server) setupRoutes() {
 		{
 			user.GET("/profile", s.handleGetProfile)
 			user.PUT("/profile", s.handleUpdateProfile)
+			user.PUT("/password", s.handleUpdatePassword)
 			user.GET("/orders", s.handleGetUserOrders)
 			user.GET("/tickets", s.handleGetUserTickets)
 		}
@@ -938,6 +939,85 @@ func (s *Server) handleUpdateProfile(c *gin.Context) {
 			"email":      user.Email,
 			"phone":      user.Phone,
 		},
+	})
+}
+
+// handleUpdatePassword implements SRS FR-3.4.4: user password self-update.
+// Requires current password for verification, then validates and saves the new one.
+func (s *Server) handleUpdatePassword(c *gin.Context) {
+	userIDVal, exists := c.Get("user_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	userIDStr, ok := userIDVal.(string)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid user id format"})
+		return
+	}
+	userID, err := uuid.Parse(userIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user id"})
+		return
+	}
+
+	var req struct {
+		CurrentPassword string `json:"current_password" binding:"required"`
+		NewPassword     string `json:"new_password"     binding:"required"`
+		ConfirmPassword string `json:"confirm_password" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "current_password, new_password and confirm_password are required"})
+		return
+	}
+
+	if req.NewPassword != req.ConfirmPassword {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "new passwords do not match"})
+		return
+	}
+
+	if err := s.passwordService.ValidatePasswordStrength(req.NewPassword); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	ctx := c.Request.Context()
+	user, err := s.dbManager.Users().GetByID(ctx, userID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+		return
+	}
+
+	if !user.HasPassword() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "account uses social login and has no password to update"})
+		return
+	}
+
+	valid, err := s.passwordService.VerifyPassword(req.CurrentPassword, *user.PasswordHash)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to verify current password"})
+		return
+	}
+	if !valid {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "current password is incorrect"})
+		return
+	}
+
+	newHash, err := s.passwordService.HashPassword(req.NewPassword)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to hash new password"})
+		return
+	}
+
+	user.SetPassword(newHash)
+	if err := s.dbManager.Users().Update(ctx, user); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update password"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "password updated successfully",
 	})
 }
 
