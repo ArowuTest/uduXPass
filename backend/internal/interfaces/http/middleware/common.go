@@ -3,7 +3,9 @@ package middleware
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -58,6 +60,102 @@ func RateLimit() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// ipVisitor holds a per-IP rate limiter and its last-seen time for cleanup.
+type ipVisitor struct {
+	limiter  *rate.Limiter
+	lastSeen time.Time
+}
+
+// ipRateLimiters is a registry of per-IP limiters with periodic cleanup.
+type ipRateLimiters struct {
+	mu       sync.Mutex
+	visitors map[string]*ipVisitor
+	// eviction parameters
+	evictAfter time.Duration
+}
+
+// newIPRateLimiters creates a new per-IP limiter registry and starts a cleanup goroutine.
+func newIPRateLimiters(evictAfter time.Duration) *ipRateLimiters {
+	rl := &ipRateLimiters{
+		visitors:   make(map[string]*ipVisitor),
+		evictAfter: evictAfter,
+	}
+	go rl.cleanup()
+	return rl
+}
+
+func (rl *ipRateLimiters) get(ip string, r rate.Limit, burst int) *rate.Limiter {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	v, exists := rl.visitors[ip]
+	if !exists {
+		v = &ipVisitor{limiter: rate.NewLimiter(r, burst)}
+		rl.visitors[ip] = v
+	}
+	v.lastSeen = time.Now()
+	return v.limiter
+}
+
+func (rl *ipRateLimiters) cleanup() {
+	for {
+		time.Sleep(rl.evictAfter)
+		rl.mu.Lock()
+		for ip, v := range rl.visitors {
+			if time.Since(v.lastSeen) > rl.evictAfter {
+				delete(rl.visitors, ip)
+			}
+		}
+		rl.mu.Unlock()
+	}
+}
+
+// authLimiters is the singleton per-IP registry for authentication endpoints.
+// 10 auth attempts per minute per IP; burst of 15 to allow quick retries.
+var authLimiters = newIPRateLimiters(5 * time.Minute)
+
+// AuthRateLimit applies per-IP rate limiting specifically to auth endpoints.
+// Limits: 10 requests/minute per IP (burst 15). Operates on the real client IP
+// extracted via X-Forwarded-For / X-Real-IP (set by the load balancer / proxy).
+// This directly addresses ISSUE-006: brute-force login was completely unrestricted.
+func AuthRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		// Extract real client IP (handles proxied requests)
+		ip := extractClientIP(c)
+		limiter := authLimiters.get(ip, rate.Every(time.Minute/10), 15)
+		if !limiter.Allow() {
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"error":       "Too many authentication attempts. Please try again in a minute.",
+				"retry_after": "60s",
+			})
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// extractClientIP returns the real client IP, respecting X-Forwarded-For
+// and X-Real-IP headers set by trusted proxies/load balancers.
+func extractClientIP(c *gin.Context) string {
+	// X-Forwarded-For can contain a chain: "clientIP, proxy1, proxy2"
+	if xff := c.GetHeader("X-Forwarded-For"); xff != "" {
+		if ip, _, err := net.SplitHostPort(xff); err == nil {
+			return ip
+		}
+		// SplitHostPort fails when there's no port — just use the raw value
+		return xff
+	}
+	if xri := c.GetHeader("X-Real-IP"); xri != "" {
+		return xri
+	}
+	// Fall back to direct connection IP
+	ip, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+	if err != nil {
+		return c.Request.RemoteAddr
+	}
+	return ip
 }
 
 // ErrorHandler creates a centralized error handling middleware

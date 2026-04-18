@@ -176,10 +176,14 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		})
 		return
 	}
-	
-	// TODO: Implement token refresh logic
-	c.JSON(http.StatusNotImplemented, gin.H{
-		"error": "Token refresh not implemented yet",
-	})
+
+	// ISSUE-007 fix: wire the use-case layer (was returning 501)
+	response, err := h.authService.RefreshToken(c.Request.Context(), req.RefreshToken)
+	if err != nil {
+		handleError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, response)
 }
 

@@ -24,13 +24,13 @@ import (
 	"github.com/uduxpass/backend/internal/infrastructure/payments"
 	"github.com/uduxpass/backend/internal/infrastructure/storage"
 	"github.com/uduxpass/backend/internal/interfaces/http/handlers"
-	"github.com/uduxpass/backend/internal/usecases/admin"
+	"github.com/uduxpass/backend/internal/interfaces/http/middleware"
+	adminusecase "github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/internal/usecases/auth"
 	"github.com/uduxpass/backend/internal/usecases/events"
 	"github.com/uduxpass/backend/internal/usecases/orders"
 	paymentservice "github.com/uduxpass/backend/internal/usecases/payments"
 	"github.com/uduxpass/backend/internal/usecases/scanner"
-	adminusecase "github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/pkg/jwt"
 	"github.com/uduxpass/backend/pkg/security"
 	"github.com/uduxpass/backend/pkg/ticketjwt"
@@ -229,11 +229,17 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 func (s *Server) setupMiddleware() {
 	// Recovery middleware
 	s.router.Use(gin.Recovery())
-	
+
 	// Logger middleware
 	s.router.Use(gin.Logger())
-	
-	// CORS middleware - Custom implementation for production-ready configuration
+
+	// Request ID — traces each request through logs
+	s.router.Use(middleware.RequestID())
+
+	// Security response headers (ISSUE-011 fix: was defined but never applied)
+	s.router.Use(middleware.SecurityHeaders())
+
+	// CORS middleware
 	s.router.Use(func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
 		
@@ -310,6 +316,7 @@ func (s *Server) setupRoutes() {
 	{
 		// Public authentication routes
 		auth := v1.Group("/auth")
+		auth.Use(middleware.AuthRateLimit()) // ISSUE-006 fix: per-IP rate limiting on all auth endpoints
 		{
 			// Email authentication
 			email := auth.Group("/email")
@@ -545,10 +552,10 @@ func (s *Server) authMiddleware() gin.HandlerFunc {
 			return
 		}
 		
-		// Set user context
-		c.Set("userID", claims.UserID)
-		c.Set("userRole", claims.Role)
-		
+		// Set user context — snake_case keys (ISSUE-008 fix: was camelCase, inconsistent with middleware package)
+		c.Set("user_id", claims.UserID)
+		c.Set("user_role", claims.Role)
+
 		c.Next()
 	}
 }
@@ -585,8 +592,9 @@ func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 		return
 	}
 
-	c.Set("adminID", claims.UserID)
-	c.Set("adminRole", claims.Role)
+	// ISSUE-008 fix: snake_case keys consistent with middleware package
+	c.Set("admin_id", claims.UserID)
+	c.Set("admin_role", claims.Role)
 
 	c.Next()
 	}
@@ -636,7 +644,7 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 			return
 		}
 		
-		// Set scanner context
+		// Set scanner context (already snake_case — no change needed)
 		c.Set("scanner_id", scannerID)
 		c.Set("scanner_role", claims.Role)
 		
@@ -835,8 +843,17 @@ func (s *Server) handleGetCategories(c *gin.Context) {
 }
 
 func (s *Server) handleGetProfile(c *gin.Context) {
-	userIDStr, _ := c.Get("userID")
-	userID, err := uuid.Parse(userIDStr.(string))
+	userIDVal, exists := c.Get("user_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+	userIDStr, ok := userIDVal.(string)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid user ID format"})
+		return
+	}
+	userID, err := uuid.Parse(userIDStr)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
 		return
@@ -864,7 +881,7 @@ func (s *Server) handleGetUserOrders(c *gin.Context) {
 }
 
 func (s *Server) handleGetUserTickets(c *gin.Context) {
-	userIDVal, exists := c.Get("userID")
+	userIDVal, exists := c.Get("user_id")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 		return
@@ -1062,7 +1079,7 @@ func (s *Server) handleGetOrderTickets(c *gin.Context) {
 		return
 	}
 	// Verify the order belongs to the authenticated user
-	userIDVal, exists := c.Get("userID")
+	userIDVal, exists := c.Get("user_id")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 		return
@@ -1153,7 +1170,7 @@ func isValidationError(err error) bool {
 
 // handleAdminTOTPEnroll starts TOTP enrollment: generates secret, returns QR code URL.
 func (s *Server) handleAdminTOTPEnroll(c *gin.Context) {
-	adminIDStr, _ := c.Get("adminID")
+	adminIDStr, _ := c.Get("admin_id")
 	adminID, err := uuid.Parse(adminIDStr.(string))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid admin ID"})
@@ -1169,7 +1186,7 @@ func (s *Server) handleAdminTOTPEnroll(c *gin.Context) {
 
 // handleAdminTOTPVerifyEnroll confirms TOTP enrollment by verifying the first code.
 func (s *Server) handleAdminTOTPVerifyEnroll(c *gin.Context) {
-	adminIDStr, _ := c.Get("adminID")
+	adminIDStr, _ := c.Get("admin_id")
 	adminID, err := uuid.Parse(adminIDStr.(string))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid admin ID"})
@@ -1194,7 +1211,7 @@ func (s *Server) handleAdminTOTPVerifyEnroll(c *gin.Context) {
 
 // handleAdminTOTPDisable disables TOTP for an admin (requires password + current TOTP code).
 func (s *Server) handleAdminTOTPDisable(c *gin.Context) {
-	adminIDStr, _ := c.Get("adminID")
+	adminIDStr, _ := c.Get("admin_id")
 	adminID, err := uuid.Parse(adminIDStr.(string))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid admin ID"})
