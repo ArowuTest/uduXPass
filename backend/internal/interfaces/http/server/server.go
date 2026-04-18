@@ -130,9 +130,17 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	frontendURL := getEnv("FRONTEND_URL", "http://localhost:5173")
 	_ = paystackPublicKey // stored for future use
 	paystackProvider := payments.NewPaystackProvider(paystackSecretKey)
-	
-	// MoMo provider - implemented via Paystack mobile money channel
-	momoProvider := payments.NewMoMoProvider(paystackSecretKey, frontendURL)
+
+	// MoMo provider — ISSUE-022 fix: was incorrectly using Paystack secret key
+	// and pointing to https://api.momo.com/v1 (not a real endpoint).
+	// Now uses proper MoMoConfig with environment-based URL selection.
+	momoProvider := payments.NewMoMoProvider(payments.MoMoConfig{
+		APIKey:          getEnv("MOMO_API_KEY", ""),
+		APISecret:       getEnv("MOMO_API_SECRET", ""),
+		SubscriptionKey: getEnv("MOMO_SUBSCRIPTION_KEY", ""),
+		Environment:     getEnv("MOMO_ENVIRONMENT", "sandbox"),
+		CallbackURL:     getEnv("MOMO_CALLBACK_URL", frontendURL+"/api/v1/webhooks/momo"),
+	})
 	
 	// Load RSA key pair for ticket JWT signing (RS256)
 	// Private key: backend payment service only (signs tickets)
@@ -151,6 +159,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Tickets(),
 		dbManager.InventoryHolds(),
 		dbManager.Events(),
+		dbManager.Users(), // ISSUE-014: userRepo for email verification gate
 		*momoProvider,
 		*paystackProvider,
 		dbManager.UnitOfWork(),

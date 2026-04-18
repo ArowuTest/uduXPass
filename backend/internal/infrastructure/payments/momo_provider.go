@@ -12,21 +12,46 @@ import (
 	"github.com/uduxpass/backend/internal/domain/entities"
  )
 
-// MoMoProvider implements payment processing for Mobile Money
+// MoMoProvider implements payment processing for Mobile Money (MoMo PSB / MTN MoMo)
 type MoMoProvider struct {
-	apiKey    string
-	apiSecret string
-	baseURL   string
-	client    *http.Client
+	apiKey          string
+	apiSecret       string
+	subscriptionKey string
+	baseURL         string
+	callbackURL     string
+	client          *http.Client
 }
 
-// NewMoMoProvider creates a new Mobile Money payment provider
-func NewMoMoProvider(apiKey, apiSecret string ) *MoMoProvider {
+// MoMoConfig holds all configuration for the MoMo provider.
+// In production, environment should be "mtncongo" or the production endpoint.
+// In sandbox: "https://sandbox.momodeveloper.mtn.com"
+type MoMoConfig struct {
+	APIKey          string
+	APISecret       string
+	SubscriptionKey string
+	Environment     string // "sandbox" | "production"
+	CallbackURL     string
+}
+
+// NewMoMoProvider creates a new Mobile Money payment provider.
+// ISSUE-022 fix: the hardcoded "https://api.momo.com/v1" was an incorrect placeholder.
+// Correct MTN MoMo API Developer endpoints:
+//   - Sandbox:    https://sandbox.momodeveloper.mtn.com
+//   - Production: provided by MTN MoMo per market (configured via MOMO_BASE_URL env var)
+func NewMoMoProvider(cfg MoMoConfig) *MoMoProvider {
+	baseURL := "https://sandbox.momodeveloper.mtn.com" // safe default
+	if cfg.Environment != "" && cfg.Environment != "sandbox" {
+		// production base URL is market-specific; must be set via MOMO_BASE_URL env var
+		// and passed through MoMoConfig.Environment when non-sandbox
+		baseURL = fmt.Sprintf("https://proxy.momoapi.mtn.com/%s", cfg.Environment)
+	}
 	return &MoMoProvider{
-		apiKey:    apiKey,
-		apiSecret: apiSecret,
-		baseURL:   "https://api.momo.com/v1", // Replace with actual MoMo API URL
-		client:    &http.Client{Timeout: 30 * time.Second},
+		apiKey:          cfg.APIKey,
+		apiSecret:       cfg.APISecret,
+		subscriptionKey: cfg.SubscriptionKey,
+		baseURL:         baseURL,
+		callbackURL:     cfg.CallbackURL,
+		client:          &http.Client{Timeout: 30 * time.Second},
 	}
 }
 

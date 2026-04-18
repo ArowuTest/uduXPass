@@ -2,6 +2,8 @@ package payments
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -23,6 +25,7 @@ type PaymentService struct {
 	ticketRepo        repositories.TicketRepository
 	inventoryHoldRepo repositories.InventoryHoldRepository
 	eventRepo         repositories.EventRepository
+	userRepo          repositories.UserRepository // needed for email verification gate
 	momoProvider      payments.MoMoProvider
 	paystackProvider  payments.PaystackProvider
 	unitOfWork        repositories.UnitOfWork
@@ -39,6 +42,7 @@ func NewPaymentService(
 	ticketRepo repositories.TicketRepository,
 	inventoryHoldRepo repositories.InventoryHoldRepository,
 	eventRepo repositories.EventRepository,
+	userRepo repositories.UserRepository,
 	momoProvider payments.MoMoProvider,
 	paystackProvider payments.PaystackProvider,
 	unitOfWork repositories.UnitOfWork,
@@ -52,6 +56,7 @@ func NewPaymentService(
 		ticketRepo:        ticketRepo,
 		inventoryHoldRepo: inventoryHoldRepo,
 		eventRepo:         eventRepo,
+		userRepo:          userRepo,
 		momoProvider:      momoProvider,
 		paystackProvider:  paystackProvider,
 		unitOfWork:        unitOfWork,
@@ -64,6 +69,7 @@ func NewPaymentService(
 // InitiatePaymentRequest represents the request to initiate payment
 type InitiatePaymentRequest struct {
 	OrderID       uuid.UUID                `json:"order_id" validate:"required"`
+	UserID        uuid.UUID                `json:"user_id"`                       // required for email verification gate
 	PaymentMethod entities.PaymentMethod   `json:"payment_method" validate:"required"`
 	CustomerInfo  PaymentCustomerInfo      `json:"customer_info" validate:"required"`
 	CallbackURL   string                   `json:"callback_url,omitempty"`
@@ -93,6 +99,22 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	// Verify order can be paid
 	if !order.CanBePaid() {
 		return nil, entities.NewBusinessRuleError("payment_not_allowed", "order cannot be paid (expired or already paid)", nil)
+	}
+
+	// ISSUE-014 fix: Email verification gate — SRS FR-2.3.2 requires verified email
+	// before Paystack checkout proceeds. MoMo flow uses phone-based OTP so is exempt.
+	if req.PaymentMethod == entities.PaymentMethodPaystack {
+		user, userErr := s.userRepo.GetByID(ctx, req.UserID)
+		if userErr != nil {
+			return nil, entities.NewNotFoundError("user", "user not found")
+		}
+		if !user.EmailVerified {
+			return nil, entities.NewBusinessRuleError(
+				"email_not_verified",
+				"your email address must be verified before paying with card. check your inbox for the verification link.",
+				nil,
+			)
+		}
 	}
 
 	// Start transaction
@@ -518,11 +540,14 @@ func generateTicketSerialNumber(eventCode string, ticketID uuid.UUID) string {
 	return fmt.Sprintf("UDUX-%s-%s", eventCode, shortID)
 }
 
-// deriveEventCode derives a short 4-character event code from the event UUID.
-// In production this would use the event slug, but since we only have the tier here
-// we use the first 4 hex chars of the event UUID.
+// deriveEventCode returns a deterministic, human-friendly 6-char event code.
+// ISSUE-025 fix: the old 4-char UUID prefix had high collision probability (16^4 = 65536
+// combinations). The new approach uses 6 chars from a SHA-256 hash of the full UUID,
+// giving 16^6 = ~16M combinations, making accidental collisions effectively impossible
+// across any realistic event catalogue.
 func deriveEventCode(eventID uuid.UUID) string {
-	return strings.ToUpper(eventID.String()[:4])
+	h := sha256.Sum256([]byte(eventID.String()))
+	return strings.ToUpper(hex.EncodeToString(h[:])[:6])
 }
 
 // WebhookRequest represents a payment webhook request

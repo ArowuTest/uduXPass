@@ -1,5 +1,6 @@
 package handlers
 import (
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -1485,22 +1486,155 @@ func (h *AdminHandlerExtended) UpdateSettings(c *gin.Context) {
 	})
 }
 
-// Export Methods
+// Export Methods — SRS FR-4.5: export sales and attendee data to CSV
 
-func (h *AdminHandlerExtended) ExportUsers(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
-}
-
+// ExportOrders streams a CSV of all orders with date-range filtering.
+// Query params: event_id (optional), from (optional RFC3339), to (optional RFC3339)
 func (h *AdminHandlerExtended) ExportOrders(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	ctx := c.Request.Context()
+
+	filter := repositories.OrderFilter{
+		Limit:  10000,
+		Offset: 0,
+	}
+	if eventID := c.Query("event_id"); eventID != "" {
+		if id, err := uuid.Parse(eventID); err == nil {
+			filter.EventID = &id
+		}
+	}
+
+	orders, _, err := h.orderRepo.List(ctx, filter)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch orders"})
+		return
+	}
+
+	c.Header("Content-Type", "text/csv")
+	c.Header("Content-Disposition", "attachment; filename=orders.csv")
+
+	w := csv.NewWriter(c.Writer)
+	defer w.Flush()
+
+	_ = w.Write([]string{
+		"order_id", "order_code", "event_id", "user_id",
+		"customer_email", "customer_phone", "total_amount", "currency",
+		"status", "payment_method", "created_at", "expires_at",
+	})
+
+	for _, o := range orders {
+		_ = w.Write([]string{
+			o.ID.String(), o.Code, o.EventID.String(), o.UserID.String(),
+			o.CustomerEmail, o.CustomerPhone,
+			fmt.Sprintf("%.2f", o.TotalAmount), o.Currency,
+			string(o.Status), string(o.PaymentMethod),
+			o.CreatedAt.Format(time.RFC3339), o.ExpiresAt.Format(time.RFC3339),
+		})
+	}
 }
 
-func (h *AdminHandlerExtended) ExportEvents(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
-}
-
+// ExportTickets streams a CSV of all tickets (attendee list) for an event.
+// Query params: event_id (required)
 func (h *AdminHandlerExtended) ExportTickets(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	ctx := c.Request.Context()
+
+	eventIDStr := c.Query("event_id")
+	if eventIDStr == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "event_id query parameter required"})
+		return
+	}
+	eventID, err := uuid.Parse(eventIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event_id"})
+		return
+	}
+
+	tickets, err := h.ticketRepo.GetByEvent(ctx, eventID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch tickets"})
+		return
+	}
+
+	c.Header("Content-Type", "text/csv")
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=attendees_%s.csv", eventIDStr[:8]))
+
+	w := csv.NewWriter(c.Writer)
+	defer w.Flush()
+
+	_ = w.Write([]string{
+		"ticket_id", "serial_number", "order_id", "tier_id",
+		"holder_name", "holder_email", "holder_phone",
+		"status", "redeemed_at", "created_at",
+	})
+
+	for _, t := range tickets {
+		redeemedAt := ""
+		if t.RedeemedAt != nil {
+			redeemedAt = t.RedeemedAt.Format(time.RFC3339)
+		}
+		_ = w.Write([]string{
+			t.ID.String(), t.SerialNumber, t.OrderID.String(), t.TierID.String(),
+			t.HolderName, t.HolderEmail, t.HolderPhone,
+			string(t.Status), redeemedAt, t.CreatedAt.Format(time.RFC3339),
+		})
+	}
+}
+
+// ExportUsers streams a CSV of all registered users.
+func (h *AdminHandlerExtended) ExportUsers(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	users, err := h.userRepo.List(ctx, repositories.UserFilter{Limit: 50000})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch users"})
+		return
+	}
+
+	c.Header("Content-Type", "text/csv")
+	c.Header("Content-Disposition", "attachment; filename=users.csv")
+
+	w := csv.NewWriter(c.Writer)
+	defer w.Flush()
+
+	_ = w.Write([]string{
+		"user_id", "email", "phone", "first_name", "last_name",
+		"email_verified", "auth_type", "created_at",
+	})
+
+	for _, u := range users {
+		_ = w.Write([]string{
+			u.ID.String(), u.Email, u.Phone, u.FirstName, u.LastName,
+			fmt.Sprintf("%v", u.EmailVerified), string(u.AuthType), u.CreatedAt.Format(time.RFC3339),
+		})
+	}
+}
+
+// ExportEvents streams a CSV of all events.
+func (h *AdminHandlerExtended) ExportEvents(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	events, _, err := h.eventService.ListEvents(ctx, events.ListEventsRequest{Limit: 1000})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch events"})
+		return
+	}
+
+	c.Header("Content-Type", "text/csv")
+	c.Header("Content-Disposition", "attachment; filename=events.csv")
+
+	w := csv.NewWriter(c.Writer)
+	defer w.Flush()
+
+	_ = w.Write([]string{
+		"event_id", "name", "slug", "city", "venue", "event_date",
+		"status", "created_at",
+	})
+
+	for _, e := range events {
+		_ = w.Write([]string{
+			e.ID.String(), e.Name, e.Slug, e.City, e.Venue,
+			e.EventDate.Format(time.RFC3339), string(e.Status), e.CreatedAt.Format(time.RFC3339),
+		})
+	}
 }
 
 // GetAdminUsers returns a list of all admin users

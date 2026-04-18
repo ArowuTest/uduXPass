@@ -188,6 +188,21 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 			return nil, fmt.Errorf("failed to get ticket tier: %w", err)
 		}
 
+		// ISSUE-016 fix: enforce per-transaction ticket limit (SRS FR-1.3, FR-4.3)
+		// MaxPurchase == 0 means no limit set; any positive value is enforced.
+		if ticketTier.MaxPurchase > 0 && lineItem.Quantity > ticketTier.MaxPurchase {
+			return nil, entities.NewValidationError(
+				"quantity",
+				fmt.Sprintf("maximum %d ticket(s) per transaction for this tier", ticketTier.MaxPurchase),
+			)
+		}
+		if lineItem.Quantity < ticketTier.MinPurchase {
+			return nil, entities.NewValidationError(
+				"quantity",
+				fmt.Sprintf("minimum %d ticket(s) required for this tier", ticketTier.MinPurchase),
+			)
+		}
+
 		// ISSUE-013 fix: Atomic check-and-claim replaces the two-step
 		// GetAvailableQuantity + CreateInventoryHold pattern that was
 		// susceptible to TOCTOU race conditions under concurrent load.
