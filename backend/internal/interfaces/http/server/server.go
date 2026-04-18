@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
@@ -1136,7 +1137,55 @@ func (s *Server) handleVerifyPayment(c *gin.Context) {
 }
 
 func (s *Server) handleMomoWebhook(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "Not implemented yet"})
+	// Read raw body first — needed for optional HMAC signature verification.
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read body"})
+		return
+	}
+
+	// MTN MoMo PSB sends a signature in the X-Callback-Signature header
+	// (HMAC-SHA256, hex-encoded) when a callback secret is configured.
+	// When MOMO_WEBHOOK_SECRET is set we enforce it; otherwise we skip
+	// (matches sandbox behaviour where the header may be absent).
+	momoSecret := os.Getenv("MOMO_WEBHOOK_SECRET")
+	if momoSecret != "" {
+		sig := c.GetHeader("X-Callback-Signature")
+		if sig == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing X-Callback-Signature header"})
+			return
+		}
+		mac := hmac.New(sha256.New, []byte(momoSecret))
+		mac.Write(body)
+		expected := hex.EncodeToString(mac.Sum(nil))
+		if !hmac.Equal([]byte(sig), []byte(expected)) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid signature"})
+			return
+		}
+	}
+
+	var payload map[string]interface{}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json payload"})
+		return
+	}
+
+	// MTN MoMo sends a "status" field ("SUCCESSFUL", "FAILED") and an
+	// "externalId" that we set to the order ID during RequestToPay.
+	event, _ := payload["status"].(string)
+	req := &paymentservice.WebhookRequest{
+		Provider: entities.PaymentMethodMoMo,
+		Event:    event,
+		Data:     payload,
+	}
+
+	if _, err := s.paymentService.HandleWebhook(c.Request.Context(), req); err != nil {
+		// Always respond 200 to stop MoMo from retrying the callback.
+		c.JSON(http.StatusOK, gin.H{"status": "error", "message": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"status": "success"})
 }
 
 func (s *Server) handlePaystackWebhook(c *gin.Context) {
