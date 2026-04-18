@@ -30,6 +30,7 @@ import (
 	"github.com/uduxpass/backend/internal/usecases/orders"
 	paymentservice "github.com/uduxpass/backend/internal/usecases/payments"
 	"github.com/uduxpass/backend/internal/usecases/scanner"
+	adminusecase "github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/pkg/jwt"
 	"github.com/uduxpass/backend/pkg/security"
 	"github.com/uduxpass/backend/pkg/ticketjwt"
@@ -91,10 +92,12 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		passwordService,
 	)
 	
+	totpIssuer := getEnv("TOTP_ISSUER", "uduXPass")
 	adminAuthService := admin.NewAdminAuthService(
 		dbManager.AdminUsers(),
 		jwtService,
 		passwordService,
+		totpIssuer,
 	)
 	
 	eventService := events.NewEventService(
@@ -412,6 +415,10 @@ func (s *Server) setupRoutes() {
 			{
 				adminAuthProtected.GET("/me", s.adminHandler.GetProfile)
 				adminAuthProtected.POST("/logout", s.adminHandler.Logout)
+				// TOTP 2FA enrollment endpoints
+				adminAuthProtected.POST("/2fa/enroll", s.handleAdminTOTPEnroll)
+				adminAuthProtected.POST("/2fa/verify-enroll", s.handleAdminTOTPVerifyEnroll)
+				adminAuthProtected.POST("/2fa/disable", s.handleAdminTOTPDisable)
 			}
 			
 			// Protected admin routes
@@ -1142,4 +1149,68 @@ func isValidationError(err error) bool {
 		return ve.IsValidation()
 	}
 	return false
+}
+
+// handleAdminTOTPEnroll starts TOTP enrollment: generates secret, returns QR code URL.
+func (s *Server) handleAdminTOTPEnroll(c *gin.Context) {
+	adminIDStr, _ := c.Get("adminID")
+	adminID, err := uuid.Parse(adminIDStr.(string))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid admin ID"})
+		return
+	}
+	resp, err := s.adminAuthService.EnrollTOTP(c.Request.Context(), &adminusecase.TOTPEnrollRequest{AdminID: adminID})
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
+}
+
+// handleAdminTOTPVerifyEnroll confirms TOTP enrollment by verifying the first code.
+func (s *Server) handleAdminTOTPVerifyEnroll(c *gin.Context) {
+	adminIDStr, _ := c.Get("adminID")
+	adminID, err := uuid.Parse(adminIDStr.(string))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid admin ID"})
+		return
+	}
+	var body struct {
+		TOTPCode string `json:"totp_code"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.TOTPCode == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "totp_code is required"})
+		return
+	}
+	if err := s.adminAuthService.VerifyTOTPEnrollment(c.Request.Context(), &adminusecase.TOTPVerifyEnrollRequest{
+		AdminID:  adminID,
+		TOTPCode: body.TOTPCode,
+	}); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "2FA enabled successfully"})
+}
+
+// handleAdminTOTPDisable disables TOTP for an admin (requires password + current TOTP code).
+func (s *Server) handleAdminTOTPDisable(c *gin.Context) {
+	adminIDStr, _ := c.Get("adminID")
+	adminID, err := uuid.Parse(adminIDStr.(string))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid admin ID"})
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+		TOTPCode string `json:"totp_code"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.Password == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "password and totp_code are required"})
+		return
+	}
+	if err := s.adminAuthService.DisableTOTP(c.Request.Context(), adminID, body.Password, body.TOTPCode); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "2FA disabled successfully"})
 }

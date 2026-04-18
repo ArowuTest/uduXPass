@@ -65,6 +65,8 @@ var (
 	// Admin errors
 	ErrAdminNotFound        = errors.New("admin not found")
 	ErrAdminAlreadyExists   = errors.New("admin already exists")
+	ErrTOTPRequired         = errors.New("totp code required")
+	ErrInvalidTOTP          = errors.New("invalid totp code")
 	ErrInsufficientPermissions = errors.New("insufficient permissions")
 	ErrInvalidRole          = errors.New("invalid role")
 

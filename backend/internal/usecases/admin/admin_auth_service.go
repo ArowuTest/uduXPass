@@ -11,28 +11,32 @@ import (
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/pkg/jwt"
 	"github.com/uduxpass/backend/pkg/security"
+	"github.com/uduxpass/backend/pkg/totp"
 )
 
 // AdminAuthService handles admin authentication operations
 type AdminAuthService struct {
-	adminRepo    repositories.AdminUserRepository
-	jwtService   jwt.Service
-	passwordSvc  security.PasswordService
-	lockoutDuration time.Duration
+	adminRepo        repositories.AdminUserRepository
+	jwtService       jwt.Service
+	passwordSvc      security.PasswordService
+	totpService      *totp.Service
+	lockoutDuration  time.Duration
 	maxLoginAttempts int
 }
 
 // NewAdminAuthService creates a new admin authentication service
 func NewAdminAuthService(
-	adminRepo repositories.AdminUserRepository,
-	jwtService jwt.Service,
+	adminRepo   repositories.AdminUserRepository,
+	jwtService  jwt.Service,
 	passwordSvc security.PasswordService,
+	totpIssuer  string,
 ) *AdminAuthService {
 	return &AdminAuthService{
 		adminRepo:        adminRepo,
 		jwtService:       jwtService,
 		passwordSvc:      passwordSvc,
-		lockoutDuration:  30 * time.Minute, // 30 minutes lockout
+		totpService:      totp.New(totpIssuer),
+		lockoutDuration:  30 * time.Minute,
 		maxLoginAttempts: 5,
 	}
 }
@@ -40,8 +44,9 @@ func NewAdminAuthService(
 // AdminLoginRequest represents an admin login request
 type AdminLoginRequest struct {
 	Email     string `json:"email"`
-	Username  string `json:"username"` // Alias for email
+	Username  string `json:"username"`  // Alias for email
 	Password  string `json:"password" validate:"required"`
+	TOTPCode  string `json:"totp_code"` // Required when two_factor_enabled = true
 	IPAddress string `json:"ip_address,omitempty"`
 	UserAgent string `json:"user_agent,omitempty"`
 }
@@ -128,23 +133,35 @@ func (s *AdminAuthService) Login(ctx context.Context, req *AdminLoginRequest) (*
 	// Verify password
 	valid, err := s.passwordSvc.VerifyPassword(req.Password, admin.PasswordHash)
 	if err != nil {
-		// Treat any password verification error as invalid credentials
-		// to avoid leaking internal bcrypt errors to the client
 		return nil, entities.ErrInvalidCredentials
 	}
 
 	if !valid {
-		// Increment login attempts
 		admin.LoginAttempts++
-
-		// Lock account if max attempts reached
 		if admin.LoginAttempts >= s.maxLoginAttempts {
 			lockoutUntil := time.Now().Add(s.lockoutDuration)
 			admin.LockedUntil = &lockoutUntil
 		}
-
 		_ = s.adminRepo.Update(ctx, admin)
 		return nil, entities.ErrInvalidCredentials
+	}
+
+	// Verify TOTP code if 2FA is enabled for this admin
+	if admin.TwoFactorEnabled {
+		if req.TOTPCode == "" {
+			// Signal to the frontend that TOTP is required (not an error — just a second step)
+			return nil, entities.ErrTOTPRequired
+		}
+		if admin.TwoFactorSecret == nil || *admin.TwoFactorSecret == "" {
+			// 2FA enabled but no secret stored — data integrity issue
+			return nil, fmt.Errorf("2FA is enabled but no secret is configured for this admin")
+		}
+		if !s.totpService.Verify(*admin.TwoFactorSecret, req.TOTPCode) {
+			// Increment attempts for failed TOTP just like failed password
+			admin.LoginAttempts++
+			_ = s.adminRepo.Update(ctx, admin)
+			return nil, entities.ErrInvalidTOTP
+		}
 	}
 
 	// Reset login attempts on successful login
@@ -601,3 +618,100 @@ func (s *AdminAuthService) GetAdminStats(ctx context.Context) (*AdminStatsRespon
 	}, nil
 }
 
+
+// TOTPEnrollRequest starts the TOTP enrollment flow for an admin.
+type TOTPEnrollRequest struct {
+	AdminID uuid.UUID `json:"admin_id" validate:"required"`
+}
+
+// TOTPEnrollResponse contains the QR code URL and secret for the authenticator app.
+type TOTPEnrollResponse struct {
+	QRCodeURL string `json:"qr_code_url"` // otpauth:// — render as QR code on frontend
+	ManualKey string `json:"manual_key"`  // formatted secret for manual entry
+	// Secret is intentionally NOT returned here; it is saved to the DB directly.
+}
+
+// TOTPVerifyEnrollRequest confirms enrollment by verifying the first TOTP code.
+type TOTPVerifyEnrollRequest struct {
+	AdminID  uuid.UUID `json:"admin_id" validate:"required"`
+	TOTPCode string    `json:"totp_code" validate:"required,len=6"`
+}
+
+// EnrollTOTP generates a new TOTP secret for an admin and saves it to the DB.
+// The admin must then call VerifyTOTPEnrollment with a valid code to activate 2FA.
+func (s *AdminAuthService) EnrollTOTP(ctx context.Context, req *TOTPEnrollRequest) (*TOTPEnrollResponse, error) {
+	admin, err := s.adminRepo.GetByID(ctx, req.AdminID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get admin: %w", err)
+	}
+
+	if admin.TwoFactorEnabled {
+		return nil, fmt.Errorf("2FA is already enabled for this admin; disable it first")
+	}
+
+	result, err := s.totpService.GenerateSecret(admin.Email)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate TOTP secret: %w", err)
+	}
+
+	// Store the secret (pending confirmation — not yet active)
+	admin.TwoFactorSecret = &result.Secret
+	// Do NOT set TwoFactorEnabled = true yet — only after first successful verify
+	admin.UpdatedAt = time.Now()
+	if err := s.adminRepo.Update(ctx, admin); err != nil {
+		return nil, fmt.Errorf("failed to save TOTP secret: %w", err)
+	}
+
+	return &TOTPEnrollResponse{
+		QRCodeURL: result.QRCodeURL,
+		ManualKey: result.ManualKey,
+	}, nil
+}
+
+// VerifyTOTPEnrollment confirms a TOTP enrollment by verifying the first code.
+// Only after this call is two_factor_enabled set to true.
+func (s *AdminAuthService) VerifyTOTPEnrollment(ctx context.Context, req *TOTPVerifyEnrollRequest) error {
+	admin, err := s.adminRepo.GetByID(ctx, req.AdminID)
+	if err != nil {
+		return fmt.Errorf("failed to get admin: %w", err)
+	}
+
+	if admin.TwoFactorSecret == nil || *admin.TwoFactorSecret == "" {
+		return fmt.Errorf("no TOTP secret found; call EnrollTOTP first")
+	}
+
+	if !s.totpService.Verify(*admin.TwoFactorSecret, req.TOTPCode) {
+		return entities.ErrInvalidTOTP
+	}
+
+	// Activate 2FA
+	admin.TwoFactorEnabled = true
+	admin.UpdatedAt = time.Now()
+	return s.adminRepo.Update(ctx, admin)
+}
+
+// DisableTOTP disables 2FA for an admin (requires current password + TOTP code).
+func (s *AdminAuthService) DisableTOTP(ctx context.Context, adminID uuid.UUID, currentPassword, totpCode string) error {
+	admin, err := s.adminRepo.GetByID(ctx, adminID)
+	if err != nil {
+		return fmt.Errorf("failed to get admin: %w", err)
+	}
+
+	// Require password confirmation
+	valid, err := s.passwordSvc.VerifyPassword(currentPassword, admin.PasswordHash)
+	if err != nil || !valid {
+		return entities.ErrInvalidCredentials
+	}
+
+	// Require current TOTP code
+	if admin.TwoFactorEnabled {
+		if admin.TwoFactorSecret == nil || !s.totpService.Verify(*admin.TwoFactorSecret, totpCode) {
+			return entities.ErrInvalidTOTP
+		}
+	}
+
+	admin.TwoFactorEnabled = false
+	admin.TwoFactorSecret = nil
+	admin.UpdatedAt = time.Now()
+	return s.adminRepo.Update(ctx, admin)
+}
