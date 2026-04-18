@@ -10,10 +10,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# ── Jobs ──────────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+# Jobs
+# ─────────────────────────────────────────────────────────────────────────────
 
 jobs:
-  # ── Backend: lint + build ───────────────────────────────────────────────
+
+  # ── Backend: lint + vet + test + build ─────────────────────────────────────
   backend:
     name: Backend (Go)
     runs-on: ubuntu-latest
@@ -26,14 +29,14 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version-file: backend/go.mod
           cache: true
           cache-dependency-path: backend/go.sum
 
-      - name: Install golangci-lint
+      - name: golangci-lint
         uses: golangci/golangci-lint-action@v6
         with:
-          version: v1.64.x
+          version: v2.1.6          # matches Loyalty Nexus pinned version
           working-directory: backend
           args: --timeout=5m
 
@@ -41,18 +44,24 @@ jobs:
         run: go vet ./...
 
       - name: Unit tests
+        # Only run if *_test.go files exist — avoids "no packages" error
+        run: |
+          TEST_COUNT=$(find . -name '*_test.go' | wc -l)
+          if [ "$TEST_COUNT" -gt 0 ]; then
+            go test ./... -short -race -timeout=120s
+          else
+            echo "No test files found — skipping go test"
+          fi
         env:
-          # Minimal env so tests compile — real DB not needed for unit tests
-          JWT_SECRET: test-secret-do-not-use
-          TICKET_JWT_PRIVATE_KEY_PEM: ""   # ticketjwt pkg handles missing key in tests
-          PAYSTACK_SECRET_KEY: test_sk
-          PAYSTACK_PUBLIC_KEY: test_pk
-        run: go test ./... -short -race -timeout=120s
+          JWT_SECRET:                 test-secret-do-not-use
+          TICKET_JWT_PRIVATE_KEY_PEM: ""
+          PAYSTACK_SECRET_KEY:        test_sk
+          PAYSTACK_PUBLIC_KEY:        test_pk
 
       - name: Build binary
         run: go build -o /dev/null ./cmd/main.go
 
-  # ── Frontend: type-check + build ───────────────────────────────────────
+  # ── Frontend: type-check + lint + build ────────────────────────────────────
   frontend:
     name: Frontend (Next.js)
     runs-on: ubuntu-latest
@@ -75,22 +84,23 @@ jobs:
       - name: TypeScript check
         run: npx tsc --noEmit
 
-      - name: Lint
-        run: npx next lint --max-warnings=0 || true   # warn-only until ESLint config is complete
+      - name: ESLint
+        run: npm run lint
 
       - name: Build
         env:
-          NEXT_PUBLIC_API_URL: https://api.uduxpass.com/api/v1
-          NEXT_PUBLIC_APP_URL: https://uduxpass.com
+          NEXT_PUBLIC_API_URL:  https://api.uduxpass.com/api/v1
+          NEXT_PUBLIC_APP_URL:  https://uduxpass.com
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm run build
 
-  # ── Docker build check (dry-run) ───────────────────────────────────────
+  # ── Docker image — dry-run build (no push) ─────────────────────────────────
   docker:
     name: Docker build
     runs-on: ubuntu-latest
     needs: [backend, frontend]
-    if: github.ref == 'refs/heads/main'
+    # Only on pushes to main (not PRs) to keep PR checks fast
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
     steps:
       - uses: actions/checkout@v4
@@ -98,15 +108,27 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      # ── Backend image ──────────────────────────────────────────────────────
+      - name: Build backend image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context:    backend
+          file:       backend/Dockerfile
+          push:       false
+          cache-from: type=gha
+          cache-to:   type=gha,mode=max
+          tags:       uduxpass-backend:${{ github.sha }}
+
+      # ── Frontend image (Next.js standalone) ───────────────────────────────
       - name: Build frontend image (no push)
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: Dockerfile.frontend
-          push: false
+          context:    .
+          file:       Dockerfile.frontend
+          push:       false
           build-args: |
             NEXT_PUBLIC_API_URL=https://api.uduxpass.com/api/v1
             NEXT_PUBLIC_APP_URL=https://uduxpass.com
           cache-from: type=gha
           cache-to:   type=gha,mode=max
-          tags: uduxpass-frontend:${{ github.sha }}
+          tags:       uduxpass-frontend:${{ github.sha }}

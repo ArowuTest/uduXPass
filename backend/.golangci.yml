@@ -1,0 +1,48 @@
+# golangci-lint v2 config for uduXPass backend
+# Run: golangci-lint run ./...
+
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - govet          # go vet checks (misuse of sync.Mutex, printf format strings, etc.)
+    - errcheck       # must handle all errors
+    - staticcheck    # SA* + ST1005 (error string style)
+    - unused         # unused code
+    - gosimple       # simplification suggestions
+    - ineffassign    # detect ineffectual assignments
+    - typecheck      # compilation errors
+
+linters-settings:
+  errcheck:
+    # Ignore common error-free patterns
+    exclude-functions:
+      - (io.Closer).Close
+      - (*os.File).Close
+
+  govet:
+    enable-all: true
+    disable:
+      - shadow         # too noisy in handler code
+
+  staticcheck:
+    checks:
+      - "all"
+      - "-SA1019"    # allow deprecated usage temporarily
+
+issues:
+  # Don't flag generated files or migration files
+  exclude-dirs:
+    - migrations
+    - vendor
+
+  # Maximum issues per linter (0 = unlimited)
+  max-issues-per-linter: 50
+  max-same-issues: 3
+
+  # Allow existing issues in main.go entrypoint (bootstrapping code)
+  exclude-rules:
+    - path: cmd/main\.go
+      linters:
+        - errcheck
