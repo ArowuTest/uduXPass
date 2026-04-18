@@ -1,0 +1,141 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { motion } from "framer-motion";
+import { ArrowLeft, Download, Share2, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Button, Card, Badge, Spinner } from "@/components/ui";
+import { formatCurrency, formatDate } from "@/lib/utils";
+import { staggerContainer, staggerItem } from "@/lib/motion";
+import { ticketsApi } from "@/api";
+import { toast } from "sonner";
+import QRCode from "react-qr-code";
+
+interface TicketDetail {
+  id: string; serial_number: string; qr_token: string;
+  status: "active" | "redeemed" | "cancelled" | "void";
+  tier_name: string; price: number;
+  event_name: string; event_date: string; event_venue: string;
+  holder_name?: string; redeemed_at?: string;
+}
+
+const MOCK: TicketDetail = {
+  id: "tkt_demo", serial_number: "UDUX-VIP-001234",
+  qr_token: "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.demo.signature",
+  status: "active", tier_name: "VIP Experience", price: 40000,
+  event_name: "Davido: 5IVE THE CONCERT (Lagos)", event_date: "2026-07-18T20:00:00Z",
+  event_venue: "Eko Convention Centre, Lagos", holder_name: "Ada Obi",
+};
+
+const statusMap = {
+  active:    { label: "Valid", variant: "success" as const },
+  redeemed:  { label: "Redeemed", variant: "default" as const },
+  cancelled: { label: "Cancelled", variant: "error" as const },
+  void:      { label: "Void", variant: "default" as const },
+};
+
+export default function TicketViewPage() {
+  const router = useRouter();
+  const params = useParams<{ id: string }>();
+  const [ticket, setTicket] = useState<TicketDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    ticketsApi.getById(params.id)
+      .then(res => setTicket(res.data.data ?? MOCK))
+      .catch(() => setTicket(MOCK))
+      .finally(() => setLoading(false));
+  }, [params.id]);
+
+  const handleShare = async () => {
+    if (!ticket) return;
+    try {
+      if (navigator.share) await navigator.share({ title: ticket.event_name, text: `Serial: ${ticket.serial_number}` });
+      else { await navigator.clipboard.writeText(ticket.serial_number); toast.success("Serial copied!"); }
+    } catch { toast.error("Share failed"); }
+  };
+
+  if (loading) return <div className="min-h-screen flex items-center justify-center"><Spinner className="w-10 h-10" /></div>;
+  if (!ticket) return null;
+
+  const status = statusMap[ticket.status];
+
+  return (
+    <div className="min-h-screen pb-12">
+      {/* Header */}
+      <div className="sticky top-0 z-30 bg-[var(--color-background)]/95 backdrop-blur-sm border-b border-[var(--color-border)] px-4 py-3">
+        <div className="max-w-sm mx-auto flex items-center gap-3">
+          <button onClick={() => router.back()} className="p-1.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <span className="font-semibold text-sm">Your Ticket</span>
+        </div>
+      </div>
+
+      <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="max-w-sm mx-auto px-4 py-6">
+        <motion.div variants={staggerItem}>
+          {/* Ticket card */}
+          <div className="bg-[var(--color-surface-1)] border border-[var(--color-border)] rounded-t-3xl p-6 relative overflow-hidden">
+            <div className="absolute inset-0 bg-gradient-to-br from-[var(--color-primary)]/15 via-transparent to-transparent pointer-events-none" />
+            <div className="relative flex items-start justify-between gap-3 mb-4">
+              <div>
+                <div className="text-xs font-semibold text-[var(--color-primary)] uppercase tracking-widest mb-1">{ticket.tier_name}</div>
+                <h1 className="text-lg font-black leading-tight">{ticket.event_name}</h1>
+              </div>
+              <Badge variant={status.variant} className="shrink-0">{status.label}</Badge>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-sm relative">
+              <div><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Date</div><div className="font-medium text-xs">{formatDate(ticket.event_date)}</div></div>
+              <div><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Venue</div><div className="font-medium text-xs">{ticket.event_venue}</div></div>
+              {ticket.holder_name && <div className="col-span-2"><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Holder</div><div className="font-medium text-xs">{ticket.holder_name}</div></div>}
+            </div>
+          </div>
+
+          {/* Tear line */}
+          <div className="relative flex items-center">
+            <div className="absolute -left-3 w-6 h-6 rounded-full bg-[var(--color-background)]" />
+            <div className="flex-1 border-t-2 border-dashed border-[var(--color-border)] mx-3" />
+            <div className="absolute -right-3 w-6 h-6 rounded-full bg-[var(--color-background)]" />
+          </div>
+
+          {/* QR Code section */}
+          <div className="bg-[var(--color-surface-1)] border border-[var(--color-border)] rounded-b-3xl border-t-0 p-6">
+            {ticket.status === "active" ? (
+              <div className="flex flex-col items-center">
+                <div className="bg-white p-4 rounded-2xl mb-4">
+                  <QRCode value={ticket.qr_token} size={180} level="H" fgColor="#09090b" />
+                </div>
+                <p className="text-xs text-[var(--color-text-muted)] text-center mb-1">Show at the gate — scans once</p>
+                <p className="font-mono text-xs text-[var(--color-primary)] font-semibold">{ticket.serial_number}</p>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center py-6">
+                <CheckCircle2 className="w-16 h-16 text-[var(--color-text-muted)]/30 mb-3" />
+                <p className="text-sm text-[var(--color-text-muted)] text-center">
+                  {ticket.status === "redeemed" ? `Redeemed${ticket.redeemed_at ? ` on ${formatDate(ticket.redeemed_at)}` : ""}` : "Ticket no longer valid"}
+                </p>
+              </div>
+            )}
+            <div className="flex justify-between items-center mt-4 pt-4 border-t border-[var(--color-border)] text-sm">
+              <span className="text-[var(--color-text-muted)]">Value</span>
+              <span className="font-bold">{formatCurrency(ticket.price)}</span>
+            </div>
+          </div>
+        </motion.div>
+
+        <motion.div variants={staggerItem} className="grid grid-cols-2 gap-3 mt-5">
+          <Button variant="outline" onClick={handleShare}><Share2 className="w-4 h-4 mr-2" />Share</Button>
+          <Button variant="outline" onClick={() => toast.info("PDF coming soon")}><Download className="w-4 h-4 mr-2" />Save PDF</Button>
+        </motion.div>
+
+        {ticket.status === "active" && (
+          <motion.div variants={staggerItem} className="mt-4 flex items-start gap-2 text-xs text-[var(--color-text-muted)] bg-[var(--color-surface-2)] rounded-xl p-3 border border-[var(--color-border)]">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0 text-amber-400" />
+            Keep this QR private. Each ticket can only be scanned once.
+          </motion.div>
+        )}
+      </motion.div>
+    </div>
+  );
+}

@@ -1,0 +1,59 @@
+# ── uduXPass Next.js frontend ─────────────────────────────────────────────
+# Multi-stage build:
+#   Stage 1 (deps)   — install node_modules (cached layer)
+#   Stage 2 (builder)— run next build (outputs .next/standalone)
+#   Stage 3 (runner) — minimal runtime image (~150 MB total)
+#
+# Build args:
+#   NEXT_PUBLIC_API_URL   — backend URL (default: https://api.uduxpass.com/api/v1)
+#   NEXT_PUBLIC_APP_URL   — frontend canonical URL
+
+FROM node:22-alpine AS deps
+WORKDIR /app
+# Copy package files only for cache efficiency
+COPY uduxpass-web/package.json uduxpass-web/package-lock.json* ./
+RUN npm ci --prefer-offline
+
+# ── Build ──────────────────────────────────────────────────────────────────
+FROM node:22-alpine AS builder
+WORKDIR /app
+
+# Build-time env vars (baked into JS bundle by Next.js)
+ARG NEXT_PUBLIC_API_URL=https://api.uduxpass.com/api/v1
+ARG NEXT_PUBLIC_APP_URL=https://uduxpass.com
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL
+ENV NEXT_TELEMETRY_DISABLED=1
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY uduxpass-web/ .
+
+RUN npm run build
+
+# ── Runtime ────────────────────────────────────────────────────────────────
+FROM node:22-alpine AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+# Runtime-only env (non-public — safe to override at deploy time)
+ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
+
+# Non-root user (security)
+RUN addgroup --system --gid 1001 nodejs && \
+    adduser  --system --uid 1001 nextjs
+
+# Copy only the standalone output (minimal footprint)
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static     ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/public           ./public
+
+USER nextjs
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://localhost:3000/api/health || exit 1
+
+CMD ["node", "server.js"]

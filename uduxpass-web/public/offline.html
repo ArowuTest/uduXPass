@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Offline — uduXPass Scanner</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{min-height:100vh;display:flex;align-items:center;justify-content:center;
+         background:#0a0a0f;color:#f5f5f5;font-family:system-ui,sans-serif;padding:1.5rem}
+    .card{background:#111118;border:1px solid #222230;border-radius:1.25rem;
+          padding:2.5rem;max-width:22rem;width:100%;text-align:center}
+    .icon{font-size:3.5rem;margin-bottom:1.25rem}
+    h1{font-size:1.5rem;font-weight:900;margin-bottom:.5rem}
+    p{color:#888;font-size:.875rem;line-height:1.6;margin-bottom:1.5rem}
+    .badge{display:inline-flex;align-items:center;gap:.4rem;background:#d97706/15;
+           border:1px solid #d97706/30;color:#d97706;border-radius:9999px;
+           padding:.25rem .875rem;font-size:.75rem;font-weight:600}
+    .dot{width:.5rem;height:.5rem;border-radius:9999px;background:#d97706;animation:pulse 1.5s infinite}
+    @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon">📡</div>
+    <h1>You're Offline</h1>
+    <p>
+      The scanner app is in offline mode. You can still scan tickets —
+      they'll be queued and synced automatically when connectivity is restored.
+    </p>
+    <div class="badge">
+      <span class="dot"></span>
+      Offline Mode Active
+    </div>
+  </div>
+</body>
+</html>

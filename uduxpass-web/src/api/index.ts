@@ -1,0 +1,288 @@
+/**
+ * API Client — ISSUE-026 fix: access token in Zustand memory only (never localStorage).
+ * Refresh token is stored in HttpOnly SameSite=Strict cookie by the backend's
+ * POST /v1/auth/refresh endpoint — never readable by JavaScript.
+ *
+ * Flow:
+ *  1. Login  → backend sets refresh-token cookie (HttpOnly); returns access_token in JSON body
+ *  2. Requests → attach access_token from Zustand store as Bearer header
+ *  3. 401   → auto-call POST /api/v1/auth/refresh (browser sends cookie automatically)
+ *           → backend rotates cookie + returns new access_token
+ *  4. Logout → POST /api/v1/auth/logout (backend clears cookie); clear Zustand store
+ */
+
+import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from "axios";
+import { useAuthStore } from "@/store/auth";
+
+const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
+
+let isRefreshing = false;
+let refreshQueue: Array<{ resolve: (token: string) => void; reject: (err: unknown) => void }> = [];
+
+function processQueue(token: string | null, error: unknown) {
+  refreshQueue.forEach(({ resolve, reject }) =>
+    token ? resolve(token) : reject(error)
+  );
+  refreshQueue = [];
+}
+
+export const api: AxiosInstance = axios.create({
+  baseURL: `${BASE_URL}/api/v1`,
+  withCredentials: true,  // send HttpOnly refresh-token cookie on every request
+  headers: { "Content-Type": "application/json" },
+  timeout: 15_000,
+});
+
+/* ── Request interceptor: attach access token from memory ───────────────── */
+api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  const token = useAuthStore.getState().accessToken;
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+/* ── Response interceptor: silent token refresh on 401 ─────────────────── */
+api.interceptors.response.use(
+  (response) => response,
+  async (error: AxiosError) => {
+    const original = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
+    if (error.response?.status !== 401 || original._retry) {
+      return Promise.reject(error);
+    }
+
+    if (isRefreshing) {
+      return new Promise((resolve, reject) => {
+        refreshQueue.push({ resolve, reject });
+      }).then((token) => {
+        original.headers.Authorization = `Bearer ${token}`;
+        return api(original);
+      });
+    }
+
+    original._retry = true;
+    isRefreshing = true;
+
+    try {
+      // POST /v1/auth/refresh — browser sends HttpOnly cookie automatically
+      const res = await axios.post(
+        `${BASE_URL}/api/v1/auth/refresh`,
+        {},
+        { withCredentials: true }
+      );
+      const newToken: string = res.data.data.access_token;
+      useAuthStore.getState().setAccessToken(newToken);
+      processQueue(newToken, null);
+      original.headers.Authorization = `Bearer ${newToken}`;
+      return api(original);
+    } catch (refreshError) {
+      processQueue(null, refreshError);
+      useAuthStore.getState().clear();
+      if (typeof window !== "undefined") {
+        window.location.href = "/auth/login?session=expired";
+      }
+      return Promise.reject(refreshError);
+    } finally {
+      isRefreshing = false;
+    }
+  }
+);
+
+/* ── Auth endpoints ─────────────────────────────────────────────────────── */
+export const authApi = {
+  // email/password login
+  login:         (email: string, password: string) =>
+    api.post("/auth/email/login", { email, password }),
+  loginEmail:    (email: string, password: string) =>
+    api.post("/auth/email/login", { email, password }),
+  // phone OTP flow
+  sendOTP:       (phone: string) =>
+    api.post("/auth/momo/initiate", { phone }),
+  loginPhone:    (phone: string) =>
+    api.post("/auth/momo/initiate", { phone }),
+  verifyOTP:     (phone: string, otp: string) =>
+    api.post("/auth/momo/verify", { phone, otp }),
+  // registration – accepts object OR individual params
+  register:      (firstOrObj: string | { first_name: string; last_name: string; email: string; password: string }, last?: string, email?: string, password?: string) => {
+    if (typeof firstOrObj === "object") {
+      return api.post("/auth/register", firstOrObj);
+    }
+    return api.post("/auth/register", { first_name: firstOrObj, last_name: last, email, password });
+  },
+  logout:        () =>
+    api.post("/auth/logout"),
+  refresh:       () =>
+    api.post("/auth/refresh"),
+};
+
+/* ── Events endpoints ───────────────────────────────────────────────────── */
+export const eventsApi = {
+  list:   (params?: Record<string, string | number>) =>
+    api.get("/events", { params }),
+  get:    (slug: string) =>
+    api.get(`/events/${slug}`),
+  tiers:  (eventId: string) =>
+    api.get(`/events/${eventId}/tiers`),
+};
+
+/* ── Orders endpoints ───────────────────────────────────────────────────── */
+export const paymentsApi = {
+  initiate: (data: { order_id: string; method: "card" | "momo"; phone?: string; callback_url?: string }) =>
+    api.post("/payments/initiate", {
+      order_id:       data.order_id,
+      payment_method: data.method === "card" ? "paystack" : "momo",
+      customer_info:  data.phone ? { phone: data.phone } : {},
+      callback_url:   data.callback_url,
+    }),
+  verify: (reference: string) =>
+    api.get(`/payments/verify/${reference}`),
+};
+
+export const ordersApi = {
+  // accepts either old { lines } format OR new { items: {tier_id, quantity}[] } format from checkout
+  create: (data: {
+    event_id: string;
+    items?: { tier_id: string; quantity: number }[];
+    lines?: { ticket_tier_id: string; quantity: number }[];
+  }) => {
+    const lines = data.lines ?? (data.items ?? []).map(i => ({ ticket_tier_id: i.tier_id, quantity: i.quantity }));
+    return api.post("/orders", { event_id: data.event_id, lines });
+  },
+  get:       (orderId: string) =>
+    api.get(`/orders/${orderId}`),
+  getMyOrders: () =>
+    api.get("/user/orders"),
+  getById:   (orderId: string) =>
+    api.get(`/user/orders/${orderId}`),
+  cancel:    (orderId: string) =>
+    api.post(`/orders/${orderId}/cancel`),
+  initiatePayment: (
+    orderId: string,
+    method: "momo" | "card",
+    customerInfo: Record<string, string>,
+    callbackURL?: string,
+  ) =>
+    api.post("/payments/initiate", {
+      order_id:       orderId,
+      payment_method: method === "card" ? "paystack" : "momo",
+      customer_info:  customerInfo,
+      callback_url:   callbackURL,
+    }),
+};
+
+/* ── Tickets endpoints ──────────────────────────────────────────────────── */
+export const ticketsApi = {
+  getMyTickets: () =>
+    api.get("/user/tickets"),
+  getById: (ticketId: string) =>
+    api.get(`/user/tickets/${ticketId}`),
+};
+
+/* ── User endpoints ─────────────────────────────────────────────────────── */
+export const userApi = {
+  getProfile:    () =>
+    api.get("/user/profile"),
+  updateProfile: (data: { first_name?: string; last_name?: string; phone?: string }) =>
+    api.put("/user/profile", data),
+  updatePassword: (data: { current_password: string; new_password: string; confirm_password: string }) =>
+    api.put("/user/password", data),
+};
+
+/* ── Admin endpoints ────────────────────────────────────────────────────── */
+export const adminApi = {
+  login:        (email: string, password: string, totp_code?: string) =>
+    api.post("/admin/auth/login", { email, password, totp_code }),
+  getEvents:    (params?: Record<string, string | number>) =>
+    api.get("/admin/events", { params }),
+  getDashboard: () =>
+    api.get("/admin/dashboard"),
+  getOrders:    (params?: Record<string, string | number>) =>
+    api.get("/admin/orders", { params }),
+  getUsers:     (params?: Record<string, string | number>) =>
+    api.get("/admin/users", { params }),
+  exportOrders:  (eventId?: string) =>
+    api.get("/admin/export/orders",  { params: eventId ? { event_id: eventId } : {}, responseType: "blob" }),
+  exportTickets: (eventId: string) =>
+    api.get("/admin/export/tickets", { params: { event_id: eventId }, responseType: "blob" }),
+  exportUsers:   () =>
+    api.get("/admin/export/users", { responseType: "blob" }),
+
+  // ── Scanner management (SRS FR-4.x) ─────────────────────────────────────
+  // List / search scanner users
+  getScannerUsers: (params?: Record<string, string | number>) =>
+    api.get("/admin/scanner-users", { params }),
+  // Get a single scanner user
+  getScannerUser: (id: string) =>
+    api.get(`/admin/scanner-users/${id}`),
+  // Create scanner account
+  createScannerUser: (data: {
+    username: string; password: string;
+    first_name: string; last_name: string;
+    email?: string; phone?: string;
+  }) => api.post("/admin/scanner-users", data),
+  // Update scanner account (name, status, etc.)
+  updateScannerUser: (id: string, data: Partial<{
+    first_name: string; last_name: string; email: string; is_active: boolean;
+  }>) => api.put(`/admin/scanner-users/${id}`, data),
+  // Soft-delete scanner
+  deleteScannerUser: (id: string) =>
+    api.delete(`/admin/scanner-users/${id}`),
+  // Reset scanner password (admin only)
+  resetScannerPassword: (id: string, new_password: string) =>
+    api.post(`/admin/scanner-users/${id}/reset-password`, { new_password }),
+  // Toggle active/inactive
+  updateScannerStatus: (id: string, is_active: boolean) =>
+    api.put(`/admin/scanner-users/${id}/status`, { is_active }),
+  // Get events assigned to scanner
+  getScannerEvents: (scannerId: string) =>
+    api.get(`/admin/scanner-users/${scannerId}/events`),
+  // Assign event to scanner
+  assignEventToScanner: (scannerId: string, event_id: string) =>
+    api.post(`/admin/scanner-users/${scannerId}/events`, { event_id }),
+  // Remove event assignment
+  unassignEventFromScanner: (scannerId: string, eventId: string) =>
+    api.delete(`/admin/scanner-users/${scannerId}/events/${eventId}`),
+};
+
+/* ── Scanner endpoints ──────────────────────────────────────────────────── */
+export const scannerApi = {
+  // Authentication
+  login:   (username: string, password: string) =>
+    api.post("/scanner/auth/login", { username, password }),
+  refresh: (refreshToken: string) =>
+    api.post("/scanner/auth/refresh", null, { headers: { "X-Refresh-Token": refreshToken } }),
+  logout:  () =>
+    api.post("/scanner/logout"),
+
+  // Profile
+  getProfile: () =>
+    api.get("/scanner/profile"),
+
+  // Events
+  getAssignedEvents: () =>
+    api.get("/scanner/events"),
+
+  // Session management (required before scanning)
+  startSession: (event_id: string) =>
+    api.post("/scanner/session/start", { event_id }),
+  endSession: () =>
+    api.post("/scanner/session/end"),
+  getCurrentSession: () =>
+    api.get("/scanner/session/current"),
+
+  // Ticket validation — the critical endpoint
+  // ticket_code = the RS256 JWT from the QR code
+  validate: (ticket_code: string, event_id: string, notes?: string) =>
+    api.post("/scanner/validate", { ticket_code, event_id, notes }),
+
+  // Analytics
+  getStats: (event_id?: string) =>
+    api.get("/scanner/stats", { params: event_id ? { event_id } : {} }),
+  getValidationHistory: (params?: {
+    page?: number; limit?: number;
+    session_id?: string; validation_result?: string;
+    date_from?: string; date_to?: string;
+  }) => api.get("/scanner/validation-history", { params }),
+};
+
+export default api;

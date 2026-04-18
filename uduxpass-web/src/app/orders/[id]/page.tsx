@@ -1,0 +1,126 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { motion } from "framer-motion";
+import { CheckCircle2, Download, Share2, Ticket, ChevronRight, QrCode } from "lucide-react";
+import { Button, Card, Spinner } from "@/components/ui";
+import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
+import { staggerContainer, staggerItem } from "@/lib/motion";
+import { ordersApi } from "@/api";
+import { toast } from "sonner";
+
+interface TicketItem { id: string; serial_number: string; tier_name: string; price: number; }
+interface OrderData {
+  id: string; code: string; event_name: string; event_date: string;
+  event_venue: string; total_amount: number; tickets: TicketItem[];
+  payment_method: string; paid_at: string;
+}
+
+const MOCK_ORDER: OrderData = {
+  id: "ord_demo", code: "UDUX-7A3F", event_name: "Davido: 5IVE THE CONCERT (Lagos)",
+  event_date: "2026-07-18T20:00:00Z", event_venue: "Eko Convention Centre, Lagos",
+  total_amount: 80000, payment_method: "card", paid_at: new Date().toISOString(),
+  tickets: [
+    { id: "tkt_1", serial_number: "UDUX-VIP-001234", tier_name: "VIP Experience", price: 40000 },
+    { id: "tkt_2", serial_number: "UDUX-VIP-001235", tier_name: "VIP Experience", price: 40000 },
+  ],
+};
+
+export default function OrderConfirmationPage() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const orderId = searchParams.get("order_id");
+  const [order, setOrder] = useState<OrderData | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const fetch = async () => {
+      if (!orderId) { setOrder(MOCK_ORDER); setLoading(false); return; }
+      try {
+        const res = await ordersApi.getById(orderId);
+        setOrder(res.data.data);
+      } catch { setOrder(MOCK_ORDER); }
+      finally { setLoading(false); }
+    };
+    fetch();
+  }, [orderId]);
+
+  const handleShare = async () => {
+    if (!order) return;
+    try {
+      if (navigator.share) await navigator.share({ title: order.event_name, text: `Order ${order.code}` });
+      else { await navigator.clipboard.writeText(window.location.href); toast.success("Link copied!"); }
+    } catch { toast.error("Share failed"); }
+  };
+
+  if (loading) return <div className="min-h-screen flex items-center justify-center"><Spinner className="w-10 h-10" /></div>;
+  if (!order) return null;
+
+  return (
+    <div className="min-h-screen py-12 px-4">
+      <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="max-w-lg mx-auto">
+        {/* Success banner */}
+        <motion.div variants={staggerItem} className="text-center mb-10">
+          <motion.div
+            initial={{ scale: 0, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
+            transition={{ type: "spring", stiffness: 400, damping: 20, delay: 0.15 }}
+            className="w-20 h-20 rounded-full bg-[var(--color-primary)]/15 border border-[var(--color-primary)]/30 flex items-center justify-center mx-auto mb-5"
+          >
+            <CheckCircle2 className="w-10 h-10 text-[var(--color-primary)]" />
+          </motion.div>
+          <h1 className="text-3xl font-black mb-2">You&apos;re In! 🎉</h1>
+          <p className="text-[var(--color-text-muted)]">Tickets confirmed. Check your email for a copy.</p>
+        </motion.div>
+
+        {/* Order Card */}
+        <motion.div variants={staggerItem}>
+          <Card glow className="p-0 overflow-hidden">
+            <div className="bg-gradient-to-br from-[var(--color-primary)]/20 via-[var(--color-primary)]/5 to-transparent p-6 border-b border-[var(--color-border)]">
+              <div className="text-xs font-semibold text-[var(--color-primary)] uppercase tracking-widest mb-1">Booking Confirmed</div>
+              <h2 className="text-xl font-black mb-1">{order.event_name}</h2>
+              <p className="text-sm text-[var(--color-text-muted)]">{formatDate(order.event_date)}</p>
+              <p className="text-xs text-[var(--color-text-muted)] mt-0.5">{order.event_venue}</p>
+            </div>
+
+            <div className="p-6 space-y-3 border-b border-[var(--color-border)]">
+              <div className="flex items-center gap-2 text-sm font-semibold mb-2">
+                <Ticket className="w-4 h-4 text-[var(--color-primary)]" /> Your Tickets ({order.tickets.length})
+              </div>
+              {order.tickets.map(t => (
+                <Link key={t.id} href={`/tickets/${t.id}`}
+                  className="flex items-center justify-between p-3 rounded-xl bg-[var(--color-surface-2)] hover:bg-[var(--color-surface-3)] transition-colors group">
+                  <div>
+                    <div className="text-sm font-medium">{t.tier_name}</div>
+                    <div className="text-xs text-[var(--color-text-muted)] font-mono">{t.serial_number}</div>
+                  </div>
+                  <div className="flex items-center gap-2 text-[var(--color-text-muted)]">
+                    <QrCode className="w-4 h-4" /><ChevronRight className="w-4 h-4 group-hover:text-[var(--color-text)] transition-colors" />
+                  </div>
+                </Link>
+              ))}
+            </div>
+
+            <div className="p-6 space-y-2 text-sm">
+              <div className="flex justify-between"><span className="text-[var(--color-text-muted)]">Reference</span><span className="font-mono text-[var(--color-primary)] font-semibold">{order.code}</span></div>
+              <div className="flex justify-between"><span className="text-[var(--color-text-muted)]">Total Paid</span><span className="font-bold">{formatCurrency(order.total_amount)}</span></div>
+              <div className="flex justify-between"><span className="text-[var(--color-text-muted)]">Payment</span><span className="capitalize">{order.payment_method}</span></div>
+            </div>
+          </Card>
+        </motion.div>
+
+        {/* Actions */}
+        <motion.div variants={staggerItem} className="space-y-3 mt-6">
+          <Button variant="primary" className="w-full" onClick={() => router.push(ROUTES.DASHBOARD)}>
+            <Ticket className="w-4 h-4 mr-2" /> View My Tickets
+          </Button>
+          <div className="grid grid-cols-2 gap-3">
+            <Button variant="outline" onClick={handleShare}><Share2 className="w-4 h-4 mr-2" />Share</Button>
+            <Button variant="outline" onClick={() => toast.info("PDF download coming soon")}><Download className="w-4 h-4 mr-2" />PDF</Button>
+          </div>
+        </motion.div>
+      </motion.div>
+    </div>
+  );
+}

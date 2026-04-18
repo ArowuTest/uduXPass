@@ -1,0 +1,149 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Ticket, Menu, X, User, LogOut } from "lucide-react";
+import { ROUTES } from "@/lib/utils";
+import { useAuthStore } from "@/store/auth";
+import { authApi } from "@/api";
+import { cn } from "@/lib/utils";
+
+const NAV_LINKS = [
+  { href: ROUTES.EVENTS, label: "Events" },
+  { href: "/#tour",      label: "Tour Dates" },
+  { href: "/#how",       label: "How It Works" },
+];
+
+export default function Navbar() {
+  const [open, setOpen] = useState(false);
+  const { isAuthenticated, user, clear } = useAuthStore();
+
+  const handleLogout = async () => {
+    try { await authApi.logout(); } catch {}
+    clear();
+    setOpen(false);
+  };
+
+  return (
+    <header className="fixed top-0 inset-x-0 z-50 h-16">
+      {/* Backdrop */}
+      <div className="absolute inset-0 bg-[var(--color-bg-primary)]/90 backdrop-blur-xl border-b border-[var(--color-border-secondary)]" />
+
+      <nav className="relative max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between">
+        {/* Logo */}
+        <Link href={ROUTES.HOME} className="flex items-center gap-2.5 group">
+          <div className="w-8 h-8 rounded-xl bg-[var(--color-brand-600)] flex items-center justify-center shadow-brand group-hover:scale-105 transition-transform duration-150">
+            <Ticket className="w-4 h-4 text-[var(--color-bg-primary)]" />
+          </div>
+          <span className="font-black text-lg tracking-tight">
+            udu<span className="text-[var(--color-brand-500)]">X</span>Pass
+          </span>
+        </Link>
+
+        {/* Desktop nav */}
+        <div className="hidden md:flex items-center gap-1">
+          {NAV_LINKS.map((link) => (
+            <Link
+              key={link.href}
+              href={link.href}
+              className="px-4 py-2 rounded-lg text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] transition-colors"
+            >
+              {link.label}
+            </Link>
+          ))}
+        </div>
+
+        {/* Desktop actions */}
+        <div className="hidden md:flex items-center gap-2">
+          {isAuthenticated() ? (
+            <>
+              <Link
+                href={ROUTES.DASHBOARD}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] transition-colors"
+              >
+                <User className="w-4 h-4" />
+                {user?.first_name ?? "Account"}
+              </Link>
+              <button
+                onClick={handleLogout}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm text-[var(--color-text-tertiary)] hover:text-[var(--color-error-fg)] transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </>
+          ) : (
+            <>
+              <Link href={ROUTES.LOGIN} className="px-4 py-2 text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors">
+                Sign In
+              </Link>
+              <Link
+                href={ROUTES.REGISTER}
+                className="px-5 py-2 rounded-xl text-sm font-semibold bg-[var(--color-brand-600)] text-[var(--color-bg-primary)] hover:bg-[var(--color-brand-500)] transition-colors shadow-brand"
+              >
+                Get Tickets
+              </Link>
+            </>
+          )}
+        </div>
+
+        {/* Mobile menu button */}
+        <button
+          className="md:hidden p-2 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+          onClick={() => setOpen(!open)}
+          aria-label="Toggle menu"
+        >
+          {open ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+        </button>
+      </nav>
+
+      {/* Mobile menu */}
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2 }}
+            className="md:hidden absolute top-16 inset-x-0 bg-[var(--color-bg-secondary)] border-b border-[var(--color-border-primary)] px-4 py-4 space-y-1"
+          >
+            {NAV_LINKS.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                onClick={() => setOpen(false)}
+                className="block px-4 py-3 rounded-xl text-sm font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)] transition-colors"
+              >
+                {link.label}
+              </Link>
+            ))}
+            <div className="pt-3 border-t border-[var(--color-border-secondary)] flex flex-col gap-2">
+              {isAuthenticated() ? (
+                <>
+                  <Link href={ROUTES.DASHBOARD} onClick={() => setOpen(false)}
+                    className="px-4 py-3 rounded-xl text-sm font-medium text-[var(--color-text-secondary)]">
+                    My Account
+                  </Link>
+                  <button onClick={handleLogout} className="px-4 py-3 rounded-xl text-sm text-left text-[var(--color-error-fg)]">
+                    Sign Out
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link href={ROUTES.LOGIN} onClick={() => setOpen(false)}
+                    className="px-4 py-3 rounded-xl text-sm font-medium text-[var(--color-text-secondary)]">
+                    Sign In
+                  </Link>
+                  <Link href={ROUTES.REGISTER} onClick={() => setOpen(false)}
+                    className="px-4 py-3 rounded-xl text-sm font-semibold bg-[var(--color-brand-600)] text-[var(--color-bg-primary)] text-center">
+                    Get Tickets
+                  </Link>
+                </>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </header>
+  );
+}

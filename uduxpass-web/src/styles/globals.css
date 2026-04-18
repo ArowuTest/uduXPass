@@ -1,0 +1,172 @@
+@import "tailwindcss";
+
+/* ── uduXPass Design System ── Dark Luxury Concert Ticketing Platform ─────────
+ * Style: Dark Luxury · Brand: Amber-Gold on near-black
+ * UntitledUI-inspired semantic tokens mapped to CSS variables
+ * Typography: Inter (system UI stack) + monospace for codes/tickets
+ * ───────────────────────────────────────────────────────────────────────── */
+
+@layer base {
+  :root {
+    /* ── Brand colours (Amber-Gold) ──────────────────────────────── */
+    --color-brand-25:  oklch(0.98 0.03 85);
+    --color-brand-50:  oklch(0.96 0.06 85);
+    --color-brand-100: oklch(0.93 0.09 80);
+    --color-brand-200: oklch(0.88 0.13 78);
+    --color-brand-300: oklch(0.82 0.17 75);
+    --color-brand-400: oklch(0.76 0.20 72);
+    --color-brand-500: oklch(0.72 0.22 68);   /* Primary */
+    --color-brand-600: oklch(0.66 0.22 65);   /* Hover */
+    --color-brand-700: oklch(0.58 0.20 62);   /* Active */
+    --color-brand-800: oklch(0.48 0.16 60);
+    --color-brand-900: oklch(0.38 0.12 58);
+    --color-brand-950: oklch(0.26 0.08 55);
+
+    /* ── Surface palette (near-black base) ───────────────────────── */
+    --color-bg-primary:       oklch(0.07 0.012 260);  /* page bg */
+    --color-bg-secondary:     oklch(0.10 0.014 260);  /* card bg */
+    --color-bg-tertiary:      oklch(0.13 0.016 260);  /* elevated card */
+    --color-bg-overlay:       oklch(0.16 0.018 260);  /* modal/sheet */
+    --color-bg-inverted:      oklch(0.97 0.005 260);  /* white elements */
+
+    /* ── Border ──────────────────────────────────────────────────── */
+    --color-border-primary:   oklch(0.22 0.020 260);
+    --color-border-secondary: oklch(0.18 0.016 260);
+    --color-border-brand:     oklch(0.66 0.22 65 / 0.4);
+
+    /* ── Text ────────────────────────────────────────────────────── */
+    --color-text-primary:     oklch(0.96 0.005 260);
+    --color-text-secondary:   oklch(0.70 0.010 260);
+    --color-text-tertiary:    oklch(0.52 0.010 260);
+    --color-text-disabled:    oklch(0.38 0.008 260);
+    --color-text-brand:       oklch(0.76 0.20 72);
+    --color-text-on-brand:    oklch(0.08 0.010 260);
+
+    /* ── Semantic status ─────────────────────────────────────────── */
+    --color-success-fg:    oklch(0.72 0.20 145);
+    --color-success-bg:    oklch(0.72 0.20 145 / 0.12);
+    --color-warning-fg:    oklch(0.82 0.19 85);
+    --color-warning-bg:    oklch(0.82 0.19 85 / 0.12);
+    --color-error-fg:      oklch(0.65 0.22 25);
+    --color-error-bg:      oklch(0.65 0.22 25 / 0.12);
+    --color-info-fg:       oklch(0.65 0.18 250);
+    --color-info-bg:       oklch(0.65 0.18 250 / 0.12);
+
+    /* ── Shadows ─────────────────────────────────────────────────── */
+    --shadow-xs:  0 1px 2px oklch(0 0 0 / 0.20);
+    --shadow-sm:  0 2px 8px oklch(0 0 0 / 0.30);
+    --shadow-md:  0 4px 16px oklch(0 0 0 / 0.40);
+    --shadow-lg:  0 8px 32px oklch(0 0 0 / 0.50);
+    --shadow-xl:  0 16px 48px oklch(0 0 0 / 0.60);
+    --shadow-brand: 0 4px 24px oklch(0.66 0.22 65 / 0.35);
+
+    /* ── Radius ──────────────────────────────────────────────────── */
+    --radius-sm:  6px;
+    --radius-md:  10px;
+    --radius-lg:  14px;
+    --radius-xl:  20px;
+    --radius-2xl: 28px;
+
+    /* ── Animation ───────────────────────────────────────────────── */
+    --transition-fast:   150ms cubic-bezier(0.22, 1, 0.36, 1);
+    --transition-base:   250ms cubic-bezier(0.22, 1, 0.36, 1);
+    --transition-slow:   400ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Global reset */
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--color-bg-primary);
+    color: var(--color-text-primary);
+    font-family: var(--font-inter, ui-sans-serif), system-ui, sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+    min-height: 100dvh;
+  }
+
+  /* Focus ring — accessible, brand-coloured */
+  :focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+
+  /* Selection */
+  ::selection {
+    background-color: oklch(0.76 0.20 72 / 0.25);
+    color: var(--color-text-primary);
+  }
+
+  /* Scrollbar (webkit) */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-border-primary);
+    border-radius: 99px;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: var(--color-text-tertiary); }
+}
+
+@layer utilities {
+  /* Gradient text */
+  .text-gradient {
+    background: linear-gradient(135deg, var(--color-brand-400), var(--color-brand-600));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  /* Glass card */
+  .glass {
+    background: oklch(0.13 0.016 260 / 0.85);
+    backdrop-filter: blur(16px) saturate(180%);
+    -webkit-backdrop-filter: blur(16px) saturate(180%);
+    border: 1px solid var(--color-border-primary);
+  }
+
+  /* Ticket tear divider */
+  .ticket-tear {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .ticket-tear::before,
+  .ticket-tear::after {
+    content: '';
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--color-bg-primary);
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .ticket-tear::before { left: -12px; }
+  .ticket-tear::after  { right: -12px; }
+
+  /* Noise texture overlay */
+  .noise::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+    pointer-events: none;
+    border-radius: inherit;
+  }
+
+  /* Safe area padding for mobile notch/home indicator */
+  .safe-top    { padding-top: env(safe-area-inset-top); }
+  .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+
+  /* Hide scrollbar (keep scroll behaviour) */
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+}
