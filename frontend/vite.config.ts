@@ -30,7 +30,7 @@ export default defineConfig({
     ],
     proxy: {
       '/v1': {
-        target: 'http://localhost:3000',
+        target: 'http://localhost:8080',
         changeOrigin: true,
         secure: false,
       },

@@ -156,20 +156,20 @@ export default defineConfig({
   plugins,
   resolve: {
     alias: {
-      "@": path.resolve(import.meta.dirname, "client", "src"),
+      "@": path.resolve(import.meta.dirname, "src"),
       "@shared": path.resolve(import.meta.dirname, "shared"),
       "@assets": path.resolve(import.meta.dirname, "attached_assets"),
     },
   },
   envDir: path.resolve(import.meta.dirname),
-  root: path.resolve(import.meta.dirname, "client"),
+  root: path.resolve(import.meta.dirname),  // src/ is at project root, not in client/
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
     rollupOptions: {
       input: {
-        main: path.resolve(import.meta.dirname, "client", "index.html"),
-        sw: path.resolve(import.meta.dirname, "client", "src", "service-worker.ts"),
+        main: path.resolve(import.meta.dirname, "index.html"),
+        sw: path.resolve(import.meta.dirname, "src", "service-worker.ts"),
       },
       output: {
         entryFileNames: (chunkInfo) => {
@@ -195,7 +195,7 @@ export default defineConfig({
     proxy: {
       // Forward all /v1/* API calls to the Go backend
       "/v1": {
-        target: "http://localhost:3000",
+        target: "http://localhost:8080",
         changeOrigin: true,
         secure: false,
       },
