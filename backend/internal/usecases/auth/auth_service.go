@@ -19,6 +19,7 @@ type AuthService struct {
 	otpRepo     repositories.OTPTokenRepository
 	jwtService  jwt.Service
 	passwordSvc security.PasswordService
+	otpService  security.OTPService
 }
 
 // NewAuthService creates a new auth service
@@ -33,6 +34,7 @@ func NewAuthService(
 		otpRepo:     otpRepo,
 		jwtService:  jwtService,
 		passwordSvc: passwordSvc,
+		otpService:  security.NewOTPService(),
 	}
 }
 
@@ -245,8 +247,11 @@ func (s *AuthService) SendOTP(ctx context.Context, email string) error {
 		return fmt.Errorf("failed to get user: %w", err)
 	}
 
-	// Generate OTP
-	otp := s.generateOTP()
+	// Generate OTP using cryptographically secure random source (ISSUE-003 fix)
+	otp, err := s.otpService.GenerateNumericOTP(6)
+	if err != nil {
+		return fmt.Errorf("failed to generate OTP: %w", err)
+	}
 	
 	// Create OTP token
 	phone := "unknown"
@@ -273,13 +278,16 @@ func (s *AuthService) SendOTP(ctx context.Context, email string) error {
 		return fmt.Errorf("failed to save OTP token: %w", err)
 	}
 
-	// TODO: Send OTP via email/SMS
-	fmt.Printf("OTP for %s: %s\n", email, otp)
+	// TODO: Wire real email/SMS delivery here
+	// In production: call emailService.SendOTP() or smsService.SendOTP()
+	// NEVER log the OTP to stdout (ISSUE-018 fix)
+	_ = otp // persisted in DB; delivery implementation per environment
 
 	return nil
 }
 
-// VerifyOTP verifies an OTP
+// VerifyOTP verifies an OTP.
+// ISSUE-004 fix: already-used check now runs BEFORE marking as used (was inverted).
 func (s *AuthService) VerifyOTP(ctx context.Context, email, otp string) error {
 	// Get OTP token by code
 	otpToken, err := s.otpRepo.GetByCode(ctx, otp)
@@ -287,37 +295,30 @@ func (s *AuthService) VerifyOTP(ctx context.Context, email, otp string) error {
 		return entities.NewValidationError("otp", "Invalid or expired OTP")
 	}
 
-	// Validate OTP token
+	// Validate OTP token (checks expiry + status)
 	if !otpToken.IsValid() {
 		return entities.NewValidationError("otp", "Invalid or expired OTP")
 	}
 
-	// Check if the OTP is for password reset purpose
-	if otpToken.Purpose != entities.OTPPurposePasswordReset {
-		return entities.NewValidationError("otp", "Invalid OTP purpose")
-	}
-
-	// Check if the email matches (if OTP has email)
-	if otpToken.Email != nil && *otpToken.Email != email {
-		return entities.NewValidationError("otp", "OTP does not match the provided email")
-	}
-
-	// Mark OTP as used
-	otpToken.MarkAsUsed()
-	if err := s.otpRepo.Update(ctx, otpToken); err != nil {
-		return fmt.Errorf("failed to mark OTP as used: %w", err)
-	}
-
-	// Check if OTP is already used
+	// Guard: check already-used BEFORE marking (was inverted — BUG FIX)
 	if otpToken.UsedAt != nil {
 		return entities.NewValidationError("otp", "OTP has already been used")
 	}
 
-	// Mark OTP as used
-	now := time.Now()
-	otpToken.UsedAt = &now
+	// Check purpose
+	if otpToken.Purpose != entities.OTPPurposePasswordReset {
+		return entities.NewValidationError("otp", "Invalid OTP purpose")
+	}
+
+	// Check email match
+	if otpToken.Email != nil && *otpToken.Email != email {
+		return entities.NewValidationError("otp", "OTP does not match the provided email")
+	}
+
+	// Mark OTP as used exactly once and persist
+	otpToken.MarkAsUsed()
 	if err := s.otpRepo.Update(ctx, otpToken); err != nil {
-		return fmt.Errorf("failed to update OTP token: %w", err)
+		return fmt.Errorf("failed to mark OTP as used: %w", err)
 	}
 
 	return nil
@@ -355,8 +356,8 @@ func (s *AuthService) ResetPassword(ctx context.Context, email, otp, newPassword
 	return nil
 }
 
-// generateOTP generates a 6-digit OTP
-func (s *AuthService) generateOTP() string {
-	// Simple OTP generation - in production, use crypto/rand
-	return fmt.Sprintf("%06d", time.Now().Unix()%1000000)
+// generateOTP is retained for backward compatibility but no longer used by
+// SendOTP — which now calls s.otpService.GenerateNumericOTP() directly.
+func (s *AuthService) generateOTP() (string, error) {
+	return s.otpService.GenerateNumericOTP(6)
 }
