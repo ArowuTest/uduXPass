@@ -4,6 +4,7 @@
  */
 import { useState, useEffect } from "react";
 import { Building, Search, RefreshCw, Mail, Globe, CheckCircle, XCircle, Calendar } from "lucide-react";
+import { adminFetch } from "@/lib/adminFetch";
 
 interface Organizer {
   id: string; name: string; slug: string; email: string;
@@ -22,8 +23,7 @@ export default function AdminOrganizersPage() {
   const fetchOrganizers = async () => {
     setLoading(true); setError(null);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch("/api/v1/admin/organizers", { headers: { Authorization: `Bearer ${token}` } });
+      const res = await adminFetch("/api/v1/admin/organizers");
       if (res.ok) {
         const r = await res.json();
         const raw = r.data || [];

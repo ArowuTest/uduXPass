@@ -5,12 +5,16 @@
  */
 import { useState, useEffect } from "react";
 import { BarChart3, TrendingUp, Users, Calendar, ShoppingCart, DollarSign, Download, RefreshCw, Activity, Target } from "lucide-react";
+import { adminFetch } from "@/lib/adminFetch";
 
+// FE-014: fully-typed analytics shapes
+interface TopEvent { id: string; name: string; tickets_sold: number; revenue: number; }
+interface RecentOrder { id: string; code: string; event_name: string; total_amount: number; status: string; created_at: string; }
 interface DashboardStats {
   total_events?: number; active_events?: number; total_orders?: number; orders_this_month?: number;
   total_revenue?: number; revenue_this_month?: number; total_tickets_sold?: number; total_tickets_scanned?: number;
-  top_events?: { id: string; name: string; tickets_sold: number; revenue: number }[];
-  recent_orders?: any[];
+  top_events?: TopEvent[];
+  recent_orders?: RecentOrder[];
 }
 
 const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16 };
@@ -27,8 +31,7 @@ export default function AdminAnalyticsPage() {
   const fetchData = async () => {
     setLoading(true); setError(null);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch("/api/v1/admin/analytics/dashboard", { headers: { Authorization: `Bearer ${token}` } });
+      const res = await adminFetch("/api/v1/admin/analytics/dashboard");
       if (res.ok) {
         const result = await res.json();
         const actual = result?.data?.data || result?.data || null;
@@ -43,9 +46,8 @@ export default function AdminAnalyticsPage() {
   useEffect(() => { fetchData(); }, []);
 
   const handleExport = async () => {
-    const token = localStorage.getItem("adminToken");
     try {
-      const res = await fetch("/api/v1/admin/export/events", { headers: { Authorization: `Bearer ${token}` } });
+      const res = await adminFetch("/api/v1/admin/export/events");
       if (res.ok) {
         const blob = await res.blob();
         const url = window.URL.createObjectURL(blob);

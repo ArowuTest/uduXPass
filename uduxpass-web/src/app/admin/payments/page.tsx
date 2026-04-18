@@ -4,6 +4,7 @@
  */
 import { useState, useEffect } from "react";
 import { CreditCard, Search, RefreshCw, CheckCircle, Clock, TrendingUp, DollarSign } from "lucide-react";
+import { adminFetch } from "@/lib/adminFetch";
 
 interface Payment {
   id: string; code: string; customer_email: string;
@@ -26,8 +27,7 @@ export default function AdminPaymentsPage() {
   const fetchPayments = async () => {
     setLoading(true); setError(null);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch("/api/v1/admin/orders?limit=100", { headers: { Authorization: `Bearer ${token}` } });
+      const res = await adminFetch("/api/v1/admin/orders?limit=100");
       if (res.ok) { const r = await res.json(); setPayments(r.data?.orders || []); }
       else setError("Failed to load payment data");
     } catch { setError("Network error while loading payments"); }

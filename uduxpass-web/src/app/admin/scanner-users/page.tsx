@@ -6,6 +6,7 @@
 import { useState, useEffect } from "react";
 import { Scan, UserPlus, RefreshCw, Shield, Settings, User, CheckCircle, XCircle, X } from "lucide-react";
 import { toast } from "sonner";
+import { adminFetch } from "@/lib/adminFetch";
 
 interface ScannerUser {
   id: string; username: string; name: string; email: string;
@@ -33,8 +34,7 @@ export default function AdminScannerUsersPage() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch("/api/v1/admin/scanner-users", { headers: { Authorization: `Bearer ${token}` } });
+      const res = await adminFetch("/api/v1/admin/scanner-users");
       if (res.ok) {
         const r = await res.json();
         const data = r.data?.data?.scannerUsers || r.data?.scannerUsers || r.data || [];
@@ -50,10 +50,9 @@ export default function AdminScannerUsersPage() {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch("/api/v1/admin/scanner-users", {
+      const res = await adminFetch("/api/v1/admin/scanner-users", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
       });
       if (res.ok) {

@@ -5,6 +5,7 @@
  */
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { adminFetch } from "@/lib/adminFetch";
 import {
   Calendar, MapPin, Plus, Search, Filter, Eye, Edit, RefreshCw, MoreHorizontal,
 } from "lucide-react";
@@ -76,10 +77,7 @@ export default function AdminEventsPage() {
     setLoading(true);
     setError(null);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch("/api/v1/admin/events", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await adminFetch("/api/v1/admin/events");
       if (res.ok) {
         const result = await res.json();
         setEvents(result.data?.events || result.data || []);

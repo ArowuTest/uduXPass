@@ -6,6 +6,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2, ArrowLeft, Calendar, MapPin, Ticket, CreditCard, Image as ImageIcon } from "lucide-react";
+import { adminFetch } from "@/lib/adminFetch";
 
 interface Category { id: string; name: string; slug: string }
 interface Organizer { id: string; name: string; email: string; is_active: boolean }
@@ -51,11 +52,10 @@ export default function AdminEventCreatePage() {
   });
 
   useEffect(() => {
-    const token = localStorage.getItem("adminToken");
-    fetch("/api/v1/categories").then(r => r.json()).then(d => {
+    adminFetch("/api/v1/categories").then(r => r.json()).then(d => {
       if (d.success && d.data) setCategories(d.data);
     }).catch(console.error).finally(() => setLoadingCats(false));
-    fetch("/api/v1/admin/organizers", { headers: { Authorization: `Bearer ${token}` } })
+    adminFetch("/api/v1/admin/organizers")
       .then(r => r.json()).then(d => {
         if (d.success && d.data?.length > 0) {
           setOrganizers(d.data);
@@ -104,7 +104,6 @@ export default function AdminEventCreatePage() {
     if (!validTiers.length) { setSubmitError("Please add at least one valid ticket tier with name and price"); return; }
     setSubmitting(true);
     try {
-      const token = localStorage.getItem("adminToken");
       const body: Record<string, unknown> = {
         organizer_id: selectedOrganizerId,
         name: eventData.title,
@@ -129,9 +128,9 @@ export default function AdminEventCreatePage() {
       if (eventData.promoVideoUrl) body.promo_video_url = eventData.promoVideoUrl;
       if (eventData.galleryImages.length) body.gallery_images = eventData.galleryImages;
 
-      const res = await fetch("/api/v1/admin/events", {
+      const res = await adminFetch("/api/v1/admin/events", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       if (res.ok) {

@@ -7,6 +7,7 @@
 import { useState, useEffect } from "react";
 import { ShoppingCart, Search, Filter, Eye, Download, RefreshCw, Mail, Phone, MoreHorizontal, CheckCircle, Clock, CreditCard, X } from "lucide-react";
 import { toast } from "sonner";
+import { adminFetch } from "@/lib/adminFetch";
 
 interface Order {
   id: string; code: string;
@@ -51,8 +52,7 @@ export default function AdminOrdersPage() {
   const fetchOrders = async (p = 1) => {
     setLoading(true);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch(`/api/v1/admin/orders?limit=50&page=${p}`, { headers: { Authorization: `Bearer ${token}` } });
+      const res = await adminFetch(`/api/v1/admin/orders?limit=50&page=${p}`);
       if (res.ok) {
         const result = await res.json();
         const pag = result.data?.pagination;
@@ -76,14 +76,13 @@ export default function AdminOrdersPage() {
   });
 
   const handleAction = async (orderId: string, action: string) => {
-    const token = localStorage.getItem("adminToken");
     try {
       let url = "", method = "POST", body = "{}";
       if (action === "confirm") { url = `/api/v1/admin/orders/${orderId}/confirm-payment`; body = JSON.stringify({ payment_reference: `MANUAL-${Date.now()}`, amount: 0 }); }
       else if (action === "cancel") { url = `/api/v1/admin/orders/${orderId}/cancel`; }
       else if (action === "refund") { url = `/api/v1/admin/orders/${orderId}/refund`; }
       else { url = `/api/v1/admin/orders/${orderId}`; method = "PUT"; body = JSON.stringify({ status: action }); }
-      const res = await fetch(url, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body });
+      const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body });
       if (res.ok) { toast.success("Order updated"); fetchOrders(page); setSelected(null); }
       else { const d = await res.json().catch(() => ({})); toast.error(d.error || "Failed to update"); }
     } catch { toast.error("An error occurred"); }
@@ -92,8 +91,7 @@ export default function AdminOrdersPage() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch("/api/v1/admin/orders/export", { headers: { Authorization: `Bearer ${token}` } });
+      const res = await adminFetch("/api/v1/admin/orders/export");
       if (res.ok) {
         const blob = await res.blob();
         const url = window.URL.createObjectURL(blob);

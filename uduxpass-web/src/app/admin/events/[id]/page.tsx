@@ -7,6 +7,7 @@ import { useState, useEffect } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { ArrowLeft, Calendar, MapPin, Users, DollarSign, Globe, Save, CreditCard, Smartphone, Building2, CheckCircle } from "lucide-react";
 import { toast } from "sonner";
+import { adminFetch } from "@/lib/adminFetch";
 
 interface Event {
   id: string; name: string; description: string; startDate: string;
@@ -14,6 +15,9 @@ interface Event {
   status: string; ticketsSold: number; revenue: number; capacity: number;
   ticketTiers: { name: string; price: number; quantity: number; sold: number }[];
 }
+
+// FE-014: raw API tier shape (before mapping to local Event.ticketTiers)
+interface RawTier { name: string; price: number; quota?: number; available?: number; sold?: number; }
 
 const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16, padding: 20 };
 
@@ -48,8 +52,7 @@ export default function AdminEventDetailPage() {
 
   useEffect(() => {
     if (!id) return;
-    const token = localStorage.getItem("adminToken");
-    fetch(`/api/v1/events/${id}`, { headers: { Authorization: `Bearer ${token}` } })
+    adminFetch(`/api/v1/events/${id}`)
       .then(r => r.json()).then(d => {
         const raw = d?.data?.data || d?.data || null;
         if (raw) {
@@ -61,7 +64,7 @@ export default function AdminEventDetailPage() {
             ticketsSold: raw.stats?.sold_tickets || 0,
             revenue: raw.stats?.confirmed_revenue || 0,
             capacity: raw.venue_capacity || 0,
-            ticketTiers: (raw.ticket_tiers || []).map((t: any) => ({
+            ticketTiers: (raw.ticket_tiers || []).map((t: RawTier) => ({
               name: t.name, price: t.price, quantity: t.quota || t.available || 0, sold: t.sold || 0,
             })),
           });
@@ -73,9 +76,8 @@ export default function AdminEventDetailPage() {
     if (!event) return;
     setPublishing(true);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch(`/api/v1/admin/events/${event.id}/publish`, {
-        method: "POST", headers: { Authorization: `Bearer ${token}` },
+      const res = await adminFetch(`/api/v1/admin/events/${event.id}/publish`, {
+        method: "POST",
       });
       if (res.ok) { setEvent({ ...event, status: "published" }); toast.success("Event published!"); }
       else toast.error("Failed to publish event");
@@ -87,10 +89,9 @@ export default function AdminEventDetailPage() {
     if (!event) return;
     setSaving(true);
     try {
-      const token = localStorage.getItem("adminToken");
-      await fetch(`/api/v1/admin/events/${event.id}`, {
+      await adminFetch(`/api/v1/admin/events/${event.id}`, {
         method: "PUT",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enable_momo: paySettings.mobileMoney, enable_paystack: paySettings.paystackEnabled }),
       });
       toast.success("Payment settings saved!");

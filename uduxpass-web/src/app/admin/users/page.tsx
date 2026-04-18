@@ -6,6 +6,7 @@
 import { useState, useEffect } from "react";
 import { Users, Search, Plus, Eye, Edit, Download, RefreshCw, User, Mail, Phone, Calendar, Shield, Crown, UserCheck, UserX, X } from "lucide-react";
 import { toast } from "sonner";
+import { adminFetch } from "@/lib/adminFetch";
 
 interface AdminUser {
   id: string; first_name: string; last_name: string; email: string;
@@ -42,8 +43,7 @@ export default function AdminUsersPage() {
   const fetchUsers = async () => {
     setLoading(true);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch("/api/v1/admin/admin-users", { headers: { Authorization: `Bearer ${token}` } });
+      const res = await adminFetch("/api/v1/admin/admin-users");
       if (res.ok) {
         const result = await res.json();
         setUsers(result.data?.adminUsers || result.data || []);
@@ -66,12 +66,11 @@ export default function AdminUsersPage() {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const token = localStorage.getItem("adminToken");
       const url = editUser ? `/api/v1/admin/users/${editUser.id}` : "/api/v1/admin/users";
       const method = editUser ? "PUT" : "POST";
       const body = { ...form, ...(editUser && !form.password ? {} : {}) };
       if (editUser && !form.password) delete (body as any).password;
-      const res = await fetch(url, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (res.ok) {
         toast.success(editUser ? "User updated!" : "User created!");
         setShowCreate(false); setEditUser(null);
@@ -87,8 +86,7 @@ export default function AdminUsersPage() {
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this user? This cannot be undone.")) return;
-    const token = localStorage.getItem("adminToken");
-    const res = await fetch(`/api/v1/admin/users/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+    const res = await adminFetch(`/api/v1/admin/users/${id}`, { method: "DELETE" });
     if (res.ok) { toast.success("User deleted"); fetchUsers(); }
     else toast.error("Failed to delete user");
   };
@@ -96,8 +94,7 @@ export default function AdminUsersPage() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      const token = localStorage.getItem("adminToken");
-      const res = await fetch("/api/v1/admin/users/export", { headers: { Authorization: `Bearer ${token}` } });
+      const res = await adminFetch("/api/v1/admin/users/export");
       if (res.ok) {
         const blob = await res.blob();
         const url = window.URL.createObjectURL(blob);

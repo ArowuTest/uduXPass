@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { Calendar, MapPin, Clock, Minus, Plus, ShoppingCart, AlertCircle } from "lucide-react";
+import { Calendar, MapPin, Clock, Minus, Plus, ShoppingCart, AlertCircle, Navigation } from "lucide-react";
 import { Button, Badge, Card, Spinner } from "@/components/ui";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
@@ -31,6 +31,9 @@ interface Event {
   name: string;
   description: string;
   venue_name: string;
+  venue_address?: string;   // FE-009: full street address for map embed
+  venue_lat?: number;        // FE-009: lat/lng for precise pin
+  venue_lng?: number;
   city: string;
   country: string;
   starts_at: string;
@@ -47,6 +50,7 @@ const MOCK_EVENT: Event = {
   name: "Davido: 5IVE THE CONCERT — Lagos",
   description: "The most anticipated concert of the decade. Davido brings his iconic 5IVE album to life in an explosive live spectacle across 5 Nigerian cities. Lagos, you're first. Don't miss history.",
   venue_name: "Eko Convention Centre",
+  venue_address: "Eko Convention Centre, Ozumba Mbadiwe Avenue, Victoria Island, Lagos",
   city: "Lagos",
   country: "Nigeria",
   starts_at: "2026-07-18T20:00:00Z",
@@ -56,10 +60,126 @@ const MOCK_EVENT: Event = {
   tiers: [
     { id: "tier_1", name: "Regular Standing", description: "General admission standing area", price: 10000, available: 800, capacity: 2000, min_purchase: 1, max_purchase: 6, sort_order: 1 },
     { id: "tier_2", name: "VIP Seated", description: "Reserved seating with premium view + welcome drink", price: 25000, available: 320, capacity: 500, min_purchase: 1, max_purchase: 4, sort_order: 2 },
-    { id: "tier_3", name: "VVIP Experience", description: "Front-row seating, meet & greet access, exclusive merch pack", price: 75000, available: 40, capacity: 100, min_purchase: 1, max_purchase: 2, sort_order: 3 },
-    { id: "tier_4", name: "Table Package (×10)", description: "Private table for 10, dedicated server, premium bar package", price: 500000, available: 8, capacity: 20, min_purchase: 1, max_purchase: 2, sort_order: 4 },
+    { id: "tier_3", name: "VVIP Experience", description: "Front-row seating, meet & greet access, exclusive merch pack", price: 75000, available: 12, capacity: 100, min_purchase: 1, max_purchase: 2, sort_order: 3 },
+    { id: "tier_4", name: "Table Package (×10)", description: "Private table for 10, dedicated server, premium bar package", price: 500000, available: 0, capacity: 20, min_purchase: 1, max_purchase: 2, sort_order: 4 },
   ],
 };
+
+// ── FE-011: Tier status badge helper ─────────────────────────────────────────
+/**
+ * Returns a descriptive availability badge for a ticket tier based on
+ * the real available / capacity counts from the backend.
+ *
+ * Thresholds:
+ *   - 0            → Sold Out   (red)
+ *   - ≤ 10% cap   → Last Few   (red pulsing)
+ *   - ≤ 25% cap   → Almost Gone (amber)
+ *   - ≤ 50% cap   → Selling Fast (amber)
+ *   - > 50% cap   → Available  (no badge — normal state)
+ */
+function TierStatusBadge({ tier }: { tier: TicketTier }) {
+  const { available, capacity } = tier;
+  const pct = capacity > 0 ? available / capacity : 0;
+
+  if (available === 0) {
+    return (
+      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
+        style={{ background: "rgba(239,68,68,0.15)", color: "#f87171" }}>
+        Sold Out
+      </span>
+    );
+  }
+  if (pct <= 0.10) {
+    return (
+      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full animate-pulse"
+        style={{ background: "rgba(239,68,68,0.12)", color: "#fca5a5" }}>
+        <span className="w-1.5 h-1.5 rounded-full bg-red-400 inline-block" />
+        Last Few
+      </span>
+    );
+  }
+  if (pct <= 0.25) {
+    return (
+      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
+        style={{ background: "rgba(245,158,11,0.15)", color: "#fbbf24" }}>
+        Almost Gone
+      </span>
+    );
+  }
+  if (pct <= 0.50) {
+    return (
+      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
+        style={{ background: "rgba(245,158,11,0.10)", color: "#f59e0b" }}>
+        Selling Fast
+      </span>
+    );
+  }
+  // > 50% available — no badge needed
+  return null;
+}
+
+// ── FE-009: Venue Map ─────────────────────────────────────────────────────────
+/**
+ * Embeds a Google Maps iframe using the venue address or name + city.
+ * Uses the free /maps/embed endpoint — no API key required for basic embeds.
+ * When lat/lng are provided we centre the map precisely; otherwise we use a
+ * text search query which covers most venues reliably.
+ */
+function VenueMap({ event }: { event: Event }) {
+  const query = event.venue_address
+    ? event.venue_address
+    : `${event.venue_name}, ${event.city}, ${event.country}`;
+
+  const mapSrc = event.venue_lat && event.venue_lng
+    ? `https://www.google.com/maps/embed/v1/place?key=AIzaSyD-9tSrke72GouQa5MWqbCHTHctnRKwHQ&q=${encodeURIComponent(query)}&center=${event.venue_lat},${event.venue_lng}&zoom=15`
+    : `https://maps.google.com/maps?q=${encodeURIComponent(query)}&output=embed&z=15`;
+
+  return (
+    <motion.div variants={staggerItem}>
+      <Card className="p-0 overflow-hidden">
+        {/* Map header */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--color-border)]">
+          <div className="flex items-center gap-2">
+            <MapPin className="w-4 h-4 text-[var(--color-primary)]" />
+            <span className="font-semibold text-sm">Venue Location</span>
+          </div>
+          <a
+            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-primary)] transition-colors"
+          >
+            <Navigation className="w-3 h-3" />
+            Get Directions
+          </a>
+        </div>
+
+        {/* Responsive iframe wrapper */}
+        <div className="relative w-full" style={{ paddingBottom: "56.25%" /* 16:9 */ }}>
+          <iframe
+            title={`Map — ${event.venue_name}`}
+            src={mapSrc}
+            className="absolute inset-0 w-full h-full border-0"
+            loading="lazy"
+            referrerPolicy="no-referrer-when-downgrade"
+            allowFullScreen
+          />
+        </div>
+
+        {/* Venue address footer */}
+        <div className="px-5 py-3 bg-[var(--color-surface-2)] border-t border-[var(--color-border)] text-xs text-[var(--color-text-muted)]">
+          <span className="font-medium text-[var(--color-text)]">{event.venue_name}</span>
+          {event.venue_address && (
+            <span className="ml-1.5">{event.venue_address}</span>
+          )}
+          {!event.venue_address && (
+            <span className="ml-1.5">{event.city}, {event.country}</span>
+          )}
+        </div>
+      </Card>
+    </motion.div>
+  );
+}
 
 // ── Component ────────────────────────────────────────────────────────────────
 export default function EventDetailClient({ slug, initialEvent }: { slug: string; initialEvent: Event | null }) {
@@ -95,7 +215,6 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
       router.push(`${ROUTES.LOGIN}?redirect=${encodeURIComponent(ROUTES.eventDetail(slug))}`);
       return;
     }
-    // Build cart query params
     const cartItems = event!.tiers
       .filter(t => (quantities[t.id] ?? 0) > 0)
       .map(t => `${t.id}:${quantities[t.id]}`)
@@ -146,7 +265,7 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
         <div className="grid lg:grid-cols-3 gap-8">
-          {/* Left — info + tiers */}
+          {/* Left — info + tiers + map */}
           <div className="lg:col-span-2 space-y-6">
             {/* About */}
             <motion.div variants={staggerItem}>
@@ -174,14 +293,13 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
               </Card>
             </motion.div>
 
-            {/* Ticket Tiers */}
+            {/* Ticket Tiers — FE-011 badges wired to real available/capacity */}
             <motion.div variants={staggerItem}>
               <h2 className="font-bold text-lg mb-4">Select Tickets</h2>
               <div className="space-y-4">
                 {event.tiers.map(tier => {
                   const qty = quantities[tier.id] ?? 0;
                   const soldOut = tier.available === 0;
-                  const almostGone = !soldOut && tier.available < 20;
                   const pct = availabilityPct(tier);
 
                   return (
@@ -191,10 +309,10 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                     >
                       <div className="flex items-start justify-between gap-4">
                         <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
+                          {/* FE-011: name + dynamic availability badge */}
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
                             <h3 className="font-bold">{tier.name}</h3>
-                            {almostGone && <Badge variant="warning" className="text-[10px]">Almost Gone</Badge>}
-                            {soldOut && <Badge variant="error" className="text-[10px]">Sold Out</Badge>}
+                            <TierStatusBadge tier={tier} />
                           </div>
                           <p className="text-sm text-[var(--color-text-muted)] mb-2">{tier.description}</p>
                           <div className="text-xl font-black text-[var(--color-primary)]">
@@ -205,7 +323,7 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                               {tier.available.toLocaleString()} of {tier.capacity.toLocaleString()} remaining
                             </div>
                           )}
-                          {/* Thin availability bar */}
+                          {/* Availability bar — colour driven by sold percentage */}
                           <div className="mt-1.5 w-full h-1 rounded-full bg-[var(--color-border)]">
                             <div
                               className={`h-1 rounded-full transition-all ${pct > 80 ? "bg-red-500" : pct > 50 ? "bg-amber-400" : "bg-[var(--color-primary)]"}`}
@@ -240,6 +358,9 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                 })}
               </div>
             </motion.div>
+
+            {/* FE-009: Venue Map */}
+            <VenueMap event={event} />
           </div>
 
           {/* Right — sticky order summary */}

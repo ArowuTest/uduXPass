@@ -26,6 +26,8 @@ import { Button, Input, Card, Badge, Spinner, ErrorMessage } from "@/components/
 import { ROUTES } from "@/lib/utils";
 import { adminApi } from "@/api";
 import { toast } from "sonner";
+import { useAuthStore } from "@/store/auth";
+import { adminFetch } from "@/lib/adminFetch";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -97,11 +99,12 @@ export default function AdminScannersPage() {
   const [assignedEventIds, setAssignedEventIds] = useState<Set<string>>(new Set());
   const [eventSearch, setEventSearch]           = useState("");
 
+  const { adminToken } = useAuthStore();
+
   // ── Data loading ────────────────────────────────────────────────────────
 
   useEffect(() => {
-    const token = localStorage.getItem("admin_token");
-    if (!token) { router.replace(ROUTES.ADMIN_LOGIN); return; }
+    if (!adminToken) { router.replace(ROUTES.ADMIN_LOGIN); return; }
     loadScanners();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -296,7 +299,7 @@ export default function AdminScannersPage() {
           ))}
         </nav>
         <div className="p-3 border-t border-[var(--color-border)]">
-          <button onClick={() => { localStorage.removeItem("admin_token"); router.push(ROUTES.ADMIN_LOGIN); }}
+          <button onClick={() => { useAuthStore.getState().clearAdmin(); sessionStorage.removeItem("adminUser"); router.push(ROUTES.ADMIN_LOGIN); }}
             className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors">
             <LogOut className="w-4 h-4" /> Sign Out
           </button>
