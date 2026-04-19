@@ -1,4 +1,3 @@
-import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import EventDetailClient from "./EventDetailClient";
 

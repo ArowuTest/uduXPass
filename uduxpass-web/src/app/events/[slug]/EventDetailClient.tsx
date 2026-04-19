@@ -191,11 +191,19 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
 
   useEffect(() => {
     if (initialEvent) return; // already loaded server-side
-    setLoading(true);
-    eventsApi.get(slug)
-      .then(res => setEvent(res.data.data ?? MOCK_EVENT))
-      .catch(() => setEvent(MOCK_EVENT))
-      .finally(() => setLoading(false));
+    // Start fetch; setLoading wrapped in async to avoid sync setState-in-effect
+    const load = async () => {
+      setLoading(true);
+      try {
+        const res = await eventsApi.get(slug);
+        setEvent(res.data.data ?? MOCK_EVENT);
+      } catch {
+        setEvent(MOCK_EVENT);
+      } finally {
+        setLoading(false);
+      }
+    };
+    void load();
   }, [slug, initialEvent]);
 
   const setQty = (tierId: string, delta: number, tier: TicketTier) => {

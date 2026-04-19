@@ -4,7 +4,7 @@
  * Features: list scanners, create scanner user, role badges, event assignments
  */
 import { useState, useEffect } from "react";
-import { Scan, UserPlus, RefreshCw, Shield, Settings, User, CheckCircle, XCircle, X } from "lucide-react";
+import { Scan, UserPlus, RefreshCw, CheckCircle, XCircle, X } from "lucide-react";
 import { toast } from "sonner";
 import { adminFetch } from "@/lib/adminFetch";
 

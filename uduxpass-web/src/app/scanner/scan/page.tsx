@@ -1,4 +1,5 @@
 "use client";
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Scanner Scan Page — full port of uduxpass-scanner-app/src/pages/Scanner.tsx
  * Features: html5-qrcode camera, processing overlay, manual code entry, offline mode,
@@ -42,26 +43,16 @@ export default function ScannerScanPage() {
     return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
   }, []);
 
-  useEffect(() => {
-    loadSession();
-    return () => { stopScanner(); };
+  const stopScanner = useCallback(async () => {
+    if (html5QrRef.current) {
+      try { await html5QrRef.current.stop(); html5QrRef.current.clear(); } catch {}
+      html5QrRef.current = null;
+    }
+    setIsScanning(false);
   }, []);
 
-  const loadSession = async () => {
-    const session = await scannerApiClient.getCurrentSession();
-    if (session) {
-      activeSessionRef.current = session;
-      setActiveSession(session);
-      setTimeout(() => startScanner(), 300);
-    } else {
-      toast.error("No active session — start a session first");
-      router.push("/scanner/dashboard");
-    }
-  };
-
-  const startScanner = async () => {
+  const startScanner = useCallback(async () => {
     if (!Html5Qrcode) {
-      // Wait for dynamic import
       await import("html5-qrcode").then(m => { Html5Qrcode = m.Html5Qrcode; });
     }
     try {
@@ -82,15 +73,27 @@ export default function ScannerScanPage() {
     } catch (err: any) {
       setCameraError(err?.message || "Failed to access camera. Please allow camera permissions.");
     }
-  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const stopScanner = async () => {
-    if (html5QrRef.current) {
-      try { await html5QrRef.current.stop(); html5QrRef.current.clear(); } catch {}
-      html5QrRef.current = null;
+  const loadSession = useCallback(async () => {
+    const session = await scannerApiClient.getCurrentSession();
+    if (session) {
+      activeSessionRef.current = session;
+      setActiveSession(session);
+      setTimeout(() => startScanner(), 300);
+    } else {
+      toast.error("No active session — start a session first");
+      router.push("/scanner/dashboard");
     }
-    setIsScanning(false);
-  };
+  }, [router, startScanner]);
+
+  useEffect(() => {
+    loadSession();
+    return () => { stopScanner(); };
+  }, [loadSession, stopScanner]);
+
+
 
   const processValidation = useCallback(async (decodedText: string) => {
     const session = activeSessionRef.current;

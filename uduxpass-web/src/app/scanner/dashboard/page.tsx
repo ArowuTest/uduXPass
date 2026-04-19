@@ -5,7 +5,7 @@
  */
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { Scan, Clock, CheckCircle, XCircle, BarChart3, Play, Square, RefreshCw, LogOut, WifiOff } from "lucide-react";
+import { Scan, CheckCircle, XCircle, BarChart3, Play, Square, RefreshCw, LogOut, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { scannerApiClient, ScanningSession, ScannerStats } from "@/lib/scanner/api";
 
@@ -40,7 +40,6 @@ export default function ScannerDashboardPage() {
   }, []);
 
   useEffect(() => {
-    // Check auth
     if (!scannerApiClient.isLoggedIn()) { router.push("/scanner/login"); return; }
     fetchData();
     const on  = () => setOffline(false);
@@ -48,7 +47,7 @@ export default function ScannerDashboardPage() {
     window.addEventListener("online", on);
     window.addEventListener("offline", off);
     return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
-  }, []);
+  }, [fetchData, router]);
 
   // Session timer
   useEffect(() => {

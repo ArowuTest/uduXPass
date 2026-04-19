@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Ticket, User, LogOut, ChevronRight, CheckCircle2, Clock, XCircle, CalendarDays, Settings, TrendingUp } from "lucide-react";
+import { Ticket, User, LogOut, ChevronRight, CheckCircle2, Clock, XCircle, CalendarDays } from "lucide-react";
 import { Button, Card, Badge, Spinner } from "@/components/ui";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";

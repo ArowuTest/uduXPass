@@ -3,15 +3,30 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { XCircle, Scan, AlertTriangle, RefreshCw } from "lucide-react";
 
+interface ValidationResult {
+  message?: string;
+  error?: string;
+  serial_number?: string;
+  holder_name?: string;
+  ticket_tier?: string;
+  validated_at?: string;
+  already_validated?: boolean;
+}
+
+function readSessionResult(): ValidationResult | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem("lastValidationResult");
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
 export default function ValidationErrorPage() {
   const router = useRouter();
-  const [result, setResult] = useState<any>(null);
+  // lazy init — reads sessionStorage once at mount, avoids setState-in-effect rule
+  const [result] = useState<ValidationResult | null>(readSessionResult);
 
   useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem("lastValidationResult");
-      if (raw) setResult(JSON.parse(raw));
-    } catch {}
     const timer = setTimeout(() => router.push("/scanner/scan"), 4000);
     return () => clearTimeout(timer);
   }, [router]);

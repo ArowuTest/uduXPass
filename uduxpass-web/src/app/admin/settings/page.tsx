@@ -80,6 +80,7 @@ export default function AdminSettingsPage() {
     finally { setLoading(false); }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { fetchSettings(); }, []);
 
   /** FE-008: Generate TOTP QR via backend */

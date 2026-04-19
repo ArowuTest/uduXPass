@@ -1,4 +1,5 @@
 "use client";
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 /**
  * Admin Scanner Management — SRS FR-4.x
@@ -13,13 +14,13 @@
  * 7. Delete account
  */
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus, Search, Edit2, Trash2, KeyRound, Power,
-  Ticket, X, ChevronDown, ChevronRight, Calendar,
-  CheckCircle2, XCircle, Users, LayoutDashboard,
+  Ticket, X, ChevronDown, Calendar,
+  CheckCircle2, Users, LayoutDashboard,
   CalendarDays, LogOut, Settings
 } from "lucide-react";
 import { Button, Input, Card, Badge, Spinner, ErrorMessage } from "@/components/ui";
@@ -27,7 +28,6 @@ import { ROUTES } from "@/lib/utils";
 import { adminApi } from "@/api";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store/auth";
-import { adminFetch } from "@/lib/adminFetch";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 

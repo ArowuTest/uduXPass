@@ -1,10 +1,11 @@
 "use client";
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { useEffect, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { Clock, CreditCard, Smartphone, CheckCircle2, AlertTriangle } from "lucide-react";
-import { Button, Card, Badge, ErrorMessage, Spinner } from "@/components/ui";
+import { Clock, CreditCard, Smartphone } from "lucide-react";
+import { Button, Card, ErrorMessage, Spinner } from "@/components/ui";
 import { ROUTES, formatCurrency } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { eventsApi, ordersApi, paymentsApi } from "@/api";
@@ -105,8 +106,8 @@ function CheckoutPageInner() {
         setOrderExpiresAt(Date.now() + 600_000);
       }
       setStep("payment");
-    } catch (err: any) {
-      setError(err?.response?.data?.message ?? "Failed to create order");
+    } catch (err: unknown) {
+      setError((err as {response?: {data?: {message?: string}}})?.response?.data?.message ?? "Failed to create order");
     } finally {
       setLoading(false);
     }
@@ -123,7 +124,7 @@ function CheckoutPageInner() {
         method,
         phone: method === "momo" ? phone : undefined,
       });
-      const { payment_url, redirect_url } = res.data.data;
+      const { payment_url } = res.data.data;
       if (payment_url) {
         window.location.href = payment_url;
       } else {
@@ -131,8 +132,8 @@ function CheckoutPageInner() {
         toast.info("Check your phone for the payment prompt");
         setTimeout(() => router.push(ROUTES.orderConfirmation(orderId)), 8000);
       }
-    } catch (err: any) {
-      setError(err?.response?.data?.message ?? "Payment initiation failed");
+    } catch (err: unknown) {
+      setError((err as {response?: {data?: {message?: string}}})?.response?.data?.message ?? "Payment initiation failed");
       setStep("payment");
     } finally {
       setLoading(false);

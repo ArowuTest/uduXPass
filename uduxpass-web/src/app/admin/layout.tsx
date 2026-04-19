@@ -26,20 +26,24 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const router = useRouter();
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [adminName, setAdminName] = useState("Admin");
+  // FE: derive adminName at mount via lazy initializer — avoids synchronous setState in effect
+  const [adminName] = useState<string>(() => {
+    if (typeof window === "undefined") return "Admin";
+    try {
+      const raw = sessionStorage.getItem("adminUser");
+      if (raw) {
+        const u = JSON.parse(raw);
+        return u.firstName || u.first_name || u.email || "Admin";
+      }
+    } catch {}
+    return "Admin";
+  });
   const adminToken = useAuthStore(state => state.adminToken);
 
   useEffect(() => {
     if (!adminToken && pathname !== "/admin/login") {
       router.push("/admin/login");
     }
-    try {
-      const raw = typeof window !== "undefined" ? sessionStorage.getItem("adminUser") : null;
-      if (raw) {
-        const u = JSON.parse(raw);
-        setAdminName(u.firstName || u.first_name || u.email || "Admin");
-      }
-    } catch {}
   }, [pathname, adminToken, router]);
 
   const handleLogout = () => {

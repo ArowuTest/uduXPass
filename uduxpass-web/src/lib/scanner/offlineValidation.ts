@@ -8,7 +8,6 @@ import {
   updateTicketStatus,
   saveOfflineValidation,
   addToSyncQueue,
-  type OfflineTicket,
   type OfflineValidation,
 } from './offlineDB';
 // isOnline helper inlined
@@ -188,7 +187,7 @@ export function shouldUseOfflineValidation(): boolean {
  * Sync offline validations to server
  */
 export async function syncOfflineValidations(
-  apiValidateFunction: (qrCode: string, sessionId: string) => Promise<any>
+  apiValidateFunction: (qrCode: string, sessionId: string) => Promise<unknown>
 ): Promise<{
   synced: number;
   failed: number;

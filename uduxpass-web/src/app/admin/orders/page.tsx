@@ -5,7 +5,7 @@
  * export CSV, pagination, order details tabs
  */
 import { useState, useEffect } from "react";
-import { ShoppingCart, Search, Filter, Eye, Download, RefreshCw, Mail, Phone, MoreHorizontal, CheckCircle, Clock, CreditCard, X } from "lucide-react";
+import { ShoppingCart, Search, Eye, Download, RefreshCw, Mail, Phone, CheckCircle, Clock, CreditCard, X } from "lucide-react";
 import { toast } from "sonner";
 import { adminFetch } from "@/lib/adminFetch";
 
@@ -59,7 +59,7 @@ export default function AdminOrdersPage() {
         if (pag) { setPage(pag.page || p); setTotalPages(pag.total_pages || 1); setTotalCount(pag.total || 0); }
         setOrders(result.data?.orders || []);
       }
-    } catch (e) { toast.error("Failed to load orders"); }
+    } catch { toast.error("Failed to load orders"); }
     finally { setLoading(false); }
   };
 

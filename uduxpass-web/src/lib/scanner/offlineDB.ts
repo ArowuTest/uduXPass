@@ -38,7 +38,7 @@ export interface OfflineValidation {
 export interface SyncQueueItem {
   id: string;
   type: 'validation';
-  data: any;
+  data: Record<string, unknown>;
   created_at: number;
   retry_count: number;
 }

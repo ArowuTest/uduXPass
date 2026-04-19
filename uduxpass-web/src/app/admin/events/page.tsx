@@ -7,7 +7,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { adminFetch } from "@/lib/adminFetch";
 import {
-  Calendar, MapPin, Plus, Search, Filter, Eye, Edit, RefreshCw, MoreHorizontal,
+  Calendar, MapPin, Plus, Search, Eye, Edit, RefreshCw,
 } from "lucide-react";
 
 interface Event {
@@ -84,7 +84,7 @@ export default function AdminEventsPage() {
       } else {
         setError(`API error ${res.status}`);
       }
-    } catch (e) {
+    } catch {
       setError("Network error");
     } finally {
       setLoading(false);

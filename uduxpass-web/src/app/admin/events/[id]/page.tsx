@@ -5,7 +5,7 @@
  */
 import { useState, useEffect } from "react";
 import { useRouter, useParams } from "next/navigation";
-import { ArrowLeft, Calendar, MapPin, Users, DollarSign, Globe, Save, CreditCard, Smartphone, Building2, CheckCircle } from "lucide-react";
+import { ArrowLeft, Calendar, MapPin, Users, DollarSign, Globe, Save } from "lucide-react";
 import { toast } from "sonner";
 import { adminFetch } from "@/lib/adminFetch";
 

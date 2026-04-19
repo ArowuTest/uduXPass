@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Ticket, ExternalLink } from "lucide-react";
+import { Ticket } from "lucide-react";
 
 // lucide-react does not ship Twitter/Instagram/Youtube SVGs directly;
 // use inline SVG equivalents instead

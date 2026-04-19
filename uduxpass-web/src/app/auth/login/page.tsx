@@ -1,4 +1,5 @@
 "use client";
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { useState } from "react";
 import Link from "next/link";
@@ -7,7 +8,7 @@ import { motion } from "framer-motion";
 import { Mail, Lock, Eye, EyeOff, Ticket } from "lucide-react";
 import { Button, Input, Card, ErrorMessage, Divider } from "@/components/ui";
 import { ROUTES } from "@/lib/utils";
-import { fadeInUp, staggerContainer, staggerItem } from "@/lib/motion";
+import { staggerContainer, staggerItem } from "@/lib/motion";
 import { authApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";

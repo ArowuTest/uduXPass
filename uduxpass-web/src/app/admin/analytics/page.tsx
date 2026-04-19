@@ -1,10 +1,11 @@
 "use client";
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Admin Analytics Page — ported from frontend/src/pages/admin/AdminAnalyticsPage.tsx
  * All features: 4-tab layout, overview stats, top events, sales analytics, user analytics
  */
 import { useState, useEffect } from "react";
-import { BarChart3, TrendingUp, Users, Calendar, ShoppingCart, DollarSign, Download, RefreshCw, Activity, Target } from "lucide-react";
+import { TrendingUp, Users, Calendar, ShoppingCart, DollarSign, Download, RefreshCw, Activity, Target } from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
 
 // FE-014: fully-typed analytics shapes
@@ -20,7 +21,6 @@ interface DashboardStats {
 const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16 };
 const fmt = (n: number) => new Intl.NumberFormat().format(n || 0);
 const fmtMoney = (n: number) => new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", minimumFractionDigits: 0 }).format(n || 0);
-const fmtPct = (n: number) => `${(n || 0).toFixed(1)}%`;
 
 export default function AdminAnalyticsPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -39,7 +39,7 @@ export default function AdminAnalyticsPage() {
       } else {
         setError(`API error ${res.status}`);
       }
-    } catch (e) { setError("Failed to load analytics data"); }
+    } catch { setError("Failed to load analytics data"); }
     finally { setLoading(false); }
   };
 
@@ -55,7 +55,7 @@ export default function AdminAnalyticsPage() {
         a.download = `analytics-${new Date().toISOString().split("T")[0]}.csv`; a.click();
         window.URL.revokeObjectURL(url);
       }
-    } catch (e) { console.error("Export error", e); }
+    } catch (e: any) { console.error("Export error", e); }
   };
 
   const TABS = ["overview", "events", "sales", "users"];

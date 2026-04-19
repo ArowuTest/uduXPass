@@ -1,5 +1,5 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 import { MapPin, Clock, ChevronRight, Zap, Shield, Ticket, Smartphone } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
@@ -227,10 +227,10 @@ export default async function HomePage() {
           <div className="absolute inset-0 bg-hero-gradient opacity-50 pointer-events-none" aria-hidden />
           <p className="text-xs font-semibold text-[var(--color-brand-400)] uppercase tracking-widest mb-4">Limited Tickets Remaining</p>
           <h2 className="text-3xl sm:text-5xl font-black tracking-tight mb-5">
-            Don't miss your city's show
+            Don&apos;t miss your city&apos;s show
           </h2>
           <p className="text-[var(--color-text-secondary)] mb-8 max-w-sm mx-auto">
-            Tickets are selling fast. Secure yours now and we'll deliver your QR code instantly.
+            Tickets are selling fast. Secure yours now and we&apos;ll deliver your QR code instantly.
           </p>
           <Link
             href={ROUTES.EVENTS}

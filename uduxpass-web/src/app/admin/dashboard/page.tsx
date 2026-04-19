@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { LayoutDashboard, CalendarDays, Ticket, Users, Settings, LogOut, Download, Search, TrendingUp } from "lucide-react";
-import { Button, Input, Card, Badge, Spinner } from "@/components/ui";
+import { Button, Input, Card, Badge } from "@/components/ui";
 import { ROUTES, formatCurrency } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
-import { adminApi } from "@/api";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { toast } from "sonner";
 

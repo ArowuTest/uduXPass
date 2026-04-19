@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Metadata } from "next";
 import Link from "next/link";
 import { MapPin, Clock, ChevronRight, Search } from "lucide-react";
@@ -43,7 +44,7 @@ export default async function EventsPage({
   const activeCity = params.city ?? "All";
   const filtered = activeCity === "All"
     ? events
-    : events.filter((e: any) => e.city.toLowerCase().includes(activeCity.toLowerCase()));
+    : events.filter((e: any) => e.city?.toLowerCase().includes(activeCity.toLowerCase()));
 
   return (
     <main className="min-h-screen bg-[var(--color-bg-primary)]">

@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { ArrowLeft, Download, Share2, AlertTriangle, CheckCircle2 } from "lucide-react";
-import { Button, Card, Badge, Spinner } from "@/components/ui";
+import { Button, Badge, Spinner } from "@/components/ui";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { ticketsApi } from "@/api";

@@ -1,10 +1,11 @@
 "use client";
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Admin Users Page — ported from frontend/src/pages/admin/AdminUserManagementPage.tsx
  * All features: search/filter, table, CRUD dialogs (create/edit/view), export, status management
  */
 import { useState, useEffect } from "react";
-import { Users, Search, Plus, Eye, Edit, Download, RefreshCw, User, Mail, Phone, Calendar, Shield, Crown, UserCheck, UserX, X } from "lucide-react";
+import { Users, Search, Plus, Eye, Edit, Download, RefreshCw, Mail, Phone, Shield, Crown, UserCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { adminFetch } from "@/lib/adminFetch";
 

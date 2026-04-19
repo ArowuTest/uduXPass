@@ -7,7 +7,6 @@ import { Ticket, Menu, X, User, LogOut } from "lucide-react";
 import { ROUTES } from "@/lib/utils";
 import { useAuthStore } from "@/store/auth";
 import { authApi } from "@/api";
-import { cn } from "@/lib/utils";
 
 const NAV_LINKS = [
   { href: ROUTES.EVENTS, label: "Events" },
