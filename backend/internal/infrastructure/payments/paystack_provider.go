@@ -44,7 +44,7 @@ func (p *PaystackProvider) VerifyPayment(reference string) (*PaymentResponse, er
 	if err != nil {
 		return nil, fmt.Errorf("failed to make request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -165,7 +165,7 @@ func (p *PaystackProvider) InitializeTransaction(ctx context.Context, request Pa
 	if err != nil {
 		return nil, fmt.Errorf("failed to make request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {

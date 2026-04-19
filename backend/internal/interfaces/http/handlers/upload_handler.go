@@ -105,7 +105,7 @@ func (h *UploadHandler) UploadMedia(c *gin.Context) {
 		})
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	// Upload via storage provider
 	publicURL, err := h.store.Upload(file, fileHeader, folder)

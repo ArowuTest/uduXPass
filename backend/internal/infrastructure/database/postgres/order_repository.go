@@ -46,7 +46,7 @@ func NewOrderRepositoryWithTx(tx *sqlx.Tx) repositories.OrderRepository {
 			if err != nil {
 				return fmt.Errorf("failed to begin transaction: %w", err)
 			}
-			defer newTx.Rollback()
+			defer func() { _ = newTx.Rollback() }()
 			tx = newTx
 			shouldCommit = true
 		} else {

@@ -284,27 +284,6 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 		return nil, nil, fmt.Errorf("failed to count scanner users: %w", err)
 	}
 
-	// Build main query with pagination
-	listArgs := make([]interface{}, len(args))
-	copy(listArgs, args)
-	listArgIndex := argIndex
-
-	query := fmt.Sprintf(`
-		SELECT %s
-		FROM scanner_users %s
-		ORDER BY created_at DESC`, scannerUserSelectCols, whereClause)
-
-	if filter != nil && filter.Limit > 0 {
-		query += fmt.Sprintf(" LIMIT $%d", listArgIndex)
-		listArgs = append(listArgs, filter.Limit)
-		listArgIndex++
-
-		if filter.GetOffset() > 0 {
-			query += fmt.Sprintf(" OFFSET $%d", listArgIndex)
-			listArgs = append(listArgs, filter.GetOffset())
-		}
-	}
-
 	// Use SelectContext with manual scanning since the struct tags differ from column names
 	type scannerRow struct {
 		ID                 uuid.UUID     `db:"id"`
@@ -859,7 +838,6 @@ func (r *scannerUserRepository) GetScannerStats(ctx context.Context, scannerID u
 	if eventID != nil {
 		conditions = append(conditions, fmt.Sprintf("event_id = $%d", argIndex))
 		args = append(args, *eventID)
-		argIndex++
 	}
 
 	whereClause := "WHERE " + strings.Join(conditions, " AND ")

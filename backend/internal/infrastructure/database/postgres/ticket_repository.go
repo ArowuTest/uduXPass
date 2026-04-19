@@ -343,7 +343,6 @@ func (r *ticketRepository) GetTicketStats(ctx context.Context, filter repositori
 	if filter.Status != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("t.status = $%d", argIndex))
 		args = append(args, *filter.Status)
-		argIndex++
 	}
 
 	whereClause := strings.Join(whereConditions, " AND ")
@@ -839,7 +838,6 @@ func (r *ticketRepository) GetStats(ctx context.Context, filter repositories.Tic
 	if filter.OrderID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ol.order_id = $%d", argIndex))
 		args = append(args, *filter.OrderID)
-		argIndex++
 	}
 
 	whereClause := strings.Join(whereConditions, " AND ")

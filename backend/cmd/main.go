@@ -30,7 +30,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to initialize database: %v", err)
 	}
-	defer dbManager.Close()
+	defer func() { _ = dbManager.Close() }()
 
 	// Create server
 	srv := server.NewServer(config, dbManager)

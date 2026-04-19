@@ -158,7 +158,6 @@ func (r *eventRepository) buildEventQuery(baseQuery string, filter repositories.
 	if filter.EventDateTo != nil {
 		query += fmt.Sprintf(" AND e.event_date <= $%d", argIndex)
 		args = append(args, *filter.EventDateTo)
-		argIndex++
 	}
 	
 	return query, args
@@ -246,7 +245,6 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 		query += fmt.Sprintf(" AND (e.name ILIKE $%d OR e.description ILIKE $%d)", argIndex, argIndex)
 		searchTerm := "%" + filter.Search + "%"
 		args = append(args, searchTerm)
-		argIndex++
 	}
 	
 	// Count total records with same filters
@@ -270,7 +268,6 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 		countQuery += fmt.Sprintf(" AND (e.name ILIKE $%d OR e.description ILIKE $%d)", countArgIndex, countArgIndex)
 		searchTerm := "%" + filter.Search + "%"
 		countArgs = append(countArgs, searchTerm)
-		countArgIndex++
 	}
 	
 	var total int

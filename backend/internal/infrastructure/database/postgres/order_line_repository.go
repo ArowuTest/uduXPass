@@ -472,7 +472,6 @@ func (r *orderLineRepository) GetStats(ctx context.Context, filter repositories.
 	if filter.EventID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("tt.event_id = $%d", argIndex))
 		args = append(args, *filter.EventID)
-		argIndex++
 	}
 	
 	whereClause := strings.Join(whereConditions, " AND ")

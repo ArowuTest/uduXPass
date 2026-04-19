@@ -514,7 +514,6 @@ func (r *paymentRepository) GetPaymentStats(ctx context.Context, filter reposito
 	if filter.DateTo != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("p.created_at <= $%d", argIndex))
 		args = append(args, *filter.DateTo)
-		argIndex++
 	}
 	
 	whereClause := strings.Join(whereConditions, " AND ")
@@ -568,7 +567,6 @@ func (r *paymentRepository) GetStats(ctx context.Context, filter repositories.Pa
 	if filter.CreatedTo != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("p.created_at <= $%d", argIndex))
 		args = append(args, *filter.CreatedTo)
-		argIndex++
 	}
 	
 	whereClause := strings.Join(whereConditions, " AND ")

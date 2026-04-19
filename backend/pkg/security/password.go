@@ -1,6 +1,7 @@
 package security
 
 import (
+	"errors"
 	"fmt"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -115,7 +116,7 @@ func (s *BcryptPasswordService) ValidatePasswordStrength(password string) error 
 	}
 	// ISSUE-010 fix: add special character requirement per SRS NFR-Security-1
 	if !hasSpecial {
-		return fmt.Errorf("password must contain at least one special character (!@#$%^&* etc.)")
+		return errors.New("password must contain at least one special character (!@#$%%^&* etc.)")
 	}
 
 	return nil

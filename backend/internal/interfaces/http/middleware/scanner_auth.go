@@ -86,11 +86,9 @@ func ScannerAuthMiddleware(jwtSecret string) gin.HandlerFunc {
 
 		// Convert permissions to string slice
 		var permissionStrings []string
-		if permissions != nil {
-			for _, perm := range permissions {
-				if permStr, ok := perm.(string); ok {
-					permissionStrings = append(permissionStrings, permStr)
-				}
+		for _, perm := range permissions {
+			if permStr, ok := perm.(string); ok {
+				permissionStrings = append(permissionStrings, permStr)
 			}
 		}
 

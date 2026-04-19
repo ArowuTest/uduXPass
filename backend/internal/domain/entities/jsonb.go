@@ -3,7 +3,6 @@ package entities
 import (
 	"database/sql/driver"
 	"encoding/json"
-	"errors"
 	"fmt"
 )
 
@@ -32,7 +31,7 @@ func (j *JSONB) Scan(value interface{}) error {
 	case string:
 		bytes = []byte(v)
 	default:
-		return errors.New(fmt.Sprintf("cannot scan %T into JSONB", value))
+		return fmt.Errorf("cannot scan %T into JSONB", value)
 	}
 
 	var result map[string]interface{}
@@ -109,7 +108,7 @@ func (j JSONB) Keys() []string {
 
 // IsEmpty checks if the JSONB map is empty
 func (j JSONB) IsEmpty() bool {
-	return j == nil || len(j) == 0
+	return len(j) == 0
 }
 
 // Clone creates a deep copy of the JSONB map

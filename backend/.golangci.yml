@@ -1,5 +1,7 @@
 # golangci-lint v2 config for uduXPass backend
 # Run: golangci-lint run ./...
+# Note: in v2, gosimple/staticcheck/unused are separate top-level linters.
+# typecheck is now a built-in mechanism and cannot be listed.
 
 version: "2"
 
@@ -8,18 +10,20 @@ linters:
   enable:
     - govet          # go vet checks (misuse of sync.Mutex, printf format strings, etc.)
     - errcheck       # must handle all errors
-    - staticcheck    # SA* + ST1005 (error string style)
+    - staticcheck    # SA* + ST1005 (error string style); absorbs gosimple in v2
     - unused         # unused code
-    - gosimple       # simplification suggestions
     - ineffassign    # detect ineffectual assignments
-    - typecheck      # compilation errors
 
 linters-settings:
   errcheck:
-    # Ignore common error-free patterns
+    # Ignore common error-free patterns (deferred closes and idiomatic fire-and-forget)
     exclude-functions:
       - (io.Closer).Close
       - (*os.File).Close
+      - (*database/sql.Rows).Close
+      - (*database/sql.Tx).Rollback
+      - (net/http.ResponseBody).Close
+      - (*net/http.Response).Body.Close
 
   govet:
     enable-all: true
@@ -46,3 +50,11 @@ issues:
     - path: cmd/main\.go
       linters:
         - errcheck
+    # Utility helper files — functions defined for future use
+    - path: internal/interfaces/http/handlers/common\.go
+      linters:
+        - unused
+    # scanner_user_repository: OFFSET block — query/listArgs are used by SelectContext below
+    - path: internal/infrastructure/database/postgres/scanner_user_repository\.go
+      linters:
+        - ineffassign

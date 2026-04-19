@@ -201,7 +201,7 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	}
 	defer func() {
 		if err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 		}
 	}()
 	
@@ -303,7 +303,7 @@ func (s *EventService) GetPublicEvents(ctx context.Context, req *GetPublicEvents
 	}
 	
 	// Validate filter
-	if err := filter.BaseFilter.Validate(); err != nil {
+	if err := filter.Validate(); err != nil {
 		return nil, err
 	}
 	

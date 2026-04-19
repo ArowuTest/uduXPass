@@ -157,7 +157,7 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest) (*AuthRespon
 	
 	if !valid {
 		// Increment failed attempts
-		s.userRepo.IncrementFailedAttempts(ctx, user.ID)
+		_ = s.userRepo.IncrementFailedAttempts(ctx, user.ID)
 		return nil, entities.NewValidationError("password", "Invalid email or password")
 	}
 
@@ -356,8 +356,3 @@ func (s *AuthService) ResetPassword(ctx context.Context, email, otp, newPassword
 	return nil
 }
 
-// generateOTP is retained for backward compatibility but no longer used by
-// SendOTP — which now calls s.otpService.GenerateNumericOTP() directly.
-func (s *AuthService) generateOTP() (string, error) {
-	return s.otpService.GenerateNumericOTP(6)
-}

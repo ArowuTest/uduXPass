@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
-	"io/ioutil"
 	"log"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -39,7 +39,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to connect to database: %v", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	// Test connection
 	if err := db.Ping(); err != nil {
@@ -90,7 +90,7 @@ func createMigrationsTable(db *sql.DB) error {
 
 // loadMigrations loads all migration files from the directory
 func loadMigrations(dir string) ([]Migration, error) {
-	files, err := ioutil.ReadDir(dir)
+	files, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read migrations directory: %w", err)
 	}
@@ -112,7 +112,7 @@ func loadMigrations(dir string) ([]Migration, error) {
 		description = strings.ReplaceAll(description, "_", " ")
 
 		filePath := filepath.Join(dir, file.Name())
-		content, err := ioutil.ReadFile(filePath)
+		content, err := os.ReadFile(filePath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read migration file %s: %w", filePath, err)
 		}
@@ -140,7 +140,7 @@ func getAppliedMigrations(db *sql.DB) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	applied := make(map[string]bool)
 	for rows.Next() {
@@ -240,7 +240,7 @@ func migrateDown(db *sql.DB, migrations []Migration, steps int) error {
 		// Note: This is a simple rollback that just removes the migration record
 		// In a production system, you'd want to have separate down migration files
 		if _, err := tx.Exec("DELETE FROM schema_migrations WHERE version = $1", migration.Version); err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return fmt.Errorf("failed to remove migration record %s: %w", migration.Version, err)
 		}
 

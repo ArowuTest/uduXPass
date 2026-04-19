@@ -98,14 +98,14 @@ func NewOrder(eventID string, email string) *Order {
 // generateOrderCode generates a unique order code
 func generateOrderCode() string {
 	bytes := make([]byte, 4)
-	rand.Read(bytes)
+	_, _ = rand.Read(bytes)
 	return "ORD-" + hex.EncodeToString(bytes)
 }
 
 // generateSecret generates a secret for order verification
 func generateSecret() string {
 	bytes := make([]byte, 16)
-	rand.Read(bytes)
+	_, _ = rand.Read(bytes)
 	return hex.EncodeToString(bytes)
 }
 

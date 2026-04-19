@@ -122,7 +122,7 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	// Create payment entity
 	payment := entities.NewPayment(order.ID, req.PaymentMethod, order.TotalAmount, order.Currency)
@@ -237,7 +237,7 @@ func (s *PaymentService) initiatePaystackPayment(ctx context.Context, payment *e
 
 	paystackResp, err := s.paystackProvider.InitializeTransaction(ctx, paystackReq)
 	if err != nil {
-		return nil, fmt.Errorf("Paystack payment initiation failed: %w", err)
+		return nil, fmt.Errorf("paystack payment initiation failed: %w", err)
 	}
 
 	// Update payment with provider transaction ID
@@ -322,7 +322,7 @@ func (s *PaymentService) VerifyPayment(ctx context.Context, req *VerifyPaymentRe
 		if err != nil {
 			return nil, fmt.Errorf("failed to begin transaction: %w", err)
 		}
-		defer tx.Rollback()
+		defer func() { _ = tx.Rollback() }()
 
 		// Mark payment as completed
 		if err := payment.MarkCompleted(); err != nil {
@@ -680,7 +680,7 @@ func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *Confir
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	// Mark order as paid
 	order.MarkPaid()

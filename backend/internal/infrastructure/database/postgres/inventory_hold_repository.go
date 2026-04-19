@@ -427,7 +427,6 @@ func (r *inventoryHoldRepository) GetStats(ctx context.Context, filter repositor
 	if filter.CreatedTo != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ih.created_at <= $%d", argIndex))
 		args = append(args, *filter.CreatedTo)
-		argIndex++
 	}
 	
 	whereClause := strings.Join(whereConditions, " AND ")

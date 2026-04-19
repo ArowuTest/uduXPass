@@ -3,7 +3,6 @@ package entities
 import (
 	"database/sql/driver"
 	"encoding/json"
-	"errors"
 	"fmt"
 )
 
@@ -39,7 +38,7 @@ func (j *JSONBArray) Scan(value interface{}) error {
 	case string:
 		bytes = []byte(v)
 	default:
-		return errors.New(fmt.Sprintf("cannot scan %T into JSONBArray", value))
+		return fmt.Errorf("cannot scan %T into JSONBArray", value)
 	}
 
 	// Try to unmarshal as an array first
@@ -97,5 +96,5 @@ func (j JSONBArray) Strings() []string {
 
 // IsEmpty returns true if the array is nil or has no elements.
 func (j JSONBArray) IsEmpty() bool {
-	return j == nil || len(j) == 0
+	return len(j) == 0
 }

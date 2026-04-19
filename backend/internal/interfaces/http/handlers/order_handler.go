@@ -278,7 +278,7 @@ func (h *OrderHandler) CancelOrder(c *gin.Context) {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	c.ShouldBindJSON(&body) // reason is optional
+	_ = c.ShouldBindJSON(&body) // reason is optional
 
 	// Fetch the order to verify ownership before cancelling
 	order, _, err := h.orderService.GetOrderWithLines(c.Request.Context(), orderID)

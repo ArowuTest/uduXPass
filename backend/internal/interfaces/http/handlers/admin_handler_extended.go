@@ -1425,7 +1425,7 @@ func (h *AdminHandlerExtended) GetSettings(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch settings", "detail": err.Error()})
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	settingsMap := map[string]interface{}{}
 	for rows.Next() {
@@ -1494,8 +1494,7 @@ func (h *AdminHandlerExtended) ExportOrders(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	filter := repositories.OrderFilter{
-		Limit:  10000,
-		Offset: 0,
+		BaseFilter: repositories.BaseFilter{Limit: 10000},
 	}
 	if eventID := c.Query("event_id"); eventID != "" {
 		if id, err := uuid.Parse(eventID); err == nil {
@@ -1523,10 +1522,10 @@ func (h *AdminHandlerExtended) ExportOrders(c *gin.Context) {
 
 	for _, o := range orders {
 		_ = w.Write([]string{
-			o.ID.String(), o.Code, o.EventID.String(), o.UserID.String(),
-			o.CustomerEmail, o.CustomerPhone,
+			o.ID.String(), o.Code, o.EventID, o.UserID.String(),
+			derefStr(o.CustomerEmail), derefStr(o.CustomerPhone),
 			fmt.Sprintf("%.2f", o.TotalAmount), o.Currency,
-			string(o.Status), string(o.PaymentMethod),
+			string(o.Status), derefPaymentMethod(o.PaymentMethod),
 			o.CreatedAt.Format(time.RFC3339), o.ExpiresAt.Format(time.RFC3339),
 		})
 	}
@@ -1548,7 +1547,7 @@ func (h *AdminHandlerExtended) ExportTickets(c *gin.Context) {
 		return
 	}
 
-	tickets, err := h.ticketRepo.GetByEvent(ctx, eventID)
+	tickets, _, err := h.ticketRepo.GetByEvent(ctx, eventID, repositories.TicketFilter{})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch tickets"})
 		return
@@ -1561,8 +1560,8 @@ func (h *AdminHandlerExtended) ExportTickets(c *gin.Context) {
 	defer w.Flush()
 
 	_ = w.Write([]string{
-		"ticket_id", "serial_number", "order_id", "tier_id",
-		"holder_name", "holder_email", "holder_phone",
+		"ticket_id", "serial_number", "order_id", "order_line_id",
+		"tier_name", "customer_email",
 		"status", "redeemed_at", "created_at",
 	})
 
@@ -1572,8 +1571,8 @@ func (h *AdminHandlerExtended) ExportTickets(c *gin.Context) {
 			redeemedAt = t.RedeemedAt.Format(time.RFC3339)
 		}
 		_ = w.Write([]string{
-			t.ID.String(), t.SerialNumber, t.OrderID.String(), t.TierID.String(),
-			t.HolderName, t.HolderEmail, t.HolderPhone,
+			t.ID.String(), t.SerialNumber, t.OrderID.String(), t.OrderLineID.String(),
+			derefStr(t.TierName), derefStr(t.CustomerEmail),
 			string(t.Status), redeemedAt, t.CreatedAt.Format(time.RFC3339),
 		})
 	}
@@ -1583,7 +1582,7 @@ func (h *AdminHandlerExtended) ExportTickets(c *gin.Context) {
 func (h *AdminHandlerExtended) ExportUsers(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	users, err := h.userRepo.List(ctx, repositories.UserFilter{Limit: 50000})
+	users, _, err := h.userRepo.List(ctx, repositories.UserFilter{BaseFilter: repositories.BaseFilter{Limit: 50000}})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch users"})
 		return
@@ -1597,13 +1596,13 @@ func (h *AdminHandlerExtended) ExportUsers(c *gin.Context) {
 
 	_ = w.Write([]string{
 		"user_id", "email", "phone", "first_name", "last_name",
-		"email_verified", "auth_type", "created_at",
+		"email_verified", "auth_provider", "created_at",
 	})
 
 	for _, u := range users {
 		_ = w.Write([]string{
-			u.ID.String(), u.Email, u.Phone, u.FirstName, u.LastName,
-			fmt.Sprintf("%v", u.EmailVerified), string(u.AuthType), u.CreatedAt.Format(time.RFC3339),
+			u.ID.String(), derefStr(u.Email), derefStr(u.Phone), derefStr(u.FirstName), derefStr(u.LastName),
+			fmt.Sprintf("%v", u.EmailVerified), string(u.AuthProvider), u.CreatedAt.Format(time.RFC3339),
 		})
 	}
 }
@@ -1612,7 +1611,7 @@ func (h *AdminHandlerExtended) ExportUsers(c *gin.Context) {
 func (h *AdminHandlerExtended) ExportEvents(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	events, _, err := h.eventService.ListEvents(ctx, events.ListEventsRequest{Limit: 1000})
+	evList, _, err := h.eventRepo.List(ctx, repositories.EventFilter{BaseFilter: repositories.BaseFilter{Limit: 1000}})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch events"})
 		return
@@ -1629,9 +1628,9 @@ func (h *AdminHandlerExtended) ExportEvents(c *gin.Context) {
 		"status", "created_at",
 	})
 
-	for _, e := range events {
+	for _, e := range evList {
 		_ = w.Write([]string{
-			e.ID.String(), e.Name, e.Slug, e.City, e.Venue,
+			e.ID.String(), e.Name, e.Slug, e.VenueCity, e.VenueName,
 			e.EventDate.Format(time.RFC3339), string(e.Status), e.CreatedAt.Format(time.RFC3339),
 		})
 	}
@@ -1991,4 +1990,20 @@ func (h *AdminHandlerExtended) DeleteTicketTier(c *gin.Context) {
 		"success": true,
 		"message": "Ticket tier deleted successfully",
 	})
+}
+
+// derefStr safely dereferences a *string, returning "" for nil.
+func derefStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// derefPaymentMethod safely dereferences a *entities.PaymentMethod, returning "" for nil.
+func derefPaymentMethod(pm *entities.PaymentMethod) string {
+	if pm == nil {
+		return ""
+	}
+	return string(*pm)
 }

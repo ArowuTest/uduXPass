@@ -46,7 +46,7 @@ func (h *CategoryHandler) GetCategories(c *gin.Context) {
 		})
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	categories := []Category{}
 	for rows.Next() {

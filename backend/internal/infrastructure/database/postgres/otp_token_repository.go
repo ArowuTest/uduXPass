@@ -203,7 +203,6 @@ func (r *otpTokenRepository) List(ctx context.Context, filter *repositories.OTPT
 	if filter.Purpose != nil {
 		conditions = append(conditions, fmt.Sprintf("purpose = $%d", argIndex))
 		args = append(args, *filter.Purpose)
-		argIndex++
 	}
 	
 	if filter.IsUsed != nil {
@@ -225,7 +224,7 @@ func (r *otpTokenRepository) List(ctx context.Context, filter *repositories.OTPT
 	
 	whereClause := ""
 	if len(conditions) > 0 {
-		whereClause = "WHERE " + fmt.Sprintf("%s", conditions[0])
+		whereClause = "WHERE " + conditions[0]
 		for i := 1; i < len(conditions); i++ {
 			whereClause += " AND " + conditions[i]
 		}

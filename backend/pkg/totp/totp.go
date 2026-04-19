@@ -144,7 +144,7 @@ func GenerateBackupCodes() ([]string, error) {
 		}
 		// Format as XXXX-XXXX (8 hex chars)
 		n := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
-		code := fmt.Sprintf("%04d-%04d", n/int(math.Pow10(4))%int(math.Pow10(4)), n%int(math.Pow10(4)))
+		code := fmt.Sprintf("%04d-%04d", n/uint32(math.Pow10(4))%uint32(math.Pow10(4)), n%uint32(math.Pow10(4)))
 		codes[i] = code
 	}
 	return codes, nil

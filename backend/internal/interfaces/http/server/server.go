@@ -57,7 +57,7 @@ type Server struct {
 	jwtService      jwt.Service
 	passwordService security.PasswordService
 	authService     *auth.AuthService
-	adminAuthService *admin.AdminAuthService
+	adminAuthService *adminusecase.AdminAuthService
 	eventService    *events.EventService
 	orderService    *orders.OrderService
 	paymentService  *paymentservice.PaymentService
@@ -94,7 +94,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	)
 	
 	totpIssuer := getEnv("TOTP_ISSUER", "uduXPass")
-	adminAuthService := admin.NewAdminAuthService(
+	adminAuthService := adminusecase.NewAdminAuthService(
 		dbManager.AdminUsers(),
 		jwtService,
 		passwordService,
@@ -817,7 +817,7 @@ func (s *Server) handleGetCategories(c *gin.Context) {
 		})
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	
 	categories := []Category{}
 	for rows.Next() {
@@ -916,13 +916,16 @@ func (s *Server) handleUpdateProfile(c *gin.Context) {
 	}
 
 	if req.FirstName != "" {
-		user.FirstName = req.FirstName
+		v := req.FirstName
+		user.FirstName = &v
 	}
 	if req.LastName != "" {
-		user.LastName = req.LastName
+		v := req.LastName
+		user.LastName = &v
 	}
 	if req.Phone != "" {
-		user.Phone = req.Phone
+		v := req.Phone
+		user.Phone = &v
 	}
 
 	if err := s.dbManager.Users().Update(ctx, user); err != nil {
@@ -1246,7 +1249,7 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 		PaymentReference string  `json:"payment_reference"`
 		Amount           float64 `json:"amount"`
 	}
-	c.ShouldBindJSON(&body)
+	_ = c.ShouldBindJSON(&body) // optional body fields
 	resp, err := s.paymentService.ConfirmPaymentManually(c.Request.Context(), &paymentservice.ConfirmPaymentManuallyRequest{
 		OrderID:          orderID,
 		PaymentReference: body.PaymentReference,

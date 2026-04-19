@@ -209,7 +209,6 @@ func (r *adminUserRepository) CountWithFilter(ctx context.Context, filter reposi
 	if filter.IsActive != nil {
 		query += fmt.Sprintf(" AND is_active = $%d", argIndex)
 		args = append(args, *filter.IsActive)
-		argIndex++
 	}
 	
 	var count int64
@@ -377,7 +376,7 @@ func (r *adminUserRepository) GetRecentLogins(ctx context.Context, since time.Ti
 	if err != nil {
 		return nil, fmt.Errorf("failed to get recent logins: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	
 	var admins []*entities.AdminUser
 	for rows.Next() {
@@ -405,7 +404,7 @@ func (r *adminUserRepository) GetLockedAccounts(ctx context.Context) ([]*entitie
 	if err != nil {
 		return nil, fmt.Errorf("failed to get locked accounts: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	
 	var admins []*entities.AdminUser
 	for rows.Next() {
@@ -447,7 +446,7 @@ func (r *adminUserRepository) GetStats(ctx context.Context) (*repositories.Admin
 	if err != nil {
 		return nil, fmt.Errorf("failed to get role stats: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	
 	stats.AdminsByRole = make(map[entities.AdminRole]int64)
 	for rows.Next() {

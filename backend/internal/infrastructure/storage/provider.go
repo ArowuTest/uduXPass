@@ -120,7 +120,7 @@ func (s *LocalStorage) Upload(file multipart.File, header *multipart.FileHeader,
 	if err != nil {
 		return "", fmt.Errorf("storage: failed to create file: %w", err)
 	}
-	defer dst.Close()
+	defer func() { _ = dst.Close() }()
 
 	if _, err := io.Copy(dst, file); err != nil {
 		return "", fmt.Errorf("storage: failed to write file: %w", err)
