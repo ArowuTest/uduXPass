@@ -8,11 +8,25 @@ import { Ticket, User, LogOut, ChevronRight, CheckCircle2, Clock, XCircle, Calen
 import { Button, Card, Badge, Spinner } from "@/components/ui";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
-import { ordersApi, userApi } from "@/api";
+import { ordersApi, ticketsApi, userApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
 
 type Tab = "tickets" | "orders" | "profile";
+
+// DASH-02: individual ticket summary (not order summary)
+interface TicketSummary {
+  id: string;
+  serial_number: string;
+  status: "active" | "redeemed" | "cancelled" | "voided";
+  event_name?: string;
+  event_date?: string;
+  venue_name?: string;
+  venue_city?: string;
+  tier_name?: string;
+  tier_price?: number;
+  redeemed_at?: string;
+}
 
 interface Order {
   id: string; code: string; event_name: string; event_date: string;
@@ -20,40 +34,52 @@ interface Order {
 }
 interface Profile { first_name: string; last_name: string; email: string; phone?: string; is_verified: boolean; }
 
-const MOCK_ORDERS: Order[] = [
-  { id: "ord_1", code: "UDUX-7A3F", event_name: "Davido: 5IVE (Lagos)", event_date: "2026-07-18T20:00:00Z", total_amount: 80000, status: "paid", ticket_count: 2 },
-  { id: "ord_2", code: "UDUX-8B4G", event_name: "Davido: 5IVE (Abuja)", event_date: "2026-07-25T20:00:00Z", total_amount: 30000, status: "pending", ticket_count: 1 },
-];
+const ticketStatusMap = {
+  active:    { label: "Valid",      variant: "success" as const,  Icon: CheckCircle2 },
+  redeemed:  { label: "Redeemed",   variant: "default" as const,  Icon: CheckCircle2 },
+  cancelled: { label: "Cancelled",  variant: "error"   as const,  Icon: XCircle       },
+  voided:    { label: "Voided",     variant: "default" as const,  Icon: XCircle       },
+};
 
-const statusConfig = {
+const orderStatusConfig = {
   paid:      { icon: CheckCircle2, variant: "success" as const, label: "Paid" },
-  pending:   { icon: Clock, variant: "warning" as const, label: "Pending" },
-  cancelled: { icon: XCircle, variant: "error" as const, label: "Cancelled" },
-  expired:   { icon: XCircle, variant: "default" as const, label: "Expired" },
+  pending:   { icon: Clock,        variant: "warning" as const, label: "Pending" },
+  cancelled: { icon: XCircle,      variant: "error"   as const, label: "Cancelled" },
+  expired:   { icon: XCircle,      variant: "default" as const, label: "Expired" },
 };
 
 export default function DashboardPage() {
   const router = useRouter();
   const { isAuthenticated, clearTokens } = useAuthStore();
   const [tab, setTab] = useState<Tab>("tickets");
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [editMode, setEditMode] = useState(false);
+
+  // DASH-02: separate state for individual tickets vs. orders
+  const [tickets, setTickets]   = useState<TicketSummary[]>([]);
+  const [orders,  setOrders]    = useState<Order[]>([]);
+  const [profile, setProfile]   = useState<Profile | null>(null);
+  const [loading, setLoading]   = useState(true);
+
+  const [editMode,  setEditMode]  = useState(false);
   const [editFirst, setEditFirst] = useState("");
-  const [editLast, setEditLast] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [editLast,  setEditLast]  = useState("");
+  const [saving,    setSaving]    = useState(false);
 
   useEffect(() => {
     if (!isAuthenticated) { router.replace(ROUTES.LOGIN); return; }
     const load = async () => {
       try {
-        const [ordersRes, profileRes] = await Promise.all([ordersApi.getMyOrders(), userApi.getProfile()]);
-        setOrders(ordersRes.data.data ?? MOCK_ORDERS);
+        const [ticketsRes, ordersRes, profileRes] = await Promise.all([
+          ticketsApi.getMyTickets(),
+          ordersApi.getMyOrders(),
+          userApi.getProfile(),
+        ]);
+        setTickets((ticketsRes.data.data?.items as TicketSummary[]) ?? []);
+        setOrders(ordersRes.data.data ?? []);
         setProfile(profileRes.data.data);
       } catch {
-        setOrders(MOCK_ORDERS);
-        setProfile({ first_name: "Ada", last_name: "Obi", email: "ada@gmail.com", is_verified: true });
+        setTickets([]);
+        setOrders([]);
+        setProfile({ first_name: "User", last_name: "", email: "", is_verified: false });
       } finally { setLoading(false); }
     };
     load();
@@ -72,8 +98,9 @@ export default function DashboardPage() {
     finally { setSaving(false); }
   };
 
-  const paidOrders = orders.filter(o => o.status === "paid");
-  const totalSpent = paidOrders.reduce((s, o) => s + o.total_amount, 0);
+  const activeTickets = tickets.filter(t => t.status === "active");
+  const paidOrders    = orders.filter(o => o.status === "paid");
+  const totalSpent    = paidOrders.reduce((s, o) => s + o.total_amount, 0);
 
   if (loading) return <div className="min-h-screen flex items-center justify-center"><Spinner className="w-10 h-10" /></div>;
 
@@ -98,12 +125,12 @@ export default function DashboardPage() {
       </div>
 
       <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="max-w-2xl mx-auto px-4 py-6">
-        {/* Stats */}
+        {/* Stats — now use real ticket counts */}
         <motion.div variants={staggerItem} className="grid grid-cols-3 gap-3 mb-6">
           {[
-            { label: "Tickets", value: paidOrders.reduce((s, o) => s + o.ticket_count, 0) },
-            { label: "Spent", value: formatCurrency(totalSpent) },
-            { label: "Events", value: paidOrders.length },
+            { label: "My Tickets", value: tickets.length },
+            { label: "Spent",      value: formatCurrency(totalSpent) },
+            { label: "Events",     value: paidOrders.length },
           ].map(s => (
             <Card key={s.label} className="p-3 text-center">
               <div className="text-xl font-black">{s.value}</div>
@@ -122,36 +149,61 @@ export default function DashboardPage() {
           ))}
         </motion.div>
 
-        {/* Tickets tab */}
+        {/* DASH-02 FIX: Tickets tab — individual ticket cards linking to /tickets/:id */}
         {tab === "tickets" && (
           <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="space-y-3">
-            {paidOrders.length === 0 ? (
+            {tickets.length === 0 ? (
               <div className="py-12 text-center">
                 <Ticket className="w-12 h-12 text-[var(--color-border)] mx-auto mb-3" />
                 <p className="text-[var(--color-text-muted)]">No tickets yet</p>
                 <Button variant="primary" className="mt-4" onClick={() => router.push(ROUTES.EVENTS)}>Browse Events</Button>
               </div>
-            ) : paidOrders.map(order => (
-              <motion.div variants={staggerItem} key={order.id}>
-                <Link href={`/orders/${order.id}`}
-                  className="flex items-center justify-between p-4 bg-[var(--color-surface-1)] border border-[var(--color-border)] rounded-xl hover:border-[var(--color-primary)]/40 transition-colors group">
-                  <div>
-                    <div className="font-semibold text-sm">{order.event_name}</div>
-                    <div className="text-xs text-[var(--color-text-muted)] mt-0.5">{formatDate(order.event_date)}</div>
-                    <div className="text-xs text-[var(--color-primary)] font-medium mt-1">{order.ticket_count} ticket{order.ticket_count !== 1 ? "s" : ""}</div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-[var(--color-text-muted)] group-hover:text-[var(--color-text)] transition-colors" />
-                </Link>
-              </motion.div>
-            ))}
+            ) : tickets.map(ticket => {
+              const cfg = ticketStatusMap[ticket.status] ?? ticketStatusMap.active;
+              return (
+                <motion.div variants={staggerItem} key={ticket.id}>
+                  <Link href={`/tickets/${ticket.id}`}
+                    className="flex items-center justify-between p-4 bg-[var(--color-surface-1)] border border-[var(--color-border)] rounded-xl hover:border-[var(--color-primary)]/40 transition-colors group">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm truncate">{ticket.event_name ?? "Ticket"}</div>
+                      {ticket.event_date && (
+                        <div className="text-xs text-[var(--color-text-muted)] mt-0.5">{formatDate(ticket.event_date)}</div>
+                      )}
+                      <div className="flex items-center gap-2 mt-1">
+                        {ticket.tier_name && (
+                          <span className="text-xs text-[var(--color-primary)] font-medium">{ticket.tier_name}</span>
+                        )}
+                        <span className="font-mono text-xs text-[var(--color-text-muted)]">{ticket.serial_number}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge variant={cfg.variant}>{cfg.label}</Badge>
+                      <ChevronRight className="w-4 h-4 text-[var(--color-text-muted)] group-hover:text-[var(--color-text)] transition-colors" />
+                    </div>
+                  </Link>
+                </motion.div>
+              );
+            })}
+
+            {/* Quick link to show active tickets only if there are also redeemed ones */}
+            {tickets.length > 0 && activeTickets.length < tickets.length && (
+              <p className="text-center text-xs text-[var(--color-text-muted)] pt-2">
+                {activeTickets.length} active · {tickets.length - activeTickets.length} used
+              </p>
+            )}
           </motion.div>
         )}
 
         {/* Orders tab */}
         {tab === "orders" && (
           <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="space-y-3">
-            {orders.map(order => {
-              const cfg = statusConfig[order.status];
+            {orders.length === 0 ? (
+              <div className="py-12 text-center">
+                <CalendarDays className="w-12 h-12 text-[var(--color-border)] mx-auto mb-3" />
+                <p className="text-[var(--color-text-muted)]">No orders yet</p>
+              </div>
+            ) : orders.map(order => {
+              const cfg = orderStatusConfig[order.status] ?? orderStatusConfig.pending;
               return (
                 <motion.div variants={staggerItem} key={order.id}>
                   <Card className="p-4">
@@ -186,10 +238,10 @@ export default function DashboardPage() {
               </div>
               <div className="space-y-3">
                 {[
-                  { label: "First Name", value: editMode ? editFirst : profile.first_name, editable: true, setter: setEditFirst },
-                  { label: "Last Name", value: editMode ? editLast : profile.last_name, editable: true, setter: setEditLast },
-                  { label: "Email", value: profile.email, editable: false, setter: () => {} },
-                  { label: "Phone", value: profile.phone ?? "Not set", editable: false, setter: () => {} },
+                  { label: "First Name", value: editMode ? editFirst : profile.first_name, editable: true,  setter: setEditFirst },
+                  { label: "Last Name",  value: editMode ? editLast  : profile.last_name,  editable: true,  setter: setEditLast  },
+                  { label: "Email",      value: profile.email,                              editable: false, setter: () => {}     },
+                  { label: "Phone",      value: profile.phone ?? "Not set",                 editable: false, setter: () => {}     },
                 ].map(f => (
                   <div key={f.label}>
                     <div className="text-xs text-[var(--color-text-muted)] mb-1">{f.label}</div>

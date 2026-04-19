@@ -362,6 +362,7 @@ func (s *Server) setupRoutes() {
 			user.PUT("/password", s.handleUpdatePassword)
 			user.GET("/orders", s.handleGetUserOrders)
 			user.GET("/tickets", s.handleGetUserTickets)
+			user.GET("/tickets/:ticketId", s.handleGetUserTicketByID)
 		}
 		
 		// Order routes
@@ -1030,19 +1031,8 @@ func (s *Server) handleGetUserOrders(c *gin.Context) {
 }
 
 func (s *Server) handleGetUserTickets(c *gin.Context) {
-	userIDVal, exists := c.Get("user_id")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
-		return
-	}
-	userIDStr, ok := userIDVal.(string)
+	userID, ok := s.getUserID(c)
 	if !ok {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid user ID format"})
-		return
-	}
-	userID, err := uuid.Parse(userIDStr)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
 		return
 	}
 	tickets, _, err := s.dbManager.Tickets().GetByUser(c.Request.Context(), userID, repositories.TicketFilter{})
@@ -1053,7 +1043,147 @@ func (s *Server) handleGetUserTickets(c *gin.Context) {
 	if tickets == nil {
 		tickets = []*entities.Ticket{}
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": tickets, "total": len(tickets)}})
+	// TG-05: strip qr_code_data (full JWT) from the list response.
+	// The QR token is only returned by GET /user/tickets/:id so it is never
+	// bulk-exposed; callers navigate to the detail page to render the QR code.
+	type ticketSummary struct {
+		ID           string     `json:"id"`
+		SerialNumber string     `json:"serial_number"`
+		Status       string     `json:"status"`
+		EventName    *string    `json:"event_name,omitempty"`
+		EventDate    *time.Time `json:"event_date,omitempty"`
+		VenueName    *string    `json:"venue_name,omitempty"`
+		VenueCity    *string    `json:"venue_city,omitempty"`
+		TierName     *string    `json:"tier_name,omitempty"`
+		TierPrice    *float64   `json:"tier_price,omitempty"`
+		RedeemedAt   *time.Time `json:"redeemed_at,omitempty"`
+	}
+	items := make([]ticketSummary, len(tickets))
+	for i, t := range tickets {
+		items[i] = ticketSummary{
+			ID:           t.ID.String(),
+			SerialNumber: t.SerialNumber,
+			Status:       string(t.Status),
+			EventName:    t.EventName,
+			EventDate:    t.EventDate,
+			VenueName:    t.VenueName,
+			VenueCity:    t.VenueCity,
+			TierName:     t.TierName,
+			TierPrice:    t.TierPrice,
+			RedeemedAt:   t.RedeemedAt,
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": items, "total": len(items)}})
+}
+
+// handleGetUserTicketByID — TG-04 / DASH-01 fix.
+// Returns a single ticket by ID, verified to belong to the authenticated user.
+// The response includes qr_code_data (the signed JWT) so the frontend can
+// render it as a live QR code without a separate round-trip.
+func (s *Server) handleGetUserTicketByID(c *gin.Context) {
+	userID, ok := s.getUserID(c)
+	if !ok {
+		return
+	}
+	ticketIDStr := c.Param("ticketId")
+	ticketID, err := uuid.Parse(ticketIDStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid ticket ID"})
+		return
+	}
+	ticket, err := s.dbManager.Tickets().GetByID(c.Request.Context(), ticketID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Ticket not found"})
+		return
+	}
+
+	// Ownership check — fetch order to verify user
+	order, err := s.dbManager.Orders().GetByID(c.Request.Context(), ticket.OrderID)
+	if err != nil || order.UserID == nil || *order.UserID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		return
+	}
+
+	// Build the response shape expected by the frontend TicketDetail interface
+	type ticketResponse struct {
+		ID           string  `json:"id"`
+		SerialNumber string  `json:"serial_number"`
+		QRToken      string  `json:"qr_token"` // signed JWT — used to render QR
+		Status       string  `json:"status"`
+		TierName     string  `json:"tier_name"`
+		Price        float64 `json:"price"`
+		EventName    string  `json:"event_name"`
+		EventDate    string  `json:"event_date"`
+		EventVenue   string  `json:"event_venue"`
+		HolderName   string  `json:"holder_name,omitempty"`
+		RedeemedAt   *string `json:"redeemed_at,omitempty"`
+	}
+	holderName := ""
+	if order.CustomerFirstName != nil {
+		holderName = *order.CustomerFirstName
+	}
+	if order.CustomerLastName != nil {
+		holderName += " " + *order.CustomerLastName
+	}
+	eventDate := ""
+	if ticket.EventDate != nil {
+		eventDate = ticket.EventDate.Format(time.RFC3339)
+	}
+	venue := ""
+	if ticket.VenueName != nil {
+		venue = *ticket.VenueName
+	}
+	if ticket.VenueCity != nil && *ticket.VenueCity != "" {
+		venue += ", " + *ticket.VenueCity
+	}
+	tierName := ""
+	if ticket.TierName != nil {
+		tierName = *ticket.TierName
+	}
+	price := 0.0
+	if ticket.TierPrice != nil {
+		price = *ticket.TierPrice
+	}
+	var redeemedAt *string
+	if ticket.RedeemedAt != nil {
+		s := ticket.RedeemedAt.Format(time.RFC3339)
+		redeemedAt = &s
+	}
+	resp := ticketResponse{
+		ID:           ticket.ID.String(),
+		SerialNumber: ticket.SerialNumber,
+		QRToken:      ticket.QRCodeData,
+		Status:       string(ticket.Status),
+		TierName:     tierName,
+		Price:        price,
+		EventName:    func() string { if ticket.EventName != nil { return *ticket.EventName }; return "" }(),
+		EventDate:    eventDate,
+		EventVenue:   venue,
+		HolderName:   holderName,
+		RedeemedAt:   redeemedAt,
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
+}
+
+// getUserID is a helper that extracts and parses the user ID from the gin context.
+// It writes the appropriate error response and returns false on failure.
+func (s *Server) getUserID(c *gin.Context) (uuid.UUID, bool) {
+	val, exists := c.Get("user_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return uuid.Nil, false
+	}
+	str, ok := val.(string)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Invalid user ID format"})
+		return uuid.Nil, false
+	}
+	id, err := uuid.Parse(str)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
+		return uuid.Nil, false
+	}
+	return id, true
 }
 
 func (s *Server) handleCreateOrder(c *gin.Context) {

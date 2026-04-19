@@ -20,7 +20,8 @@ func NewTicketPDFGenerator() *TicketPDFGenerator {
 // TicketData contains all information needed to generate a ticket PDF
 type TicketData struct {
 	TicketID      string
-	QRCode        string
+	QRCode        string    // JWT content encoded in the QR image
+	SerialNumber  string    // human-readable ref printed below the QR
 	EventName     string
 	EventDate     time.Time
 	VenueName     string
@@ -75,10 +76,14 @@ func (g *TicketPDFGenerator) GenerateTicketPDF(ticket TicketData) ([]byte, error
 	pdf.ImageOptions("qrcode", qrX, pdf.GetY(), qrSize, qrSize, false, imageOpts, 0, "")
 	pdf.Ln(qrSize + 10)
 
-	// Ticket Code
+	// Ticket Code — show serial number (human-readable), not the full JWT
 	pdf.SetFont("Arial", "", 10)
 	pdf.SetTextColor(100, 100, 100)
-	pdf.CellFormat(0, 5, fmt.Sprintf("Ticket Code: %s", ticket.QRCode), "", 1, "C", false, 0, "")
+	serial := ticket.SerialNumber
+	if serial == "" {
+		serial = ticket.QRCode // fallback if serial not set
+	}
+	pdf.CellFormat(0, 5, fmt.Sprintf("Ref: %s", serial), "", 1, "C", false, 0, "")
 	pdf.Ln(10)
 
 	// Event Details Section

@@ -344,14 +344,22 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 		return response, nil
 	}
 
-	// --- Step 6: Mark ticket as redeemed ---
+	// --- Step 6: Atomically mark as redeemed ---
+	// MarkRedeemed uses "WHERE id = $3 AND status = 'active'" so two concurrent
+	// scanners can both reach this point but only ONE will get rowsAffected = 1.
+	// The loser gets ErrTicketNotFound — we handle that as "already redeemed".
 	redeemedBy := scannerID.String()
-	if err := ticket.Redeem(redeemedBy); err != nil {
-		// Should not happen since we already checked status == active, but handle defensively
-		return nil, fmt.Errorf("failed to redeem ticket %s: %w", ticketID, err)
-	}
-
 	if err := s.repoManager.Tickets().MarkRedeemed(ctx, ticketID, redeemedBy); err != nil {
+		if errors.Is(err, entities.ErrTicketNotFound) {
+			// Lost the race — ticket was redeemed by another scanner concurrently.
+			response.Success = true
+			response.Valid = false
+			response.AlreadyValidated = true
+			response.Message = "Ticket was just redeemed by another scanner (concurrent scan)"
+			s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, "already_redeemed", notes)
+			_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
+			return response, nil
+		}
 		return nil, fmt.Errorf("failed to persist ticket redemption for %s: %w", ticketID, err)
 	}
 
