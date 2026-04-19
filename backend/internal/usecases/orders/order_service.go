@@ -124,7 +124,11 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		return nil, fmt.Errorf("failed to get event: %w", err)
 	}
 
-	if event.Status != entities.EventStatusPublished {
+	// BUG-D fix: accept both 'published' and 'on_sale' statuses.
+	// Admin publishes an event first (status → 'published'), then starts sale
+	// (status → 'on_sale'). Accepting only 'published' blocked purchases for
+	// any event that had its sale explicitly started.
+	if event.Status != entities.EventStatusPublished && event.Status != entities.EventStatusOnSale {
 		return nil, entities.ErrEventNotActive
 	}
 
@@ -354,75 +358,65 @@ func (s *OrderService) ConfirmOrder(ctx context.Context, orderID uuid.UUID, paym
 
 // CancelOrder cancels an order and releases inventory holds
 func (s *OrderService) CancelOrder(ctx context.Context, orderID uuid.UUID, reason string) error {
-	// Get order
 	order, err := s.orderRepo.GetByID(ctx, orderID)
 	if err != nil {
 		return err
 	}
-
 	if order.Status == entities.OrderStatusCancelled {
 		return fmt.Errorf("order is already cancelled")
 	}
 
-	// Update order status
 	order.Status = entities.OrderStatusCancelled
 	order.CancelledAt = &[]time.Time{time.Now()}[0]
 	if reason != "" {
 		order.Notes = &reason
 	}
-
 	if err := s.orderRepo.Update(ctx, order); err != nil {
 		return err
 	}
 
-	// Release inventory holds
+	// PF-01 fix: release held inventory so capacity is available for other buyers
 	holds, err := s.inventoryHoldRepo.GetByOrderID(ctx, orderID)
 	if err != nil {
 		return err
 	}
-
 	for _, hold := range holds {
-		hold.Status = entities.InventoryHoldStatusReleased
-		if err := s.inventoryHoldRepo.Update(ctx, hold); err != nil {
-			return err
+		if hold.Status == entities.InventoryHoldStatusActive {
+			_ = s.ticketTierRepo.ReleaseCapacity(ctx, hold.TicketTierID, hold.Quantity)
+			hold.Status = entities.InventoryHoldStatusReleased
+			_ = s.inventoryHoldRepo.Update(ctx, hold)
 		}
 	}
-
 	return nil
 }
 
 // ExpireOrder expires an order and releases inventory holds
 func (s *OrderService) ExpireOrder(ctx context.Context, orderID uuid.UUID) error {
-	// Get order
 	order, err := s.orderRepo.GetByID(ctx, orderID)
 	if err != nil {
 		return err
 	}
-
 	if order.Status != entities.OrderStatusPending {
 		return fmt.Errorf("order is not in pending status")
 	}
 
-	// Update order status
 	order.Status = entities.OrderStatusExpired
-
 	if err := s.orderRepo.Update(ctx, order); err != nil {
 		return err
 	}
 
-	// Release inventory holds
+	// PF-01 fix: release held inventory
 	holds, err := s.inventoryHoldRepo.GetByOrderID(ctx, orderID)
 	if err != nil {
 		return err
 	}
-
 	for _, hold := range holds {
-		hold.Status = entities.InventoryHoldStatusExpired
-		if err := s.inventoryHoldRepo.Update(ctx, hold); err != nil {
-			return err
+		if hold.Status == entities.InventoryHoldStatusActive {
+			_ = s.ticketTierRepo.ReleaseCapacity(ctx, hold.TicketTierID, hold.Quantity)
+			hold.Status = entities.InventoryHoldStatusExpired
+			_ = s.inventoryHoldRepo.Update(ctx, hold)
 		}
 	}
-
 	return nil
 }
 

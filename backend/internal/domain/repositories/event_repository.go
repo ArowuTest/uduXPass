@@ -12,12 +12,16 @@ import (
 type EventRepository interface {
 	// Create creates a new event
 	Create(ctx context.Context, event *entities.Event) error
-	
+
 	// GetByID retrieves an event by ID
 	GetByID(ctx context.Context, id uuid.UUID) (*entities.Event, error)
-	
+
 	// GetBySlug retrieves an event by organizer ID and slug
 	GetBySlug(ctx context.Context, organizerID uuid.UUID, slug string) (*entities.Event, error)
+
+	// GetBySlugAny retrieves an event by slug across all organizers.
+	// Used by the public event detail endpoint which accepts either UUID or slug.
+	GetBySlugAny(ctx context.Context, slug string) (*entities.Event, error)
 	
 	// Update updates an existing event
 	Update(ctx context.Context, event *entities.Event) error

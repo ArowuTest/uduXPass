@@ -89,13 +89,13 @@ func (r *eventRepository) GetBySlug(ctx context.Context, organizerID uuid.UUID, 
 	var event entities.Event
 	query := `
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
-			   e.event_date, e.doors_open, e.venue_name, e.venue_address, 
+			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
-			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end, 
+			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end,
 			   e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.organizer_id = $1 AND e.slug = $2 AND e.is_active = true`
-	
+
 	err := r.db.GetContext(ctx, &event, query, organizerID, slug)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -103,7 +103,34 @@ func (r *eventRepository) GetBySlug(ctx context.Context, organizerID uuid.UUID, 
 		}
 		return nil, fmt.Errorf("failed to get event by slug: %w", err)
 	}
-	
+
+	return &event, nil
+}
+
+// GetBySlugAny retrieves an event by slug across all organizers.
+// Used by the public GET /events/:id endpoint which accepts either a UUID or a slug.
+func (r *eventRepository) GetBySlugAny(ctx context.Context, slug string) (*entities.Event, error) {
+	var event entities.Event
+	query := `
+		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
+			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
+			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
+			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images,
+			   e.status, e.sale_start, e.sale_end,
+			   e.settings, e.created_at, e.updated_at, e.is_active
+		FROM events e
+		WHERE e.slug = $1 AND e.is_active = true
+		ORDER BY e.created_at DESC
+		LIMIT 1`
+
+	err := r.db.GetContext(ctx, &event, query, slug)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, entities.ErrEventNotFound
+		}
+		return nil, fmt.Errorf("failed to get event by slug: %w", err)
+	}
+
 	return &event, nil
 }
 

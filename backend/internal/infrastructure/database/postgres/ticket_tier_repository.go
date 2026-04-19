@@ -34,12 +34,14 @@ func NewTicketTierRepositoryWithTx(tx *sqlx.Tx) repositories.TicketTierRepositor
 func (r *ticketTierRepository) Create(ctx context.Context, tier *entities.TicketTier) error {
 	query := `
 		INSERT INTO ticket_tiers (
-			id, event_id, name, description, price, currency, 
-			quota, max_per_order, sale_start, sale_end, 
+			id, event_id, name, description, price, currency,
+			quota, sold, min_per_order, max_per_order,
+			sale_start, sale_end,
 			is_active, position, created_at, updated_at
 		) VALUES (
 			:id, :event_id, :name, :description, :price, :currency,
-			:quota, :max_per_order, :sale_start, :sale_end,
+			:quota, :sold, :min_per_order, :max_per_order,
+			:sale_start, :sale_end,
 			:is_active, :position, :created_at, :updated_at
 		)`
 	
@@ -613,5 +615,21 @@ func (r *ticketTierRepository) AtomicClaimCapacity(ctx context.Context, tierID u
 		// Should never happen (WHERE id = $2 is unique)
 		return fmt.Errorf("unexpected rows affected (%d) for tier %s", rowsAffected, tierID)
 	}
+}
+
+// ReleaseCapacity decrements held_count when an order expires or is cancelled (PF-01 fix).
+// Uses GREATEST(held_count - qty, 0) as a safety floor so a double-release never goes negative.
+func (r *ticketTierRepository) ReleaseCapacity(ctx context.Context, tierID uuid.UUID, quantity int) error {
+	query := `
+		UPDATE ticket_tiers
+		SET    held_count = GREATEST(held_count - $1, 0),
+		       updated_at = NOW()
+		WHERE  id = $2`
+
+	_, err := r.db.ExecContext(ctx, query, quantity, tierID)
+	if err != nil {
+		return fmt.Errorf("release capacity failed for tier %s: %w", tierID, err)
+	}
+	return nil
 }
 

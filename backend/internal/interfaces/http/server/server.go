@@ -733,54 +733,111 @@ func (s *Server) handleGetEvents(c *gin.Context) {
 
 func (s *Server) handleGetEvent(c *gin.Context) {
 	eventIDStr := c.Param("id")
-	eventID, err := uuid.Parse(eventIDStr)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid event ID"})
-		return
-	}
-	
 	ctx := c.Request.Context()
-	event, err := s.dbManager.Events().GetByID(ctx, eventID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
-		return
+
+	// BUG-C fix: /:id accepts either a UUID or a slug.
+	// The frontend calls GET /events/:slug — we try UUID parse first, then slug fallback.
+	var dbEvent *entities.Event
+	eventID, parseErr := uuid.Parse(eventIDStr)
+	if parseErr == nil {
+		// UUID path
+		var err error
+		dbEvent, err = s.dbManager.Events().GetByID(ctx, eventID)
+		if err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+			return
+		}
+	} else {
+		// Slug path — scan all organizers is impractical; use a dedicated GetBySlugAny helper
+		var err error
+		dbEvent, err = s.dbManager.Events().GetBySlugAny(ctx, eventIDStr)
+		if err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+			return
+		}
 	}
 	
 	// Fetch active ticket tiers for this event
-	tiers, err := s.dbManager.TicketTiers().GetActiveByEvent(ctx, eventID)
+	tiers, err := s.dbManager.TicketTiers().GetActiveByEvent(ctx, dbEvent.ID)
 	if err != nil {
-		// Log error but don't fail the request if tiers can't be fetched
-		fmt.Printf("Warning: Failed to fetch ticket tiers for event %s: %v\n", eventID, err)
+		fmt.Printf("Warning: Failed to fetch ticket tiers for event %s: %v\n", dbEvent.ID, err)
 		tiers = []*entities.TicketTier{}
 	}
-	
-	// Create response with event and ticket tiers
-	response := gin.H{
-		"id":               event.ID,
-		"name":             event.Name,
-		"slug":             event.Slug,
-		"description":      event.Description,
-		"event_date":       event.EventDate,
-		"doors_open":       event.DoorsOpen,
-		"venue_name":       event.VenueName,
-		"venue_address":    event.VenueAddress,
-		"venue_city":       event.VenueCity,
-		"venue_state":      event.VenueState,
-		"venue_country":    event.VenueCountry,
-		"venue_capacity":   event.VenueCapacity,
-		"event_image_url":  event.EventImageURL,
-		"status":           event.Status,
-		"sale_start":       event.SaleStart,
-		"sale_end":         event.SaleEnd,
-			"currency":         "NGN", // Hardcoded to NGN
-		"category_id":      event.CategoryID,
-		"settings":         event.Settings,
-		"is_active":        event.IsActive,
-		"created_at":       event.CreatedAt,
-		"updated_at":       event.UpdatedAt,
-		"ticket_tiers":     tiers,
+
+	// Build availability-enriched tier list for the frontend
+	type tierResponse struct {
+		ID          string     `json:"id"`
+		Name        string     `json:"name"`
+		Description *string    `json:"description,omitempty"`
+		Price       float64    `json:"price"`
+		Currency    string     `json:"currency"`
+		Available   int        `json:"available"`
+		Capacity    int        `json:"capacity"`  // alias for quota
+		MinPurchase int        `json:"min_purchase"`
+		MaxPurchase int        `json:"max_purchase"`
+		SaleStart   *time.Time `json:"sale_start,omitempty"`
+		SaleEnd     *time.Time `json:"sale_end,omitempty"`
+		IsActive    bool       `json:"is_active"`
+		SortOrder   int        `json:"sort_order"`
 	}
-	
+	tierList := make([]tierResponse, len(tiers))
+	for i, t := range tiers {
+		available := t.Quota - t.Sold
+		if available < 0 {
+			available = 0
+		}
+		tierList[i] = tierResponse{
+			ID:          t.ID.String(),
+			Name:        t.Name,
+			Description: t.Description,
+			Price:       t.Price,
+			Currency:    t.Currency,
+			Available:   available,
+			Capacity:    t.Quota,
+			MinPurchase: t.MinPurchase,
+			MaxPurchase: t.MaxPurchase,
+			SaleStart:   t.SaleStart,
+			SaleEnd:     t.SaleEnd,
+			IsActive:    t.IsActive,
+			SortOrder:   t.Position,
+		}
+	}
+
+	// Create response with event and ticket tiers
+	// BUG-E fix: expose both 'ticket_tiers' AND 'tiers' so legacy and new frontend code
+	// both work. The canonical field is 'ticket_tiers'; 'tiers' is an alias for clients
+	// that use the EventDetailClient interface shape.
+	response := gin.H{
+		"id":              dbEvent.ID,
+		"name":            dbEvent.Name,
+		"slug":            dbEvent.Slug,
+		"description":     dbEvent.Description,
+		"event_date":      dbEvent.EventDate,
+		"starts_at":       dbEvent.EventDate, // EventDetailClient uses starts_at
+		"doors_open":      dbEvent.DoorsOpen,
+		"venue_name":      dbEvent.VenueName,
+		"venue_address":   dbEvent.VenueAddress,
+		"venue_city":      dbEvent.VenueCity,
+		"city":            dbEvent.VenueCity, // EventDetailClient uses city
+		"venue_state":     dbEvent.VenueState,
+		"venue_country":   dbEvent.VenueCountry,
+		"country":         dbEvent.VenueCountry, // EventDetailClient uses country
+		"venue_capacity":  dbEvent.VenueCapacity,
+		"event_image_url": dbEvent.EventImageURL,
+		"banner_url":      dbEvent.EventImageURL, // EventDetailClient uses banner_url
+		"status":          dbEvent.Status,
+		"sale_start":      dbEvent.SaleStart,
+		"sale_end":        dbEvent.SaleEnd,
+		"currency":        "NGN",
+		"category_id":     dbEvent.CategoryID,
+		"settings":        dbEvent.Settings,
+		"is_active":       dbEvent.IsActive,
+		"created_at":      dbEvent.CreatedAt,
+		"updated_at":      dbEvent.UpdatedAt,
+		"ticket_tiers":    tierList, // canonical field
+		"tiers":           tierList, // alias for EventDetailClient
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    response,
