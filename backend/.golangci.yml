@@ -1,7 +1,6 @@
 # golangci-lint v2 config for uduXPass backend
 # Run: golangci-lint run ./...
-# Note: in v2, gosimple/staticcheck/unused are separate top-level linters.
-# typecheck is now a built-in mechanism and cannot be listed.
+# v2 schema: linters.settings (not top-level linters-settings), linters.exclusions.rules (not issues.exclude-rules)
 
 version: "2"
 
@@ -10,51 +9,56 @@ linters:
   enable:
     - govet          # go vet checks (misuse of sync.Mutex, printf format strings, etc.)
     - errcheck       # must handle all errors
-    - staticcheck    # SA* + ST1005 (error string style); absorbs gosimple in v2
+    - staticcheck    # SA* + ST* style checks; absorbs gosimple in v2
     - unused         # unused code
     - ineffassign    # detect ineffectual assignments
 
-linters-settings:
-  errcheck:
-    # Ignore common error-free patterns (deferred closes and idiomatic fire-and-forget)
-    exclude-functions:
-      - (io.Closer).Close
-      - (*os.File).Close
-      - (*database/sql.Rows).Close
-      - (*database/sql.Tx).Rollback
-      - (net/http.ResponseBody).Close
-      - (*net/http.Response).Body.Close
+  settings:
+    errcheck:
+      # Ignore common error-free patterns (deferred closes and idiomatic fire-and-forget)
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (*database/sql.Rows).Close
+        - (*database/sql.Tx).Rollback
+        - (*net/http.Response).Body.Close
 
-  govet:
-    enable-all: true
-    disable:
-      - shadow         # too noisy in handler code
+    govet:
+      enable-all: true
+      disable:
+        - shadow          # too noisy in handler code
+        - fieldalignment  # struct field ordering optimisation — cosmetic, not a bug
 
-  staticcheck:
-    checks:
-      - "all"
-      - "-SA1019"    # allow deprecated usage temporarily
+    staticcheck:
+      checks:
+        - "all"
+        - "-SA1019"   # allow deprecated usage temporarily
+        - "-ST1000"   # package comment — optional for internal packages
+        - "-ST1020"   # comment must match func name — too pedantic
+        - "-ST1021"   # comment must match type name — too pedantic
+        - "-ST1022"   # comment on exported var — too pedantic
+
+  exclusions:
+    rules:
+      # Bootstrapping/entrypoint — some errcheck noise is acceptable
+      - path: cmd/main\.go
+        linters:
+          - errcheck
+      # Utility helpers defined for future use
+      - path: internal/interfaces/http/handlers/common\.go
+        linters:
+          - unused
+      # scanner_user_repository: complex query builder — ineffassign false positives
+      - path: internal/infrastructure/database/postgres/scanner_user_repository\.go
+        linters:
+          - ineffassign
 
 issues:
-  # Don't flag generated files or migration files
-  exclude-dirs:
-    - migrations
-    - vendor
-
-  # Maximum issues per linter (0 = unlimited)
   max-issues-per-linter: 50
   max-same-issues: 3
 
-  # Allow existing issues in main.go entrypoint (bootstrapping code)
-  exclude-rules:
-    - path: cmd/main\.go
-      linters:
-        - errcheck
-    # Utility helper files — functions defined for future use
-    - path: internal/interfaces/http/handlers/common\.go
-      linters:
-        - unused
-    # scanner_user_repository: OFFSET block — query/listArgs are used by SelectContext below
-    - path: internal/infrastructure/database/postgres/scanner_user_repository\.go
-      linters:
-        - ineffassign
+formatters:
+  exclusions:
+    paths:
+      - migrations
+      - vendor

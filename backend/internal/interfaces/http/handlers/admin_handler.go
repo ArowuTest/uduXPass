@@ -7,7 +7,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
-	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/usecases/admin"
 )
 
@@ -276,57 +275,28 @@ func (h *AdminHandler) ListAdmins(c *gin.Context) {
 		return
 	}
 	
-	// Parse query parameters
-	filter := repositories.AdminUserFilter{}
-	
+	// Parse query parameters directly into request
+	req := &admin.ListAdminsRequest{
+		Page:  1,
+		Limit: 20,
+	}
+
 	if role := c.Query("role"); role != "" {
 		adminRole := entities.AdminRole(role)
-		filter.Role = &adminRole
+		req.Role = &adminRole
 	}
-	
-	if active := c.Query("active"); active != "" {
-		if isActive, err := strconv.ParseBool(active); err == nil {
-			filter.IsActive = &isActive
-		}
-	}
-	
-	if email := c.Query("email"); email != "" {
-		filter.Email = &email
-	}
-	
+
 	// Parse pagination
 	if limit := c.Query("limit"); limit != "" {
 		if l, err := strconv.Atoi(limit); err == nil && l > 0 {
-			filter.Limit = l
+			req.Limit = l
 		}
 	}
-	
-	if offset := c.Query("offset"); offset != "" {
-		if o, err := strconv.Atoi(offset); err == nil && o >= 0 {
-			filter.Offset = o
+
+	if page := c.Query("page"); page != "" {
+		if p, err := strconv.Atoi(page); err == nil && p > 0 {
+			req.Page = p
 		}
-	}
-	
-	// Parse sorting
-	if sortBy := c.Query("sort_by"); sortBy != "" {
-		filter.SortBy = sortBy
-	}
-	
-	if sortDir := c.Query("sort_direction"); sortDir != "" {
-		filter.SortDirection = sortDir
-	}
-	
-	// Convert filter to request
-	req := &admin.ListAdminsRequest{
-		Page:   1, // Default page
-		Limit:  filter.Limit,
-		Search: filter.Search,
-	}
-	if filter.Role != nil {
-		req.Role = filter.Role
-	}
-	if filter.Status != nil {
-		req.Status = filter.Status
 	}
 	
 	response, err := h.adminAuthService.ListAdmins(c.Request.Context(), req)
