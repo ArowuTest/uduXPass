@@ -494,27 +494,38 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 	// using a closed/committed transaction connection in the goroutine.
 	ticketsCopy := make([]*entities.Ticket, len(allTickets))
 	copy(ticketsCopy, allTickets)
+	orderCopy := *order // shallow copy — safe for read-only use in goroutine
 	go func() {
-		eventUUID, err := uuid.Parse(order.EventID)
+		// EML-01: catch any panic inside the email goroutine so it never takes down the server.
+		defer func() {
+			if r := recover(); r != nil {
+				fmt.Printf("[ERROR] panic in ticket PDF email goroutine for order %s: %v\n", orderCopy.Code, r)
+			}
+		}()
+
+		eventUUID, err := uuid.Parse(orderCopy.EventID)
 		if err != nil {
-			fmt.Printf("Warning: invalid event ID for order %s: %v\n", order.Code, err)
+			fmt.Printf("[WARN] invalid event ID for order %s: %v\n", orderCopy.Code, err)
 			return
 		}
 
 		event, err := s.eventRepo.GetByID(context.Background(), eventUUID)
 		if err != nil {
-			fmt.Printf("Warning: failed to fetch event for order %s: %v\n", order.Code, err)
+			fmt.Printf("[WARN] failed to fetch event for order %s: %v\n", orderCopy.Code, err)
 			return
 		}
 
-		orderLinesForEmail, err := s.orderLineRepo.GetByOrderID(context.Background(), order.ID)
+		orderLinesForEmail, err := s.orderLineRepo.GetByOrderID(context.Background(), orderCopy.ID)
 		if err != nil {
-			fmt.Printf("Warning: failed to fetch order lines for order %s: %v\n", order.Code, err)
+			fmt.Printf("[WARN] failed to fetch order lines for order %s: %v\n", orderCopy.Code, err)
 			return
 		}
 
-		if err := s.emailService.SendTicketPDFEmail(context.Background(), order, ticketsCopy, orderLinesForEmail, event); err != nil {
-			fmt.Printf("Warning: failed to send ticket PDF email for order %s: %v\n", order.Code, err)
+		if err := s.emailService.SendTicketPDFEmail(context.Background(), &orderCopy, ticketsCopy, orderLinesForEmail, event); err != nil {
+			// EML-01: surface the full error chain — previously swallowed silently
+			fmt.Printf("[ERROR] failed to send ticket PDF email for order %s: %v\n", orderCopy.Code, err)
+		} else {
+			fmt.Printf("[INFO] ticket PDF email sent for order %s (%d ticket(s))\n", orderCopy.Code, len(ticketsCopy))
 		}
 	}()
 
