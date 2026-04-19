@@ -19,6 +19,7 @@ type AdminUserRepository interface {
 	
 	// List and search operations
 	List(ctx context.Context, limit, offset int) ([]*entities.AdminUser, error)
+	ListWithFilter(ctx context.Context, filter AdminUserFilter) ([]*entities.AdminUser, error)
 	ListByRole(ctx context.Context, role entities.AdminRole, limit, offset int) ([]*entities.AdminUser, error)
 	ListByStatus(ctx context.Context, status entities.AdminStatus, limit, offset int) ([]*entities.AdminUser, error)
 	Search(ctx context.Context, query string, limit, offset int) ([]*entities.AdminUser, error)

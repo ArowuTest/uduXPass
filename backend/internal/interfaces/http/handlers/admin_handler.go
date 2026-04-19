@@ -275,10 +275,13 @@ func (h *AdminHandler) ListAdmins(c *gin.Context) {
 		return
 	}
 	
-	// Parse query parameters directly into request
+// Parse query parameters into the request — all filter fields forwarded
 	req := &admin.ListAdminsRequest{
-		Page:  1,
-		Limit: 20,
+		Page:          1,
+		Limit:         20,
+		Search:        c.Query("search"),
+		SortBy:        c.Query("sort_by"),
+		SortDirection: c.Query("sort_direction"),
 	}
 
 	if role := c.Query("role"); role != "" {
@@ -286,7 +289,21 @@ func (h *AdminHandler) ListAdmins(c *gin.Context) {
 		req.Role = &adminRole
 	}
 
-	// Parse pagination
+	if status := c.Query("status"); status != "" {
+		adminStatus := entities.AdminStatus(status)
+		req.Status = &adminStatus
+	}
+
+	if email := c.Query("email"); email != "" {
+		req.Email = &email
+	}
+
+	if active := c.Query("is_active"); active != "" {
+		if b, err := strconv.ParseBool(active); err == nil {
+			req.IsActive = &b
+		}
+	}
+
 	if limit := c.Query("limit"); limit != "" {
 		if l, err := strconv.Atoi(limit); err == nil && l > 0 {
 			req.Limit = l

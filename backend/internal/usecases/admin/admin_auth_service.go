@@ -446,11 +446,15 @@ type UpdateAdminResponse struct {
 
 // ListAdminsRequest represents a list admins request
 type ListAdminsRequest struct {
-	Page   int                    `json:"page,omitempty"`
-	Limit  int                    `json:"limit,omitempty"`
-	Role   *entities.AdminRole    `json:"role,omitempty"`
-	Status *entities.AdminStatus  `json:"status,omitempty"`
-	Search string                 `json:"search,omitempty"`
+	Page          int                    `json:"page,omitempty"`
+	Limit         int                    `json:"limit,omitempty"`
+	Role          *entities.AdminRole    `json:"role,omitempty"`
+	Status        *entities.AdminStatus  `json:"status,omitempty"`
+	IsActive      *bool                  `json:"is_active,omitempty"`
+	Email         *string                `json:"email,omitempty"`
+	Search        string                 `json:"search,omitempty"`
+	SortBy        string                 `json:"sort_by,omitempty"`
+	SortDirection string                 `json:"sort_direction,omitempty"`
 }
 
 // ListAdminsResponse represents a list admins response
@@ -522,9 +526,11 @@ func (s *AdminAuthService) UpdateAdmin(ctx context.Context, req *UpdateAdminRequ
 	}, nil
 }
 
-// ListAdmins retrieves a list of admins with filtering
+// ListAdmins retrieves a paginated, filtered list of admins.
+// All filter fields are forwarded to the repository — role, status, is_active,
+// email partial match, free-text search, sort column/direction, and pagination.
 func (s *AdminAuthService) ListAdmins(ctx context.Context, req *ListAdminsRequest) (*ListAdminsResponse, error) {
-	// Set defaults
+	// Defaults
 	if req.Page <= 0 {
 		req.Page = 1
 	}
@@ -532,22 +538,34 @@ func (s *AdminAuthService) ListAdmins(ctx context.Context, req *ListAdminsReques
 		req.Limit = 20
 	}
 
-	// Calculate offset
 	offset := (req.Page - 1) * req.Limit
 
-	// Get admins
-	admins, err := s.adminRepo.List(ctx, req.Limit, offset)
+	filter := repositories.AdminUserFilter{
+		Role:          req.Role,
+		Status:        req.Status,
+		IsActive:      req.IsActive,
+		Email:         req.Email,
+		Search:        req.Search,
+		SortBy:        req.SortBy,
+		SortDirection: req.SortDirection,
+		Limit:         req.Limit,
+		Offset:        offset,
+	}
+
+	admins, err := s.adminRepo.ListWithFilter(ctx, filter)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list admins: %w", err)
 	}
 
-	// Get total count
-	total, err := s.adminRepo.Count(ctx)
+	// Count with the same filters (no limit/offset applied inside CountWithFilter)
+	countFilter := filter
+	countFilter.Limit = 0
+	countFilter.Offset = 0
+	total, err := s.adminRepo.CountWithFilter(ctx, countFilter)
 	if err != nil {
 		return nil, fmt.Errorf("failed to count admins: %w", err)
 	}
 
-	// Calculate total pages
 	totalPages := int((total + int64(req.Limit) - 1) / int64(req.Limit))
 
 	return &ListAdminsResponse{

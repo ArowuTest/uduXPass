@@ -186,37 +186,154 @@ func (r *adminUserRepository) List(ctx context.Context, limit, offset int) ([]*e
 		return admins, nil
 	}
 	
-	// ListByRole lists admin users by role
-func (r *adminUserRepository) CountWithFilter(ctx context.Context, filter repositories.AdminUserFilter) (int64, error) {
-	query := `SELECT COUNT(*) FROM admin_users WHERE 1=1`
-	
+// ListWithFilter lists admin users using a fully-populated AdminUserFilter.
+// Supports filtering by role, status (is_active / locked), email (ILIKE), free-text search,
+// sorting (created_at, email, first_name, last_name, role — defaulting to created_at DESC),
+// and limit/offset pagination.
+func (r *adminUserRepository) ListWithFilter(ctx context.Context, filter repositories.AdminUserFilter) ([]*entities.AdminUser, error) {
+	const selectCols = `id, email, password_hash, first_name, last_name, role, permissions,
+		is_active, two_factor_enabled, two_factor_secret,
+		login_attempts, locked_until, last_login, created_at, updated_at`
+
+	q := `SELECT ` + selectCols + ` FROM admin_users WHERE 1=1`
 	args := []interface{}{}
-	argIndex := 1
-	
-	// Apply filters
-	if filter.Email != nil && *filter.Email != "" {
-		query += fmt.Sprintf(" AND email ILIKE $%d", argIndex)
-		args = append(args, "%"+*filter.Email+"%")
-		argIndex++
-	}
-	
+	idx := 1
+
+	// Role filter
 	if filter.Role != nil && string(*filter.Role) != "" {
-		query += fmt.Sprintf(" AND role = $%d", argIndex)
+		q += fmt.Sprintf(" AND role = $%d", idx)
 		args = append(args, string(*filter.Role))
-		argIndex++
+		idx++
 	}
-	
+
+	// is_active filter (explicit boolean)
 	if filter.IsActive != nil {
-		query += fmt.Sprintf(" AND is_active = $%d", argIndex)
+		q += fmt.Sprintf(" AND is_active = $%d", idx)
 		args = append(args, *filter.IsActive)
+		idx++
 	}
-	
+
+	// Status filter — maps AdminStatus enum to DB columns
+	if filter.Status != nil {
+		switch *filter.Status {
+		case entities.AdminStatusActive:
+			q += fmt.Sprintf(" AND is_active = $%d", idx)
+			args = append(args, true)
+			idx++
+		case entities.AdminStatusInactive:
+			q += fmt.Sprintf(" AND is_active = $%d", idx)
+			args = append(args, false)
+			idx++
+		case entities.AdminStatusLocked:
+			q += " AND locked_until IS NOT NULL AND locked_until > NOW()"
+		}
+	}
+
+	// Email partial match
+	if filter.Email != nil && *filter.Email != "" {
+		q += fmt.Sprintf(" AND email ILIKE $%d", idx)
+		args = append(args, "%"+*filter.Email+"%")
+		idx++
+	}
+
+	// Free-text search across name + email
+	if filter.Search != "" {
+		pattern := "%" + filter.Search + "%"
+		q += fmt.Sprintf(
+			" AND (email ILIKE $%d OR first_name ILIKE $%d OR last_name ILIKE $%d OR CONCAT(first_name,' ',last_name) ILIKE $%d)",
+			idx, idx, idx, idx,
+		)
+		args = append(args, pattern)
+		idx++
+	}
+
+	// Sorting — whitelist permitted columns to prevent SQL injection
+	sortCol := "created_at"
+	switch filter.SortBy {
+	case "email", "first_name", "last_name", "role", "created_at":
+		sortCol = filter.SortBy
+	}
+	sortDir := "DESC"
+	if filter.SortDirection == "asc" || filter.SortDirection == "ASC" {
+		sortDir = "ASC"
+	}
+	q += fmt.Sprintf(" ORDER BY %s %s", sortCol, sortDir)
+
+	// Pagination defaults
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	q += fmt.Sprintf(" LIMIT $%d OFFSET $%d", idx, idx+1)
+	args = append(args, limit, offset)
+
+	var admins []*entities.AdminUser
+	if err := r.db.SelectContext(ctx, &admins, q, args...); err != nil {
+		return nil, fmt.Errorf("failed to list admin users with filter: %w", err)
+	}
+	return admins, nil
+}
+
+// ListByRole lists admin users by role
+func (r *adminUserRepository) CountWithFilter(ctx context.Context, filter repositories.AdminUserFilter) (int64, error) {
+	q := `SELECT COUNT(*) FROM admin_users WHERE 1=1`
+	args := []interface{}{}
+	idx := 1
+
+	if filter.Role != nil && string(*filter.Role) != "" {
+		q += fmt.Sprintf(" AND role = $%d", idx)
+		args = append(args, string(*filter.Role))
+		idx++
+	}
+
+	if filter.IsActive != nil {
+		q += fmt.Sprintf(" AND is_active = $%d", idx)
+		args = append(args, *filter.IsActive)
+		idx++
+	}
+
+	if filter.Status != nil {
+		switch *filter.Status {
+		case entities.AdminStatusActive:
+			q += fmt.Sprintf(" AND is_active = $%d", idx)
+			args = append(args, true)
+			idx++
+		case entities.AdminStatusInactive:
+			q += fmt.Sprintf(" AND is_active = $%d", idx)
+			args = append(args, false)
+			idx++
+		case entities.AdminStatusLocked:
+			q += " AND locked_until IS NOT NULL AND locked_until > NOW()"
+		}
+	}
+
+	if filter.Email != nil && *filter.Email != "" {
+		q += fmt.Sprintf(" AND email ILIKE $%d", idx)
+		args = append(args, "%"+*filter.Email+"%")
+		idx++
+	}
+
+	if filter.Search != "" {
+		pattern := "%" + filter.Search + "%"
+		q += fmt.Sprintf(
+			" AND (email ILIKE $%d OR first_name ILIKE $%d OR last_name ILIKE $%d OR CONCAT(first_name,' ',last_name) ILIKE $%d)",
+			idx, idx, idx, idx,
+		)
+		args = append(args, pattern)
+		idx++
+	}
+
+	_ = idx // suppress ineffassign if no more uses
+
 	var count int64
-	err := r.db.QueryRowxContext(ctx, query, args...).Scan(&count)
+	err := r.db.QueryRowxContext(ctx, q, args...).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("failed to count admin users: %w", err)
 	}
-	
 	return count, nil
 }
 
