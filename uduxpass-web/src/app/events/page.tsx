@@ -7,13 +7,14 @@ import { formatCurrency, formatDate, ROUTES, tierStatus } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "Events — uduXPass",
-  description: "Browse all upcoming concert events and secure your tickets.",
+  description: "Browse concerts, festivals, comedy shows and live events across Africa. Buy secure QR tickets instantly.",
+  keywords: ["event tickets", "Nigeria", "Africa", "concerts", "festivals", "live events"],
 };
 
 async function getEvents() {
   try {
     const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080"}/api/v1/events?status=published`,
+      `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080"}/api/v1/events?status=on_sale,published&limit=24`,
       { next: { revalidate: 60 } }
     );
     if (!res.ok) throw new Error("fetch failed");
@@ -25,14 +26,15 @@ async function getEvents() {
 }
 
 const MOCK_EVENTS = [
-  { id:"e1", name:"5IVE THE CONCERT — Lagos",        slug:"davido-5ive-lagos",  city:"Lagos",        venue:"Eko Convention Centre",          starts_at:"2026-07-18T20:00:00Z", currency:"NGN", status:"published", tiers:[{available:312, price:10000, sold_count:5688, capacity:6000}] },
-  { id:"e2", name:"5IVE THE CONCERT — Abuja",        slug:"davido-5ive-abuja",  city:"Abuja",        venue:"International Conference Centre", starts_at:"2026-07-25T20:00:00Z", currency:"NGN", status:"published", tiers:[{available:890, price:10000, sold_count:3110, capacity:4000}] },
-  { id:"e3", name:"5IVE THE CONCERT — Port Harcourt",slug:"davido-5ive-ph",     city:"Port Harcourt",venue:"Carnival Arena",                  starts_at:"2026-08-01T20:00:00Z", currency:"NGN", status:"published", tiers:[{available:2100,price:8000, sold_count:900,  capacity:3000}] },
-  { id:"e4", name:"5IVE THE CONCERT — Kano",         slug:"davido-5ive-kano",   city:"Kano",         venue:"Coronation Hall",                 starts_at:"2026-08-08T20:00:00Z", currency:"NGN", status:"published", tiers:[{available:3000,price:7000, sold_count:0,    capacity:3000}] },
-  { id:"e5", name:"5IVE THE CONCERT — Accra",        slug:"davido-5ive-accra",  city:"Accra, Ghana", venue:"Accra Sports Stadium",            starts_at:"2026-08-15T20:00:00Z", currency:"USD", status:"published", tiers:[{available:4200,price:35,   sold_count:0,    capacity:6000}] },
+  { id:"e1", name:"Afrobeats Night — Lagos",         slug:"afrobeats-night-lagos",   city:"Lagos",         venue:"Eko Convention Centre",          starts_at:"2026-06-14T20:00:00Z", currency:"NGN", status:"on_sale",   tiers:[{available:312,  price:15000, sold_count:2688, capacity:3000}] },
+  { id:"e2", name:"Gospel Praise Festival — Abuja",   slug:"gospel-praise-abuja",     city:"Abuja",         venue:"National Stadium",               starts_at:"2026-06-21T17:00:00Z", currency:"NGN", status:"on_sale",   tiers:[{available:1200, price:5000,  sold_count:800,  capacity:2000}] },
+  { id:"e3", name:"Comedy Night — Port Harcourt",     slug:"comedy-night-ph",         city:"Port Harcourt", venue:"Carnival Arena",                 starts_at:"2026-07-04T19:30:00Z", currency:"NGN", status:"on_sale",   tiers:[{available:320,  price:10000, sold_count:680,  capacity:1000}] },
+  { id:"e4", name:"Accra Music Festival 2026",         slug:"accra-music-fest-2026",   city:"Accra, Ghana",  venue:"Accra Sports Stadium",           starts_at:"2026-07-12T16:00:00Z", currency:"USD", status:"on_sale",   tiers:[{available:3000, price:40,    sold_count:0,    capacity:6000}] },
+  { id:"e5", name:"Udulife Rave — Ibadan",             slug:"udulife-rave-ibadan",     city:"Ibadan",        venue:"Lekan Salami Stadium",           starts_at:"2026-07-26T21:00:00Z", currency:"NGN", status:"on_sale",   tiers:[{available:0,    price:8000,  sold_count:4000, capacity:4000}] },
+  { id:"e6", name:"Tech & Music Fest — Kano",          slug:"tech-music-fest-kano",    city:"Kano",          venue:"Coronation Hall",                starts_at:"2026-08-08T18:00:00Z", currency:"NGN", status:"published", tiers:[{available:2500, price:7500,  sold_count:0,    capacity:2500}] },
 ];
 
-const CITIES = ["All", "Lagos", "Abuja", "Port Harcourt", "Kano", "Accra"];
+const CITIES = ["All", "Lagos", "Abuja", "Port Harcourt", "Kano", "Ibadan", "Accra"];
 
 export default async function EventsPage({
   searchParams,
@@ -53,7 +55,7 @@ export default async function EventsPage({
       <div className="pt-16">
         {/* Page header */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
-          <p className="text-xs font-semibold text-[var(--color-brand-400)] uppercase tracking-widest mb-2">Davido · 5IVE Tour 2026</p>
+          <p className="text-xs font-semibold text-[var(--color-brand-400)] uppercase tracking-widest mb-2">Live &amp; On Sale</p>
           <h1 className="text-4xl sm:text-5xl font-black tracking-tight mb-8">All Events</h1>
 
           {/* City filter — client-side navigation */}
@@ -92,7 +94,7 @@ export default async function EventsPage({
                     <div className="absolute inset-0 opacity-20"
                       style={{ backgroundImage: "linear-gradient(45deg, oklch(0.66 0.22 65), oklch(0.38 0.12 58))" }}
                     />
-                    {/* Tour stop number */}
+                    {/* Event number */}
                     <span className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[var(--color-bg-primary)]/60 border border-[var(--color-border-primary)] flex items-center justify-center text-xs font-black text-[var(--color-brand-400)]">
                       {String(idx + 1).padStart(2, "0")}
                     </span>

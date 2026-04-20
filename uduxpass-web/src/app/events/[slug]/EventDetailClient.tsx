@@ -44,24 +44,25 @@ interface Event {
 }
 
 // ── Mock ─────────────────────────────────────────────────────────────────────
+// Shown only when the API is unreachable — uses a generic uduXPass placeholder.
 const MOCK_EVENT: Event = {
-  id: "evt_01",
-  slug: "davido-lagos-2026",
-  name: "Davido: 5IVE THE CONCERT — Lagos",
-  description: "The most anticipated concert of the decade. Davido brings his iconic 5IVE album to life in an explosive live spectacle across 5 Nigerian cities. Lagos, you're first. Don't miss history.",
-  venue_name: "Eko Convention Centre",
-  venue_address: "Eko Convention Centre, Ozumba Mbadiwe Avenue, Victoria Island, Lagos",
+  id: "evt_placeholder",
+  slug: "sample-event",
+  name: "Sample Event — uduXPass",
+  description: "This is a placeholder shown when the live API is unavailable. Create a real event via the admin portal and it will appear here automatically.",
+  venue_name: "Event Venue",
+  venue_address: "Victoria Island, Lagos",
   city: "Lagos",
   country: "Nigeria",
-  starts_at: "2026-07-18T20:00:00Z",
-  ends_at: "2026-07-18T23:59:00Z",
+  starts_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+  ends_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000 + 4 * 60 * 60 * 1000).toISOString(),
   banner_url: "",
   status: "on_sale",
   tiers: [
-    { id: "tier_1", name: "Regular Standing", description: "General admission standing area", price: 10000, available: 800, capacity: 2000, min_purchase: 1, max_purchase: 6, sort_order: 1 },
-    { id: "tier_2", name: "VIP Seated", description: "Reserved seating with premium view + welcome drink", price: 25000, available: 320, capacity: 500, min_purchase: 1, max_purchase: 4, sort_order: 2 },
-    { id: "tier_3", name: "VVIP Experience", description: "Front-row seating, meet & greet access, exclusive merch pack", price: 75000, available: 12, capacity: 100, min_purchase: 1, max_purchase: 2, sort_order: 3 },
-    { id: "tier_4", name: "Table Package (×10)", description: "Private table for 10, dedicated server, premium bar package", price: 500000, available: 0, capacity: 20, min_purchase: 1, max_purchase: 2, sort_order: 4 },
+    { id: "tier_1", name: "General Admission",  description: "Standard entry — standing area",                         price: 10000,  available: 800, capacity: 2000, min_purchase: 1, max_purchase: 6, sort_order: 1 },
+    { id: "tier_2", name: "VIP Seated",          description: "Reserved seating with premium view + welcome drink",    price: 25000,  available: 320, capacity: 500,  min_purchase: 1, max_purchase: 4, sort_order: 2 },
+    { id: "tier_3", name: "VVIP Experience",     description: "Front-row seating, backstage access, exclusive merch",  price: 75000,  available: 12,  capacity: 100,  min_purchase: 1, max_purchase: 2, sort_order: 3 },
+    { id: "tier_4", name: "Table Package (×10)", description: "Private table for 10 with dedicated server",            price: 500000, available: 0,   capacity: 20,   min_purchase: 1, max_purchase: 2, sort_order: 4 },
   ],
 };
 

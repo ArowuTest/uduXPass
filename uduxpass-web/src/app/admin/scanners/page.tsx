@@ -622,7 +622,7 @@ const MOCK_SCANNERS: ScannerUser[] = [
 ];
 
 const MOCK_EVENTS: AvailableEvent[] = [
-  { id: "evt_1", name: "Davido: 5IVE Lagos",   starts_at: "2026-07-18T20:00:00Z", venue_name: "Eko Convention Centre", city: "Lagos",   status: "on_sale" },
-  { id: "evt_2", name: "Davido: 5IVE Abuja",   starts_at: "2026-07-25T20:00:00Z", venue_name: "ICC Abuja",             city: "Abuja",   status: "on_sale" },
-  { id: "evt_3", name: "Davido: 5IVE PH",      starts_at: "2026-08-01T20:00:00Z", venue_name: "Trans Amadi",           city: "Port Harcourt", status: "upcoming" },
+  { id: "evt_1", name: "Afrobeats Night — Lagos",        starts_at: "2026-06-14T20:00:00Z", venue_name: "Eko Convention Centre", city: "Lagos",         status: "on_sale"  },
+  { id: "evt_2", name: "Gospel Praise Festival — Abuja", starts_at: "2026-06-21T17:00:00Z", venue_name: "National Stadium",       city: "Abuja",         status: "on_sale"  },
+  { id: "evt_3", name: "Comedy Night — Port Harcourt",   starts_at: "2026-07-04T19:30:00Z", venue_name: "Carnival Arena",         city: "Port Harcourt", status: "upcoming" },
 ];

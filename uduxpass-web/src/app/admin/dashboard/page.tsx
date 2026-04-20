@@ -96,7 +96,7 @@ export default function AdminDashboardPage() {
           <motion.div variants={staggerItem} className="flex items-center justify-between mb-8">
             <div>
               <h1 className="text-2xl font-black">Command Centre</h1>
-              <p className="text-sm text-[var(--color-text-muted)]">Davido 5-City Tour 2026</p>
+              <p className="text-sm text-[var(--color-text-muted)]">Platform Events 2026</p>
             </div>
             <Button variant="outline" size="sm" onClick={() => toast.success("Export started")}><Download className="w-3.5 h-3.5 mr-1.5" />Export CSV</Button>
           </motion.div>

@@ -12,8 +12,8 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: { default: "uduXPass — Premium Concert Ticketing", template: "%s | uduXPass" },
-  description: "The premium ticketing platform for Africa's biggest concerts. Secure, fast, and mobile-first.",
-  keywords: ["concert tickets", "Nigeria", "Davido", "uduXPass", "event tickets", "Lagos"],
+  description: "Africa's premier event ticketing platform. Buy tickets to concerts, festivals, and live events. Secure QR delivery, pay with MoMo or card.",
+  keywords: ["event tickets", "concert tickets", "Nigeria", "Africa", "uduXPass", "live events", "Lagos", "Abuja", "festival tickets"],
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? "https://uduxpass.com"),
   openGraph: {
     type: "website",
