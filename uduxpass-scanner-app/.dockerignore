@@ -1,0 +1,16 @@
+# ── uduxpass-scanner-app .dockerignore ───────────────────────────────────────
+.git
+.gitignore
+dist/
+node_modules/
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.env
+.env.*
+!.env.example
+*.md
+coverage/
+.eslintcache

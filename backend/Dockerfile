@@ -1,55 +1,78 @@
-# Build stage
-FROM golang:1.23-alpine AS builder
+# ── uduXPass Backend (Go) ─────────────────────────────────────────────────────
+# Multi-stage Dockerfile:
+#   stage: deps        — download Go modules (cache layer)
+#   stage: development — hot-reload via Air (used by docker-compose dev)
+#   stage: builder     — compile production binary
+#   stage: production  — minimal distroless runtime image (~20 MB)
+#
+# Build:
+#   docker build --target production -t uduxpass-backend .
+# Dev (docker compose):
+#   docker compose up backend     # automatically uses 'development' target
 
-# Set working directory
+# ── 1. Module cache ──────────────────────────────────────────────────────────
+FROM golang:1.23-alpine AS deps
+
 WORKDIR /app
 
-# Install build dependencies
 RUN apk add --no-cache git ca-certificates tzdata
 
-# Copy go mod files
 COPY go.mod go.sum ./
+RUN go mod download && go mod verify
 
-# Download dependencies
-RUN go mod download
+# ── 2. Development (hot-reload with Air) ─────────────────────────────────────
+FROM deps AS development
 
-# Copy source code
+# Install Air for hot-reloading
+RUN go install github.com/air-verse/air@v1.61.7
+
+WORKDIR /app
+
+# Copy source (will be overridden by bind-mount in docker-compose)
 COPY . .
 
-# Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o main ./cmd/main.go
-
-# Final stage
-FROM alpine:latest
-
-# Install ca-certificates for HTTPS requests
-RUN apk --no-cache add ca-certificates tzdata
-
-# Create non-root user
-RUN adduser -D -s /bin/sh appuser
-
-# Set working directory
-WORKDIR /root/
-
-# Copy the binary from builder stage
-COPY --from=builder /app/main .
-
-# Copy migration files
-COPY --from=builder /app/migrations ./migrations
-
-# Change ownership to appuser
-RUN chown -R appuser:appuser /root/
-
-# Switch to non-root user
-USER appuser
-
-# Expose port
 EXPOSE 8080
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=5 \
   CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 1
 
-# Run the application
-CMD ["./main"]
+CMD ["air", "-c", ".air.toml"]
 
+# ── 3. Production builder ─────────────────────────────────────────────────────
+FROM deps AS builder
+
+WORKDIR /app
+
+COPY . .
+
+# Build hardened binary: no CGO, stripped debug info, reproducible
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build \
+      -trimpath \
+      -ldflags="-w -s -X main.version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)" \
+      -o /bin/server \
+      ./cmd/main.go
+
+# ── 4. Production runtime (distroless) ───────────────────────────────────────
+FROM gcr.io/distroless/static-debian12:nonroot AS production
+
+# Copy timezone data (needed for time.LoadLocation)
+COPY --from=deps /usr/share/zoneinfo /usr/share/zoneinfo
+
+# Copy TLS root CAs
+COPY --from=deps /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+
+# Copy compiled binary
+COPY --from=builder /bin/server /server
+
+# Copy migration files — backend runs migrations on startup
+COPY --from=builder /app/migrations /migrations
+
+# Distroless nonroot runs as uid 65532 — no USER directive needed
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["/server", "-healthcheck"]
+
+CMD ["/server"]

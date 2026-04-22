@@ -1,0 +1,21 @@
+# ── uduxpass-web .dockerignore ────────────────────────────────────────────────
+.git
+.gitignore
+.next/
+node_modules/
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.env
+.env.*
+!.env.example
+*.md
+*.pdf
+README*
+AGENTS*
+CLAUDE*
+# Test / lint artifacts
+coverage/
+.eslintcache

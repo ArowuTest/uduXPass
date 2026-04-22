@@ -1,0 +1,29 @@
+# Air — Go hot-reload config for local Docker development
+# https://github.com/air-verse/air
+
+root = "."
+tmp_dir = ".air_tmp"
+
+[build]
+  cmd             = "go build -o .air_tmp/server ./cmd/main.go"
+  bin             = ".air_tmp/server"
+  delay           = 1000   # ms — wait after change before rebuild
+  include_ext     = ["go", "tpl", "tmpl", "html"]
+  exclude_dir     = [".air_tmp", "vendor", "migrations", "uploads"]
+  exclude_file    = []
+  exclude_regex   = ["_test\\.go"]
+  kill_delay      = "500ms"
+  log             = ".air_tmp/build-errors.log"
+  rerun           = false
+  send_interrupt  = false
+
+[color]
+  build  = "yellow"
+  runner = "green"
+  watcher = "cyan"
+
+[log]
+  time = true
+
+[misc]
+  clean_on_exit = true

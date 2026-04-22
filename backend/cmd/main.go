@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -16,6 +17,18 @@ import (
 )
 
 func main() {
+	// ── Health-check probe (used by Docker HEALTHCHECK) ────────────────────
+	// Running the binary with -healthcheck just hits /health and exits.
+	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
+		port := getEnv("PORT", "8080")
+		url := fmt.Sprintf("http://localhost:%s/health", port)
+		resp, err := http.Get(url) //nolint:gosec,noctx
+		if err != nil || resp.StatusCode != http.StatusOK {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
 	if err := godotenv.Load(); err != nil {
 		log.Println("Warning: .env file not found, using environment variables")
 	}
@@ -79,6 +92,11 @@ func runOrderExpiryJob(svc *orders.OrderService) {
 }
 
 func initializeDatabase() (*database.DatabaseManager, error) {
+	// Prefer full DATABASE_URL DSN if set (Render, Railway, etc.)
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		return database.NewDatabaseManager(dsn)
+	}
+
 	host := getEnv("DB_HOST", "localhost")
 	port := getEnv("DB_PORT", "5432")
 	user := getEnv("DB_USER", "ubuntu")

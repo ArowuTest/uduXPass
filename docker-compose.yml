@@ -1,17 +1,25 @@
-version: "3.9"
+# ── uduXPass — Local Development Stack ────────────────────────────────────────
+#
+# Quick start:
+#   cp .env.docker .env          # copy dev defaults (already safe to commit)
+#   docker compose up -d         # starts postgres + redis + backend + web + scanner
+#   docker compose logs -f       # tail all logs
+#   docker compose down          # stop (keeps volumes)
+#   docker compose down -v       # stop + destroy all data volumes
+#
+# Tools (optional):
+#   docker compose --profile tools up -d adminer  # Adminer DB GUI on :8081
+#
+# Only backend is hot-reloaded (Air). Web + scanner need a rebuild on code change:
+#   docker compose build web && docker compose up -d web
+#
+# Env vars: all sourced from .env (gitignored). See .env.docker for defaults.
 
-# uduXPass — Local Development Stack
-# Usage:
-#   docker compose up -d              # Start all services
-#   docker compose up -d backend      # Start backend + deps only
-#   docker compose logs -f backend    # Tail backend logs
-#   docker compose down -v            # Stop + destroy volumes
+version: "3.9"
 
 services:
 
-  # ──────────────────────────────────────────────────────────────────────────
-  # PostgreSQL 16
-  # ──────────────────────────────────────────────────────────────────────────
+  # ── PostgreSQL 16 ───────────────────────────────────────────────────────────
   postgres:
     image: postgres:16-alpine
     container_name: uduxpass_postgres
@@ -19,44 +27,43 @@ services:
     environment:
       POSTGRES_DB:       ${POSTGRES_DB:-uduxpass}
       POSTGRES_USER:     ${POSTGRES_USER:-uduxpass}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-uduxpass_dev_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-uduxpass_dev}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./backend/migrations:/docker-entrypoint-initdb.d:ro  # Run migrations on first start
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-uduxpass} -d ${POSTGRES_DB:-uduxpass}"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 10s
 
-  # ──────────────────────────────────────────────────────────────────────────
-  # Redis 7 — session store, rate limiter, token blacklist
-  # ──────────────────────────────────────────────────────────────────────────
+  # ── Redis 7 — optional: rate limiter + token blacklist ────────────────────
   redis:
     image: redis:7-alpine
     container_name: uduxpass_redis
     restart: unless-stopped
-    command: redis-server --requirepass ${REDIS_PASSWORD:-redis_dev_secret} --maxmemory 256mb --maxmemory-policy allkeys-lru
+    command: >
+      redis-server
+        --requirepass ${REDIS_PASSWORD:-redis_dev}
+        --maxmemory 128mb
+        --maxmemory-policy allkeys-lru
+        --save ""
     ports:
       - "6379:6379"
-    volumes:
-      - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redis_dev_secret}", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redis_dev}", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # ──────────────────────────────────────────────────────────────────────────
-  # Go Backend API
-  # ──────────────────────────────────────────────────────────────────────────
+  # ── Go Backend API (hot-reload via Air) ─────────────────────────────────────
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
-      target: development   # Use a multi-stage Dockerfile with a 'development' stage
+      target: development        # Air hot-reload stage
     container_name: uduxpass_backend
     restart: unless-stopped
     depends_on:
@@ -66,68 +73,72 @@ services:
         condition: service_healthy
     environment:
       # Server
-      PORT:             ${PORT:-8080}
-      ENVIRONMENT:      development
-      # Database
-      DATABASE_URL:     postgres://${POSTGRES_USER:-uduxpass}:${POSTGRES_PASSWORD:-uduxpass_dev_secret}@postgres:5432/${POSTGRES_DB:-uduxpass}?sslmode=disable
-      # Redis
-      REDIS_URL:        redis://:${REDIS_PASSWORD:-redis_dev_secret}@redis:6379/0
+      PORT:        ${PORT:-8080}
+      ENV:         development
+      HOST:        0.0.0.0
+      # Database — full DSN takes priority
+      DATABASE_URL: postgres://${POSTGRES_USER:-uduxpass}:${POSTGRES_PASSWORD:-uduxpass_dev}@postgres:5432/${POSTGRES_DB:-uduxpass}?sslmode=disable
+      # Redis (graceful degradation if not needed)
+      REDIS_URL:   redis://:${REDIS_PASSWORD:-redis_dev}@redis:6379/0
       # JWT
-      JWT_SECRET:       ${JWT_SECRET:-dev_jwt_secret_change_me_in_production}
-      JWT_ACCESS_EXPIRY:  15m
-      JWT_REFRESH_EXPIRY: 24h
-      # Ticket JWT (RSA keys — base64-encoded PEM)
+      JWT_SECRET:                ${JWT_SECRET:-dev_jwt_secret_do_not_use_in_prod}
+      JWT_ACCESS_TTL:            900
+      JWT_REFRESH_TTL:           604800
+      # Ticket JWT RSA keys (optional in dev — QR generation will fail gracefully)
       TICKET_JWT_PRIVATE_KEY_PEM: ${TICKET_JWT_PRIVATE_KEY_PEM:-}
       TICKET_JWT_PUBLIC_KEY_PEM:  ${TICKET_JWT_PUBLIC_KEY_PEM:-}
-      # CORS — comma-separated origins
-      CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:5173,http://localhost:3001
-      # Paystack
-      PAYSTACK_SECRET_KEY:    ${PAYSTACK_SECRET_KEY:-}
-      PAYSTACK_PUBLIC_KEY:    ${PAYSTACK_PUBLIC_KEY:-}
+      # CORS
+      CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:3001
+      # App URLs
+      BASE_URL:     http://localhost:8080
+      FRONTEND_URL: http://localhost:3000
+      SCANNER_URL:  http://localhost:3001
+      # Paystack (use test keys — real transactions require public HTTPS)
+      PAYSTACK_SECRET_KEY:     ${PAYSTACK_SECRET_KEY:-}
+      PAYSTACK_PUBLIC_KEY:     ${PAYSTACK_PUBLIC_KEY:-}
       PAYSTACK_WEBHOOK_SECRET: ${PAYSTACK_WEBHOOK_SECRET:-}
-      # MoMo PSB
-      MOMO_API_KEY:         ${MOMO_API_KEY:-}
-      MOMO_API_SECRET:      ${MOMO_API_SECRET:-}
+      PAYSTACK_MODE:           test
+      # MoMo (sandbox)
+      MOMO_API_KEY:          ${MOMO_API_KEY:-}
+      MOMO_USER_ID:          ${MOMO_USER_ID:-}
       MOMO_SUBSCRIPTION_KEY: ${MOMO_SUBSCRIPTION_KEY:-}
-      MOMO_ENVIRONMENT:     sandbox
-      MOMO_CALLBACK_URL:    ${MOMO_CALLBACK_URL:-http://localhost:8080/api/v1/webhooks/momo}
-      # SMTP (Email delivery)
-      SMTP_HOST:     ${SMTP_HOST:-}
-      SMTP_PORT:     ${SMTP_PORT:-587}
-      SMTP_USER:     ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      SMTP_FROM:     ${SMTP_FROM:-noreply@uduxpass.com}
-      # Storage (GCS or local)
-      STORAGE_TYPE:       local
-      GCS_BUCKET_NAME:    ${GCS_BUCKET_NAME:-}
-      GCS_PROJECT_ID:     ${GCS_PROJECT_ID:-}
-      # Admin
-      TOTP_ISSUER: ${TOTP_ISSUER:-uduXPass}
-      # Rate limiting
-      RATE_LIMIT_REQUESTS_PER_MINUTE: 100
-      AUTH_RATE_LIMIT_PER_MINUTE:     10
+      MOMO_ENVIRONMENT:      sandbox
+      # SMTP — leave blank to skip email sending in dev
+      SMTP_HOST:       ${SMTP_HOST:-}
+      SMTP_PORT:       ${SMTP_PORT:-587}
+      SMTP_USER:       ${SMTP_USER:-}
+      SMTP_PASSWORD:   ${SMTP_PASSWORD:-}
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-noreply@uduxpass.com}
+      SMTP_FROM_NAME:  uduXPass
+      # Storage
+      STORAGE_PROVIDER: local
+      UPLOAD_DIR:       ./uploads
+      # Misc
+      BCRYPT_COST:             12
+      AUTH_RATE_LIMIT_RPM:     10
+      API_RATE_LIMIT_RPM:      300
+      LOG_LEVEL:               debug
     ports:
       - "8080:8080"
     volumes:
-      - ./backend:/app  # Hot reload via air or reflex in dev
+      - ./backend:/app             # Bind-mount source for Air hot-reload
       - backend_uploads:/app/uploads
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
+      start_period: 30s
 
-  # ──────────────────────────────────────────────────────────────────────────
-  # Next.js Frontend — user portal + admin portal
-  # ──────────────────────────────────────────────────────────────────────────
+  # ── Next.js Web App (user portal + admin portal) ────────────────────────────
   web:
     build:
       context: .
       dockerfile: Dockerfile.frontend
       args:
-        NEXT_PUBLIC_API_URL:              http://localhost:8080/api/v1
-        NEXT_PUBLIC_APP_URL:              http://localhost:3000
-        NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY:  ${PAYSTACK_PUBLIC_KEY:-}
+        NEXT_PUBLIC_API_URL:             http://localhost:8080
+        NEXT_PUBLIC_APP_URL:             http://localhost:3000
+        NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY: ${PAYSTACK_PUBLIC_KEY:-}
     container_name: uduxpass_web
     restart: unless-stopped
     depends_on:
@@ -140,16 +151,13 @@ services:
     ports:
       - "3000:3000"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 20s
 
-  # ──────────────────────────────────────────────────────────────────────────
-  # Scanner PWA — dedicated gate scanner app (Vite React + Service Worker)
-  # Deployed at scanner.uduxpass.com in production.
-  # In local dev: http://localhost:3001
-  # ──────────────────────────────────────────────────────────────────────────
+  # ── Scanner PWA (gate scanner app) ──────────────────────────────────────────
   scanner:
     build:
       context: ./uduxpass-scanner-app
@@ -171,12 +179,11 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 15s
 
-  # ──────────────────────────────────────────────────────────────────────────
-  # Adminer — lightweight DB GUI (dev only)
-  # ──────────────────────────────────────────────────────────────────────────
+  # ── Adminer — DB GUI (optional, start with --profile tools) ─────────────────
   adminer:
-    image: adminer:latest
+    image: adminer:4.8.1
     container_name: uduxpass_adminer
     restart: unless-stopped
     depends_on:
@@ -186,7 +193,7 @@ services:
     environment:
       ADMINER_DEFAULT_SERVER: postgres
     profiles:
-      - tools  # Only start with: docker compose --profile tools up
+      - tools
 
 volumes:
   postgres_data:

@@ -1,0 +1,38 @@
+# ── Backend .dockerignore ─────────────────────────────────────────────────────
+# Prevents unnecessary files from being sent to Docker build context.
+
+# Git
+.git
+.gitignore
+
+# Go build cache / test artifacts
+*.test
+*.out
+coverage.out
+.air_tmp/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local env files
+.env
+.env.*
+!.env.example
+
+# Docs / test reports
+*.md
+*.pdf
+*_test.go
+
+# Uploads (bind-mounted at runtime)
+uploads/
+
+# CI artifacts
+*.log

@@ -12,9 +12,13 @@
 **/.env.local
 **/.env.production
 **/.env.staging
-# Allow .env.example files (these are safe — no real secrets)
+# Allow .env.example and .env.docker (these are safe — no real secrets)
 !.env.example
 !**/.env.example
+!.env.docker
+
+# Air hot-reload temp dir
+backend/.air_tmp/
 
 # ---- Go ----
 backend/bin/

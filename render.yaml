@@ -1,0 +1,133 @@
+# ── uduXPass — Render Deployment Configuration ────────────────────────────────
+# https://render.com/docs/blueprint-spec
+#
+# Services defined here:
+#   - uduxpass-api   : Go backend web service (Docker)
+#   - uduxpass-db    : Managed PostgreSQL 16
+#
+# Deploy:
+#   1. Connect this repo in Render dashboard
+#   2. Render will auto-detect render.yaml and create all services
+#   3. Set the secret environment variables in the Render dashboard
+#      (marked with sync: false below — they are NOT committed to Git)
+
+services:
+  # ── Go Backend API ──────────────────────────────────────────────────────────
+  - type: web
+    name: uduxpass-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerCommand: "/server"          # distroless image CMD override
+
+    region: oregon                    # us-west-2; change to frankfurt / singapore as needed
+    plan: starter                     # $7/month — swap to 'free' for dev (spins down after 15min)
+
+    healthCheckPath: /health
+
+    # ── Auto-deploy on push to main ──
+    autoDeploy: true
+    branch: main
+
+    # ── Build args (not secrets — baked into the Docker layer) ──
+    # (none needed for backend; env vars are runtime)
+
+    envVars:
+      # ── Runtime config ──
+      - key: PORT
+        value: "10000"                # Render assigns port 10000 internally
+      - key: ENV
+        value: production
+      - key: HOST
+        value: "0.0.0.0"
+
+      # ── Database (auto-injected from uduxpass-db service) ──
+      - key: DATABASE_URL
+        fromDatabase:
+          name: uduxpass-db
+          property: connectionString  # Full DSN with sslmode=require
+
+      # ── JWT ── (set in Render dashboard, sync: false means NOT stored in yaml)
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_ACCESS_TTL
+        value: "900"
+      - key: JWT_REFRESH_TTL
+        value: "604800"
+
+      # ── Ticket JWT RSA Keys ──
+      - key: TICKET_JWT_PRIVATE_KEY_PEM
+        sync: false
+      - key: TICKET_JWT_PUBLIC_KEY_PEM
+        sync: false
+
+      # ── CORS ── (update after Vercel gives you the deployment URLs)
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false                   # Set to: https://uduxpass.vercel.app,https://uduxpass-scanner.vercel.app
+
+      # ── App URLs ──
+      - key: BASE_URL
+        sync: false                   # Set to: https://uduxpass-api.onrender.com
+      - key: FRONTEND_URL
+        sync: false                   # Set to: https://uduxpass.vercel.app
+      - key: SCANNER_URL
+        sync: false                   # Set to: https://uduxpass-scanner.vercel.app
+
+      # ── Paystack ──
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: PAYSTACK_PUBLIC_KEY
+        sync: false
+      - key: PAYSTACK_WEBHOOK_SECRET
+        sync: false
+      - key: PAYSTACK_MODE
+        value: test                   # Change to 'live' when going to production
+
+      # ── MoMo PSB ──
+      - key: MOMO_API_KEY
+        sync: false
+      - key: MOMO_USER_ID
+        sync: false
+      - key: MOMO_SUBSCRIPTION_KEY
+        sync: false
+      - key: MOMO_ENVIRONMENT
+        value: sandbox                # Change to 'production' for live MoMo
+
+      # ── SMTP ──
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_EMAIL
+        value: noreply@uduxpass.com
+      - key: SMTP_FROM_NAME
+        value: uduXPass
+
+      # ── Storage ──
+      - key: STORAGE_PROVIDER
+        value: local                  # Change to 'gcs' when configuring GCS bucket
+      - key: UPLOAD_DIR
+        value: ./uploads
+
+      # ── Rate limiting ──
+      - key: BCRYPT_COST
+        value: "12"
+      - key: AUTH_RATE_LIMIT_RPM
+        value: "10"
+      - key: API_RATE_LIMIT_RPM
+        value: "300"
+      - key: LOG_LEVEL
+        value: info
+
+# ── Managed PostgreSQL 16 ───────────────────────────────────────────────────
+databases:
+  - name: uduxpass-db
+    databaseName: uduxpass
+    user: uduxpass
+    region: oregon
+    plan: starter                     # $7/month with daily backups; use 'free' for dev
+    ipAllowList: []                   # Allow only internal Render network (most secure)
