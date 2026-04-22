@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"log"
 	"context"
 	"fmt"
 	"net"
@@ -168,7 +169,7 @@ func ErrorHandler() gin.HandlerFunc {
 			err := c.Errors.Last()
 			
 			// Log the error
-			fmt.Printf("Request error: %v\n", err.Err)
+			log.Printf("warn: request error err=%v", err.Err)
 			
 			// Return appropriate error response
 			switch err.Type {

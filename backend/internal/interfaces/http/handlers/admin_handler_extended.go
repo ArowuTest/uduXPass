@@ -1,5 +1,6 @@
 package handlers
 import (
+	"log"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -1421,7 +1422,7 @@ func (h *AdminHandlerExtended) GetSettings(c *gin.Context) {
 	// Fetch all settings from the system_settings table
 	rows, err := h.db.QueryContext(ctx, `SELECT key, value FROM system_settings ORDER BY key`)
 	if err != nil {
-		fmt.Printf("[GetSettings] QueryContext error: %v\n", err)
+		log.Printf("error: GetSettings query err=%v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch settings", "detail": err.Error()})
 		return
 	}
@@ -1443,7 +1444,7 @@ func (h *AdminHandlerExtended) GetSettings(c *gin.Context) {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		fmt.Printf("[GetSettings] rows.Err: %v\n", err)
+		log.Printf("error: GetSettings rows err=%v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read settings", "detail": err.Error()})
 		return
 	}

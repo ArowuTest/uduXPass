@@ -9,30 +9,46 @@ import (
 	"github.com/uduxpass/backend/internal/infrastructure/pdf"
 )
 
-// SendTicketPDFEmail sends ticket PDFs to the customer
-// Note: tickets must have OrderLine relation preloaded with TicketTier
-func (s *SMTPEmailService) SendTicketPDFEmail(ctx context.Context, order *entities.Order, tickets []*entities.Ticket, orderLines []*entities.OrderLine, event *entities.Event) error {
+// SendTicketPDFEmail sends ticket PDFs to the customer.
+//
+// TG-02 fix: orderLines from GetByOrderID only populate flat string fields
+// (TicketTierName etc.) — the TicketTier struct pointer is always nil.
+// We now build the TicketTier inline from those flat columns instead of
+// requiring a pre-loaded struct relation, so the nil-pointer guard never
+// fires spuriously.
+//
+// TG-03 fix: the PDF QR code now encodes ticket.QRCodeData (the signed
+// RS256 JWT) not ticket.SerialNumber. A scanner scanning the PDF QR runs
+// the same JWT-verification path as a live scan — no fallback needed.
+func (s *SMTPEmailService) SendTicketPDFEmail(
+	ctx context.Context,
+	order *entities.Order,
+	tickets []*entities.Ticket,
+	orderLines []*entities.OrderLine,
+	event *entities.Event,
+) error {
 	subject := fmt.Sprintf("Your Tickets for %s - Order %s", event.Name, order.Code)
 
-	// Generate PDF for each ticket
 	pdfGenerator := pdf.NewTicketPDFGenerator()
 	attachments := make([]EmailAttachment, 0, len(tickets))
 
 	for i, ticket := range tickets {
-		// Find the corresponding order line for this ticket
-		var orderLine *entities.OrderLine
+		// Find matching order line by OrderLineID
+		var tierName string
+		var tierPrice float64
 		for _, ol := range orderLines {
 			if ol.ID == ticket.OrderLineID {
-				orderLine = ol
+				// TG-02 fix: use flat denormalised columns — TicketTierName and
+				// TicketTierPrice — populated by the JOIN query in GetByOrderID.
+				tierName = ol.TicketTierName
+				tierPrice = ol.TicketTierPrice
 				break
 			}
 		}
-		
-		if orderLine == nil || orderLine.TicketTier == nil {
-			return fmt.Errorf("order line or ticket tier not found for ticket %s", ticket.ID.String())
+		if tierName == "" {
+			tierName = "General Admission" // safe fallback
 		}
-		
-		// Prepare ticket data
+
 		cFN := ""
 		if order.CustomerFirstName != nil {
 			cFN = *order.CustomerFirstName
@@ -45,15 +61,25 @@ func (s *SMTPEmailService) SendTicketPDFEmail(ctx context.Context, order *entiti
 		if order.CustomerEmail != nil {
 			cEM = *order.CustomerEmail
 		}
+
+		// TG-03 fix: encode the signed JWT (QRCodeData) in the PDF QR image,
+		// not the plain serial number. Scanners verify the JWT signature on scan.
+		qrContent := ticket.QRCodeData
+		if qrContent == "" {
+			// Fallback to serial number if JWT somehow missing (should not happen)
+			qrContent = ticket.SerialNumber
+		}
+
 		ticketData := pdf.TicketData{
 			TicketID:      ticket.ID.String(),
-			QRCode:        ticket.SerialNumber,
+			QRCode:        qrContent,
+			SerialNumber:  ticket.SerialNumber,
 			EventName:     event.Name,
 			EventDate:     event.EventDate,
 			VenueName:     event.VenueName,
 			VenueAddress:  event.VenueAddress,
-			TierName:      orderLine.TicketTier.Name,
-			Price:         orderLine.TicketTier.Price,
+			TierName:      tierName,
+			Price:         tierPrice,
 			CustomerName:  cFN + " " + cLN,
 			CustomerEmail: cEM,
 			OrderID:       order.Code,
@@ -61,14 +87,12 @@ func (s *SMTPEmailService) SendTicketPDFEmail(ctx context.Context, order *entiti
 			TotalTickets:  len(tickets),
 		}
 
-		// Generate PDF
 		pdfBytes, err := pdfGenerator.GenerateTicketPDF(ticketData)
 		if err != nil {
-			return fmt.Errorf("failed to generate PDF for ticket %s: %w", ticket.ID.String(), err)
+			return fmt.Errorf("failed to generate PDF for ticket %s: %w", ticket.SerialNumber, err)
 		}
 
-		// Add to attachments
-		filename := fmt.Sprintf("ticket_%d_%s.pdf", i+1, ticket.SerialNumber[:8])
+		filename := fmt.Sprintf("ticket_%d_%s.pdf", i+1, ticket.SerialNumber)
 		attachments = append(attachments, EmailAttachment{
 			Filename:    filename,
 			ContentType: "application/pdf",
@@ -76,7 +100,6 @@ func (s *SMTPEmailService) SendTicketPDFEmail(ctx context.Context, order *entiti
 		})
 	}
 
-	// Prepare email body
 	customerFN := ""
 	if order.CustomerFirstName != nil {
 		customerFN = *order.CustomerFirstName
@@ -90,6 +113,10 @@ func (s *SMTPEmailService) SendTicketPDFEmail(ctx context.Context, order *entiti
 		customerEM = *order.CustomerEmail
 	}
 	customerName := customerFN + " " + customerLN
+	if customerName == " " {
+		customerName = customerEM // EML-04 fix: avoid "Hi  ,"
+	}
+
 	data := map[string]interface{}{
 		"OrderCode":    order.Code,
 		"CustomerName": customerName,
@@ -104,11 +131,9 @@ func (s *SMTPEmailService) SendTicketPDFEmail(ctx context.Context, order *entiti
 
 	body, err := s.renderTemplate("ticket_pdf_email.html", data)
 	if err != nil {
-		// Use fallback template if custom template doesn't exist
 		body = s.getTicketPDFEmailTemplate(data)
 	}
 
-	// Send email with PDF attachments
 	return s.sendEmailWithAttachments(customerEM, subject, body, attachments)
 }
 
@@ -126,9 +151,7 @@ func (s *SMTPEmailService) getTicketPDFEmailTemplate(data map[string]interface{}
         .ticket-info { background: white; padding: 20px; margin: 20px 0; border-radius: 8px; border-left: 4px solid #0066cc; }
         .info-row { margin: 10px 0; }
         .label { font-weight: bold; color: #666; }
-        .value { color: #333; }
         .footer { text-align: center; margin-top: 30px; padding: 20px; color: #999; font-size: 12px; }
-        .button { display: inline-block; padding: 12px 30px; background: #0066cc; color: white; text-decoration: none; border-radius: 5px; margin: 20px 0; }
     </style>
 </head>
 <body>
@@ -136,71 +159,25 @@ func (s *SMTPEmailService) getTicketPDFEmailTemplate(data map[string]interface{}
         <h1>🎫 Your Tickets Are Ready!</h1>
         <p>Order Confirmation: %s</p>
     </div>
-    
     <div class="content">
         <p>Hi %s,</p>
-        
         <p>Thank you for your purchase! Your tickets for <strong>%s</strong> are attached to this email as PDF files.</p>
-        
         <div class="ticket-info">
             <h3>Event Details</h3>
-            <div class="info-row">
-                <span class="label">Event:</span>
-                <span class="value">%s</span>
-            </div>
-            <div class="info-row">
-                <span class="label">Date & Time:</span>
-                <span class="value">%s</span>
-            </div>
-            <div class="info-row">
-                <span class="label">Venue:</span>
-                <span class="value">%s</span>
-            </div>
-            <div class="info-row">
-                <span class="label">Address:</span>
-                <span class="value">%s</span>
-            </div>
-            <div class="info-row">
-                <span class="label">Number of Tickets:</span>
-                <span class="value">%d</span>
-            </div>
-            <div class="info-row">
-                <span class="label">Total Paid:</span>
-                <span class="value">₦%.2f</span>
-            </div>
+            <div class="info-row"><span class="label">Event:</span> %s</div>
+            <div class="info-row"><span class="label">Date:</span> %s</div>
+            <div class="info-row"><span class="label">Venue:</span> %s, %s</div>
+            <div class="info-row"><span class="label">Tickets:</span> %d</div>
+            <div class="info-row"><span class="label">Total:</span> ₦%.2f</div>
         </div>
-        
-        <h3>📎 Attached Files</h3>
-        <p>You will find %d PDF ticket(s) attached to this email. Each ticket contains:</p>
-        <ul>
-            <li>✓ QR code for entry validation</li>
-            <li>✓ Event details and venue information</li>
-            <li>✓ Ticket holder information</li>
-            <li>✓ Important entry instructions</li>
-        </ul>
-        
-        <h3>📱 How to Use Your Tickets</h3>
-        <ol>
-            <li>Download and save the PDF tickets to your device</li>
-            <li>You can print them or show them on your mobile device</li>
-            <li>Present the QR code at the venue entrance for scanning</li>
-            <li>Each ticket is valid for one entry only</li>
-        </ol>
-        
-        <p><strong>Important:</strong> Please arrive early to avoid queues. Doors open 1 hour before the event starts.</p>
-        
-        <p>If you have any questions or need assistance, please don't hesitate to contact our support team.</p>
-        
+        <p>Each PDF ticket contains a QR code for venue entry. Present it printed or on your mobile device.</p>
         <p>Enjoy the event! 🎉</p>
     </div>
-    
     <div class="footer">
-        <p>Powered by uduXPass - Enterprise Ticketing Platform</p>
-        <p>&copy; %d uduXPass. All rights reserved.</p>
+        <p>Powered by uduXPass &copy; %d</p>
     </div>
 </body>
-</html>
-`,
+</html>`,
 		data["OrderCode"],
 		data["CustomerName"],
 		data["EventName"],
@@ -210,7 +187,6 @@ func (s *SMTPEmailService) getTicketPDFEmailTemplate(data map[string]interface{}
 		data["VenueAddress"],
 		data["TicketCount"],
 		data["Total"],
-		data["TicketCount"],
 		data["Year"],
 	)
 }

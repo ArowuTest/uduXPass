@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -760,7 +761,7 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 	// Fetch active ticket tiers for this event
 	tiers, err := s.dbManager.TicketTiers().GetActiveByEvent(ctx, dbEvent.ID)
 	if err != nil {
-		fmt.Printf("Warning: Failed to fetch ticket tiers for event %s: %v\n", dbEvent.ID, err)
+		log.Printf("warn: fetch ticket tiers event=%s err=%v", dbEvent.ID, err)
 		tiers = []*entities.TicketTier{}
 	}
 

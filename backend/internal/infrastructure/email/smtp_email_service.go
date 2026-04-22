@@ -170,8 +170,7 @@ func (s *SMTPEmailService) SendPasswordResetEmail(ctx context.Context, email, re
 func (s *SMTPEmailService) sendEmail(to, subject, body string) error {
 	// If SMTP is not configured, log and return (dev mode)
 	if s.host == "" || s.port == "" {
-		fmt.Printf("[Email Service] Would send email to %s: %s\n", to, subject)
-		fmt.Printf("[Email Service] Body preview: %s\n", body[:min(len(body), 200)])
+
 		return nil
 	}
 	
@@ -192,8 +191,6 @@ func (s *SMTPEmailService) sendEmail(to, subject, body string) error {
 	if err != nil {
 		return fmt.Errorf("failed to send email: %w", err)
 	}
-	
-	fmt.Printf("[Email Service] Successfully sent email to %s: %s\n", to, subject)
 	return nil
 }
 
@@ -429,11 +426,4 @@ func (s *SMTPEmailService) renderPasswordResetTemplate(data interface{}) (string
 	}
 	
 	return buf.String(), nil
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

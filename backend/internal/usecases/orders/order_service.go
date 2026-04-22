@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"log"
 	"context"
 	"fmt"
 	"time"
@@ -430,7 +431,7 @@ func (s *OrderService) ProcessExpiredOrders(ctx context.Context) error {
 	for _, order := range expiredOrders {
 		if err := s.ExpireOrder(ctx, order.ID); err != nil {
 			// Log error but continue processing other orders
-			fmt.Printf("Failed to expire order %s: %v\n", order.ID, err)
+			log.Printf("warn: expire order id=%s err=%v", order.ID, err)
 		}
 	}
 

@@ -21,8 +21,7 @@ type EmailAttachment struct {
 func (s *SMTPEmailService) sendEmailWithAttachments(to, subject, htmlBody string, attachments []EmailAttachment) error {
 	// If SMTP is not configured, log and return (dev mode)
 	if s.host == "" || s.port == "" {
-		fmt.Printf("[Email Service] Would send email with %d attachments to %s: %s\n", len(attachments), to, subject)
-		fmt.Printf("[Email Service] Body preview: %s\n", htmlBody[:min(len(htmlBody), 200)])
+
 		return nil
 	}
 
@@ -105,7 +104,5 @@ func (s *SMTPEmailService) sendEmailWithAttachments(to, subject, htmlBody string
 	if err != nil {
 		return fmt.Errorf("failed to send email: %w", err)
 	}
-
-	fmt.Printf("[Email Service] Successfully sent email with %d attachments to %s: %s\n", len(attachments), to, subject)
 	return nil
 }

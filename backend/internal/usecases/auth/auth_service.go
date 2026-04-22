@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"log"
 	"context"
 	"fmt"
 	"time"
@@ -164,13 +165,13 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest) (*AuthRespon
 	// Reset failed attempts on successful login
 	if err := s.userRepo.ResetFailedAttempts(ctx, user.ID); err != nil {
 		// Log error but don't fail the login
-		fmt.Printf("Failed to reset failed attempts for user %s: %v\n", user.ID, err)
+		log.Printf("warn: reset failed attempts user=%s err=%v", user.ID, err)
 	}
 
 	// Update last login
 	if err := s.userRepo.UpdateLastLogin(ctx, user.ID); err != nil {
 		// Log error but don't fail the login
-		fmt.Printf("Failed to update last login for user %s: %v\n", user.ID, err)
+		log.Printf("warn: update last login user=%s err=%v", user.ID, err)
 	}
 
 	// Generate tokens

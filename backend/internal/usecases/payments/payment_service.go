@@ -1,6 +1,7 @@
 package payments
 
 import (
+	"log"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -163,10 +164,10 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 		// ISSUE-023 fix: MarkFailed() return value was silently discarded
 		if markErr := payment.MarkFailed(); markErr != nil {
 			// Payment may already be non-pending (e.g., retried) — log and continue
-			fmt.Printf("Warning: could not mark payment %s as failed (status=%s): %v\n",
+			log.Printf("warn: mark payment failed id=%s status=%s err=%v",
 				payment.ID, payment.Status, markErr)
 		} else if updateErr := s.paymentRepo.Update(ctx, payment); updateErr != nil {
-			fmt.Printf("Warning: could not persist failed status for payment %s: %v\n",
+			log.Printf("warn: persist failed payment id=%s err=%v",
 				payment.ID, updateErr)
 		}
 		return nil, fmt.Errorf("failed to initiate payment: %w", err)
@@ -462,7 +463,7 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 			qrImageBase64, err := s.qrGenerator.GenerateQRCodeBase64(qrCodeData)
 			if err != nil {
 				// Log but don't fail — frontend can regenerate client-side if needed
-				fmt.Printf("Warning: failed to generate QR image for ticket %s: %v\n", serialNumber, err)
+				log.Printf("warn: generate QR image ticket=%s err=%v", serialNumber, err)
 			} else {
 				ticket.QRCodeImageURL = &qrImageBase64
 			}
@@ -499,13 +500,13 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 		// EML-01: catch any panic inside the email goroutine so it never takes down the server.
 		defer func() {
 			if r := recover(); r != nil {
-				fmt.Printf("[ERROR] panic in ticket PDF email goroutine for order %s: %v\n", orderCopy.Code, r)
+				log.Printf("error: panic in ticket PDF email goroutine order=%s recover=%v", orderCopy.Code, r)
 			}
 		}()
 
 		eventUUID, err := uuid.Parse(orderCopy.EventID)
 		if err != nil {
-			fmt.Printf("[WARN] invalid event ID for order %s: %v\n", orderCopy.Code, err)
+			log.Printf("warn: invalid event ID order=%s err=%v", orderCopy.Code, err)
 			return
 		}
 

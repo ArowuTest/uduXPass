@@ -1,7 +1,7 @@
 package middleware
 
 import (
-	"fmt"
+	"log"
 	"net/http"
 	"strings"
 
@@ -125,7 +125,7 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 		c.Set("admin_id", admin.ID)
 		c.Set("admin_email", admin.Email)
 		c.Set("admin_role", admin.Role)
-		fmt.Printf("Permissions type: %T\n", admin.Permissions)
+		log.Printf("debug: permissions type=%T", admin.Permissions)
 c.Set("admin_permissions", admin.Permissions)
 		c.Set("admin", admin)
 		
@@ -354,7 +354,7 @@ func (m *AdminAuthMiddleware) OptionalAuth() gin.HandlerFunc {
 		c.Set("admin_id", admin.ID)
 		c.Set("admin_email", admin.Email)
 		c.Set("admin_role", admin.Role)
-		fmt.Printf("Permissions type: %T\n", admin.Permissions)
+		log.Printf("debug: permissions type=%T", admin.Permissions)
 c.Set("admin_permissions", admin.Permissions)
 		c.Set("admin", admin)
 		
