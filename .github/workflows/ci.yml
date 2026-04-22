@@ -61,7 +61,8 @@ jobs:
       - name: Build binary
         run: go build -o /dev/null ./cmd/main.go
 
-  # ── Frontend: type-check + lint + build ────────────────────────────────────
+  # ── Frontend (Next.js): type-check + lint + build ──────────────────────────
+  # Covers: user portal + admin portal (uduxpass-web/)
   frontend:
     name: Frontend (Next.js)
     runs-on: ubuntu-latest
@@ -89,16 +90,46 @@ jobs:
 
       - name: Build
         env:
-          NEXT_PUBLIC_API_URL:  https://api.uduxpass.com/api/v1
-          NEXT_PUBLIC_APP_URL:  https://uduxpass.com
+          NEXT_PUBLIC_API_URL:     https://api.uduxpass.com/api/v1
+          NEXT_PUBLIC_APP_URL:     https://uduxpass.com
           NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+
+  # ── Scanner PWA: type-check + build ───────────────────────────────────────
+  # Covers: gate scanner app (uduxpass-scanner-app/) — Vite React PWA
+  # Deployed separately at scanner.uduxpass.com
+  scanner:
+    name: Scanner PWA (Vite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: uduxpass-scanner-app
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: uduxpass-scanner-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript check
+        run: npm run check
+
+      - name: Build
+        env:
+          VITE_API_BASE_URL: https://api.uduxpass.com
         run: npm run build
 
   # ── Docker image — dry-run build (no push) ─────────────────────────────────
   docker:
     name: Docker build
     runs-on: ubuntu-latest
-    needs: [backend, frontend]
+    needs: [backend, frontend, scanner]
     # Only on pushes to main (not PRs) to keep PR checks fast
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
@@ -132,3 +163,16 @@ jobs:
           cache-from: type=gha
           cache-to:   type=gha,mode=max
           tags:       uduxpass-frontend:${{ github.sha }}
+
+      # ── Scanner PWA image ──────────────────────────────────────────────────
+      - name: Build scanner image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context:    uduxpass-scanner-app
+          file:       uduxpass-scanner-app/Dockerfile
+          push:       false
+          build-args: |
+            VITE_API_BASE_URL=https://api.uduxpass.com
+          cache-from: type=gha
+          cache-to:   type=gha,mode=max
+          tags:       uduxpass-scanner:${{ github.sha }}

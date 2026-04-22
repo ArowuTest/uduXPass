@@ -118,7 +118,7 @@ services:
       retries: 5
 
   # ──────────────────────────────────────────────────────────────────────────
-  # Next.js Frontend — unified app (user portal + admin + scanner PWA)
+  # Next.js Frontend — user portal + admin portal
   # ──────────────────────────────────────────────────────────────────────────
   web:
     build:
@@ -141,6 +141,33 @@ services:
       - "3000:3000"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Scanner PWA — dedicated gate scanner app (Vite React + Service Worker)
+  # Deployed at scanner.uduxpass.com in production.
+  # In local dev: http://localhost:3001
+  # ──────────────────────────────────────────────────────────────────────────
+  scanner:
+    build:
+      context: ./uduxpass-scanner-app
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: http://localhost:8080
+    container_name: uduxpass_scanner
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      PORT:     3001
+      NODE_ENV: production
+    ports:
+      - "3001:3001"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/ || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3

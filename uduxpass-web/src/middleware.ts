@@ -7,25 +7,26 @@
  * ISSUE-011 fix: security headers applied to every response at the edge.
  *
  * Route protection matrix:
- *   /admin/*          → requires admin_access_token cookie  → /admin/login
- *   /dashboard        → requires access_token cookie        → /auth/login
- *   /orders/*         → requires access_token cookie        → /auth/login
- *   /tickets/*        → requires access_token cookie        → /auth/login
- *   /checkout         → requires access_token cookie        → /auth/login
- *   /scanner/*        → requires scanner_token cookie       → /scanner/login
- *   everything else   → security headers only, pass through
+ *   /admin/*     → requires admin_access_token cookie  → /admin/login
+ *   /dashboard   → requires access_token cookie        → /auth/login
+ *   /orders/*    → requires access_token cookie        → /auth/login
+ *   /tickets/*   → requires access_token cookie        → /auth/login
+ *   /checkout    → requires access_token cookie        → /auth/login
+ *   everything else → security headers only, pass through
+ *
+ * Note: /scanner/* routes are NOT handled here.
+ * The scanner is a separate PWA (uduxpass-scanner-app) deployed independently
+ * at scanner.uduxpass.com — it manages its own authentication.
  */
 import { NextRequest, NextResponse } from "next/server";
 
 // ── Route pattern constants ────────────────────────────────────────────────
-const ADMIN_ROUTES    = /^\/admin(?!\/login)/;
-const USER_ROUTES     = /^\/(dashboard|orders|tickets|checkout)(\/|$)/;
-const SCANNER_ROUTES  = /^\/scanner(?!\/(login|validation-success|validation-error))/;
+const ADMIN_ROUTES = /^\/admin(?!\/login)/;
+const USER_ROUTES  = /^\/(dashboard|orders|tickets|checkout)(\/|$)/;
 
 // ── Cookie name constants ─────────────────────────────────────────────────
-const COOKIE_ADMIN   = "admin_access_token";
-const COOKIE_USER    = "access_token";
-const COOKIE_SCANNER = "scanner_token";
+const COOKIE_ADMIN = "admin_access_token";
+const COOKIE_USER  = "access_token";
 
 /** Rudimentary JWT shape check — three base64url segments separated by dots. */
 function looksLikeJWT(token: string): boolean {
@@ -59,16 +60,6 @@ export function middleware(request: NextRequest): NextResponse {
     }
   }
 
-  // ── Scanner route guard ──────────────────────────────────────────────────
-  if (SCANNER_ROUTES.test(pathname)) {
-    const token = request.cookies.get(COOKIE_SCANNER)?.value ?? "";
-    if (!token || !looksLikeJWT(token)) {
-      const dest = new URL("/scanner/login", request.url);
-      dest.searchParams.set("redirect", pathname);
-      return addSecurityHeaders(NextResponse.redirect(dest));
-    }
-  }
-
   // ── Pass through with security headers ───────────────────────────────────
   return addSecurityHeaders(NextResponse.next());
 }
@@ -87,11 +78,12 @@ function addSecurityHeaders(response: NextResponse): NextResponse {
     "Content-Security-Policy",
     [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",  // unsafe-eval needed by Next.js dev
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https:",
       "font-src 'self' data:",
       "connect-src 'self' https://api.uduxpass.com https://api.paystack.co",
+      "frame-src https://checkout.paystack.com",
       "frame-ancestors 'none'",
     ].join("; ")
   );
@@ -110,11 +102,7 @@ export const config = {
      * Match all request paths EXCEPT:
      * - _next/static  (Next.js static files)
      * - _next/image   (Next.js image optimisation)
-     * - favicon.ico
-     * - Any static assets in /public (svg, png, jpg, ico, webp)
-     *
-     * Using a negative lookahead so middleware still runs for API routes,
-     * page routes, and dynamic segments.
+     * - favicon.ico and public static assets
      */
     "/((?!_next/static|_next/image|favicon\\.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
