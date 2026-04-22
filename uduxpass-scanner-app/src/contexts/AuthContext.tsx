@@ -26,16 +26,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     // Check for existing auth on mount
-    const token = localStorage.getItem('scanner_token');
-    const savedScanner = localStorage.getItem('scanner_user');
+    const token = sessionStorage.getItem('scanner_token');
+    const savedScanner = sessionStorage.getItem('scanner_user');
     
     if (token && savedScanner) {
       try {
         setScanner(JSON.parse(savedScanner));
       } catch (error) {
         console.error('Failed to parse saved scanner:', error);
-        localStorage.removeItem('scanner_token');
-        localStorage.removeItem('scanner_user');
+        sessionStorage.removeItem('scanner_token');
+        sessionStorage.removeItem('scanner_user');
       }
     }
     
@@ -44,11 +44,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (data: LoginRequest) => {
     const response = await scannerApi.login(data);
-    localStorage.setItem('scanner_token', response.access_token);
+    sessionStorage.setItem('scanner_token', response.access_token);
     if (response.refresh_token) {
-      localStorage.setItem('scanner_refresh_token', response.refresh_token);
+      sessionStorage.setItem('scanner_refresh_token', response.refresh_token);
     }
-    localStorage.setItem('scanner_user', JSON.stringify(response.scanner));
+    sessionStorage.setItem('scanner_user', JSON.stringify(response.scanner));
     setScanner(response.scanner);
   };
 

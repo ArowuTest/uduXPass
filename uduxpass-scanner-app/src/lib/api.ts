@@ -14,7 +14,7 @@ const api = axios.create({
 
 // ─── Request interceptor: attach access token ─────────────────────────────────
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('scanner_token');
+  const token = sessionStorage.getItem('scanner_token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -51,12 +51,12 @@ api.interceptors.response.use(
       originalRequest._retry = true;
       isRefreshing = true;
 
-      const refreshToken = localStorage.getItem('scanner_refresh_token');
+      const refreshToken = sessionStorage.getItem('scanner_refresh_token');
       if (!refreshToken) {
         // No refresh token — clear auth and redirect
-        localStorage.removeItem('scanner_token');
-        localStorage.removeItem('scanner_refresh_token');
-        localStorage.removeItem('scanner_user');
+        sessionStorage.removeItem('scanner_token');
+        sessionStorage.removeItem('scanner_refresh_token');
+        sessionStorage.removeItem('scanner_user');
         window.location.href = '/login';
         return Promise.reject(error);
       }
@@ -68,9 +68,9 @@ api.interceptors.response.use(
         const newToken = response.data?.access_token || response.data?.data?.access_token;
         if (!newToken) throw new Error('No token in refresh response');
 
-        localStorage.setItem('scanner_token', newToken);
+        sessionStorage.setItem('scanner_token', newToken);
         if (response.data?.refresh_token) {
-          localStorage.setItem('scanner_refresh_token', response.data.refresh_token);
+          sessionStorage.setItem('scanner_refresh_token', response.data.refresh_token);
         }
         api.defaults.headers.common.Authorization = `Bearer ${newToken}`;
         processQueue(null, newToken);
@@ -78,9 +78,9 @@ api.interceptors.response.use(
         return api(originalRequest);
       } catch (refreshError) {
         processQueue(refreshError, null);
-        localStorage.removeItem('scanner_token');
-        localStorage.removeItem('scanner_refresh_token');
-        localStorage.removeItem('scanner_user');
+        sessionStorage.removeItem('scanner_token');
+        sessionStorage.removeItem('scanner_refresh_token');
+        sessionStorage.removeItem('scanner_user');
         window.location.href = '/login';
         return Promise.reject(refreshError);
       } finally {
@@ -200,9 +200,9 @@ export const scannerApi = {
   },
 
   logout: () => {
-    localStorage.removeItem('scanner_token');
-    localStorage.removeItem('scanner_refresh_token');
-    localStorage.removeItem('scanner_user');
+    sessionStorage.removeItem('scanner_token');
+    sessionStorage.removeItem('scanner_refresh_token');
+    sessionStorage.removeItem('scanner_user');
   },
 
   // Events - backend returns {success: true, data: {events: [...]}}

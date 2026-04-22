@@ -129,7 +129,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	if paystackSecretKey == "" || paystackPublicKey == "" {
 		panic("PAYSTACK_SECRET_KEY and PAYSTACK_PUBLIC_KEY must be set in the .env file")
 	}
-	frontendURL := getEnv("FRONTEND_URL", "http://localhost:5173")
+	frontendURL := getEnv("FRONTEND_URL", "http://localhost:3000")
 	_ = paystackPublicKey // stored for future use
 	paystackProvider := payments.NewPaystackProvider(paystackSecretKey)
 
@@ -332,16 +332,23 @@ func (s *Server) setupRoutes() {
 				email.POST("/register", s.authHandler.RegisterEmailUser)
 				email.POST("/login", s.authHandler.LoginEmailUser)
 			}
-			
+
+			// GAP-1: Convenience aliases — frontend calls these shorter paths
+			auth.POST("/register", s.authHandler.RegisterEmailUser) // alias for /auth/email/register
+			auth.POST("/login",    s.authHandler.LoginEmailUser)    // alias for /auth/email/login
+
 			// MoMo authentication
 			momo := auth.Group("/momo")
 			{
 				momo.POST("/initiate", s.authHandler.InitiateMoMoAuth)
 				momo.POST("/verify", s.authHandler.VerifyMoMoOTP)
 			}
-			
+
 			// Token refresh
 			auth.POST("/refresh", s.authHandler.RefreshToken)
+
+			// GAP-1: User logout — clears HttpOnly refresh-token cookie
+			auth.POST("/logout", s.handleUserLogout)
 		}
 		
 		// Public events routes
@@ -349,6 +356,7 @@ func (s *Server) setupRoutes() {
 		{
 			events.GET("", s.handleGetEvents)
 			events.GET("/:id", s.handleGetEvent)
+			events.GET("/:id/tiers", s.handleGetEventTiers) // GAP-8: explicit tiers endpoint
 		}
 		
 		// Public categories route
@@ -663,6 +671,104 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 }
 
 // Handler functions (temporary implementations until proper handlers are connected)
+
+
+// handleGetEventTiers returns active ticket tiers for a public event.
+// GAP-8: provides the /v1/events/:id/tiers endpoint the frontend API client declares.
+func (s *Server) handleGetEventTiers(c *gin.Context) {
+	ctx := c.Request.Context()
+	eventIDStr := c.Param("id")
+
+	// Accept UUID or slug — mirrors handleGetEvent lookup logic
+	var dbEvent *entities.Event
+	var err error
+	if eventID, parseErr := uuid.Parse(eventIDStr); parseErr == nil {
+		dbEvent, err = s.dbManager.Events().GetByID(ctx, eventID)
+	} else {
+		dbEvent, err = s.dbManager.Events().GetBySlugAny(ctx, eventIDStr)
+	}
+	if err != nil {
+		if isNotFoundError(err) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load event"})
+		}
+		return
+	}
+
+	tiers, err := s.dbManager.TicketTiers().GetActiveByEvent(ctx, dbEvent.ID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load tiers"})
+		return
+	}
+
+	type tierResp struct {
+		ID          string  `json:"id"`
+		Name        string  `json:"name"`
+		Description *string `json:"description,omitempty"`
+		Price       float64 `json:"price"`
+		Currency    string  `json:"currency"`
+		Quota       int     `json:"quota"`
+		Sold        int     `json:"sold"`
+		Available   int     `json:"available"`
+		MinPerOrder int     `json:"min_per_order"`
+		MaxPerOrder int     `json:"max_per_order"`
+		SaleStart   *string `json:"sale_start,omitempty"`
+		SaleEnd     *string `json:"sale_end,omitempty"`
+		IsOnSale    bool    `json:"is_on_sale"`
+	}
+	out := make([]tierResp, len(tiers))
+	for i, t := range tiers {
+		avail := t.Quota - t.Sold
+		if avail < 0 {
+			avail = 0
+		}
+		var saleStart, saleEnd *string
+		if t.SaleStart != nil {
+			formatted := t.SaleStart.Format(time.RFC3339)
+			saleStart = &formatted
+		}
+		if t.SaleEnd != nil {
+			formatted := t.SaleEnd.Format(time.RFC3339)
+			saleEnd = &formatted
+		}
+		out[i] = tierResp{
+			ID:          t.ID.String(),
+			Name:        t.Name,
+			Description: t.Description,
+			Price:       t.Price,
+			Currency:    t.Currency,
+			Quota:       t.Quota,
+			Sold:        t.Sold,
+			Available:   avail,
+			MinPerOrder: t.MinPurchase,
+			MaxPerOrder: t.MaxPurchase,
+			SaleStart:   saleStart,
+			SaleEnd:     saleEnd,
+			IsOnSale:    t.IsOnSale(),
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": out})
+}
+
+// handleUserLogout clears the HttpOnly refresh-token cookie and confirms logout.
+// GAP-1 fix: user-facing /auth/logout was missing — only admin and scanner had logout routes.
+// GAP-2 fix: clears the refresh_token cookie so the browser cannot reuse it.
+func (s *Server) handleUserLogout(c *gin.Context) {
+	// Expire the refresh-token cookie immediately
+	isProd := s.config.Environment == "production"
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     "refresh_token",
+		Value:    "",
+		Path:     "/v1/auth",
+		MaxAge:   -1, // expire immediately
+		HttpOnly: true,
+		Secure:   isProd,
+		SameSite: http.SameSiteStrictMode,
+	})
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "logged out"})
+}
+
 
 func (s *Server) handleHealth(c *gin.Context) {
 	// Check database health
@@ -1264,8 +1370,8 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 	}
 	// Set callback URL to frontend order confirmation page if not provided
 	if req.CallbackURL == "" {
-		frontendURL := getEnv("FRONTEND_URL", "http://localhost:5173")
-		req.CallbackURL = frontendURL + "/order-confirmation/" + req.OrderID.String()
+		frontendURL := getEnv("FRONTEND_URL", "http://localhost:3000")
+		req.CallbackURL = frontendURL + "/orders/" + req.OrderID.String() + "/confirmation"
 	}
 	// Populate CustomerInfo from the order when not provided in the request
 	if req.CustomerInfo.Email == "" && req.OrderID != uuid.Nil {

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"time"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -73,8 +74,26 @@ func (h *AuthHandler) LoginEmailUser(c *gin.Context) {
 		handleError(c, err)
 		return
 	}
-	
-	c.JSON(http.StatusOK, response)
+
+	// GAP-2: Set HttpOnly SameSite=Strict refresh-token cookie so the Next.js
+	// frontend can silently refresh without ever reading the token in JS.
+	// Also keeps refresh_token in JSON body for backwards-compatibility with
+	// non-browser clients (mobile, scanner app).
+	isProd := c.GetHeader("X-Forwarded-Proto") == "https"
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     "refresh_token",
+		Value:    response.RefreshToken,
+		Path:     "/v1/auth",
+		MaxAge:   int((7 * 24 * time.Hour).Seconds()), // 7 days
+		HttpOnly: true,
+		Secure:   isProd,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    response,
+	})
 }
 
 	// InitiateMoMoAuth handles MoMo authentication initiation
@@ -154,36 +173,45 @@ func (h *AuthHandler) VerifyMoMoOTP(c *gin.Context) {
 	})
 }
 
-// RefreshToken handles token refresh
+// RefreshToken handles token refresh.
+// GAP-2: accepts refresh token from HttpOnly cookie (Next.js web) OR JSON body (mobile/scanner).
 func (h *AuthHandler) RefreshToken(c *gin.Context) {
-	var req struct {
-		RefreshToken string `json:"refresh_token" validate:"required"`
+	// 1. Try HttpOnly cookie (Next.js sends this automatically via withCredentials)
+	refreshToken := ""
+	if cookie, err := c.Cookie("refresh_token"); err == nil && cookie != "" {
+		refreshToken = cookie
 	}
-	
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid request format",
-			"details": err.Error(),
-		})
-		return
+	// 2. Fall back to JSON body (scanner PWA, mobile app, API clients)
+	if refreshToken == "" {
+		var req struct {
+			RefreshToken string `json:"refresh_token"`
+		}
+		_ = c.ShouldBindJSON(&req)
+		refreshToken = req.RefreshToken
 	}
-	
-	// Validate request
-	if err := validateStruct(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Validation failed",
-			"details": err.Error(),
-		})
+	if refreshToken == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "refresh token required — send in cookie or body"})
 		return
 	}
 
-	// ISSUE-007 fix: wire the use-case layer (was returning 501)
-	response, err := h.authService.RefreshToken(c.Request.Context(), req.RefreshToken)
+	response, err := h.authService.RefreshToken(c.Request.Context(), refreshToken)
 	if err != nil {
 		handleError(c, err)
 		return
 	}
 
-	c.JSON(http.StatusOK, response)
+	// Rotate cookie so every refresh extends the session
+	isProd := c.GetHeader("X-Forwarded-Proto") == "https"
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     "refresh_token",
+		Value:    response.RefreshToken,
+		Path:     "/v1/auth",
+		MaxAge:   int((7 * 24 * time.Hour).Seconds()),
+		HttpOnly: true,
+		Secure:   isProd,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
 }
 

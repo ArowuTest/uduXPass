@@ -31,6 +31,10 @@ export default function AdminLoginPage() {
     try {
       const res = await adminApi.login(email, password);
       useAuthStore.getState().setAdminToken(res.data.data.access_token);
+      // GAP-4: Write admin_access_token cookie so Edge Middleware can protect /admin/* routes
+      // server-side. HttpOnly=false intentionally — middleware.ts (Edge runtime) needs to read it.
+      const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
+      document.cookie = `admin_access_token=${res.data.data.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
       if (res.data.data.admin && typeof window !== "undefined")
         sessionStorage.setItem("adminUser", JSON.stringify(res.data.data.admin));
       toast.success("Welcome, Admin!");
@@ -53,6 +57,10 @@ export default function AdminLoginPage() {
     try {
       const res = await adminApi.login(email, password, totp);
       useAuthStore.getState().setAdminToken(res.data.data.access_token);
+      // GAP-4: Write admin_access_token cookie so Edge Middleware can protect /admin/* routes
+      // server-side. HttpOnly=false intentionally — middleware.ts (Edge runtime) needs to read it.
+      const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
+      document.cookie = `admin_access_token=${res.data.data.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
       if (res.data.data.admin && typeof window !== "undefined")
         sessionStorage.setItem("adminUser", JSON.stringify(res.data.data.admin));
       toast.success("Welcome, Admin!");
