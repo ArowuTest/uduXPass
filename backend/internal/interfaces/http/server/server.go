@@ -123,11 +123,12 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	emailService := email.NewSMTPEmailService()
 	
 	// Initialize payment providers
-	// Keys MUST be set in .env — no hardcoded fallbacks allowed
+	// Keys are required for payment processing. Log a warning if missing (don't panic —
+	// the server should start and serve non-payment endpoints regardless).
 	paystackSecretKey := os.Getenv("PAYSTACK_SECRET_KEY")
 	paystackPublicKey := os.Getenv("PAYSTACK_PUBLIC_KEY")
 	if paystackSecretKey == "" || paystackPublicKey == "" {
-		panic("PAYSTACK_SECRET_KEY and PAYSTACK_PUBLIC_KEY must be set in the .env file")
+		log.Println("WARNING: PAYSTACK_SECRET_KEY or PAYSTACK_PUBLIC_KEY not set — payment endpoints will fail")
 	}
 	frontendURL := getEnv("FRONTEND_URL", "http://localhost:3000")
 	_ = paystackPublicKey // stored for future use

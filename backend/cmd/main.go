@@ -18,7 +18,6 @@ import (
 
 func main() {
 	// ── Health-check probe (used by Docker HEALTHCHECK) ────────────────────
-	// Running the binary with -healthcheck just hits /health and exits.
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
 		port := getEnv("PORT", "8080")
 		url := fmt.Sprintf("http://localhost:%s/health", port)
@@ -41,16 +40,14 @@ func main() {
 		CORSAllowedOrigins: getEnv("CORS_ALLOWED_ORIGINS", "*"),
 	}
 
+	// ── Connect to database (with retry backoff) ───────────────────────────
 	dbManager, err := initializeDatabase()
 	if err != nil {
 		log.Fatalf("Failed to initialize database: %v", err)
 	}
 	defer func() { _ = dbManager.Close() }()
 
-	// PF-02 fix: start background order-expiry job.
-	// Scans for pending orders past their ExpiresAt every minute, marks them
-	// expired, and releases held_count back to ticket_tiers so inventory is
-	// available for other buyers.
+	// ── Start background order-expiry job ──────────────────────────────────
 	orderSvc := orders.NewOrderService(
 		dbManager.Orders(),
 		dbManager.OrderLines(),
@@ -61,24 +58,25 @@ func main() {
 	)
 	go runOrderExpiryJob(orderSvc)
 
+	// ── Start HTTP server ──────────────────────────────────────────────────
 	srv := server.NewServer(config, dbManager)
 
 	addr := fmt.Sprintf("%s:%s", config.Host, config.Port)
 	log.Printf("Starting uduXPass API server on %s", addr)
 
-	// Graceful shutdown on SIGINT / SIGTERM
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+
 	go func() {
 		if err := srv.Start(); err != nil {
 			log.Printf("Server stopped: %v", err)
 		}
 	}()
+
 	<-quit
 	log.Println("Shutting down server...")
 }
 
-// runOrderExpiryJob runs ProcessExpiredOrders every minute for the lifetime of the process.
 func runOrderExpiryJob(svc *orders.OrderService) {
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
@@ -94,6 +92,7 @@ func runOrderExpiryJob(svc *orders.OrderService) {
 func initializeDatabase() (*database.DatabaseManager, error) {
 	// Prefer full DATABASE_URL DSN if set (Render, Railway, etc.)
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		log.Printf("[db] using DATABASE_URL DSN")
 		return database.NewDatabaseManager(dsn)
 	}
 
@@ -107,6 +106,7 @@ func initializeDatabase() (*database.DatabaseManager, error) {
 	databaseURL := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s",
 		host, port, user, password, dbname, sslmode)
 
+	log.Printf("[db] using individual DB_HOST/PORT/USER vars (host=%s dbname=%s)", host, dbname)
 	return database.NewDatabaseManager(databaseURL)
 }
 
