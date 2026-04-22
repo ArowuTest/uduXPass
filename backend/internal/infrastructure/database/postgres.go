@@ -32,20 +32,36 @@ type DatabaseManager struct {
 }
 
 func NewDatabaseManager(databaseURL string) (*DatabaseManager, error) {
-	db, err := sqlx.Connect("postgres", databaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to database: %w", err)
+	// Retry connection with exponential backoff — critical for cloud deployments
+	// where the DB may not be ready when the service container starts.
+	var db *sqlx.DB
+	var err error
+	maxRetries := 10
+	for i := 1; i <= maxRetries; i++ {
+		db, err = sqlx.Open("postgres", databaseURL)
+		if err != nil {
+			return nil, fmt.Errorf("failed to open database: %w", err)
+		}
+		if pingErr := db.Ping(); pingErr == nil {
+			break
+		} else {
+			_ = db.Close()
+			if i == maxRetries {
+				return nil, fmt.Errorf("failed to connect to database after %d attempts: %w", maxRetries, pingErr)
+			}
+			wait := time.Duration(i*i) * time.Second // 1, 4, 9, 16 … seconds
+			if wait > 30*time.Second {
+				wait = 30 * time.Second
+			}
+			fmt.Printf("[db] connection attempt %d/%d failed, retrying in %s...\n", i, maxRetries, wait)
+			time.Sleep(wait)
+		}
 	}
-	
+
 	// Configure connection pool
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(5)
 	db.SetConnMaxLifetime(5 * time.Minute)
-	
-	// Test connection
-	if err := db.Ping(); err != nil {
-		return nil, fmt.Errorf("failed to ping database: %w", err)
-	}
 	
 	return &DatabaseManager{
 		db:                db,
