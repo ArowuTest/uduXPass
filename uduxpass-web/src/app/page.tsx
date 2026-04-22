@@ -24,13 +24,20 @@ export const metadata: Metadata = {
   },
 };
 
+// Force dynamic rendering — this page fetches live event data at request time.
+// Avoids build-time fetch timeouts when the backend is not yet deployed.
+export const dynamic = "force-dynamic";
+
 /* ── Server-side data fetch ── revalidate every 60 s ─────────────────────── */
 async function getFeaturedEvents() {
   try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000); // 5 s max
     const res = await fetch(
       `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080"}/api/v1/events?status=on_sale&limit=6`,
-      { next: { revalidate: 60 } },
+      { next: { revalidate: 60 }, signal: controller.signal },
     );
+    clearTimeout(timeout);
     if (!res.ok) throw new Error("fetch failed");
     const json = await res.json();
     // Accept both array and paginated response shapes
