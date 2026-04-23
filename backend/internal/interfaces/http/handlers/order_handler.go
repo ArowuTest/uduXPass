@@ -31,7 +31,7 @@ func NewOrderHandler(
 // POST /v1/orders
 func (h *OrderHandler) CreateOrder(c *gin.Context) {
 	// Get user ID from context (set by auth middleware)
-	userID, exists := c.Get("userID")
+	userID, exists := c.Get("user_id")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"success": false,
@@ -159,7 +159,7 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 	}
 
 	// Get user ID from context
-	userID, exists := c.Get("userID")
+	userID, exists := c.Get("user_id")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"success": false,
@@ -200,7 +200,7 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 // GetUserOrders retrieves orders for the authenticated user
 // GET /v1/orders
 func (h *OrderHandler) GetUserOrders(c *gin.Context) {
-	userID, exists := c.Get("userID")
+	userID, exists := c.Get("user_id")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"success": false,
@@ -265,7 +265,7 @@ func (h *OrderHandler) CancelOrder(c *gin.Context) {
 	}
 
 	// Get user ID and role from context
-	userID, exists := c.Get("userID")
+	userID, exists := c.Get("user_id")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"success": false,

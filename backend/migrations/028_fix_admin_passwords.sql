@@ -29,14 +29,14 @@ INSERT INTO scanner_users (
 ) VALUES (
     '66666666-6666-6666-6666-666666666666'::uuid,
     'bisi',
-    '$2b$10$N9qo8uLOickgx2ZMRZoMye7FJpf4yxLBO/QYUvTNU6KUq9s7XQMAK',
+    '$2a$10$w67rO8jTyEfIKSk8yyM20ONHr0.xtV93PpvmP3uu1J54k293./J3C',
     'Bisi Okafor',
     'bisi@uduxpass.com',
     'scanner_operator', 'active',
     false, 0, NOW(), NOW()
 )
 ON CONFLICT (username) DO UPDATE SET
-    password_hash = '$2b$10$N9qo8uLOickgx2ZMRZoMye7FJpf4yxLBO/QYUvTNU6KUq9s7XQMAK',
+    password_hash = '$2a$10$w67rO8jTyEfIKSk8yyM20ONHr0.xtV93PpvmP3uu1J54k293./J3C',
     status = 'active',
     must_change_password = false,
     login_attempts = 0,
