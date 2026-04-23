@@ -158,6 +158,8 @@ func repairSchema(dsn string) error {
 		// tickets: qr_code_data holds a signed JWT — can exceed VARCHAR(500); widen to TEXT
 		`ALTER TABLE tickets ALTER COLUMN qr_code_data TYPE TEXT`,
 		// tickets: qr_code_image_url holds a base64 QR image — widen to TEXT
+		//   First drop any btree index that would explode on large TEXT values
+		`DROP INDEX IF EXISTS idx_tickets_qr_image_url`,
 		`ALTER TABLE tickets ALTER COLUMN qr_code_image_url TYPE TEXT`,
 		// default categories
 		`INSERT INTO categories (name, slug, icon, color, display_order) VALUES
