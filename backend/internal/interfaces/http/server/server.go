@@ -826,7 +826,8 @@ func (s *Server) handleGetEvents(c *gin.Context) {
 	
 	response, err := s.eventService.GetPublicEvents(ctx, req)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch events"})
+		log.Printf("[events] GetPublicEvents error: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch events", "detail": err.Error()})
 		return
 	}
 	
