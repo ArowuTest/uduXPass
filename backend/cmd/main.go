@@ -57,6 +57,10 @@ func main() {
 	if migrErr := runMigrations(dsn); migrErr != nil {
 		log.Printf("WARNING: migrations failed: %v — continuing startup", migrErr)
 	}
+	// ── Schema repair: add any columns the API depends on (idempotent) ────
+	if repErr := repairSchema(dsn); repErr != nil {
+		log.Printf("WARNING: schema repair failed: %v — continuing startup", repErr)
+	}
 
 	// ── Start background order-expiry job ──────────────────────────────────
 	orderSvc := orders.NewOrderService(
@@ -89,6 +93,77 @@ func main() {
 }
 
 // ── Auto-migration ─────────────────────────────────────────────────────────
+
+// repairSchema ensures every column that the API's SQL queries reference actually
+// exists in the live database. Each ALTER TABLE is executed individually so that
+// a "duplicate column" error on one column never prevents the others from running.
+// This is idempotent and safe to call on every startup.
+func repairSchema(dsn string) error {
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	stmts := []string{
+		// categories table (needed for category_id FK on events)
+		`CREATE TABLE IF NOT EXISTS categories (
+			id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+			name VARCHAR(100) NOT NULL UNIQUE,
+			slug VARCHAR(100) NOT NULL UNIQUE,
+			description TEXT,
+			icon VARCHAR(50),
+			color VARCHAR(20),
+			is_active BOOLEAN DEFAULT true,
+			display_order INTEGER DEFAULT 0,
+			created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+			updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+		)`,
+		// events: category_id
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS category_id UUID REFERENCES categories(id) ON DELETE SET NULL`,
+		// events: thumbnail_url (migration 021)
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS thumbnail_url VARCHAR(500)`,
+		// events: promo_video_url (migration 021)
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS promo_video_url VARCHAR(500)`,
+		// events: gallery_images (migration 021)
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS gallery_images JSONB DEFAULT '[]'::jsonb`,
+		// events: payment toggles (migration 012)
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS enable_momo BOOLEAN NOT NULL DEFAULT true`,
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS enable_paystack BOOLEAN NOT NULL DEFAULT true`,
+		// ticket_tiers: sold (migration 016)
+		`ALTER TABLE ticket_tiers ADD COLUMN IF NOT EXISTS sold INTEGER NOT NULL DEFAULT 0`,
+		// ticket_tiers: held_count (migration 023)
+		`ALTER TABLE ticket_tiers ADD COLUMN IF NOT EXISTS held_count INTEGER NOT NULL DEFAULT 0`,
+		// ticket_tiers: is_on_sale (migration 023)
+		`ALTER TABLE ticket_tiers ADD COLUMN IF NOT EXISTS is_on_sale BOOLEAN NOT NULL DEFAULT true`,
+		// ticket_tiers: image_url (migration 021)
+		`ALTER TABLE ticket_tiers ADD COLUMN IF NOT EXISTS image_url VARCHAR(500)`,
+		// default categories
+		`INSERT INTO categories (name, slug, icon, color, display_order) VALUES
+			('Music','music','🎵','#FF6B6B',1),
+			('Sports','sports','⚽','#4ECDC4',2),
+			('Comedy','comedy','😂','#FFE66D',3),
+			('Festivals','festivals','🎉','#FFD3B6',4),
+			('Nightlife','nightlife','🌃','#FF8B94',5),
+			('Other','other','📅','#B8B8D1',6)
+		ON CONFLICT (slug) DO NOTHING`,
+	}
+
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			log.Printf("[repair] WARN %s: %v", stmt[:min(40, len(stmt))], err)
+		}
+	}
+	log.Println("[repair] schema repair complete")
+	return nil
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
 
 // runMigrations applies any pending .sql migrations from ./migrations/ directory.
 func runMigrations(dsn string) error {
