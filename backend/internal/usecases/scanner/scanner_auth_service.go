@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -413,7 +414,7 @@ func (s *ScannerAuthService) recordValidationEvent(ctx context.Context, ticketID
 		Notes:               notes,
 	}
 	if err := s.repoManager.ScannerUsers().ValidateTicket(ctx, validation); err != nil {
-		fmt.Printf("Warning: failed to record validation event for ticket %v: %v\n", ticketID, err)
+		log.Printf("warn: failed to record validation event for ticket %v: %v\n", ticketID, err)
 	}
 }
 

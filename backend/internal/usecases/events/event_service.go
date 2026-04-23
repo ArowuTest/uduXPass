@@ -467,6 +467,8 @@ type EventInfo struct {
 	SaleStart       *time.Time               `json:"sale_start,omitempty"`
 	SaleEnd         *time.Time               `json:"sale_end,omitempty"`
 	Currency        *string                  `json:"currency,omitempty"`
+	EnableMomo      bool                     `json:"enable_momo"`
+	EnablePaystack  bool                     `json:"enable_paystack"`
 	CreatedAt       time.Time                `json:"created_at"`
 	UpdatedAt       time.Time                `json:"updated_at"`
 	IsActive        bool                     `json:"is_active"`
@@ -533,10 +535,12 @@ func mapEventToEventInfo(event *entities.Event) *EventInfo {
 		Status:         event.Status,
 		SaleStart:      event.SaleStart,
 		SaleEnd:        event.SaleEnd,
-		Currency:       func() *string { s := "NGN"; return &s }(), // Hardcoded to NGN for now
-		CreatedAt:      event.CreatedAt,
-		UpdatedAt:      event.UpdatedAt,
-		IsActive:       event.IsActive,
+		Currency:        func() *string { s := "NGN"; return &s }(), // Hardcoded to NGN for now
+		EnableMomo:      event.EnableMomo,
+		EnablePaystack:  event.EnablePaystack,
+		CreatedAt:       event.CreatedAt,
+		UpdatedAt:       event.UpdatedAt,
+		IsActive:        event.IsActive,
 	}
 }
 
