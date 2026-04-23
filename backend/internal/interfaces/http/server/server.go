@@ -1274,7 +1274,8 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 	type ticketResponse struct {
 		ID           string  `json:"id"`
 		SerialNumber string  `json:"serial_number"`
-		QRToken      string  `json:"qr_token"` // signed JWT — used to render QR
+		QRToken      string  `json:"qr_token"`      // alias for scanner PWA
+		QRCodeData   string  `json:"qr_code_data"`  // canonical field name used by user portal
 		Status       string  `json:"status"`
 		TierName     string  `json:"tier_name"`
 		Price        float64 `json:"price"`
@@ -1319,6 +1320,7 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 		ID:           ticket.ID.String(),
 		SerialNumber: ticket.SerialNumber,
 		QRToken:      ticket.QRCodeData,
+		QRCodeData:   ticket.QRCodeData,
 		Status:       string(ticket.Status),
 		TierName:     tierName,
 		Price:        price,

@@ -51,6 +51,7 @@ func NewTicketRepositoryWithTx(tx *sqlx.Tx) repositories.TicketRepository {
 const ticketSelectColumns = `
 	t.id,
 	t.order_line_id,
+	COALESCE(t.order_id, o.id) AS order_id,
 	e.id AS event_id,
 	t.serial_number,
 	t.qr_code_data,
