@@ -138,6 +138,21 @@ func repairSchema(dsn string) error {
 		`ALTER TABLE ticket_tiers ADD COLUMN IF NOT EXISTS is_on_sale BOOLEAN NOT NULL DEFAULT true`,
 		// ticket_tiers: image_url (migration 021)
 		`ALTER TABLE ticket_tiers ADD COLUMN IF NOT EXISTS image_url VARCHAR(500)`,
+		// orders: customer_* columns (used by order_repository.go but missing from initial schema)
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email VARCHAR(255)`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(20)`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_first_name VARCHAR(100)`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_last_name VARCHAR(100)`,
+		// orders: payment tracking columns
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference VARCHAR(255)`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP WITH TIME ZONE`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true`,
+		// order_lines: extra financial columns
+		`ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS subtotal DECIMAL(10,2) NOT NULL DEFAULT 0`,
+		`ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS fees DECIMAL(10,2) NOT NULL DEFAULT 0`,
+		`ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS taxes DECIMAL(10,2) NOT NULL DEFAULT 0`,
+		`ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0`,
+		`ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()`,
 		// default categories
 		`INSERT INTO categories (name, slug, icon, color, display_order) VALUES
 			('Music','music','🎵','#FF6B6B',1),

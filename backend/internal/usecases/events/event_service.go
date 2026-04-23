@@ -68,6 +68,7 @@ type CreateEventRequest struct {
 	TourID          *uuid.UUID            `json:"tour_id,omitempty"`
 	Name            string                `json:"name" validate:"required"`
 	Slug            string                `json:"slug"`                      // Auto-generated from Name if omitted
+	Status          entities.EventStatus  `json:"status,omitempty"`          // e.g. "published", "on_sale"; defaults to "draft"
 	Description     *string               `json:"description,omitempty"`
 	EventDate       time.Time             `json:"event_date" validate:"required"`
 	DoorsOpen       *time.Time            `json:"doors_open,omitempty"`
@@ -189,6 +190,11 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 		event.EnablePaystack = *req.EnablePaystack
 	}
 	
+	// Apply requested status (override default "draft" if caller specifies published/on_sale)
+	if req.Status == entities.EventStatusPublished || req.Status == entities.EventStatusOnSale {
+		event.Status = req.Status
+	}
+
 	// Validate event
 	if err := event.Validate(); err != nil {
 		return nil, err
