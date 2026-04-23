@@ -1,7 +1,62 @@
 -- Migration: 025_ensure_seed_data.sql
--- Purpose: Idempotent safety-net to ensure all critical seed data exists in production.
--- This runs AFTER all schema migrations and re-inserts anything missed by earlier seed
--- migrations that may have failed on the first deploy.
+-- Purpose: Idempotent safety-net to ensure all critical schema columns and seed data
+-- exist in production, compensating for any earlier migrations that may have failed.
+
+-- ============================================================================
+-- SCHEMA SAFETY-NET: Add columns that may be missing from the live DB
+-- (all IF NOT EXISTS — safe to re-run)
+-- ============================================================================
+
+-- From migration 001b / add_categories.sql
+CREATE TABLE IF NOT EXISTS categories (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(100) NOT NULL UNIQUE,
+    slug VARCHAR(100) NOT NULL UNIQUE,
+    description TEXT,
+    icon VARCHAR(50),
+    color VARCHAR(20),
+    is_active BOOLEAN DEFAULT true,
+    display_order INTEGER DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+ALTER TABLE events ADD COLUMN IF NOT EXISTS category_id UUID REFERENCES categories(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_events_category_id ON events(category_id);
+
+-- From migration 012: payment method toggles
+ALTER TABLE events
+    ADD COLUMN IF NOT EXISTS enable_momo BOOLEAN DEFAULT true,
+    ADD COLUMN IF NOT EXISTS enable_paystack BOOLEAN DEFAULT true;
+
+-- From migration 021: media fields
+ALTER TABLE events
+    ADD COLUMN IF NOT EXISTS thumbnail_url VARCHAR(500),
+    ADD COLUMN IF NOT EXISTS promo_video_url VARCHAR(500),
+    ADD COLUMN IF NOT EXISTS gallery_images JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE ticket_tiers
+    ADD COLUMN IF NOT EXISTS image_url VARCHAR(500);
+
+-- From migration 016: sold count on ticket_tiers
+ALTER TABLE ticket_tiers
+    ADD COLUMN IF NOT EXISTS sold INTEGER NOT NULL DEFAULT 0;
+
+-- From migration 023: held_count and is_on_sale on ticket_tiers
+ALTER TABLE ticket_tiers
+    ADD COLUMN IF NOT EXISTS held_count INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS is_on_sale BOOLEAN NOT NULL DEFAULT true;
+
+-- Seed default categories (idempotent)
+INSERT INTO categories (name, slug, description, icon, color, display_order) VALUES
+('Music',       'music',       'Concerts, festivals, and live music performances', '🎵', '#FF6B6B', 1),
+('Sports',      'sports',      'Sporting events, matches, and tournaments',        '⚽', '#4ECDC4', 2),
+('Arts & Theater','arts-theater','Theater, dance, opera, and performing arts',     '🎭', '#95E1D3', 3),
+('Comedy',      'comedy',      'Stand-up comedy shows',                            '😂', '#FFE66D', 4),
+('Conferences', 'conferences', 'Business conferences, seminars, and workshops',    '💼', '#A8E6CF', 5),
+('Festivals',   'festivals',   'Cultural festivals and celebrations',              '🎉', '#FFD3B6', 6),
+('Nightlife',   'nightlife',   'Clubs, parties, and nightlife events',             '🌃', '#FF8B94', 8),
+('Family',      'family',      'Family-friendly events and activities',            '👨‍👩‍👧‍👦', '#A8DADC', 9),
+('Other',       'other',       'Other events and activities',                      '📅', '#B8B8D1', 10)
+ON CONFLICT (slug) DO NOTHING;
 
 -- ============================================================================
 -- ADMIN USER (tunde@uduxpass.com / Admin@123)
