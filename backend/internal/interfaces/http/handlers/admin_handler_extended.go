@@ -1296,7 +1296,7 @@ func (h *AdminHandlerExtended) AssignScannerUserEvent(c *gin.Context) {
 	}
 	// Get admin ID from context
 	assignedBy := uuid.Nil
-	if adminIDVal, exists := c.Get("adminID"); exists {
+	if adminIDVal, exists := c.Get("admin_id"); exists {
 		if adminIDStr, ok := adminIDVal.(string); ok {
 			if adminID, err2 := uuid.Parse(adminIDStr); err2 == nil {
 				assignedBy = adminID
