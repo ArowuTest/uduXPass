@@ -30,6 +30,7 @@ type AdminHandlerExtended struct {
 	eventRepo        repositories.EventRepository
 	adminUserRepo    repositories.AdminUserRepository
 	ticketTierRepo   repositories.TicketTierRepository
+	tourRepo         repositories.TourRepository
 	db               *sqlx.DB
 }
 
@@ -45,6 +46,7 @@ func NewAdminHandlerExtended(
 	eventRepo repositories.EventRepository,
 	adminUserRepo repositories.AdminUserRepository,
 	ticketTierRepo repositories.TicketTierRepository,
+	tourRepo repositories.TourRepository,
 	db *sqlx.DB,
 ) *AdminHandlerExtended {
 	return &AdminHandlerExtended{
@@ -58,6 +60,7 @@ func NewAdminHandlerExtended(
 		eventRepo:        eventRepo,
 		adminUserRepo:    adminUserRepo,
 		ticketTierRepo:   ticketTierRepo,
+		tourRepo:         tourRepo,
 		db:               db,
 	}
 }
@@ -2007,4 +2010,242 @@ func derefPaymentMethod(pm *entities.PaymentMethod) string {
 		return ""
 	}
 	return string(*pm)
+}
+
+// ─── Tour CRUD Handlers ────────────────────────────────────────────────────
+
+// createTourRequest is the payload for POST /v1/admin/tours
+type createTourRequest struct {
+	OrganizerID string  `json:"organizer_id" binding:"required"`
+	Name        string  `json:"name"         binding:"required"`
+	Slug        string  `json:"slug"         binding:"required"`
+	ArtistName  string  `json:"artist_name"  binding:"required"`
+	Description *string `json:"description"`
+	TourImageURL *string `json:"tour_image_url"`
+	StartDate   *string `json:"start_date"` // "2026-05-01"
+	EndDate     *string `json:"end_date"`
+}
+
+// updateTourRequest is the payload for PUT /v1/admin/tours/:id
+type updateTourRequest struct {
+	Name         *string `json:"name"`
+	Slug         *string `json:"slug"`
+	ArtistName   *string `json:"artist_name"`
+	Description  *string `json:"description"`
+	TourImageURL *string `json:"tour_image_url"`
+	StartDate    *string `json:"start_date"`
+	EndDate      *string `json:"end_date"`
+	IsActive     *bool   `json:"is_active"`
+}
+
+// CreateTour handles POST /v1/admin/tours
+func (h *AdminHandlerExtended) CreateTour(c *gin.Context) {
+	var req createTourRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": err.Error()})
+		return
+	}
+
+	orgID, err := uuid.Parse(req.OrganizerID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid organizer_id"})
+		return
+	}
+
+	tour := entities.NewTour(orgID, req.Name, req.Slug, req.ArtistName)
+	tour.Description = req.Description
+	tour.TourImageURL = req.TourImageURL
+
+	if req.StartDate != nil && req.EndDate != nil {
+		sd, err1 := time.Parse("2006-01-02", *req.StartDate)
+		ed, err2 := time.Parse("2006-01-02", *req.EndDate)
+		if err1 != nil || err2 != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "start_date/end_date must be YYYY-MM-DD"})
+			return
+		}
+		if err := tour.SetDates(sd, ed); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	} else if req.StartDate != nil {
+		sd, err := time.Parse("2006-01-02", *req.StartDate)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "start_date must be YYYY-MM-DD"})
+			return
+		}
+		tour.StartDate = &sd
+	}
+
+	if err := tour.Validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if err := h.tourRepo.Create(c.Request.Context(), tour); err != nil {
+		if err == entities.ErrConflictError {
+			c.JSON(http.StatusConflict, gin.H{"error": "A tour with this slug already exists for this organizer"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create tour", "message": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{"success": true, "data": gin.H{"tour": tour}})
+}
+
+// ListTours handles GET /v1/admin/tours
+func (h *AdminHandlerExtended) ListTours(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	if page < 1 { page = 1 }
+	if limit < 1 || limit > 100 { limit = 20 }
+
+	filter := repositories.TourFilter{}
+	filter.Page = page
+	filter.Limit = limit
+	filter.Search = c.Query("search")
+
+	if orgIDStr := c.Query("organizer_id"); orgIDStr != "" {
+		if id, err := uuid.Parse(orgIDStr); err == nil {
+			filter.OrganizerID = &id
+		}
+	}
+
+	if activeStr := c.Query("is_active"); activeStr != "" {
+		active := activeStr == "true"
+		filter.IsActive = &active
+	}
+
+	tours, pagination, err := h.tourRepo.List(c.Request.Context(), filter)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list tours", "message": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"tours":      tours,
+			"pagination": pagination,
+		},
+	})
+}
+
+// GetTour handles GET /v1/admin/tours/:id
+func (h *AdminHandlerExtended) GetTour(c *gin.Context) {
+	tourID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tour ID"})
+		return
+	}
+
+	tour, err := h.tourRepo.GetByID(c.Request.Context(), tourID)
+	if err != nil {
+		if err == entities.ErrNotFoundError {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Tour not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get tour", "message": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"tour": tour}})
+}
+
+// UpdateTour handles PUT /v1/admin/tours/:id
+func (h *AdminHandlerExtended) UpdateTour(c *gin.Context) {
+	tourID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tour ID"})
+		return
+	}
+
+	var req updateTourRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": err.Error()})
+		return
+	}
+
+	tour, err := h.tourRepo.GetByID(c.Request.Context(), tourID)
+	if err != nil {
+		if err == entities.ErrNotFoundError {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Tour not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get tour", "message": err.Error()})
+		return
+	}
+
+	if req.Name != nil         { tour.Name = *req.Name }
+	if req.Slug != nil         { tour.Slug = *req.Slug }
+	if req.ArtistName != nil   { tour.ArtistName = *req.ArtistName }
+	if req.Description != nil  { tour.Description = req.Description }
+	if req.TourImageURL != nil { tour.TourImageURL = req.TourImageURL }
+	if req.IsActive != nil     {
+		if *req.IsActive { tour.Activate() } else { tour.Deactivate() }
+	}
+
+	if req.StartDate != nil || req.EndDate != nil {
+		startStr := ""
+		endStr := ""
+		if req.StartDate != nil { startStr = *req.StartDate }
+		if req.EndDate != nil   { endStr = *req.EndDate }
+
+		if startStr != "" {
+			sd, err := time.Parse("2006-01-02", startStr)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "start_date must be YYYY-MM-DD"})
+				return
+			}
+			tour.StartDate = &sd
+		}
+		if endStr != "" {
+			ed, err := time.Parse("2006-01-02", endStr)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "end_date must be YYYY-MM-DD"})
+				return
+			}
+			tour.EndDate = &ed
+		}
+	}
+
+	if err := tour.Validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if err := h.tourRepo.Update(c.Request.Context(), tour); err != nil {
+		if err == entities.ErrConflictError {
+			c.JSON(http.StatusConflict, gin.H{"error": "A tour with this slug already exists"})
+			return
+		}
+		if err == entities.ErrNotFoundError {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Tour not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update tour", "message": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"tour": tour}})
+}
+
+// DeleteTour handles DELETE /v1/admin/tours/:id
+func (h *AdminHandlerExtended) DeleteTour(c *gin.Context) {
+	tourID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid tour ID"})
+		return
+	}
+
+	if err := h.tourRepo.Delete(c.Request.Context(), tourID); err != nil {
+		if err == entities.ErrNotFoundError {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Tour not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete tour", "message": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Tour deleted successfully"})
 }

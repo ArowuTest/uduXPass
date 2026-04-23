@@ -189,6 +189,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Events(),
 		dbManager.AdminUsers(),
 		dbManager.TicketTiers(),
+		dbManager.Tours(),
 		dbManager.GetDB(),
 	)
 	scannerHandler := handlers.NewScannerHandler(
@@ -519,6 +520,13 @@ func (s *Server) setupRoutes() {
 				adminProtected.GET("/export/orders", s.adminHandler.ExportOrders)
 				adminProtected.GET("/export/events", s.adminHandler.ExportEvents)
 				adminProtected.GET("/export/tickets", s.adminHandler.ExportTickets)
+
+				// Tour management
+				adminProtected.POST("/tours", s.adminHandler.CreateTour)
+				adminProtected.GET("/tours", s.adminHandler.ListTours)
+				adminProtected.GET("/tours/:id", s.adminHandler.GetTour)
+				adminProtected.PUT("/tours/:id", s.adminHandler.UpdateTour)
+				adminProtected.DELETE("/tours/:id", s.adminHandler.DeleteTour)
 
 				// Media upload routes
 				// POST /v1/admin/upload  — upload a file, returns { url, filename, size, mime_type }

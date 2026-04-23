@@ -76,7 +76,16 @@ function CheckoutPageInner() {
   // Fetch event details for display
   useEffect(() => {
     if (!eventId) return;
-    eventsApi.get(eventId).then(res => setEventData(res.data.data)).catch(() => {});
+    eventsApi.get(eventId).then(res => {
+      const data = res.data.data;
+      setEventData(data);
+      // Auto-select default payment method based on event settings
+      // If Paystack is disabled and MoMo is enabled → default to momo
+      // If both enabled → keep default card
+      if (data?.enable_paystack === false && data?.enable_momo === true) {
+        setMethod("momo");
+      }
+    }).catch(() => {});
   }, [eventId]);
 
   // Auto-expire on countdown = 0
@@ -203,12 +212,20 @@ function CheckoutPageInner() {
                 <Card>
                   <h1 className="text-xl font-black mb-5">Payment Method</h1>
 
-                  {/* Method selector */}
+                  {/* No payment methods enabled guard */}
+                  {eventData && eventData.enable_paystack === false && !eventData.enable_momo && (
+                    <div className="text-center py-6 text-[var(--color-text-muted)]">
+                      <p className="font-semibold">No payment methods available for this event.</p>
+                      <p className="text-sm mt-1">Please contact the organizer.</p>
+                    </div>
+                  )}
+
+                  {/* Method selector — only show methods enabled for this event */}
                   <div className="grid grid-cols-2 gap-3 mb-5">
                     {[
-                      { id: "card", label: "Debit Card", icon: CreditCard, sub: "Visa, Mastercard" },
-                      { id: "momo", label: "MoMo / USSD", icon: Smartphone, sub: "MTN MoMo" },
-                    ].map(m => (
+                      { id: "card", label: "Debit Card", icon: CreditCard, sub: "Visa, Mastercard", enabled: eventData?.enable_paystack !== false },
+                      { id: "momo", label: "MoMo / USSD", icon: Smartphone, sub: "MTN MoMo", enabled: eventData?.enable_momo === true },
+                    ].filter(m => m.enabled).map(m => (
                       <button
                         key={m.id}
                         onClick={() => setMethod(m.id as PaymentMethod)}
