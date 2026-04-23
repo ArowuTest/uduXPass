@@ -155,6 +155,10 @@ func repairSchema(dsn string) error {
 		`ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()`,
 		// tickets: order_id shortcut column (used by CreateBatch; tickets.order_line_id is canonical FK)
 		`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES orders(id) ON DELETE CASCADE`,
+		// tickets: qr_code_data holds a signed JWT — can exceed VARCHAR(500); widen to TEXT
+		`ALTER TABLE tickets ALTER COLUMN qr_code_data TYPE TEXT`,
+		// tickets: qr_code_image_url holds a base64 QR image — widen to TEXT
+		`ALTER TABLE tickets ALTER COLUMN qr_code_image_url TYPE TEXT`,
 		// default categories
 		`INSERT INTO categories (name, slug, icon, color, display_order) VALUES
 			('Music','music','🎵','#FF6B6B',1),
