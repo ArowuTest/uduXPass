@@ -147,6 +147,30 @@ func repairSchema(dsn string) error {
 			('Nightlife','nightlife','🌃','#FF8B94',5),
 			('Other','other','📅','#B8B8D1',6)
 		ON CONFLICT (slug) DO NOTHING`,
+
+		// ── Admin user: tunde@uduxpass.com / Admin@123 ────────────────────
+		// Hash: bcrypt cost 10 of "Admin@123"
+		`INSERT INTO admin_users (id, email, password_hash, first_name, last_name, role,
+			is_active, must_change_password, login_attempts, created_at, updated_at)
+		VALUES ('55555555-5555-5555-5555-555555555555',
+			'tunde@uduxpass.com',
+			'$2a$10$tmacJjLIQB4d/nInSMPtZulK0y4ivOU2LBu0TEiv/1LdQ8oRkL.xy',
+			'Tunde','Adeyemi','super_admin',true,false,0,NOW(),NOW())
+		ON CONFLICT (email) DO UPDATE SET
+			password_hash = '$2a$10$tmacJjLIQB4d/nInSMPtZulK0y4ivOU2LBu0TEiv/1LdQ8oRkL.xy',
+			is_active = true, must_change_password = false,
+			login_attempts = 0, locked_until = NULL, updated_at = NOW()`,
+
+		// ── Scanner user: bisi / Scanner@123 ─────────────────────────────
+		`INSERT INTO scanner_users (id, username, password_hash, name, email, role,
+			status, must_change_password, login_attempts, created_at, updated_at)
+		VALUES ('66666666-6666-6666-6666-666666666666','bisi',
+			'$2a$10$N9qo8uLOickgx2ZMRZoMye7FJpf4yxLBO/QYUvTNU6KUq9s7XQMAK',
+			'Bisi Okafor','bisi@uduxpass.com','scanner_operator','active',false,0,NOW(),NOW())
+		ON CONFLICT (username) DO UPDATE SET
+			password_hash = '$2a$10$N9qo8uLOickgx2ZMRZoMye7FJpf4yxLBO/QYUvTNU6KUq9s7XQMAK',
+			status = 'active', must_change_password = false,
+			login_attempts = 0, locked_until = NULL, updated_at = NOW()`,
 	}
 
 	for _, stmt := range stmts {
