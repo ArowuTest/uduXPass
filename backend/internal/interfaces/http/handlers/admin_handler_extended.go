@@ -286,9 +286,11 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 		VenueCity     *string `json:"venue_city,omitempty"`
 		VenueState    *string `json:"venue_state,omitempty"`
 		VenueCountry  *string `json:"venue_country,omitempty"`
-		VenueCapacity *int    `json:"venue_capacity,omitempty"`
-		EventImageURL *string `json:"event_image_url,omitempty"`
-		Status        *string `json:"status,omitempty"`
+		VenueCapacity  *int    `json:"venue_capacity,omitempty"`
+		EventImageURL  *string `json:"event_image_url,omitempty"`
+		Status         *string `json:"status,omitempty"`
+		EnableMomo     *bool   `json:"enable_momo,omitempty"`
+		EnablePaystack *bool   `json:"enable_paystack,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -323,6 +325,12 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 	}
 	if req.Status != nil {
 		event.Status = entities.EventStatus(*req.Status)
+	}
+	if req.EnableMomo != nil {
+		event.EnableMomo = *req.EnableMomo
+	}
+	if req.EnablePaystack != nil {
+		event.EnablePaystack = *req.EnablePaystack
 	}
 	event.UpdatedAt = time.Now()
 	if err := h.eventRepo.Update(ctx, event); err != nil {

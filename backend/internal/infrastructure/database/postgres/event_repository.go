@@ -61,6 +61,15 @@ func (r *eventRepository) Create(ctx context.Context, event *entities.Event) err
 		}
 		return fmt.Errorf("failed to create event: %w", err)
 	}
+
+	// Explicit positional UPDATE for toggle fields — safeguards against sqlx named-param
+	// binding issues with bool fields in mixed-type structs (JSONB + bool).
+	_, err = r.db.ExecContext(ctx,
+		`UPDATE events SET enable_momo = $1, enable_paystack = $2 WHERE id = $3`,
+		event.EnableMomo, event.EnablePaystack, event.ID)
+	if err != nil {
+		return fmt.Errorf("failed to set payment toggles: %w", err)
+	}
 	
 	return nil
 }
@@ -403,7 +412,15 @@ func (r *eventRepository) Update(ctx context.Context, event *entities.Event) err
 	if rowsAffected == 0 {
 		return entities.ErrEventNotFound
 	}
-	
+
+	// Explicit positional UPDATE for toggle fields (same safeguard as Create).
+	_, err = r.db.ExecContext(ctx,
+		`UPDATE events SET enable_momo = $1, enable_paystack = $2 WHERE id = $3`,
+		event.EnableMomo, event.EnablePaystack, event.ID)
+	if err != nil {
+		return fmt.Errorf("failed to set payment toggles: %w", err)
+	}
+
 	return nil
 }
 

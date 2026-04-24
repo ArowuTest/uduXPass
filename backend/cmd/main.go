@@ -130,6 +130,15 @@ func repairSchema(dsn string) error {
 		// events: payment toggles (migration 012)
 		`ALTER TABLE events ADD COLUMN IF NOT EXISTS enable_momo BOOLEAN NOT NULL DEFAULT true`,
 		`ALTER TABLE events ADD COLUMN IF NOT EXISTS enable_paystack BOOLEAN NOT NULL DEFAULT true`,
+		// events: fix NULL values for payment toggles on rows inserted before migration 012
+		`UPDATE events SET enable_momo = true WHERE enable_momo IS NULL`,
+		`UPDATE events SET enable_paystack = true WHERE enable_paystack IS NULL`,
+		// events: ensure column is NOT NULL (ALTER cannot add NOT NULL if column exists as nullable;
+		// use a separate ALTER COLUMN to enforce the constraint going forward)
+		`ALTER TABLE events ALTER COLUMN enable_momo SET NOT NULL`,
+		`ALTER TABLE events ALTER COLUMN enable_momo SET DEFAULT true`,
+		`ALTER TABLE events ALTER COLUMN enable_paystack SET NOT NULL`,
+		`ALTER TABLE events ALTER COLUMN enable_paystack SET DEFAULT true`,
 		// ticket_tiers: sold (migration 016)
 		`ALTER TABLE ticket_tiers ADD COLUMN IF NOT EXISTS sold INTEGER NOT NULL DEFAULT 0`,
 		// ticket_tiers: held_count (migration 023)
