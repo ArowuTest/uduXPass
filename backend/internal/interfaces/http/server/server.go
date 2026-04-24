@@ -473,6 +473,7 @@ func (s *Server) setupRoutes() {
 				adminProtected.GET("/users/:id", s.adminHandler.GetUser)
 				adminProtected.PUT("/users/:id", s.adminHandler.UpdateUser)
 				adminProtected.DELETE("/users/:id", s.adminHandler.DeleteUser)
+				adminProtected.POST("/users/:id/verify-email", s.adminHandler.VerifyUserEmail)
 				
 				// Order management
 				adminProtected.GET("/orders", s.adminHandler.GetOrders)

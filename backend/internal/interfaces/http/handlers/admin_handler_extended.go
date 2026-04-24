@@ -2257,3 +2257,18 @@ func (h *AdminHandlerExtended) DeleteTour(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Tour deleted successfully"})
 }
+
+// VerifyUserEmail handles POST /v1/admin/users/:id/verify-email
+// Admin action to manually mark a user's email as verified (useful for UAT / support).
+func (h *AdminHandlerExtended) VerifyUserEmail(c *gin.Context) {
+	userID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
+		return
+	}
+	if err := h.userRepo.VerifyEmail(c.Request.Context(), userID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify email", "message": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Email verified successfully"})
+}

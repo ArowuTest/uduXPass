@@ -104,17 +104,21 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 
 	// ISSUE-014 fix: Email verification gate — SRS FR-2.3.2 requires verified email
 	// before Paystack checkout proceeds. MoMo flow uses phone-based OTP so is exempt.
+	// UserID is resolved from the order if not supplied in the request.
 	if req.PaymentMethod == entities.PaymentMethodPaystack {
-		user, userErr := s.userRepo.GetByID(ctx, req.UserID)
-		if userErr != nil {
-			return nil, entities.NewNotFoundError("user", "user not found")
+		userID := req.UserID
+		if userID == (uuid.UUID{}) && order.UserID != nil {
+			userID = *order.UserID
 		}
-		if !user.EmailVerified {
-			return nil, entities.NewBusinessRuleError(
-				"email_not_verified",
-				"your email address must be verified before paying with card. check your inbox for the verification link.",
-				nil,
-			)
+		if userID != (uuid.UUID{}) {
+			user, userErr := s.userRepo.GetByID(ctx, userID)
+			if userErr == nil && !user.EmailVerified {
+				return nil, entities.NewBusinessRuleError(
+					"email_not_verified",
+					"your email address must be verified before paying with card. check your inbox for the verification link.",
+					nil,
+				)
+			}
 		}
 	}
 
