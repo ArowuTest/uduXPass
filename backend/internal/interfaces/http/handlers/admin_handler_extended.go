@@ -1500,25 +1500,33 @@ func (h *AdminHandlerExtended) UpdateSettings(c *gin.Context) {
 
 // Export Methods — SRS FR-4.5: export sales and attendee data to CSV
 
-// ExportOrders streams a CSV of all orders with date-range filtering.
-// Query params: event_id (optional), from (optional RFC3339), to (optional RFC3339)
+// ExportOrders streams a CSV of all orders with optional event_id filtering.
+// Uses a direct SQL query to avoid issues with aliased JOIN columns in orderRepo.List.
 func (h *AdminHandlerExtended) ExportOrders(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	filter := repositories.OrderFilter{
-		BaseFilter: repositories.BaseFilter{Limit: 10000},
-	}
+	query := `
+		SELECT o.id, o.code, o.event_id::text, COALESCE(o.user_id::text,''),
+		       COALESCE(o.customer_email,''), COALESCE(o.customer_phone,''),
+		       o.total_amount, o.currency, o.status,
+		       COALESCE(o.payment_method::text,''), o.created_at, o.expires_at
+		FROM orders o
+		WHERE o.is_active = true`
+	args := []interface{}{}
 	if eventID := c.Query("event_id"); eventID != "" {
-		if id, err := uuid.Parse(eventID); err == nil {
-			filter.EventID = &id
+		if _, err := uuid.Parse(eventID); err == nil {
+			query += " AND o.event_id = $1"
+			args = append(args, eventID)
 		}
 	}
+	query += " ORDER BY o.created_at DESC LIMIT 10000"
 
-	orders, _, err := h.orderRepo.List(ctx, filter)
+	rows, err := h.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch orders"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch orders", "message": err.Error()})
 		return
 	}
+	defer rows.Close()
 
 	c.Header("Content-Type", "text/csv")
 	c.Header("Content-Disposition", "attachment; filename=orders.csv")
@@ -1532,13 +1540,21 @@ func (h *AdminHandlerExtended) ExportOrders(c *gin.Context) {
 		"status", "payment_method", "created_at", "expires_at",
 	})
 
-	for _, o := range orders {
+	for rows.Next() {
+		var (
+			id, code, evID, usrID, email, phone string
+			total                               float64
+			currency, status, payMethod         string
+			createdAt, expiresAt                time.Time
+		)
+		if err := rows.Scan(&id, &code, &evID, &usrID, &email, &phone,
+			&total, &currency, &status, &payMethod, &createdAt, &expiresAt); err != nil {
+			continue
+		}
 		_ = w.Write([]string{
-			o.ID.String(), o.Code, o.EventID, o.UserID.String(),
-			derefStr(o.CustomerEmail), derefStr(o.CustomerPhone),
-			fmt.Sprintf("%.2f", o.TotalAmount), o.Currency,
-			string(o.Status), derefPaymentMethod(o.PaymentMethod),
-			o.CreatedAt.Format(time.RFC3339), o.ExpiresAt.Format(time.RFC3339),
+			id, code, evID, usrID, email, phone,
+			fmt.Sprintf("%.2f", total), currency, status, payMethod,
+			createdAt.Format(time.RFC3339), expiresAt.Format(time.RFC3339),
 		})
 	}
 }
