@@ -138,6 +138,8 @@ func repairSchema(dsn string) error {
 		`ALTER TABLE ticket_tiers ADD COLUMN IF NOT EXISTS is_on_sale BOOLEAN NOT NULL DEFAULT true`,
 		// ticket_tiers: image_url (migration 021)
 		`ALTER TABLE ticket_tiers ADD COLUMN IF NOT EXISTS image_url VARCHAR(500)`,
+		// ticket_tiers: meta_info — entity uses db:"meta_info" but initial schema used "settings"
+		`ALTER TABLE ticket_tiers ADD COLUMN IF NOT EXISTS meta_info JSONB NOT NULL DEFAULT '{}'`,
 		// orders: customer_* columns (used by order_repository.go but missing from initial schema)
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email VARCHAR(255)`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(20)`,

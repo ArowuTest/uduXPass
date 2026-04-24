@@ -304,7 +304,7 @@ func (r *ticketTierRepository) List(ctx context.Context, filter repositories.Tic
 			   tt.quota, tt.sold, tt.min_per_order, tt.max_per_order, tt.sale_start, tt.sale_end,
 			   tt.image_url, tt.meta_info, tt.is_active, tt.position, tt.created_at, tt.updated_at
 		FROM ticket_tiers tt
-		JOIN events e ON tt.event_id = e.id
+		LEFT JOIN events e ON tt.event_id = e.id
 		WHERE %s 
 		ORDER BY %s 
 		LIMIT $%d OFFSET $%d`, whereClause, orderBy, argIndex, argIndex+1)
