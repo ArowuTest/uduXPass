@@ -2029,14 +2029,6 @@ func derefStr(s *string) string {
 	return *s
 }
 
-// derefPaymentMethod safely dereferences a *entities.PaymentMethod, returning "" for nil.
-func derefPaymentMethod(pm *entities.PaymentMethod) string {
-	if pm == nil {
-		return ""
-	}
-	return string(*pm)
-}
-
 // ─── Tour CRUD Handlers ────────────────────────────────────────────────────
 
 // createTourRequest is the payload for POST /v1/admin/tours
