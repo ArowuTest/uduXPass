@@ -77,15 +77,30 @@ CREATE INDEX IF NOT EXISTS idx_inventory_holds_order_id
 -- TICKETS TABLE — additional (supplement 022)
 -- ============================================================================
 
--- user_id: user "My Tickets" page
-CREATE INDEX IF NOT EXISTS idx_tickets_user_id_status
-    ON tickets (user_id, status, created_at DESC)
-    WHERE status != 'voided';
+DO $$
+BEGIN
+    -- user_id: user "My Tickets" page. Some deployments derive user ownership
+    -- through orders rather than a denormalised tickets.user_id column.
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'tickets' AND column_name = 'user_id'
+    ) THEN
+        EXECUTE '
+            CREATE INDEX IF NOT EXISTS idx_tickets_user_id_status
+                ON tickets (user_id, status, created_at DESC)
+                WHERE status != ''voided''';
+    END IF;
 
--- event_id: admin event-specific ticket reports and gate scanner pre-load
-CREATE INDEX IF NOT EXISTS idx_tickets_event_id
-    ON tickets (event_id)
-    WHERE is_active = true;
+    -- event_id: admin event-specific ticket reports and gate scanner pre-load.
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'tickets' AND column_name = 'event_id'
+    ) THEN
+        EXECUTE '
+            CREATE INDEX IF NOT EXISTS idx_tickets_event_id
+                ON tickets (event_id)';
+    END IF;
+END$$;
 
 -- qr_token / qr_code_data: scanner validation (each scan does this lookup)
 CREATE INDEX IF NOT EXISTS idx_tickets_qr_code_data
