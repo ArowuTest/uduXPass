@@ -12,14 +12,28 @@ ADD COLUMN IF NOT EXISTS device_info JSONB DEFAULT '{}',
 ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
 
--- Add foreign key constraints
-ALTER TABLE ticket_validations
-ADD CONSTRAINT IF NOT EXISTS ticket_validations_scanner_id_fkey 
-FOREIGN KEY (scanner_id) REFERENCES scanner_users(id);
+-- Add foreign key constraints. PostgreSQL supports IF NOT EXISTS for columns
+-- and indexes, but not for ADD CONSTRAINT, so guard those checks explicitly.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'ticket_validations_scanner_id_fkey'
+    ) THEN
+        ALTER TABLE ticket_validations
+        ADD CONSTRAINT ticket_validations_scanner_id_fkey
+        FOREIGN KEY (scanner_id) REFERENCES scanner_users(id);
+    END IF;
 
-ALTER TABLE ticket_validations
-ADD CONSTRAINT IF NOT EXISTS ticket_validations_session_id_fkey 
-FOREIGN KEY (session_id) REFERENCES scanner_sessions(id);
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'ticket_validations_session_id_fkey'
+    ) THEN
+        ALTER TABLE ticket_validations
+        ADD CONSTRAINT ticket_validations_session_id_fkey
+        FOREIGN KEY (session_id) REFERENCES scanner_sessions(id);
+    END IF;
+END $$;
 
 -- Create indexes for performance
 CREATE INDEX IF NOT EXISTS idx_ticket_validations_scanner 
@@ -39,8 +53,13 @@ UPDATE ticket_validations
 SET validation_result = 'valid' 
 WHERE validation_result IS NULL;
 
--- Grant permissions
-GRANT ALL ON ticket_validations TO uduxpass_user;
+-- Grant permissions when the legacy application role exists.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'uduxpass_user') THEN
+        GRANT ALL ON ticket_validations TO uduxpass_user;
+    END IF;
+END $$;
 
 -- Add comment
 COMMENT ON TABLE ticket_validations IS 'Enterprise-grade ticket validation tracking with full audit trail';
