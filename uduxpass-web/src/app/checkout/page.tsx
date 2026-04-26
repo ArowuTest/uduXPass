@@ -133,9 +133,9 @@ function CheckoutPageInner() {
         method,
         phone: method === "momo" ? phone : undefined,
       });
-      const { payment_url } = res.data.data;
-      if (payment_url) {
-        window.location.href = payment_url;
+      const paymentUrl = res.data.data.authorization_url;
+      if (paymentUrl) {
+        window.location.href = paymentUrl;
       } else {
         // MoMo USSD push — show waiting state
         toast.info("Check your phone for the payment prompt");

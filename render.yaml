@@ -40,6 +40,8 @@ services:
         value: production
       - key: HOST
         value: "0.0.0.0"
+      - key: ENABLE_SCHEMA_REPAIR
+        value: "false"
 
       # ── Database (auto-injected from uduxpass-db service) ──
       - key: DATABASE_URL

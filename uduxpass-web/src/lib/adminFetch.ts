@@ -12,6 +12,16 @@
 
 import { useAuthStore } from "@/store/auth";
 
+const API_ORIGIN = (process.env.NEXT_PUBLIC_API_URL ?? "")
+  .replace(/\/(?:api\/)?v1\/?$/, "")
+  .replace(/\/$/, "");
+
+function normalizeApiUrl(url: string): string {
+  if (/^https?:\/\//i.test(url)) return url;
+  const canonicalPath = url.replace(/^\/api\/v1(?=\/|$)/, "/v1");
+  return `${API_ORIGIN}${canonicalPath}`;
+}
+
 /** Resolve the current admin token from Zustand memory first, then sessionStorage fallback */
 function getAdminToken(): string | null {
   // Primary: in-memory Zustand store (fastest, most secure)
@@ -44,5 +54,5 @@ export async function adminFetch(
     headers["Content-Type"] = "application/json";
   }
 
-  return fetch(url, { ...init, headers });
+  return fetch(normalizeApiUrl(url), { ...init, headers });
 }

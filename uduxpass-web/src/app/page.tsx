@@ -8,6 +8,7 @@ import {
 import Navbar from "@/components/layout/Navbar";
 import Footer from "@/components/layout/Footer";
 import { formatCurrency, formatDate, ROUTES } from "@/lib/utils";
+import { apiV1 } from "@/lib/apiBase";
 
 export const metadata: Metadata = {
   title: "uduXPass — Africa's Premier Event Ticketing Platform",
@@ -34,7 +35,7 @@ async function getFeaturedEvents() {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000); // 5 s max
     const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080"}/api/v1/events?status=on_sale&limit=6`,
+      apiV1("/events?status=on_sale&limit=6"),
       { next: { revalidate: 60 }, signal: controller.signal },
     );
     clearTimeout(timeout);

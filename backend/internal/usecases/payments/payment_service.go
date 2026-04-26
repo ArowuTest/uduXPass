@@ -1,11 +1,11 @@
 package payments
 
 import (
-	"log"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -47,8 +47,8 @@ func NewPaymentService(
 	momoProvider payments.MoMoProvider,
 	paystackProvider payments.PaystackProvider,
 	unitOfWork repositories.UnitOfWork,
-	emailService      services.EmailService,
-	ticketSigner      *ticketjwt.Signer,
+	emailService services.EmailService,
+	ticketSigner *ticketjwt.Signer,
 ) *PaymentService {
 	return &PaymentService{
 		paymentRepo:       paymentRepo,
@@ -69,24 +69,24 @@ func NewPaymentService(
 
 // InitiatePaymentRequest represents the request to initiate payment
 type InitiatePaymentRequest struct {
-	OrderID       uuid.UUID                `json:"order_id" validate:"required"`
-	UserID        uuid.UUID                `json:"user_id"`                       // required for email verification gate
-	PaymentMethod entities.PaymentMethod   `json:"payment_method" validate:"required"`
-	CustomerInfo  PaymentCustomerInfo      `json:"customer_info" validate:"required"`
-	CallbackURL   string                   `json:"callback_url,omitempty"`
+	OrderID       uuid.UUID              `json:"order_id" validate:"required"`
+	UserID        uuid.UUID              `json:"user_id"` // required for email verification gate
+	PaymentMethod entities.PaymentMethod `json:"payment_method" validate:"required"`
+	CustomerInfo  PaymentCustomerInfo    `json:"customer_info" validate:"required"`
+	CallbackURL   string                 `json:"callback_url,omitempty"`
 }
 
 // InitiatePaymentResponse represents the response from payment initiation
 type InitiatePaymentResponse struct {
-	PaymentID         uuid.UUID              `json:"payment_id"`
-	PaymentMethod     entities.PaymentMethod `json:"payment_method"`
-	Amount            float64                `json:"amount"`
-	Currency          string                 `json:"currency"`
-	Status            entities.PaymentStatus `json:"status"`
-	AuthorizationURL  *string                `json:"authorization_url,omitempty"`
-	PaymentReference  string                 `json:"payment_reference"`
-	ExpiresAt         *time.Time             `json:"expires_at,omitempty"`
-	Instructions      *string                `json:"instructions,omitempty"`
+	PaymentID        uuid.UUID              `json:"payment_id"`
+	PaymentMethod    entities.PaymentMethod `json:"payment_method"`
+	Amount           float64                `json:"amount"`
+	Currency         string                 `json:"currency"`
+	Status           entities.PaymentStatus `json:"status"`
+	AuthorizationURL *string                `json:"authorization_url,omitempty"`
+	PaymentReference string                 `json:"payment_reference"`
+	ExpiresAt        *time.Time             `json:"expires_at,omitempty"`
+	Instructions     *string                `json:"instructions,omitempty"`
 }
 
 // InitiatePayment initiates payment for an order
@@ -686,8 +686,9 @@ func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *Confir
 		return nil, entities.NewNotFoundError("order", "order not found")
 	}
 
-	// Only pending or confirmed orders can be manually confirmed
-	if order.Status != entities.OrderStatusPending && order.Status != entities.OrderStatusConfirmed {
+	// Only pending orders can be manually confirmed; paid orders may already
+	// have tickets generated and must not be processed twice.
+	if order.Status != entities.OrderStatusPending {
 		return nil, entities.NewValidationError("status", fmt.Sprintf("order is already %s and cannot be confirmed", order.Status))
 	}
 

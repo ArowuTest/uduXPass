@@ -1,9 +1,10 @@
 package handlers
+
 import (
-	"log"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -11,11 +12,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
-	"golang.org/x/crypto/bcrypt"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/internal/usecases/events"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // AdminHandlerExtended handles all admin-related HTTP requests
@@ -123,9 +124,9 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 	// Enrich each event with per-event stats via a single bulk query
 	// Build a map of eventID -> stats using a single aggregation query
 	type eventStatsRow struct {
-		EventID    string  `db:"event_id"`
-		TicketsSold int    `db:"tickets_sold"`
-		Revenue    float64 `db:"revenue"`
+		EventID     string  `db:"event_id"`
+		TicketsSold int     `db:"tickets_sold"`
+		Revenue     float64 `db:"revenue"`
 	}
 	bulkStatsQuery := `
 		SELECT
@@ -279,13 +280,13 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Name          *string `json:"name,omitempty"`
-		Description   *string `json:"description,omitempty"`
-		VenueName     *string `json:"venue_name,omitempty"`
-		VenueAddress  *string `json:"venue_address,omitempty"`
-		VenueCity     *string `json:"venue_city,omitempty"`
-		VenueState    *string `json:"venue_state,omitempty"`
-		VenueCountry  *string `json:"venue_country,omitempty"`
+		Name           *string `json:"name,omitempty"`
+		Description    *string `json:"description,omitempty"`
+		VenueName      *string `json:"venue_name,omitempty"`
+		VenueAddress   *string `json:"venue_address,omitempty"`
+		VenueCity      *string `json:"venue_city,omitempty"`
+		VenueState     *string `json:"venue_state,omitempty"`
+		VenueCountry   *string `json:"venue_country,omitempty"`
 		VenueCapacity  *int    `json:"venue_capacity,omitempty"`
 		EventImageURL  *string `json:"event_image_url,omitempty"`
 		Status         *string `json:"status,omitempty"`
@@ -572,7 +573,7 @@ func (h *AdminHandlerExtended) UpdateOrder(c *gin.Context) {
 	// Map frontend status values to backend entity statuses
 	statusMap := map[string]entities.OrderStatus{
 		"completed": entities.OrderStatusPaid,
-		"confirmed": entities.OrderStatusConfirmed,
+		"confirmed": entities.OrderStatusPaid,
 		"cancelled": entities.OrderStatusCancelled,
 		"pending":   entities.OrderStatusPending,
 		"paid":      entities.OrderStatusPaid,
@@ -1234,8 +1235,8 @@ func (h *AdminHandlerExtended) UpdateScannerUser(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Name   *string                  `json:"name,omitempty"`
-		Email  *string                  `json:"email,omitempty"`
+		Name   *string                 `json:"name,omitempty"`
+		Email  *string                 `json:"email,omitempty"`
 		Role   *entities.ScannerRole   `json:"role,omitempty"`
 		Status *entities.ScannerStatus `json:"status,omitempty"`
 	}
@@ -1742,43 +1743,43 @@ func (h *AdminHandlerExtended) GetOrganizers(c *gin.Context) {
 
 // GetProfile handles GET /admin/auth/me - returns the current admin's profile
 func (h *AdminHandlerExtended) GetProfile(c *gin.Context) {
-adminIDRaw, exists := c.Get("adminID")
-if !exists {
-adminIDRaw, exists = c.Get("admin_id")
-}
-if !exists {
-c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Admin authentication required"})
-return
-}
+	adminIDRaw, exists := c.Get("adminID")
+	if !exists {
+		adminIDRaw, exists = c.Get("admin_id")
+	}
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Admin authentication required"})
+		return
+	}
 
-var adminID uuid.UUID
-switch v := adminIDRaw.(type) {
-case uuid.UUID:
-adminID = v
-case string:
-var parseErr error
-adminID, parseErr = uuid.Parse(v)
-if parseErr != nil {
-c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Invalid admin ID"})
-return
-}
-default:
-c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Invalid admin ID type"})
-return
-}
+	var adminID uuid.UUID
+	switch v := adminIDRaw.(type) {
+	case uuid.UUID:
+		adminID = v
+	case string:
+		var parseErr error
+		adminID, parseErr = uuid.Parse(v)
+		if parseErr != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Invalid admin ID"})
+			return
+		}
+	default:
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Invalid admin ID type"})
+		return
+	}
 
-response, err := h.adminAuthService.GetAdmin(c.Request.Context(), adminID)
-if err != nil {
-c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get profile", "message": err.Error()})
-return
-}
+	response, err := h.adminAuthService.GetAdmin(c.Request.Context(), adminID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get profile", "message": err.Error()})
+		return
+	}
 
-c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
 }
 
 // Logout handles POST /admin/auth/logout - JWT is stateless, just return success
 func (h *AdminHandlerExtended) Logout(c *gin.Context) {
-c.JSON(http.StatusOK, gin.H{"success": true, "message": "Logged out successfully"})
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Logged out successfully"})
 }
 
 // ─── Ticket Tier Management ───────────────────────────────────────────────────
@@ -2040,14 +2041,14 @@ func derefPaymentMethod(pm *entities.PaymentMethod) string {
 
 // createTourRequest is the payload for POST /v1/admin/tours
 type createTourRequest struct {
-	OrganizerID string  `json:"organizer_id" binding:"required"`
-	Name        string  `json:"name"         binding:"required"`
-	Slug        string  `json:"slug"         binding:"required"`
-	ArtistName  string  `json:"artist_name"  binding:"required"`
-	Description *string `json:"description"`
+	OrganizerID  string  `json:"organizer_id" binding:"required"`
+	Name         string  `json:"name"         binding:"required"`
+	Slug         string  `json:"slug"         binding:"required"`
+	ArtistName   string  `json:"artist_name"  binding:"required"`
+	Description  *string `json:"description"`
 	TourImageURL *string `json:"tour_image_url"`
-	StartDate   *string `json:"start_date"` // "2026-05-01"
-	EndDate     *string `json:"end_date"`
+	StartDate    *string `json:"start_date"` // "2026-05-01"
+	EndDate      *string `json:"end_date"`
 }
 
 // updateTourRequest is the payload for PUT /v1/admin/tours/:id
@@ -2121,8 +2122,12 @@ func (h *AdminHandlerExtended) CreateTour(c *gin.Context) {
 func (h *AdminHandlerExtended) ListTours(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	if page < 1 { page = 1 }
-	if limit < 1 || limit > 100 { limit = 20 }
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 100 {
+		limit = 20
+	}
 
 	filter := repositories.TourFilter{}
 	filter.Page = page
@@ -2200,20 +2205,38 @@ func (h *AdminHandlerExtended) UpdateTour(c *gin.Context) {
 		return
 	}
 
-	if req.Name != nil         { tour.Name = *req.Name }
-	if req.Slug != nil         { tour.Slug = *req.Slug }
-	if req.ArtistName != nil   { tour.ArtistName = *req.ArtistName }
-	if req.Description != nil  { tour.Description = req.Description }
-	if req.TourImageURL != nil { tour.TourImageURL = req.TourImageURL }
-	if req.IsActive != nil     {
-		if *req.IsActive { tour.Activate() } else { tour.Deactivate() }
+	if req.Name != nil {
+		tour.Name = *req.Name
+	}
+	if req.Slug != nil {
+		tour.Slug = *req.Slug
+	}
+	if req.ArtistName != nil {
+		tour.ArtistName = *req.ArtistName
+	}
+	if req.Description != nil {
+		tour.Description = req.Description
+	}
+	if req.TourImageURL != nil {
+		tour.TourImageURL = req.TourImageURL
+	}
+	if req.IsActive != nil {
+		if *req.IsActive {
+			tour.Activate()
+		} else {
+			tour.Deactivate()
+		}
 	}
 
 	if req.StartDate != nil || req.EndDate != nil {
 		startStr := ""
 		endStr := ""
-		if req.StartDate != nil { startStr = *req.StartDate }
-		if req.EndDate != nil   { endStr = *req.EndDate }
+		if req.StartDate != nil {
+			startStr = *req.StartDate
+		}
+		if req.EndDate != nil {
+			endStr = *req.EndDate
+		}
 
 		if startStr != "" {
 			sd, err := time.Parse("2006-01-02", startStr)

@@ -216,7 +216,7 @@ func (r *ticketRepository) GetByQRCode(ctx context.Context, qrCode string) (*ent
 		FROM tickets t
 		%s
 		WHERE t.qr_code_data = $1
-		  AND t.status != 'cancelled'
+		  AND t.status != 'voided'
 		  AND o.status = 'paid'
 		  AND tt.is_active = true
 		  AND e.status = 'published'`,
@@ -393,13 +393,13 @@ func (r *ticketRepository) MarkRedeemed(ctx context.Context, ticketID uuid.UUID,
 	return nil
 }
 
-// MarkVoided marks a ticket as cancelled (voided). Only succeeds if the ticket is 'active' or 'redeemed'.
+// MarkVoided marks a ticket as voided. Only succeeds if the ticket is 'active' or 'redeemed'.
 func (r *ticketRepository) MarkVoided(ctx context.Context, ticketID uuid.UUID) error {
 	now := time.Now()
 
 	query := `
 		UPDATE tickets
-		SET status = 'cancelled', updated_at = $1
+		SET status = 'voided', updated_at = $1
 		WHERE id = $2 AND status IN ('active', 'redeemed')`
 
 	result, err := r.db.ExecContext(ctx, query, now, ticketID)
@@ -460,7 +460,7 @@ func (r *ticketRepository) ValidateForRedemption(ctx context.Context, qrCode str
 		result.Valid = false
 		result.AlreadyRedeemed = true
 		result.Message = "Ticket already redeemed"
-	case "cancelled", "refunded", "transferred":
+	case "voided", "cancelled", "refunded", "transferred":
 		result.Valid = false
 		result.Message = fmt.Sprintf("Ticket is %s", result.Status)
 	case "active":

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import EventDetailClient from "./EventDetailClient";
+import { apiV1 } from "@/lib/apiBase";
 
 interface Params { params: Promise<{ slug: string }> }
 
@@ -7,7 +8,7 @@ interface Params { params: Promise<{ slug: string }> }
 async function fetchEvent(slug: string) {
   try {
     const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080/api/v1"}/events/${slug}`,
+      apiV1(`/events/${slug}`),
       { next: { revalidate: 60 } }
     );
     if (!res.ok) return null;

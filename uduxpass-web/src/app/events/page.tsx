@@ -4,6 +4,7 @@ import Link from "next/link";
 import { MapPin, Clock, ChevronRight, Search } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import { formatCurrency, formatDate, ROUTES, tierStatus } from "@/lib/utils";
+import { apiV1 } from "@/lib/apiBase";
 
 export const metadata: Metadata = {
   title: "Events — uduXPass",
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
 async function getEvents() {
   try {
     const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080"}/api/v1/events?status=on_sale,published&limit=24`,
+      apiV1("/events?status=on_sale,published&limit=24"),
       { next: { revalidate: 60 } }
     );
     if (!res.ok) throw new Error("fetch failed");

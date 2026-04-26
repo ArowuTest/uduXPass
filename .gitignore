@@ -29,6 +29,9 @@ backend/coverage.out
 backend/coverage.html
 backend/vendor/
 backend/uploads/
+backend/gocache/
+backend/gomodcache/
+backend/gopath/
 # Keep .gitkeep placeholders
 !backend/uploads/.gitkeep
 

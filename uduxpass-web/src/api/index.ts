@@ -6,15 +6,18 @@
  * Flow:
  *  1. Login  → backend sets refresh-token cookie (HttpOnly); returns access_token in JSON body
  *  2. Requests → attach access_token from Zustand store as Bearer header
- *  3. 401   → auto-call POST /api/v1/auth/refresh (browser sends cookie automatically)
+ *  3. 401   → auto-call POST /v1/auth/refresh (browser sends cookie automatically)
  *           → backend rotates cookie + returns new access_token
- *  4. Logout → POST /api/v1/auth/logout (backend clears cookie); clear Zustand store
+ *  4. Logout → POST /v1/auth/logout (backend clears cookie); clear Zustand store
  */
 
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from "axios";
 import { useAuthStore } from "@/store/auth";
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
+const API_ORIGIN = (process.env.NEXT_PUBLIC_API_URL ?? "")
+  .replace(/\/(?:api\/)?v1\/?$/, "")
+  .replace(/\/$/, "");
+const API_PREFIX = `${API_ORIGIN}/v1`;
 
 let isRefreshing = false;
 let refreshQueue: Array<{ resolve: (token: string) => void; reject: (err: unknown) => void }> = [];
@@ -27,7 +30,7 @@ function processQueue(token: string | null, error: unknown) {
 }
 
 export const api: AxiosInstance = axios.create({
-  baseURL: `${BASE_URL}/api/v1`,
+  baseURL: API_PREFIX,
   withCredentials: true,  // send HttpOnly refresh-token cookie on every request
   headers: { "Content-Type": "application/json" },
   timeout: 15_000,
@@ -66,7 +69,7 @@ api.interceptors.response.use(
     try {
       // POST /v1/auth/refresh — browser sends HttpOnly cookie automatically
       const res = await axios.post(
-        `${BASE_URL}/api/v1/auth/refresh`,
+        `${API_PREFIX}/auth/refresh`,
         {},
         { withCredentials: true }
       );
@@ -135,7 +138,7 @@ export const paymentsApi = {
       callback_url:   data.callback_url,
     }),
   verify: (reference: string) =>
-    api.get(`/payments/verify/${reference}`),
+    api.get(`/payments/${reference}/verify`),
 };
 
 export const ordersApi = {
@@ -145,8 +148,8 @@ export const ordersApi = {
     items?: { tier_id: string; quantity: number }[];
     lines?: { ticket_tier_id: string; quantity: number }[];
   }) => {
-    const lines = data.lines ?? (data.items ?? []).map(i => ({ ticket_tier_id: i.tier_id, quantity: i.quantity }));
-    return api.post("/orders", { event_id: data.event_id, lines });
+    const order_lines = data.lines ?? (data.items ?? []).map(i => ({ ticket_tier_id: i.tier_id, quantity: i.quantity }));
+    return api.post("/orders", { event_id: data.event_id, order_lines });
   },
   get:       (orderId: string) =>
     api.get(`/orders/${orderId}`),

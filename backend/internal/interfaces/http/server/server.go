@@ -1,7 +1,6 @@
 package server
 
 import (
-	"log"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -10,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -53,17 +53,17 @@ type Server struct {
 	router     *gin.Engine
 	httpServer *http.Server
 	dbManager  *database.DatabaseManager
-	
+
 	// Services
-	jwtService      jwt.Service
-	passwordService security.PasswordService
-	authService     *auth.AuthService
-	adminAuthService *adminusecase.AdminAuthService
-	eventService    *events.EventService
-	orderService    *orders.OrderService
-	paymentService  *paymentservice.PaymentService
+	jwtService         jwt.Service
+	passwordService    security.PasswordService
+	authService        *auth.AuthService
+	adminAuthService   *adminusecase.AdminAuthService
+	eventService       *events.EventService
+	orderService       *orders.OrderService
+	paymentService     *paymentservice.PaymentService
 	scannerAuthService *scanner.ScannerAuthService
-	
+
 	// Handlers
 	authHandler    *handlers.AuthHandler
 	adminHandler   *handlers.AdminHandlerExtended
@@ -77,15 +77,15 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// Initialize services
 	jwtService := jwt.NewJWTService(
 		config.JWTSecret,
-		24*time.Hour,  // Access token TTL (extended for E2E testing)
-		168*time.Hour, // Refresh token TTL (7 days)
+		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
+		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
 		"uduxpass",
 	)
-	
+
 	passwordService := security.NewBcryptPasswordService(security.BcryptConfig{
 		Cost: 12, // ISSUE-024 fix: OWASP 2023 recommends min 12 (~250ms hash time)
 	})
-	
+
 	// Initialize use case services
 	authService := auth.NewAuthService(
 		dbManager.Users(),
@@ -93,7 +93,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		jwtService,
 		passwordService,
 	)
-	
+
 	totpIssuer := getEnv("TOTP_ISSUER", "uduXPass")
 	adminAuthService := adminusecase.NewAdminAuthService(
 		dbManager.AdminUsers(),
@@ -101,7 +101,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		passwordService,
 		totpIssuer,
 	)
-	
+
 	eventService := events.NewEventService(
 		dbManager.Events(),
 		dbManager.Tours(),
@@ -109,7 +109,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.TicketTiers(),
 		dbManager.UnitOfWork(),
 	)
-	
+
 	orderService := orders.NewOrderService(
 		dbManager.Orders(),
 		dbManager.OrderLines(),
@@ -118,10 +118,10 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.TicketTiers(),
 		dbManager.Users(),
 	)
-	
+
 	// Initialize email service
 	emailService := email.NewSMTPEmailService()
-	
+
 	// Initialize payment providers
 	// Keys are required for payment processing. Log a warning if missing (don't panic —
 	// the server should start and serve non-payment endpoints regardless).
@@ -144,7 +144,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		Environment:     getEnv("MOMO_ENVIRONMENT", "sandbox"),
 		CallbackURL:     getEnv("MOMO_CALLBACK_URL", frontendURL+"/api/v1/webhooks/momo"),
 	})
-	
+
 	// Load RSA key pair for ticket JWT signing (RS256)
 	// Private key: backend payment service only (signs tickets)
 	// Public key:  scanner service only (verifies, cannot forge)
@@ -169,13 +169,13 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		emailService,
 		ticketSigner,
 	)
-	
+
 	scannerAuthService := scanner.NewScannerAuthService(
 		dbManager,
 		config.JWTSecret,
 		ticketVerifier,
 	)
-	
+
 	// Initialize handlers
 	authHandler := handlers.NewAuthHandler(authService)
 	adminHandler := handlers.NewAdminHandlerExtended(
@@ -196,14 +196,14 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		scannerAuthService,
 		dbManager,
 	)
-	
+
 	// Set Gin mode based on environment
 	if config.Environment == "production" {
 		gin.SetMode(gin.ReleaseMode)
 	} else {
 		gin.SetMode(gin.DebugMode)
 	}
-	
+
 	// Initialize storage provider
 	// Set STORAGE_PROVIDER=gcs and configure GCS env vars to switch to GCP Cloud Storage in production.
 	uploadDir := getEnv("UPLOAD_DIR", "./uploads")
@@ -231,10 +231,10 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		orderHandler:       handlers.NewOrderHandler(orderService, paymentService),
 		uploadHandler:      handlers.NewUploadHandler(localStore),
 	}
-	
+
 	server.setupMiddleware()
 	server.setupRoutes()
-	
+
 	return server
 }
 
@@ -242,6 +242,15 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 func (s *Server) setupMiddleware() {
 	// Recovery middleware
 	s.router.Use(gin.Recovery())
+
+	// Backward-compatible API prefix normalization. The canonical backend API is
+	// /v1, but older frontend/Vercel configs used /api/v1.
+	s.router.Use(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/v1") {
+			c.Request.URL.Path = strings.TrimPrefix(c.Request.URL.Path, "/api")
+		}
+		c.Next()
+	})
 
 	// Logger middleware
 	s.router.Use(gin.Logger())
@@ -289,26 +298,26 @@ func (s *Server) setupMiddleware() {
 				// CORS_ALLOWED_ORIGINS must be set explicitly in .env
 			}
 		}
-		
+
 		// Set CORS headers if origin is allowed
 		if allowOrigin != "" {
 			c.Writer.Header().Set("Access-Control-Allow-Origin", allowOrigin)
 			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With")
 			c.Writer.Header().Set("Access-Control-Max-Age", "43200") // 12 hours
-			
+
 			// Only set Allow-Credentials if not using wildcard
 			if allowOrigin != "*" {
 				c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
 			}
 		}
-		
+
 		// Handle preflight requests
 		if c.Request.Method == "OPTIONS" {
 			c.AbortWithStatus(204)
 			return
 		}
-		
+
 		c.Next()
 	})
 }
@@ -320,7 +329,7 @@ func (s *Server) setupRoutes() {
 
 	// Serve uploaded files as static assets
 	s.router.Static("/uploads", "./uploads")
-	
+
 	// API v1 routes
 	v1 := s.router.Group("/v1")
 	{
@@ -337,7 +346,7 @@ func (s *Server) setupRoutes() {
 
 			// GAP-1: Convenience aliases — frontend calls these shorter paths
 			auth.POST("/register", s.authHandler.RegisterEmailUser) // alias for /auth/email/register
-			auth.POST("/login",    s.authHandler.LoginEmailUser)    // alias for /auth/email/login
+			auth.POST("/login", s.authHandler.LoginEmailUser)       // alias for /auth/email/login
 
 			// MoMo authentication
 			momo := auth.Group("/momo")
@@ -352,7 +361,7 @@ func (s *Server) setupRoutes() {
 			// GAP-1: User logout — clears HttpOnly refresh-token cookie
 			auth.POST("/logout", s.handleUserLogout)
 		}
-		
+
 		// Public events routes
 		events := v1.Group("/events")
 		{
@@ -360,10 +369,10 @@ func (s *Server) setupRoutes() {
 			events.GET("/:id", s.handleGetEvent)
 			events.GET("/:id/tiers", s.handleGetEventTiers) // GAP-8: explicit tiers endpoint
 		}
-		
+
 		// Public categories route
 		v1.GET("/categories", s.handleGetCategories)
-		
+
 		// Protected user routes
 		user := v1.Group("/user")
 		user.Use(s.authMiddleware())
@@ -375,7 +384,7 @@ func (s *Server) setupRoutes() {
 			user.GET("/tickets", s.handleGetUserTickets)
 			user.GET("/tickets/:ticketId", s.handleGetUserTicketByID)
 		}
-		
+
 		// Order routes
 		orders := v1.Group("/orders")
 		orders.Use(s.authMiddleware())
@@ -385,7 +394,7 @@ func (s *Server) setupRoutes() {
 			orders.POST("/:id/cancel", s.handleCancelOrder)
 			orders.GET("/:id/tickets", s.handleGetOrderTickets)
 		}
-		
+
 		// Payment routes
 		payments := v1.Group("/payments")
 		payments.Use(s.authMiddleware())
@@ -393,14 +402,14 @@ func (s *Server) setupRoutes() {
 			payments.POST("/initiate", s.handleInitiatePayment)
 			payments.GET("/:id/verify", s.handleVerifyPayment)
 		}
-		
+
 		// Webhook routes (no auth required)
 		webhooks := v1.Group("/webhooks")
 		{
 			webhooks.POST("/momo", s.handleMomoWebhook)
 			webhooks.POST("/paystack", s.handlePaystackWebhook)
 		}
-		
+
 		// Scanner routes
 		scanner := v1.Group("/scanner")
 		{
@@ -410,7 +419,7 @@ func (s *Server) setupRoutes() {
 				scannerAuth.POST("/login", s.scannerHandler.Login)
 				scannerAuth.POST("/refresh", s.scannerHandler.RefreshToken)
 			}
-			
+
 			// Protected scanner routes
 			scannerProtected := scanner.Group("")
 			scannerProtected.Use(s.scannerAuthMiddleware())
@@ -426,7 +435,7 @@ func (s *Server) setupRoutes() {
 				scannerProtected.GET("/validation-history", s.scannerHandler.GetValidationHistory)
 			}
 		}
-		
+
 		// Admin routes
 		admin := v1.Group("/admin")
 		{
@@ -435,7 +444,7 @@ func (s *Server) setupRoutes() {
 			{
 				adminAuth.POST("/login", s.adminHandler.Login)
 			}
-			
+
 			// Admin auth protected routes (token required)
 			adminAuthProtected := admin.Group("/auth")
 			adminAuthProtected.Use(s.adminAuthMiddleware())
@@ -447,26 +456,26 @@ func (s *Server) setupRoutes() {
 				adminAuthProtected.POST("/2fa/verify-enroll", s.handleAdminTOTPVerifyEnroll)
 				adminAuthProtected.POST("/2fa/disable", s.handleAdminTOTPDisable)
 			}
-			
+
 			// Protected admin routes
 			adminProtected := admin.Group("")
 			adminProtected.Use(s.adminAuthMiddleware())
 			{
-					// Event management
-					adminProtected.GET("/events", s.adminHandler.GetEvents)
-					adminProtected.POST("/events", s.adminHandler.CreateEvent)
-					adminProtected.GET("/events/:id", s.adminHandler.GetEvent)
-					adminProtected.PUT("/events/:id", s.adminHandler.UpdateEvent)
-					adminProtected.DELETE("/events/:id", s.adminHandler.DeleteEvent)
-					adminProtected.POST("/events/:id/publish", s.adminHandler.PublishEvent)
-					adminProtected.GET("/events/:id/analytics", s.adminHandler.GetEventAnalytics)
+				// Event management
+				adminProtected.GET("/events", s.adminHandler.GetEvents)
+				adminProtected.POST("/events", s.adminHandler.CreateEvent)
+				adminProtected.GET("/events/:id", s.adminHandler.GetEvent)
+				adminProtected.PUT("/events/:id", s.adminHandler.UpdateEvent)
+				adminProtected.DELETE("/events/:id", s.adminHandler.DeleteEvent)
+				adminProtected.POST("/events/:id/publish", s.adminHandler.PublishEvent)
+				adminProtected.GET("/events/:id/analytics", s.adminHandler.GetEventAnalytics)
 
-					// Ticket tier management (per-event)
-					adminProtected.GET("/events/:id/ticket-tiers", s.adminHandler.ListTicketTiers)
-					adminProtected.POST("/events/:id/ticket-tiers", s.adminHandler.CreateTicketTier)
-					adminProtected.PATCH("/events/:id/ticket-tiers/:tier_id", s.adminHandler.UpdateTicketTier)
-					adminProtected.DELETE("/events/:id/ticket-tiers/:tier_id", s.adminHandler.DeleteTicketTier)
-				
+				// Ticket tier management (per-event)
+				adminProtected.GET("/events/:id/ticket-tiers", s.adminHandler.ListTicketTiers)
+				adminProtected.POST("/events/:id/ticket-tiers", s.adminHandler.CreateTicketTier)
+				adminProtected.PATCH("/events/:id/ticket-tiers/:tier_id", s.adminHandler.UpdateTicketTier)
+				adminProtected.DELETE("/events/:id/ticket-tiers/:tier_id", s.adminHandler.DeleteTicketTier)
+
 				// User management
 				adminProtected.GET("/users", s.adminHandler.GetUsers)
 				adminProtected.POST("/users", s.adminHandler.CreateUser)
@@ -474,48 +483,48 @@ func (s *Server) setupRoutes() {
 				adminProtected.PUT("/users/:id", s.adminHandler.UpdateUser)
 				adminProtected.DELETE("/users/:id", s.adminHandler.DeleteUser)
 				adminProtected.POST("/users/:id/verify-email", s.adminHandler.VerifyUserEmail)
-				
+
 				// Order management
 				adminProtected.GET("/orders", s.adminHandler.GetOrders)
 				adminProtected.GET("/orders/:id", s.adminHandler.GetOrder)
 				adminProtected.PUT("/orders/:id", s.adminHandler.UpdateOrder)
 				adminProtected.DELETE("/orders/:id", s.adminHandler.DeleteOrder)
 				adminProtected.POST("/orders/:id/confirm-payment", s.handleAdminConfirmPayment)
-				
+
 				// Ticket management
 				adminProtected.GET("/tickets", s.adminHandler.GetTickets)
 				adminProtected.GET("/tickets/:id", s.adminHandler.GetTicket)
 				adminProtected.PUT("/tickets/:id", s.adminHandler.UpdateTicket)
 				adminProtected.POST("/tickets/:id/validate", s.adminHandler.ValidateTicket)
-				
+
 				// Analytics and reports
 				adminProtected.GET("/analytics/dashboard", s.adminHandler.GetDashboard)
 				adminProtected.GET("/analytics/events", s.adminHandler.GetEventAnalytics)
 				adminProtected.GET("/analytics/sales", s.adminHandler.GetSalesAnalytics)
 				adminProtected.GET("/analytics/users", s.adminHandler.GetUserAnalytics)
-				
+
 				// Scanner user management
 				adminProtected.GET("/scanner-users", s.adminHandler.GetScannerUsers)
 				adminProtected.POST("/scanner-users", s.adminHandler.CreateScannerUser)
 				adminProtected.GET("/scanner-users/:id", s.adminHandler.GetScannerUser)
 				adminProtected.PUT("/scanner-users/:id", s.adminHandler.UpdateScannerUser)
 				adminProtected.DELETE("/scanner-users/:id", s.adminHandler.DeleteScannerUser)
-					adminProtected.POST("/scanner-users/:id/reset-password", s.adminHandler.ResetScannerUserPassword)
-					adminProtected.PUT("/scanner-users/:id/status", s.adminHandler.UpdateScannerUserStatus)
-					adminProtected.GET("/scanner-users/:id/events", s.adminHandler.GetScannerUserEvents)
-					adminProtected.POST("/scanner-users/:id/events", s.adminHandler.AssignScannerUserEvent)
-					adminProtected.DELETE("/scanner-users/:id/events/:eventId", s.adminHandler.UnassignScannerUserEvent)
-				
-					// Admin user management
-					adminProtected.GET("/admin-users", s.adminHandler.GetAdminUsers)
+				adminProtected.POST("/scanner-users/:id/reset-password", s.adminHandler.ResetScannerUserPassword)
+				adminProtected.PUT("/scanner-users/:id/status", s.adminHandler.UpdateScannerUserStatus)
+				adminProtected.GET("/scanner-users/:id/events", s.adminHandler.GetScannerUserEvents)
+				adminProtected.POST("/scanner-users/:id/events", s.adminHandler.AssignScannerUserEvent)
+				adminProtected.DELETE("/scanner-users/:id/events/:eventId", s.adminHandler.UnassignScannerUserEvent)
 
-					// Organizer management
-					adminProtected.GET("/organizers", s.adminHandler.GetOrganizers)
-				
+				// Admin user management
+				adminProtected.GET("/admin-users", s.adminHandler.GetAdminUsers)
+
+				// Organizer management
+				adminProtected.GET("/organizers", s.adminHandler.GetOrganizers)
+
 				// Settings
 				adminProtected.GET("/settings", s.adminHandler.GetSettings)
 				adminProtected.PUT("/settings", s.adminHandler.UpdateSettings)
-				
+
 				// CSV Export routes
 				adminProtected.GET("/export/users", s.adminHandler.ExportUsers)
 				adminProtected.GET("/export/orders", s.adminHandler.ExportOrders)
@@ -537,7 +546,7 @@ func (s *Server) setupRoutes() {
 			}
 		}
 	}
-	
+
 	// Admin routes without /v1 prefix for compatibility
 	adminCompat := s.router.Group("/admin")
 	adminCompat.Use(s.adminAuthMiddleware())
@@ -561,7 +570,7 @@ func (s *Server) authMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Check Bearer prefix
 		parts := strings.Split(authHeader, " ")
 		if len(parts) != 2 || parts[0] != "Bearer" {
@@ -569,9 +578,9 @@ func (s *Server) authMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		token := parts[1]
-		
+
 		// Validate token
 		claims, err := s.jwtService.ValidateAccessToken(token)
 		if err != nil {
@@ -579,7 +588,7 @@ func (s *Server) authMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Set user context — snake_case keys (ISSUE-008 fix: was camelCase, inconsistent with middleware package)
 		c.Set("user_id", claims.UserID)
 		c.Set("user_role", claims.Role)
@@ -592,39 +601,39 @@ func (s *Server) authMiddleware() gin.HandlerFunc {
 func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
-	if authHeader == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Authorization header required"})
-		c.Abort()
-		return
-	}
+		if authHeader == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authorization header required"})
+			c.Abort()
+			return
+		}
 
-	parts := strings.Split(authHeader, " ")
-	if len(parts) != 2 || parts[0] != "Bearer" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid authorization header format"})
-		c.Abort()
-		return
-	}
+		parts := strings.Split(authHeader, " ")
+		if len(parts) != 2 || parts[0] != "Bearer" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid authorization header format"})
+			c.Abort()
+			return
+		}
 
-	token := parts[1]
+		token := parts[1]
 
-	claims, err := s.jwtService.ValidateAccessToken(token)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
-		c.Abort()
-		return
-	}
+		claims, err := s.jwtService.ValidateAccessToken(token)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
+			c.Abort()
+			return
+		}
 
-	if claims.Role != "super_admin" && claims.Role != "admin" && claims.Role != "event_manager" && claims.Role != "support" && claims.Role != "analyst" {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Admin access required"})
-		c.Abort()
-		return
-	}
+		if claims.Role != "super_admin" && claims.Role != "admin" && claims.Role != "event_manager" && claims.Role != "support" && claims.Role != "analyst" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Admin access required"})
+			c.Abort()
+			return
+		}
 
-	// ISSUE-008 fix: snake_case keys consistent with middleware package
-	c.Set("admin_id", claims.UserID)
-	c.Set("admin_role", claims.Role)
+		// ISSUE-008 fix: snake_case keys consistent with middleware package
+		c.Set("admin_id", claims.UserID)
+		c.Set("admin_role", claims.Role)
 
-	c.Next()
+		c.Next()
 	}
 }
 
@@ -638,7 +647,7 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Check Bearer prefix
 		parts := strings.Split(authHeader, " ")
 		if len(parts) != 2 || parts[0] != "Bearer" {
@@ -646,9 +655,9 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		token := parts[1]
-		
+
 		// Validate token
 		claims, err := s.jwtService.ValidateAccessToken(token)
 		if err != nil {
@@ -656,14 +665,14 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
-	// Check if role is scanner-related
-	if claims.Role != "scanner" && claims.Role != "scanner_operator" && claims.Role != "scanner_supervisor" && claims.Role != "lead_scanner" {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Scanner access required"})
-		c.Abort()
-		return
-	}
-		
+
+		// Check if role is scanner-related
+		if claims.Role != "scanner" && claims.Role != "scanner_operator" && claims.Role != "scanner_supervisor" && claims.Role != "lead_scanner" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Scanner access required"})
+			c.Abort()
+			return
+		}
+
 		// Parse scanner ID to UUID
 		scannerID, err := uuid.Parse(claims.UserID)
 		if err != nil {
@@ -671,17 +680,16 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Set scanner context (already snake_case — no change needed)
 		c.Set("scanner_id", scannerID)
 		c.Set("scanner_role", claims.Role)
-		
+
 		c.Next()
 	}
 }
 
 // Handler functions (temporary implementations until proper handlers are connected)
-
 
 // handleGetEventTiers returns active ticket tiers for a public event.
 // GAP-8: provides the /v1/events/:id/tiers endpoint the frontend API client declares.
@@ -779,34 +787,33 @@ func (s *Server) handleUserLogout(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "logged out"})
 }
 
-
 func (s *Server) handleHealth(c *gin.Context) {
 	// Check database health
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
-	
+
 	dbHealthy := true
 	if err := s.dbManager.Health(ctx); err != nil {
 		dbHealthy = false
 	}
-	
+
 	status := "healthy"
 	httpStatus := http.StatusOK
 	if !dbHealthy {
 		status = "unhealthy"
 		httpStatus = http.StatusServiceUnavailable
 	}
-	
+
 	c.JSON(httpStatus, gin.H{
-		"status": status,
-		"database": dbHealthy,
+		"status":    status,
+		"database":  dbHealthy,
 		"timestamp": time.Now().Format(time.RFC3339),
 	})
 }
 
 func (s *Server) handleGetEvents(c *gin.Context) {
 	ctx := c.Request.Context()
-	
+
 	// Parse query parameters
 	page := 1
 	if pageStr := c.Query("page"); pageStr != "" {
@@ -814,17 +821,17 @@ func (s *Server) handleGetEvents(c *gin.Context) {
 			page = p
 		}
 	}
-	
+
 	limit := 20
 	if limitStr := c.Query("limit"); limitStr != "" {
 		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 && l <= 100 {
 			limit = l
 		}
 	}
-	
+
 	search := c.Query("search")
 	city := c.Query("city")
-	
+
 	// Use event service to get public events
 	req := &events.GetPublicEventsRequest{
 		Page:   page,
@@ -832,18 +839,18 @@ func (s *Server) handleGetEvents(c *gin.Context) {
 		Search: search,
 		City:   city,
 	}
-	
+
 	response, err := s.eventService.GetPublicEvents(ctx, req)
 	if err != nil {
 		log.Printf("[events] GetPublicEvents error: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch events", "detail": err.Error()})
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"events": response.Events,
+			"events":     response.Events,
 			"pagination": response.Pagination,
 		},
 	})
@@ -874,7 +881,7 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 			return
 		}
 	}
-	
+
 	// Fetch active ticket tiers for this event
 	tiers, err := s.dbManager.TicketTiers().GetActiveByEvent(ctx, dbEvent.ID)
 	if err != nil {
@@ -890,7 +897,7 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 		Price       float64    `json:"price"`
 		Currency    string     `json:"currency"`
 		Available   int        `json:"available"`
-		Capacity    int        `json:"capacity"`  // alias for quota
+		Capacity    int        `json:"capacity"` // alias for quota
 		MinPurchase int        `json:"min_purchase"`
 		MaxPurchase int        `json:"max_purchase"`
 		SaleStart   *time.Time `json:"sale_start,omitempty"`
@@ -964,14 +971,14 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 
 func (s *Server) handleGetCategories(c *gin.Context) {
 	ctx := c.Request.Context()
-	
+
 	query := `
 		SELECT id, name, slug, description, icon, color, display_order, is_active, created_at, updated_at
 		FROM categories
 		WHERE is_active = true
 		ORDER BY display_order ASC, name ASC
 	`
-	
+
 	type Category struct {
 		ID           string    `db:"id" json:"id"`
 		Name         string    `db:"name" json:"name"`
@@ -984,7 +991,7 @@ func (s *Server) handleGetCategories(c *gin.Context) {
 		CreatedAt    time.Time `db:"created_at" json:"created_at"`
 		UpdatedAt    time.Time `db:"updated_at" json:"updated_at"`
 	}
-	
+
 	rows, err := s.dbManager.GetDB().QueryContext(ctx, query)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -994,7 +1001,7 @@ func (s *Server) handleGetCategories(c *gin.Context) {
 		return
 	}
 	defer func() { _ = rows.Close() }()
-	
+
 	categories := []Category{}
 	for rows.Next() {
 		var cat Category
@@ -1019,7 +1026,7 @@ func (s *Server) handleGetCategories(c *gin.Context) {
 		}
 		categories = append(categories, cat)
 	}
-	
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    categories,
@@ -1042,14 +1049,14 @@ func (s *Server) handleGetProfile(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
 		return
 	}
-	
+
 	ctx := c.Request.Context()
 	user, err := s.dbManager.Users().GetByID(ctx, userID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    user,
@@ -1283,8 +1290,8 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 	type ticketResponse struct {
 		ID           string  `json:"id"`
 		SerialNumber string  `json:"serial_number"`
-		QRToken      string  `json:"qr_token"`      // alias for scanner PWA
-		QRCodeData   string  `json:"qr_code_data"`  // canonical field name used by user portal
+		QRToken      string  `json:"qr_token"`     // alias for scanner PWA
+		QRCodeData   string  `json:"qr_code_data"` // canonical field name used by user portal
 		Status       string  `json:"status"`
 		TierName     string  `json:"tier_name"`
 		Price        float64 `json:"price"`
@@ -1333,11 +1340,16 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 		Status:       string(ticket.Status),
 		TierName:     tierName,
 		Price:        price,
-		EventName:    func() string { if ticket.EventName != nil { return *ticket.EventName }; return "" }(),
-		EventDate:    eventDate,
-		EventVenue:   venue,
-		HolderName:   holderName,
-		RedeemedAt:   redeemedAt,
+		EventName: func() string {
+			if ticket.EventName != nil {
+				return *ticket.EventName
+			}
+			return ""
+		}(),
+		EventDate:  eventDate,
+		EventVenue: venue,
+		HolderName: holderName,
+		RedeemedAt: redeemedAt,
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
 }
@@ -1505,7 +1517,7 @@ func (s *Server) handlePaystackWebhook(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to read body"})
 		return
 	}
-	
+
 	// Verify Paystack HMAC-SHA512 signature.
 	// When PAYSTACK_SECRET_KEY is set (production), the header is REQUIRED and validated.
 	// In test/dev environments without the key, we skip signature validation.
@@ -1524,7 +1536,7 @@ func (s *Server) handlePaystackWebhook(c *gin.Context) {
 			return
 		}
 	}
-	
+
 	var payload map[string]interface{}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid payload"})
@@ -1617,7 +1629,7 @@ func (s *Server) handleGetOrderTickets(c *gin.Context) {
 
 func (s *Server) Start() error {
 	addr := fmt.Sprintf("%s:%s", s.config.Host, s.config.Port)
-	
+
 	s.httpServer = &http.Server{
 		Addr:         addr,
 		Handler:      s.router,
@@ -1625,7 +1637,7 @@ func (s *Server) Start() error {
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
-	
+
 	return s.httpServer.ListenAndServe()
 }
 
@@ -1642,6 +1654,19 @@ func getEnv(key, defaultValue string) string {
 		return value
 	}
 	return defaultValue
+}
+
+func envSecondsDuration(key string, fallback time.Duration) time.Duration {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	seconds, err := strconv.Atoi(value)
+	if err != nil || seconds <= 0 {
+		log.Printf("WARNING: invalid %s=%q; using %s", key, value, fallback)
+		return fallback
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 // isNotFoundError checks if an error is a not-found error

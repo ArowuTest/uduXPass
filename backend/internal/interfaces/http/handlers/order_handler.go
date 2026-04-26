@@ -27,7 +27,7 @@ func NewOrderHandler(
 	}
 }
 
-// CreateOrder handles order creation with payment initialization
+// CreateOrder handles order creation and inventory reservation.
 // POST /v1/orders
 func (h *OrderHandler) CreateOrder(c *gin.Context) {
 	// Get user ID from context (set by auth middleware)
@@ -59,7 +59,7 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	userUUID, err := uuid.Parse(userIDStr)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -68,7 +68,7 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	req.UserID = userUUID
 
 	// Create order with inventory holds
@@ -78,69 +78,18 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 		return
 	}
 
-	// Initialize payment with Paystack
-	custEmail := ""
-	if orderResp.Order.CustomerEmail != nil {
-		custEmail = *orderResp.Order.CustomerEmail
-	}
-	custPhone := ""
-	if orderResp.Order.CustomerPhone != nil {
-		custPhone = *orderResp.Order.CustomerPhone
-	}
-	custFirst := ""
-	if orderResp.Order.CustomerFirstName != nil {
-		custFirst = *orderResp.Order.CustomerFirstName
-	}
-	custLast := ""
-	if orderResp.Order.CustomerLastName != nil {
-		custLast = *orderResp.Order.CustomerLastName
-	}
-	paymentReq := &payments.InitiatePaymentRequest{
-		OrderID:       orderResp.Order.ID,
-		PaymentMethod: "paystack", // Default to Paystack
-		CustomerInfo: payments.PaymentCustomerInfo{
-			Email:     custEmail,
-			Phone:     custPhone,
-			FirstName: custFirst,
-			LastName:  custLast,
-		},
-		CallbackURL: c.Request.Host + "/v1/webhooks/paystack",
-	}
-
-	paymentResp, err := h.paymentService.InitiatePayment(c.Request.Context(), paymentReq)
-	if err != nil {
-		// Order created but payment initialization failed
-		// The order will expire after hold duration if not paid
-		c.JSON(http.StatusCreated, gin.H{
-			"success": true,
-			"message": "Order created but payment initialization failed",
-			"data": gin.H{
-				"order":        orderResp.Order,
-				"order_lines":  orderResp.OrderLines,
-				"total_amount": orderResp.TotalAmount,
-				"expires_at":   orderResp.ExpiresAt,
-				"payment_error": err.Error(),
-			},
-		})
-		return
-	}
-
-	// Success: Order created and payment initialized
+	// Success: order created. Payment is initiated explicitly through
+	// POST /v1/payments/initiate so the selected provider is respected.
 	c.JSON(http.StatusCreated, gin.H{
 		"success": true,
 		"message": "Order created successfully",
 		"data": gin.H{
-			"order":         orderResp.Order,
-			"order_lines":   orderResp.OrderLines,
-			"total_amount":  orderResp.TotalAmount,
-			"expires_at":    orderResp.ExpiresAt,
-			"payment": gin.H{
-				"payment_id":        paymentResp.PaymentID,
-				"authorization_url": paymentResp.AuthorizationURL,
-				"reference":         paymentResp.PaymentReference,
-				"status":            paymentResp.Status,
-				"expires_at":        paymentResp.ExpiresAt,
-			},
+			"order":        orderResp.Order,
+			"order_id":     orderResp.Order.ID,
+			"id":           orderResp.Order.ID,
+			"order_lines":  orderResp.OrderLines,
+			"total_amount": orderResp.TotalAmount,
+			"expires_at":   orderResp.ExpiresAt,
 		},
 	})
 }

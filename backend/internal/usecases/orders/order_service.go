@@ -1,9 +1,9 @@
 package orders
 
 import (
-	"log"
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -45,9 +45,9 @@ func NewOrderService(
 // CreateOrderRequest represents a create order request
 type CreateOrderRequest struct {
 	UserID       uuid.UUID             `json:"user_id" validate:"required"`
-	EventID      uuid.UUID             `json:"event_id"`  // Optional: derived from first ticket tier if not provided
+	EventID      uuid.UUID             `json:"event_id"`    // Optional: derived from first ticket tier if not provided
 	OrderLines   []CreateOrderLineItem `json:"order_lines"` // Standard field name
-	Items        []CreateOrderLineItem `json:"items"`        // Alias for order_lines (frontend compatibility)
+	Items        []CreateOrderLineItem `json:"items"`       // Alias for order_lines (frontend compatibility)
 	CustomerInfo *CustomerInfo         `json:"customer_info,omitempty"`
 }
 
@@ -83,17 +83,17 @@ type CustomerInfo struct {
 
 // CreateOrderResponse represents a create order response
 type CreateOrderResponse struct {
-	Order       *entities.Order      `json:"order"`
+	Order       *entities.Order       `json:"order"`
 	OrderLines  []*entities.OrderLine `json:"order_lines"`
-	TotalAmount float64              `json:"total_amount"`
-	ExpiresAt   time.Time            `json:"expires_at"`
+	TotalAmount float64               `json:"total_amount"`
+	ExpiresAt   time.Time             `json:"expires_at"`
 }
 
 // UpdateOrderRequest represents an update order request
 type UpdateOrderRequest struct {
-	Status      *entities.OrderStatus `json:"status,omitempty"`
-	PaymentID   *uuid.UUID           `json:"payment_id,omitempty"`
-	Notes       *string              `json:"notes,omitempty"`
+	Status    *entities.OrderStatus `json:"status,omitempty"`
+	PaymentID *uuid.UUID            `json:"payment_id,omitempty"`
+	Notes     *string               `json:"notes,omitempty"`
 }
 
 // CreateOrder creates a new order with inventory holds
@@ -145,11 +145,11 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	} else if user.Email != nil {
 		customerEmail = *user.Email
 	}
-	
+
 	order := entities.NewOrder(req.EventID.String(), customerEmail)
 	// Set the user ID on the order so ownership checks work
 	order.UserID = &req.UserID
-	
+
 	// Set customer info if provided
 	if req.CustomerInfo != nil {
 		order.CustomerFirstName = &req.CustomerInfo.FirstName
@@ -332,7 +332,7 @@ func (s *OrderService) ConfirmOrder(ctx context.Context, orderID uuid.UUID, paym
 	}
 
 	// Update order status
-	order.Status = entities.OrderStatusConfirmed
+	order.Status = entities.OrderStatusPaid
 	paymentIDStr := paymentID.String()
 	order.PaymentID = &paymentIDStr
 	order.ConfirmedAt = &[]time.Time{time.Now()}[0]
@@ -444,12 +444,12 @@ func (s *OrderService) GetOrderStats(ctx context.Context, eventID *uuid.UUID) (*
 	if eventID != nil {
 		eventUUID = *eventID
 	}
-	
+
 	repoStats, err := s.orderRepo.GetOrderStats(ctx, eventUUID)
 	if err != nil {
 		return nil, err
 	}
-	
+
 	// Convert from repositories.OrderStats to service OrderStats
 	return &OrderStats{
 		TotalOrders:     repoStats.TotalOrders,
@@ -470,4 +470,3 @@ type OrderStats struct {
 	ExpiredOrders   int     `json:"expired_orders"`
 	TotalRevenue    float64 `json:"total_revenue"`
 }
-

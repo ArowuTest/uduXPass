@@ -37,12 +37,21 @@ func main() {
 		log.Println("Warning: .env file not found, using environment variables")
 	}
 
+	environment := getEnv("ENV", "development")
+	jwtSecret := os.Getenv("JWT_SECRET")
+	if jwtSecret == "" {
+		if environment == "production" {
+			log.Fatal("JWT_SECRET must be set in production")
+		}
+		jwtSecret = "uduxpass-development-only-secret"
+	}
+
 	config := &server.Config{
 		Host:               getEnv("HOST", "0.0.0.0"),
 		Port:               getEnv("PORT", "8080"),
-		Environment:        getEnv("ENV", "development"),
-		JWTSecret:          getEnv("JWT_SECRET", "uduxpass-default-secret-key"),
-		CORSAllowedOrigins: getEnv("CORS_ALLOWED_ORIGINS", "*"),
+		Environment:        environment,
+		JWTSecret:          jwtSecret,
+		CORSAllowedOrigins: getEnv("CORS_ALLOWED_ORIGINS", ""),
 	}
 
 	// ── Connect to database (with retry backoff) ───────────────────────────
@@ -55,11 +64,18 @@ func main() {
 	// ── Run migrations automatically on startup ────────────────────────────
 	dsn := buildDSN()
 	if migrErr := runMigrations(dsn); migrErr != nil {
+		if isProductionLike() {
+			log.Fatalf("migrations failed in %s: %v", config.Environment, migrErr)
+		}
 		log.Printf("WARNING: migrations failed: %v — continuing startup", migrErr)
 	}
 	// ── Schema repair: add any columns the API depends on (idempotent) ────
-	if repErr := repairSchema(dsn); repErr != nil {
-		log.Printf("WARNING: schema repair failed: %v — continuing startup", repErr)
+	if shouldRunSchemaRepair(config.Environment) {
+		if repErr := repairSchema(dsn); repErr != nil {
+			log.Printf("WARNING: schema repair failed: %v — continuing startup", repErr)
+		}
+	} else {
+		log.Println("[repair] schema repair disabled; relying on migrations")
 	}
 
 	// ── Start background order-expiry job ──────────────────────────────────
@@ -271,6 +287,10 @@ func runMigrations(dsn string) error {
 		}
 		version := parts[0]
 		if !applied[version] {
+			if isProductionLike() && isSeedMigration(e.Name()) {
+				log.Printf("[migrate] skipping seed/demo migration in production: %s", e.Name())
+				continue
+			}
 			pending = append(pending, mig{version, filepath.Join(migrDir, e.Name())})
 		}
 	}
@@ -288,6 +308,9 @@ func runMigrations(dsn string) error {
 			return fmt.Errorf("read %s: %w", m.path, err)
 		}
 		if _, err := db.Exec(string(sqlBytes)); err != nil {
+			if isProductionLike() {
+				return fmt.Errorf("apply %s: %w", m.path, err)
+			}
 			// Log and continue — some migrations may contain IF NOT EXISTS or idempotent DDL
 			log.Printf("[migrate] WARN %s: %v", m.path, err)
 		} else {
@@ -350,4 +373,25 @@ func getEnv(key, defaultValue string) string {
 		return value
 	}
 	return defaultValue
+}
+
+func shouldRunSchemaRepair(environment string) bool {
+	value := strings.ToLower(strings.TrimSpace(os.Getenv("ENABLE_SCHEMA_REPAIR")))
+	if value == "true" || value == "1" || value == "yes" {
+		return true
+	}
+	env := strings.ToLower(strings.TrimSpace(environment))
+	return env != "production" && env != "staging"
+}
+
+func isProductionLike() bool {
+	env := strings.ToLower(strings.TrimSpace(getEnv("ENV", "development")))
+	return env == "production" || env == "staging"
+}
+
+func isSeedMigration(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.Contains(lower, "seed") ||
+		strings.Contains(lower, "e2e") ||
+		strings.Contains(lower, "fix_admin_password")
 }

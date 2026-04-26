@@ -17,8 +17,12 @@
   ],
   "rewrites": [
     {
+      "source": "/v1/:path*",
+      "destination": "https://uduxpass-api.onrender.com/v1/:path*"
+    },
+    {
       "source": "/api/v1/:path*",
-      "destination": "https://uduxpass-api.onrender.com/api/v1/:path*"
+      "destination": "https://uduxpass-api.onrender.com/v1/:path*"
     }
   ]
 }

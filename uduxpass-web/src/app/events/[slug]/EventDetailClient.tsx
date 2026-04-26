@@ -130,9 +130,10 @@ function VenueMap({ event }: { event: Event }) {
   const query = event.venue_address
     ? event.venue_address
     : `${event.venue_name}, ${event.city}, ${event.country}`;
+  const mapsKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY;
 
-  const mapSrc = event.venue_lat && event.venue_lng
-    ? `https://www.google.com/maps/embed/v1/place?key=AIzaSyD-9tSrke72GouQa5MWqbCHTHctnRKwHQ&q=${encodeURIComponent(query)}&center=${event.venue_lat},${event.venue_lng}&zoom=15`
+  const mapSrc = mapsKey && event.venue_lat && event.venue_lng
+    ? `https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(mapsKey)}&q=${encodeURIComponent(query)}&center=${event.venue_lat},${event.venue_lng}&zoom=15`
     : `https://maps.google.com/maps?q=${encodeURIComponent(query)}&output=embed&z=15`;
 
   return (
