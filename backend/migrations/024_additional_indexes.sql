@@ -67,7 +67,7 @@ CREATE INDEX IF NOT EXISTS idx_ticket_tiers_id_active_onsale
 -- ticket_tier_id + expires_at: used in GetAvailability to sum active holds
 CREATE INDEX IF NOT EXISTS idx_inventory_holds_tier_expires
     ON inventory_holds (ticket_tier_id, expires_at)
-    WHERE expires_at > NOW();
+    WHERE status = 'active';
 
 -- order_id: used when releasing holds after order expiry
 CREATE INDEX IF NOT EXISTS idx_inventory_holds_order_id
