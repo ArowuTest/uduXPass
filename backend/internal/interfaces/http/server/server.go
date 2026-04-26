@@ -205,11 +205,10 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		gin.SetMode(gin.DebugMode)
 	}
 
-	// Initialize storage provider
-	// Set STORAGE_PROVIDER=gcs and configure GCS env vars to switch to GCP Cloud Storage in production.
+	// Initialize storage provider.
 	uploadDir := getEnv("UPLOAD_DIR", "./uploads")
 	baseURL := getEnv("BASE_URL", fmt.Sprintf("http://localhost:%s", config.Port))
-	localStore, storeErr := storage.NewLocalStorage(uploadDir, baseURL+"/uploads")
+	mediaStore, storeErr := newStorageProvider(uploadDir, baseURL, config.Environment)
 	if storeErr != nil {
 		panic(fmt.Sprintf("failed to initialize storage: %v", storeErr))
 	}
@@ -230,7 +229,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		adminHandler:       adminHandler,
 		scannerHandler:     scannerHandler,
 		orderHandler:       handlers.NewOrderHandler(orderService, paymentService),
-		uploadHandler:      handlers.NewUploadHandler(localStore),
+		uploadHandler:      handlers.NewUploadHandler(mediaStore),
 	}
 
 	server.setupMiddleware()
@@ -329,7 +328,9 @@ func (s *Server) setupRoutes() {
 	s.router.GET("/health", s.handleHealth)
 
 	// Serve uploaded files as static assets
-	s.router.Static("/uploads", "./uploads")
+	if strings.EqualFold(getEnv("STORAGE_PROVIDER", "local"), "local") {
+		s.router.Static("/uploads", getEnv("UPLOAD_DIR", "./uploads"))
+	}
 
 	// API v1 routes
 	v1 := s.router.Group("/v1")
@@ -456,6 +457,9 @@ func (s *Server) setupRoutes() {
 				adminAuthProtected.POST("/2fa/enroll", s.handleAdminTOTPEnroll)
 				adminAuthProtected.POST("/2fa/verify-enroll", s.handleAdminTOTPVerifyEnroll)
 				adminAuthProtected.POST("/2fa/disable", s.handleAdminTOTPDisable)
+				adminAuthProtected.POST("/totp/setup", s.handleAdminTOTPEnroll)
+				adminAuthProtected.POST("/totp/verify", s.handleAdminTOTPVerifyEnroll)
+				adminAuthProtected.POST("/totp/disable", s.handleAdminTOTPDisable)
 			}
 
 			// Protected admin routes
@@ -1649,6 +1653,21 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return nil
 }
 
+func newStorageProvider(uploadDir, baseURL, environment string) (storage.StorageProvider, error) {
+	provider := strings.ToLower(strings.TrimSpace(getEnv("STORAGE_PROVIDER", "local")))
+	switch provider {
+	case "", "local":
+		if environment == "production" || environment == "staging" {
+			log.Println("WARNING: STORAGE_PROVIDER=local uses instance disk; configure durable object storage before paid go-live")
+		}
+		return storage.NewLocalStorage(uploadDir, strings.TrimRight(baseURL, "/")+"/uploads")
+	case "gcs":
+		return storage.NewGCSStorage(getEnv("GCS_BUCKET", ""), getEnv("GCS_BASE_URL", ""))
+	default:
+		return nil, fmt.Errorf("unsupported STORAGE_PROVIDER %q", provider)
+	}
+}
+
 // getEnv retrieves environment variable or returns default value
 func getEnv(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {
@@ -1724,8 +1743,16 @@ func (s *Server) handleAdminTOTPVerifyEnroll(c *gin.Context) {
 	}
 	var body struct {
 		TOTPCode string `json:"totp_code"`
+		Code     string `json:"code"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil || body.TOTPCode == "" {
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "totp_code is required"})
+		return
+	}
+	if body.TOTPCode == "" {
+		body.TOTPCode = body.Code
+	}
+	if body.TOTPCode == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "totp_code is required"})
 		return
 	}

@@ -25,30 +25,30 @@ func handleError(c *gin.Context, err error) {
 	switch e := err.(type) {
 	case *entities.ValidationError:
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Validation error",
-			"field": e.Field,
+			"error":   "Validation error",
+			"field":   e.Field,
 			"message": e.Message,
 		})
 	case *entities.NotFoundError:
 		c.JSON(http.StatusNotFound, gin.H{
-			"error": "Resource not found",
+			"error":    "Resource not found",
 			"resource": e.Resource,
 		})
 	case *entities.ConflictError:
 		c.JSON(http.StatusConflict, gin.H{
-			"error": "Conflict",
+			"error":   "Conflict",
 			"message": e.Message,
 		})
 	case *entities.BusinessRuleError:
 		c.JSON(http.StatusUnprocessableEntity, gin.H{
-			"error": "Business rule violation",
+			"error":   "Business rule violation",
 			"message": e.Message,
 		})
 	default:
 		// Check for specific error types
 		if errors.Is(err, entities.ErrInsufficientInventory) {
 			c.JSON(http.StatusConflict, gin.H{
-				"error": "Insufficient inventory",
+				"error":   "Insufficient inventory",
 				"message": "Not enough tickets available",
 			})
 			return
@@ -57,8 +57,26 @@ func handleError(c *gin.Context, err error) {
 		// Bug #5 fix: ErrInvalidCredentials must return 401, not 500
 		if errors.Is(err, entities.ErrInvalidCredentials) {
 			c.JSON(http.StatusUnauthorized, gin.H{
-				"error": "Unauthorized",
+				"error":   "Unauthorized",
 				"message": "invalid credentials",
+			})
+			return
+		}
+
+		if errors.Is(err, entities.ErrTOTPRequired) {
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error":   "TOTP required",
+				"message": "Enter the 6-digit code from your authenticator app",
+				"code":    "TOTP_REQUIRED",
+			})
+			return
+		}
+
+		if errors.Is(err, entities.ErrInvalidTOTP) {
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error":   "Invalid TOTP",
+				"message": "The authenticator code is incorrect",
+				"code":    "INVALID_TOTP",
 			})
 			return
 		}
@@ -66,14 +84,14 @@ func handleError(c *gin.Context, err error) {
 		// Business rule errors that should return 422 not 500
 		if errors.Is(err, entities.ErrEventNotActive) {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{
-				"error": "Business rule violation",
+				"error":   "Business rule violation",
 				"message": err.Error(),
 			})
 			return
 		}
-		
+
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Internal server error",
+			"error":   "Internal server error",
 			"message": err.Error(),
 		})
 	}

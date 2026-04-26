@@ -50,6 +50,12 @@ api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
     const original = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
+    const responseData = error.response?.data as { code?: string } | undefined;
+    const url = original?.url ?? "";
+    const isLoginRequest = url.includes("/auth/login") || url.includes("/auth/email/login");
+    if (isLoginRequest || responseData?.code === "TOTP_REQUIRED" || responseData?.code === "INVALID_TOTP") {
+      return Promise.reject(error);
+    }
     if (error.response?.status !== 401 || original._retry) {
       return Promise.reject(error);
     }

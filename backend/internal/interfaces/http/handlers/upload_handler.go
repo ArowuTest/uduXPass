@@ -71,9 +71,21 @@ func (h *UploadHandler) UploadMedia(c *gin.Context) {
 		return
 	}
 
+	// Open the uploaded file before validation so the server can inspect the
+	// actual bytes instead of trusting the browser-provided MIME header.
+	file, err := fileHeader.Open()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"success": false,
+			"error":   "Failed to read uploaded file",
+		})
+		return
+	}
+	defer func() { _ = file.Close() }()
+
 	// Size validation
 	if isImage {
-		if err := storage.ValidateFile(fileHeader, storage.AllowedImageTypes, storage.MaxImageSize); err != nil {
+		if err := storage.ValidateFileContent(file, fileHeader, storage.AllowedImageTypes, storage.MaxImageSize); err != nil {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{
 				"success": false,
 				"error":   "File validation failed",
@@ -82,7 +94,7 @@ func (h *UploadHandler) UploadMedia(c *gin.Context) {
 			return
 		}
 	} else {
-		if err := storage.ValidateFile(fileHeader, storage.AllowedVideoTypes, storage.MaxVideoSize); err != nil {
+		if err := storage.ValidateFileContent(file, fileHeader, storage.AllowedVideoTypes, storage.MaxVideoSize); err != nil {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{
 				"success": false,
 				"error":   "File validation failed",
@@ -95,17 +107,6 @@ func (h *UploadHandler) UploadMedia(c *gin.Context) {
 	// Sanitise folder name — only allow alphanumeric, hyphens, underscores
 	folder := c.DefaultPostForm("folder", "events")
 	folder = sanitiseFolder(folder)
-
-	// Open the uploaded file
-	file, err := fileHeader.Open()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"success": false,
-			"error":   "Failed to read uploaded file",
-		})
-		return
-	}
-	defer func() { _ = file.Close() }()
 
 	// Upload via storage provider
 	publicURL, err := h.store.Upload(file, fileHeader, folder)
@@ -158,13 +159,25 @@ func (h *UploadHandler) DeleteMedia(c *gin.Context) {
 
 // sanitiseFolder strips any characters that could cause path traversal.
 func sanitiseFolder(folder string) string {
-	// Replace path separators and dots
-	folder = strings.ReplaceAll(folder, "/", "")
-	folder = strings.ReplaceAll(folder, "\\", "")
-	folder = strings.ReplaceAll(folder, "..", "")
 	folder = strings.TrimSpace(folder)
 	if folder == "" {
 		return "events"
 	}
-	return folder
+	var b strings.Builder
+	for _, r := range folder {
+		switch {
+		case r >= 'a' && r <= 'z':
+			b.WriteRune(r)
+		case r >= 'A' && r <= 'Z':
+			b.WriteRune(r)
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == '-' || r == '_':
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "events"
+	}
+	return b.String()
 }

@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"log"
 	"net/http"
 	"strings"
 
@@ -39,7 +38,7 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Check if token has Bearer prefix
 		if !strings.HasPrefix(authHeader, "Bearer ") {
 			c.JSON(http.StatusUnauthorized, gin.H{
@@ -49,7 +48,7 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Extract token
 		token := strings.TrimPrefix(authHeader, "Bearer ")
 		if token == "" {
@@ -60,7 +59,7 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Validate token
 		claims, err := m.jwtService.ValidateAccessToken(token)
 		if err != nil {
@@ -71,7 +70,7 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Parse admin ID
 		adminID, err := uuid.Parse(claims.Subject)
 		if err != nil {
@@ -82,7 +81,7 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Get admin user
 		admin, err := m.adminRepo.GetByID(c.Request.Context(), adminID)
 		if err != nil {
@@ -100,7 +99,7 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Check if admin is active
 		if !admin.IsActive {
 			c.JSON(http.StatusForbidden, gin.H{
@@ -110,7 +109,7 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Check if admin is locked
 		if admin.IsLocked() {
 			c.JSON(http.StatusLocked, gin.H{
@@ -120,15 +119,14 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Set admin information in context
 		c.Set("admin_id", admin.ID)
 		c.Set("admin_email", admin.Email)
 		c.Set("admin_role", admin.Role)
-		log.Printf("debug: permissions type=%T", admin.Permissions)
-c.Set("admin_permissions", admin.Permissions)
+		c.Set("admin_permissions", admin.Permissions)
 		c.Set("admin", admin)
-		
+
 		c.Next()
 	}
 }
@@ -146,7 +144,7 @@ func (m *AdminAuthMiddleware) RequirePermission(permission entities.AdminPermiss
 			c.Abort()
 			return
 		}
-		
+
 		// Check permission
 		adminPermissions, ok := permissions.(entities.AdminPermissionArray)
 		if !ok {
@@ -157,7 +155,7 @@ func (m *AdminAuthMiddleware) RequirePermission(permission entities.AdminPermiss
 			c.Abort()
 			return
 		}
-		
+
 		hasPermission := false
 		for _, p := range adminPermissions {
 			if p == permission {
@@ -165,7 +163,7 @@ func (m *AdminAuthMiddleware) RequirePermission(permission entities.AdminPermiss
 				break
 			}
 		}
-		
+
 		if !hasPermission {
 			c.JSON(http.StatusForbidden, gin.H{
 				"error":   "Insufficient permissions",
@@ -174,7 +172,7 @@ func (m *AdminAuthMiddleware) RequirePermission(permission entities.AdminPermiss
 			c.Abort()
 			return
 		}
-		
+
 		c.Next()
 	}
 }
@@ -192,7 +190,7 @@ func (m *AdminAuthMiddleware) RequireRole(role entities.AdminRole) gin.HandlerFu
 			c.Abort()
 			return
 		}
-		
+
 		// Check role
 		if adminRole.(entities.AdminRole) != role {
 			c.JSON(http.StatusForbidden, gin.H{
@@ -202,7 +200,7 @@ func (m *AdminAuthMiddleware) RequireRole(role entities.AdminRole) gin.HandlerFu
 			c.Abort()
 			return
 		}
-		
+
 		c.Next()
 	}
 }
@@ -220,7 +218,7 @@ func (m *AdminAuthMiddleware) RequireAnyRole(roles ...entities.AdminRole) gin.Ha
 			c.Abort()
 			return
 		}
-		
+
 		// Check if admin has any of the required roles
 		hasRole := false
 		currentRole := adminRole.(entities.AdminRole)
@@ -230,7 +228,7 @@ func (m *AdminAuthMiddleware) RequireAnyRole(roles ...entities.AdminRole) gin.Ha
 				break
 			}
 		}
-		
+
 		if !hasRole {
 			c.JSON(http.StatusForbidden, gin.H{
 				"error":   "Insufficient role",
@@ -239,7 +237,7 @@ func (m *AdminAuthMiddleware) RequireAnyRole(roles ...entities.AdminRole) gin.Ha
 			c.Abort()
 			return
 		}
-		
+
 		c.Next()
 	}
 }
@@ -257,7 +255,7 @@ func (m *AdminAuthMiddleware) RequireAnyPermission(requiredPermissions ...entiti
 			c.Abort()
 			return
 		}
-		
+
 		// Check permissions
 		adminPermissions, ok := permissions.(entities.AdminPermissionArray)
 		if !ok {
@@ -268,7 +266,7 @@ func (m *AdminAuthMiddleware) RequireAnyPermission(requiredPermissions ...entiti
 			c.Abort()
 			return
 		}
-		
+
 		hasPermission := false
 		for _, adminPerm := range adminPermissions {
 			for _, requiredPerm := range requiredPermissions {
@@ -281,7 +279,7 @@ func (m *AdminAuthMiddleware) RequireAnyPermission(requiredPermissions ...entiti
 				break
 			}
 		}
-		
+
 		if !hasPermission {
 			c.JSON(http.StatusForbidden, gin.H{
 				"error":   "Insufficient permissions",
@@ -290,7 +288,7 @@ func (m *AdminAuthMiddleware) RequireAnyPermission(requiredPermissions ...entiti
 			c.Abort()
 			return
 		}
-		
+
 		c.Next()
 	}
 }
@@ -309,55 +307,54 @@ func (m *AdminAuthMiddleware) OptionalAuth() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		
+
 		// Check if token has Bearer prefix
 		if !strings.HasPrefix(authHeader, "Bearer ") {
 			c.Next()
 			return
 		}
-		
+
 		// Extract token
 		token := strings.TrimPrefix(authHeader, "Bearer ")
 		if token == "" {
 			c.Next()
 			return
 		}
-		
+
 		// Validate token
 		claims, err := m.jwtService.ValidateAccessToken(token)
 		if err != nil {
 			c.Next()
 			return
 		}
-		
+
 		// Parse admin ID
 		adminID, err := uuid.Parse(claims.Subject)
 		if err != nil {
 			c.Next()
 			return
 		}
-		
+
 		// Get admin user
 		admin, err := m.adminRepo.GetByID(c.Request.Context(), adminID)
 		if err != nil {
 			c.Next()
 			return
 		}
-		
+
 		// Check if admin is active and not locked
 		if !admin.IsActive || admin.IsLocked() {
 			c.Next()
 			return
 		}
-		
+
 		// Set admin information in context
 		c.Set("admin_id", admin.ID)
 		c.Set("admin_email", admin.Email)
 		c.Set("admin_role", admin.Role)
-		log.Printf("debug: permissions type=%T", admin.Permissions)
-c.Set("admin_permissions", admin.Permissions)
+		c.Set("admin_permissions", admin.Permissions)
 		c.Set("admin", admin)
-		
+
 		c.Next()
 	}
 }
@@ -367,13 +364,13 @@ func (m *AdminAuthMiddleware) ActivityLogger(action string, resourceType string)
 	return func(c *gin.Context) {
 		// Continue with request
 		c.Next()
-		
+
 		// Log activity after request completion
 		adminID, exists := c.Get("admin_id")
 		if !exists {
 			return
 		}
-		
+
 		// Get resource ID if available
 		var resourceID *uuid.UUID
 		if id := c.Param("id"); id != "" {
@@ -381,7 +378,7 @@ func (m *AdminAuthMiddleware) ActivityLogger(action string, resourceType string)
 				resourceID = &parsedID
 			}
 		}
-		
+
 		// Log the activity (this would typically be done asynchronously)
 		go func() {
 			// Implementation would depend on having an activity log service
@@ -400,11 +397,10 @@ func (m *AdminAuthMiddleware) RateLimitByAdmin(requestsPerMinute int) gin.Handle
 			c.Next()
 			return
 		}
-		
+
 		// Implementation would depend on having a rate limiting service
 		// For now, we'll skip the actual rate limiting implementation
 		_ = adminID // TODO: Use in actual rate limiting implementation
 		c.Next()
 	}
 }
-

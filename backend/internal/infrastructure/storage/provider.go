@@ -5,9 +5,11 @@
 package storage
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,22 +67,83 @@ func ValidateFile(header *multipart.FileHeader, allowedTypes map[string]string, 
 	return nil
 }
 
+// ValidateFileContent validates the declared MIME type and the file signature.
+func ValidateFileContent(file multipart.File, header *multipart.FileHeader, allowedTypes map[string]string, maxSize int64) error {
+	if err := ValidateFile(header, allowedTypes, maxSize); err != nil {
+		return err
+	}
+
+	contentType := header.Header.Get("Content-Type")
+	if idx := strings.Index(contentType, ";"); idx != -1 {
+		contentType = strings.TrimSpace(contentType[:idx])
+	}
+
+	buf := make([]byte, 512)
+	n, err := file.Read(buf)
+	if err != nil && err != io.EOF {
+		return fmt.Errorf("failed to inspect file content: %w", err)
+	}
+	if seeker, ok := file.(io.Seeker); ok {
+		if _, err := seeker.Seek(0, io.SeekStart); err != nil {
+			return fmt.Errorf("failed to reset uploaded file: %w", err)
+		}
+	}
+
+	if n == 0 {
+		return fmt.Errorf("file is empty")
+	}
+
+	detected := detectMediaType(buf[:n])
+	if !mediaTypeMatches(contentType, detected) {
+		return fmt.Errorf("file content %q does not match declared content type %q", detected, contentType)
+	}
+	return nil
+}
+
+func detectMediaType(sample []byte) string {
+	if len(sample) >= 12 && bytes.Equal(sample[0:4], []byte("RIFF")) && bytes.Equal(sample[8:12], []byte("WEBP")) {
+		return "image/webp"
+	}
+	if len(sample) >= 4 && bytes.Equal(sample[0:4], []byte{0x1A, 0x45, 0xDF, 0xA3}) {
+		return "video/webm"
+	}
+	if len(sample) >= 12 && bytes.Equal(sample[4:8], []byte("ftyp")) {
+		brand := string(sample[8:12])
+		if strings.HasPrefix(brand, "qt") {
+			return "video/quicktime"
+		}
+		return "video/mp4"
+	}
+	return http.DetectContentType(sample)
+}
+
+func mediaTypeMatches(declared, detected string) bool {
+	if declared == detected {
+		return true
+	}
+	if declared == "image/jpg" && detected == "image/jpeg" {
+		return true
+	}
+	if declared == "video/mp4" && detected == "video/quicktime" {
+		return true
+	}
+	if declared == "video/quicktime" && detected == "video/mp4" {
+		return true
+	}
+	return false
+}
+
 // generateFilename creates a collision-resistant filename preserving the extension.
 func generateFilename(header *multipart.FileHeader) string {
-	ext := filepath.Ext(header.Filename)
-	if ext == "" {
-		// Fall back to MIME-derived extension
-		ct := header.Header.Get("Content-Type")
-		if idx := strings.Index(ct, ";"); idx != -1 {
-			ct = strings.TrimSpace(ct[:idx])
-		}
-		if e, ok := AllowedImageTypes[ct]; ok {
-			ext = e
-		} else if e, ok := AllowedVideoTypes[ct]; ok {
-			ext = e
-		} else {
-			ext = ".bin"
-		}
+	ct := header.Header.Get("Content-Type")
+	if idx := strings.Index(ct, ";"); idx != -1 {
+		ct = strings.TrimSpace(ct[:idx])
+	}
+	ext := ".bin"
+	if e, ok := AllowedImageTypes[ct]; ok {
+		ext = e
+	} else if e, ok := AllowedVideoTypes[ct]; ok {
+		ext = e
 	}
 	return fmt.Sprintf("%d-%s%s", time.Now().UnixMilli(), uuid.New().String()[:8], ext)
 }
@@ -108,6 +171,7 @@ func NewLocalStorage(baseDir, baseURL string) (*LocalStorage, error) {
 
 // Upload saves the multipart file to disk and returns its public URL.
 func (s *LocalStorage) Upload(file multipart.File, header *multipart.FileHeader, folder string) (string, error) {
+	folder = sanitiseStorageFolder(folder)
 	dir := filepath.Join(s.BaseDir, folder)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", fmt.Errorf("storage: failed to create folder %s: %w", folder, err)
@@ -137,9 +201,48 @@ func (s *LocalStorage) Delete(publicURL string) error {
 	if rel == publicURL {
 		return fmt.Errorf("storage: URL %q does not belong to this storage provider", publicURL)
 	}
-	fullPath := filepath.Join(s.BaseDir, rel)
+	cleanRel := filepath.Clean(rel)
+	if strings.HasPrefix(cleanRel, "..") || filepath.IsAbs(cleanRel) {
+		return fmt.Errorf("storage: invalid file path")
+	}
+	baseDir, err := filepath.Abs(s.BaseDir)
+	if err != nil {
+		return fmt.Errorf("storage: failed to resolve base path: %w", err)
+	}
+	fullPath, err := filepath.Abs(filepath.Join(baseDir, cleanRel))
+	if err != nil {
+		return fmt.Errorf("storage: failed to resolve file path: %w", err)
+	}
+	if fullPath != baseDir && !strings.HasPrefix(fullPath, baseDir+string(os.PathSeparator)) {
+		return fmt.Errorf("storage: invalid file path")
+	}
 	if err := os.Remove(fullPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("storage: failed to delete %s: %w", fullPath, err)
 	}
 	return nil
+}
+
+func sanitiseStorageFolder(folder string) string {
+	folder = strings.TrimSpace(folder)
+	if folder == "" {
+		return "events"
+	}
+	var b strings.Builder
+	for _, r := range folder {
+		switch {
+		case r >= 'a' && r <= 'z':
+			b.WriteRune(r)
+		case r >= 'A' && r <= 'Z':
+			b.WriteRune(r)
+		case r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == '-' || r == '_':
+			b.WriteRune(r)
+		}
+	}
+	cleaned := b.String()
+	if cleaned == "" {
+		return "events"
+	}
+	return cleaned
 }

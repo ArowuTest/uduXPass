@@ -26,10 +26,10 @@ type AdminAuthService struct {
 
 // NewAdminAuthService creates a new admin authentication service
 func NewAdminAuthService(
-	adminRepo   repositories.AdminUserRepository,
-	jwtService  jwt.Service,
+	adminRepo repositories.AdminUserRepository,
+	jwtService jwt.Service,
 	passwordSvc security.PasswordService,
-	totpIssuer  string,
+	totpIssuer string,
 ) *AdminAuthService {
 	return &AdminAuthService{
 		adminRepo:        adminRepo,
@@ -44,7 +44,7 @@ func NewAdminAuthService(
 // AdminLoginRequest represents an admin login request
 type AdminLoginRequest struct {
 	Email     string `json:"email"`
-	Username  string `json:"username"`  // Alias for email
+	Username  string `json:"username"` // Alias for email
 	Password  string `json:"password" validate:"required"`
 	TOTPCode  string `json:"totp_code"` // Required when two_factor_enabled = true
 	IPAddress string `json:"ip_address,omitempty"`
@@ -61,11 +61,11 @@ func (r *AdminLoginRequest) GetEmail() string {
 
 // AdminLoginResponse represents an admin login response
 type AdminLoginResponse struct {
-	AccessToken  string                `json:"access_token"`
-	RefreshToken string                `json:"refresh_token"`
-	Admin        *entities.AdminUser   `json:"admin"`
-	ExpiresIn    int64                `json:"expires_in"`
-	Permissions  []string             `json:"permissions"`
+	AccessToken  string              `json:"access_token"`
+	RefreshToken string              `json:"refresh_token"`
+	Admin        *entities.AdminUser `json:"admin"`
+	ExpiresIn    int64               `json:"expires_in"`
+	Permissions  []string            `json:"permissions"`
 }
 
 // CreateAdminRequest represents a create admin request
@@ -81,7 +81,7 @@ type CreateAdminRequest struct {
 // CreateAdminResponse represents a create admin response
 type CreateAdminResponse struct {
 	Admin   *entities.AdminUser `json:"admin"`
-	Message string             `json:"message"`
+	Message string              `json:"message"`
 }
 
 // ChangePasswordRequest represents a change password request
@@ -103,7 +103,7 @@ func (s *AdminAuthService) Login(ctx context.Context, req *AdminLoginRequest) (*
 	if email == "" {
 		return nil, entities.ErrInvalidCredentials
 	}
-	
+
 	// Get admin by email
 	admin, err := s.adminRepo.GetByEmail(ctx, email)
 	if err != nil {
@@ -216,7 +216,7 @@ func (s *AdminAuthService) CreateAdmin(ctx context.Context, req *CreateAdminRequ
 
 	// Create admin user
 	admin := entities.NewAdminUser(req.Email, req.FirstName, req.LastName, req.Role, nil)
-	
+
 	// Set the hashed password
 	admin.PasswordHash = hashedPassword
 
@@ -329,13 +329,13 @@ func (s *AdminAuthService) GetAdminByToken(ctx context.Context, tokenString stri
 	if err != nil {
 		return nil, err
 	}
-	
+
 	// Parse admin ID from claims
 	adminID, err := uuid.Parse(claims.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("invalid admin ID in token: %w", err)
 	}
-	
+
 	return s.adminRepo.GetByID(ctx, adminID)
 }
 
@@ -426,7 +426,6 @@ func (s *AdminAuthService) ActivateAdmin(ctx context.Context, adminID uuid.UUID)
 	return s.adminRepo.Update(ctx, admin)
 }
 
-
 // UpdateAdminRequest represents an update admin request
 type UpdateAdminRequest struct {
 	AdminID     uuid.UUID                  `json:"admin_id" validate:"required"`
@@ -441,20 +440,20 @@ type UpdateAdminRequest struct {
 // UpdateAdminResponse represents an update admin response
 type UpdateAdminResponse struct {
 	Admin   *entities.AdminUser `json:"admin"`
-	Message string             `json:"message"`
+	Message string              `json:"message"`
 }
 
 // ListAdminsRequest represents a list admins request
 type ListAdminsRequest struct {
-	Page          int                    `json:"page,omitempty"`
-	Limit         int                    `json:"limit,omitempty"`
-	Role          *entities.AdminRole    `json:"role,omitempty"`
-	Status        *entities.AdminStatus  `json:"status,omitempty"`
-	IsActive      *bool                  `json:"is_active,omitempty"`
-	Email         *string                `json:"email,omitempty"`
-	Search        string                 `json:"search,omitempty"`
-	SortBy        string                 `json:"sort_by,omitempty"`
-	SortDirection string                 `json:"sort_direction,omitempty"`
+	Page          int                   `json:"page,omitempty"`
+	Limit         int                   `json:"limit,omitempty"`
+	Role          *entities.AdminRole   `json:"role,omitempty"`
+	Status        *entities.AdminStatus `json:"status,omitempty"`
+	IsActive      *bool                 `json:"is_active,omitempty"`
+	Email         *string               `json:"email,omitempty"`
+	Search        string                `json:"search,omitempty"`
+	SortBy        string                `json:"sort_by,omitempty"`
+	SortDirection string                `json:"sort_direction,omitempty"`
 }
 
 // ListAdminsResponse represents a list admins response
@@ -480,7 +479,7 @@ func (s *AdminAuthService) GetAdmin(ctx context.Context, adminID uuid.UUID) (*en
 	if err != nil {
 		return nil, fmt.Errorf("failed to get admin: %w", err)
 	}
-	
+
 	return admin, nil
 }
 
@@ -636,7 +635,6 @@ func (s *AdminAuthService) GetAdminStats(ctx context.Context) (*AdminStatsRespon
 	}, nil
 }
 
-
 // TOTPEnrollRequest starts the TOTP enrollment flow for an admin.
 type TOTPEnrollRequest struct {
 	AdminID uuid.UUID `json:"admin_id" validate:"required"`
@@ -646,6 +644,8 @@ type TOTPEnrollRequest struct {
 type TOTPEnrollResponse struct {
 	QRCodeURL string `json:"qr_code_url"` // otpauth:// — render as QR code on frontend
 	ManualKey string `json:"manual_key"`  // formatted secret for manual entry
+	QRURL     string `json:"qr_url"`      // frontend compatibility alias
+	Secret    string `json:"secret"`      // frontend compatibility alias
 	// Secret is intentionally NOT returned here; it is saved to the DB directly.
 }
 
@@ -683,6 +683,8 @@ func (s *AdminAuthService) EnrollTOTP(ctx context.Context, req *TOTPEnrollReques
 	return &TOTPEnrollResponse{
 		QRCodeURL: result.QRCodeURL,
 		ManualKey: result.ManualKey,
+		QRURL:     result.QRCodeURL,
+		Secret:    result.ManualKey,
 	}, nil
 }
 

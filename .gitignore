@@ -55,6 +55,8 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+.npm-cache/
+**/.npm-cache/
 
 # ---- IDE ----
 .vscode/

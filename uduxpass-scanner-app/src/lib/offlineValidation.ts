@@ -4,6 +4,7 @@
  */
 
 import {
+  cacheTicket,
   getCachedTicket,
   saveOfflineValidation,
   addToSyncQueue,
@@ -122,6 +123,7 @@ export async function validateTicketOffline(
 
     // Ticket is valid - mark as used locally
     cachedTicket.status = 'used';
+    await cacheTicket(cachedTicket);
     
     // Save validation
     const validation: OfflineValidation = {

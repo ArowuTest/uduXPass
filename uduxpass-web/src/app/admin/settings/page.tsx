@@ -7,6 +7,7 @@ import { useState, useEffect } from "react";
 import { Globe, CreditCard, Mail, Bell, Shield, Save, RefreshCw, Eye, EyeOff, AlertTriangle, CheckCircle, KeyRound, QrCode, Copy } from "lucide-react";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
+import QRCode from "react-qr-code";
 
 interface PlatformSettings { platform_name: string; platform_description: string; support_email: string; support_phone: string; maintenance_mode: boolean; registration_enabled: boolean; logo_url: string; }
 interface PaymentSettings { momo_psb_enabled: boolean; momo_psb_api_key: string; momo_psb_secret_key: string; paystack_enabled: boolean; paystack_public_key: string; paystack_secret_key: string; default_currency: string; transaction_fee_percentage: number; }
@@ -47,7 +48,17 @@ function Toggle({ label, desc, checked, onChange }: { label: string; desc: strin
 }
 
 // ── TOTP enrollment state ─────────────────────────────────────────────────
-interface TotpSetup { qr_url: string; secret: string; }
+interface TotpSetup { qr_url?: string; qr_code_url?: string; secret?: string; manual_key?: string; }
+
+function mergeSettings(data: Partial<AllSettings> | null | undefined): AllSettings {
+  return {
+    platform: { ...DEFAULTS.platform, ...(data?.platform ?? {}) },
+    payment: { ...DEFAULTS.payment, ...(data?.payment ?? {}) },
+    email: { ...DEFAULTS.email, ...(data?.email ?? {}) },
+    notifications: { ...DEFAULTS.notifications, ...(data?.notifications ?? {}) },
+    security: { ...DEFAULTS.security, ...(data?.security ?? {}) },
+  };
+}
 
 export default function AdminSettingsPage() {
   const { adminToken } = useAuthStore();
@@ -72,7 +83,7 @@ export default function AdminSettingsPage() {
       const res = await fetch("/api/v1/admin/settings", { headers: authHeader });
       if (res.ok) {
         const r = await res.json();
-        setSettings(r.data || DEFAULTS);
+        setSettings(mergeSettings(r.data));
       } else {
         setSettings(DEFAULTS);
       }
@@ -321,13 +332,12 @@ export default function AdminSettingsPage() {
                 {/* QR code rendered as an <img> from the backend-provided URL */}
                 <div className="flex flex-col items-center gap-2">
                   <div className="bg-white p-2 rounded-xl">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={totpSetup.qr_url} alt="TOTP QR Code" width={160} height={160} />
+                    <QRCode value={totpSetup.qr_url || totpSetup.qr_code_url || ""} size={160} />
                   </div>
                   <div className="flex items-center gap-1.5 text-xs" style={{ color: "#64748b" }}>
                     Manual key:
-                    <code className="font-mono text-xs px-1.5 py-0.5 rounded" style={{ background: "#1e293b", color: "#f1f5f9" }}>{totpSetup.secret}</code>
-                    <button onClick={() => { navigator.clipboard.writeText(totpSetup.secret); toast.success("Copied!"); }}>
+                    <code className="font-mono text-xs px-1.5 py-0.5 rounded" style={{ background: "#1e293b", color: "#f1f5f9" }}>{totpSetup.secret || totpSetup.manual_key}</code>
+                    <button onClick={() => { navigator.clipboard.writeText(totpSetup.secret || totpSetup.manual_key || ""); toast.success("Copied!"); }}>
                       <Copy size={12} style={{ color: "#94a3b8" }} />
                     </button>
                   </div>
