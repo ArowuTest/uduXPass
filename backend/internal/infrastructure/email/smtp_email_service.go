@@ -19,6 +19,7 @@ type SMTPEmailService struct {
 	port     string
 	username string
 	password string
+	fromName string
 	from     string
 }
 
@@ -27,27 +28,28 @@ func NewSMTPEmailService() services.EmailService {
 	return &SMTPEmailService{
 		host:     os.Getenv("SMTP_HOST"),
 		port:     os.Getenv("SMTP_PORT"),
-		username: os.Getenv("SMTP_USERNAME"),
+		username: envFirst("SMTP_USERNAME", "SMTP_USER"),
 		password: os.Getenv("SMTP_PASSWORD"),
-		from:     os.Getenv("SMTP_FROM"),
+		fromName: os.Getenv("SMTP_FROM_NAME"),
+		from:     envFirst("SMTP_FROM", "SMTP_FROM_EMAIL"),
 	}
 }
 
 // SendTicketEmail sends ticket information to the customer
 func (s *SMTPEmailService) SendTicketEmail(ctx context.Context, order *entities.Order, tickets []*entities.Ticket) error {
 	subject := fmt.Sprintf("Your Tickets for Order %s", order.Code)
-	
+
 	// Prepare ticket data for template
 	type TicketData struct {
-		Code       string
-		TierName   string
-		QRCodeURL  string
-		EventName  string
-		EventDate  time.Time
-		VenueName  string
-		VenueCity  string
+		Code      string
+		TierName  string
+		QRCodeURL string
+		EventName string
+		EventDate time.Time
+		VenueName string
+		VenueCity string
 	}
-	
+
 	ticketDataList := make([]TicketData, len(tickets))
 	for i, ticket := range tickets {
 		qrURL := ""
@@ -61,7 +63,7 @@ func (s *SMTPEmailService) SendTicketEmail(ctx context.Context, order *entities.
 			// Event details would come from joined data
 		}
 	}
-	
+
 	cFN := ""
 	if order.CustomerFirstName != nil {
 		cFN = *order.CustomerFirstName
@@ -82,19 +84,19 @@ func (s *SMTPEmailService) SendTicketEmail(ctx context.Context, order *entities.
 		"Total":        order.TotalAmount,
 		"Year":         time.Now().Year(),
 	}
-	
+
 	body, err := s.renderTemplate("ticket_email.html", data)
 	if err != nil {
 		return fmt.Errorf("failed to render email template: %w", err)
 	}
-	
+
 	return s.sendEmail(cEM, subject, body)
 }
 
 // SendOrderConfirmation sends order confirmation email
 func (s *SMTPEmailService) SendOrderConfirmation(ctx context.Context, order *entities.Order) error {
 	subject := fmt.Sprintf("Order Confirmation - %s", order.Code)
-	
+
 	cFN2 := ""
 	if order.CustomerFirstName != nil {
 		cFN2 = *order.CustomerFirstName
@@ -116,30 +118,30 @@ func (s *SMTPEmailService) SendOrderConfirmation(ctx context.Context, order *ent
 		"CreatedAt":    order.CreatedAt,
 		"Year":         time.Now().Year(),
 	}
-	
+
 	body, err := s.renderTemplate("order_confirmation.html", data)
 	if err != nil {
 		return fmt.Errorf("failed to render email template: %w", err)
 	}
-	
+
 	return s.sendEmail(cEM2, subject, body)
 }
 
 // SendWelcomeEmail sends welcome email to new users
 func (s *SMTPEmailService) SendWelcomeEmail(ctx context.Context, user *entities.User) error {
 	subject := "Welcome to uduXPass!"
-	
+
 	data := map[string]interface{}{
 		"FirstName": user.FirstName,
 		"Email":     user.Email,
 		"Year":      time.Now().Year(),
 	}
-	
+
 	body, err := s.renderTemplate("welcome_email.html", data)
 	if err != nil {
 		return fmt.Errorf("failed to render email template: %w", err)
 	}
-	
+
 	email := ""
 	if user.Email != nil {
 		email = *user.Email
@@ -150,19 +152,19 @@ func (s *SMTPEmailService) SendWelcomeEmail(ctx context.Context, user *entities.
 // SendPasswordResetEmail sends password reset link
 func (s *SMTPEmailService) SendPasswordResetEmail(ctx context.Context, email, resetToken string) error {
 	subject := "Password Reset Request"
-	
+
 	resetURL := fmt.Sprintf("%s/reset-password?token=%s", os.Getenv("FRONTEND_URL"), resetToken)
-	
+
 	data := map[string]interface{}{
 		"ResetURL": resetURL,
 		"Year":     time.Now().Year(),
 	}
-	
+
 	body, err := s.renderTemplate("password_reset.html", data)
 	if err != nil {
 		return fmt.Errorf("failed to render email template: %w", err)
 	}
-	
+
 	return s.sendEmail(email, subject, body)
 }
 
@@ -173,7 +175,18 @@ func (s *SMTPEmailService) sendEmail(to, subject, body string) error {
 
 		return nil
 	}
-	
+	if to == "" {
+		return fmt.Errorf("recipient email is required")
+	}
+	if s.username == "" || s.password == "" || s.from == "" {
+		return fmt.Errorf("SMTP is partially configured; username, password, and from address are required")
+	}
+
+	fromHeader := s.from
+	if s.fromName != "" {
+		fromHeader = fmt.Sprintf("%s <%s>", s.fromName, s.from)
+	}
+
 	// Build email message
 	msg := []byte(fmt.Sprintf("From: %s\r\n"+
 		"To: %s\r\n"+
@@ -181,12 +194,12 @@ func (s *SMTPEmailService) sendEmail(to, subject, body string) error {
 		"MIME-Version: 1.0\r\n"+
 		"Content-Type: text/html; charset=UTF-8\r\n"+
 		"\r\n"+
-		"%s\r\n", s.from, to, subject, body))
-	
+		"%s\r\n", fromHeader, to, subject, body))
+
 	// Connect to SMTP server
 	auth := smtp.PlainAuth("", s.username, s.password, s.host)
 	addr := fmt.Sprintf("%s:%s", s.host, s.port)
-	
+
 	err := smtp.SendMail(addr, auth, s.from, []string{to}, msg)
 	if err != nil {
 		return fmt.Errorf("failed to send email: %w", err)
@@ -194,26 +207,35 @@ func (s *SMTPEmailService) sendEmail(to, subject, body string) error {
 	return nil
 }
 
+func envFirst(keys ...string) string {
+	for _, key := range keys {
+		if value := os.Getenv(key); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 // renderTemplate renders an HTML email template
 func (s *SMTPEmailService) renderTemplate(templateName string, data interface{}) (string, error) {
 	templatePath := filepath.Join("templates", "emails", templateName)
-	
+
 	// Check if template file exists
 	if _, err := os.Stat(templatePath); os.IsNotExist(err) {
 		// Use default template if file doesn't exist
 		return s.getDefaultTemplate(templateName, data)
 	}
-	
+
 	tmpl, err := template.ParseFiles(templatePath)
 	if err != nil {
 		return "", err
 	}
-	
+
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return "", err
 	}
-	
+
 	return buf.String(), nil
 }
 
@@ -282,12 +304,12 @@ func (s *SMTPEmailService) renderTicketTemplate(data interface{}) (string, error
 	if err != nil {
 		return "", err
 	}
-	
+
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
 		return "", err
 	}
-	
+
 	return buf.String(), nil
 }
 
@@ -328,12 +350,12 @@ func (s *SMTPEmailService) renderOrderConfirmationTemplate(data interface{}) (st
 	if err != nil {
 		return "", err
 	}
-	
+
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
 		return "", err
 	}
-	
+
 	return buf.String(), nil
 }
 
@@ -373,12 +395,12 @@ func (s *SMTPEmailService) renderWelcomeTemplate(data interface{}) (string, erro
 	if err != nil {
 		return "", err
 	}
-	
+
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
 		return "", err
 	}
-	
+
 	return buf.String(), nil
 }
 
@@ -419,11 +441,11 @@ func (s *SMTPEmailService) renderPasswordResetTemplate(data interface{}) (string
 	if err != nil {
 		return "", err
 	}
-	
+
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
 		return "", err
 	}
-	
+
 	return buf.String(), nil
 }
