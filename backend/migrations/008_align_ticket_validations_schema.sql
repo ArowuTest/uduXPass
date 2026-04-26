@@ -45,8 +45,8 @@ ON ticket_validations(session_id);
 CREATE INDEX IF NOT EXISTS idx_ticket_validations_result 
 ON ticket_validations(validation_result);
 
-CREATE INDEX IF NOT EXISTS idx_ticket_validations_validated_at 
-ON ticket_validations(validated_at);
+CREATE INDEX IF NOT EXISTS idx_ticket_validations_validation_timestamp
+ON ticket_validations(validation_timestamp);
 
 -- Update existing records to have validation_result
 UPDATE ticket_validations 
