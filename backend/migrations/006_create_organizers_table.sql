@@ -28,6 +28,31 @@ CREATE TABLE IF NOT EXISTS organizers (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Existing environments may already have the organizers table from
+-- 001_initial_schema.sql, which did not include every column referenced below.
+ALTER TABLE organizers
+    ADD COLUMN IF NOT EXISTS website VARCHAR(500),
+    ADD COLUMN IF NOT EXISTS banner_url TEXT,
+    ADD COLUMN IF NOT EXISTS postal_code VARCHAR(20),
+    ADD COLUMN IF NOT EXISTS timezone VARCHAR(100) DEFAULT 'Africa/Lagos',
+    ADD COLUMN IF NOT EXISTS currency VARCHAR(3) DEFAULT 'NGN',
+    ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT false;
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_name = 'organizers'
+          AND column_name = 'website_url'
+    ) THEN
+        UPDATE organizers
+        SET website = website_url
+        WHERE website IS NULL
+          AND website_url IS NOT NULL;
+    END IF;
+END $$;
+
 -- Create indexes for performance
 CREATE INDEX IF NOT EXISTS idx_organizers_slug ON organizers(slug);
 CREATE INDEX IF NOT EXISTS idx_organizers_email ON organizers(email);
@@ -116,9 +141,15 @@ INSERT INTO organizers (
 )
 ON CONFLICT (id) DO NOTHING;
 
--- Grant permissions to uduxpass_user
-GRANT SELECT, INSERT, UPDATE, DELETE ON organizers TO uduxpass_user;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO uduxpass_user;
+-- Grant permissions to uduxpass_user when that role exists. Managed production
+-- databases often run migrations as the app role itself, without this extra role.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'uduxpass_user') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON organizers TO uduxpass_user;
+        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO uduxpass_user;
+    END IF;
+END $$;
 
 -- Add comment to table
 COMMENT ON TABLE organizers IS 'Stores information about event organizers who can create and manage events';
