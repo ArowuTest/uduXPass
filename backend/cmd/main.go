@@ -86,6 +86,7 @@ func main() {
 		dbManager.Events(),
 		dbManager.TicketTiers(),
 		dbManager.Users(),
+		dbManager.UnitOfWork(),
 	)
 	go runOrderExpiryJob(orderSvc)
 

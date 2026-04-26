@@ -33,27 +33,27 @@ func NewOrderRepositoryWithTx(tx *sqlx.Tx) repositories.OrderRepository {
 	return &orderRepository{db: tx, realDB: nil}
 }
 
-	func (r *orderRepository) Create(ctx context.Context, order *entities.Order) error {
-		// Check if we're already in a transaction (realDB is nil when using WithTx)
-		var tx interface {
-			NamedExecContext(ctx context.Context, query string, arg interface{}) (sql.Result, error)
+func (r *orderRepository) Create(ctx context.Context, order *entities.Order) error {
+	// Check if we're already in a transaction (realDB is nil when using WithTx)
+	var tx interface {
+		NamedExecContext(ctx context.Context, query string, arg interface{}) (sql.Result, error)
+	}
+	var shouldCommit bool
+
+	if r.realDB != nil {
+		// Not in a transaction, start one
+		newTx, err := r.realDB.BeginTxx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("failed to begin transaction: %w", err)
 		}
-		var shouldCommit bool
-		
-		if r.realDB != nil {
-			// Not in a transaction, start one
-			newTx, err := r.realDB.BeginTxx(ctx, nil)
-			if err != nil {
-				return fmt.Errorf("failed to begin transaction: %w", err)
-			}
-			defer func() { _ = newTx.Rollback() }()
-			tx = newTx
-			shouldCommit = true
-		} else {
-			// Already in a transaction, use the existing one
-			tx = r.db
-			shouldCommit = false
-		}
+		defer func() { _ = newTx.Rollback() }()
+		tx = newTx
+		shouldCommit = true
+	} else {
+		// Already in a transaction, use the existing one
+		tx = r.db
+		shouldCommit = false
+	}
 
 	// Insert order
 	orderQuery := `
@@ -68,10 +68,10 @@ func NewOrderRepositoryWithTx(tx *sqlx.Tx) repositories.OrderRepository {
 			:customer_email, :customer_phone, :customer_first_name,
 			:customer_last_name, :expires_at, :created_at, :updated_at
 		)`
-	
-		_, err := tx.NamedExecContext(ctx, orderQuery, order)
-		if err != nil {
-			if pqErr, ok := err.(*pq.Error); ok {
+
+	_, err := tx.NamedExecContext(ctx, orderQuery, order)
+	if err != nil {
+		if pqErr, ok := err.(*pq.Error); ok {
 			switch pqErr.Code {
 			case "23505": // unique_violation
 				if strings.Contains(pqErr.Detail, "code") {
@@ -94,7 +94,7 @@ func NewOrderRepositoryWithTx(tx *sqlx.Tx) repositories.OrderRepository {
 				:subtotal, :total_price, :fees, :taxes, :discount_amount,
 				:created_at, :updated_at
 			)`
-		
+
 		for _, line := range order.OrderLines {
 			_, err = tx.NamedExecContext(ctx, lineQuery, line)
 			if err != nil {
@@ -103,18 +103,26 @@ func NewOrderRepositoryWithTx(tx *sqlx.Tx) repositories.OrderRepository {
 		}
 	}
 
-		// Only commit if we started the transaction
-		if shouldCommit {
-			if commitTx, ok := tx.(*sqlx.Tx); ok {
-				return commitTx.Commit()
-			}
+	// Only commit if we started the transaction
+	if shouldCommit {
+		if commitTx, ok := tx.(*sqlx.Tx); ok {
+			return commitTx.Commit()
 		}
-		return nil
 	}
+	return nil
+}
 
 func (r *orderRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.Order, error) {
+	return r.getByID(ctx, id, false)
+}
+
+func (r *orderRepository) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*entities.Order, error) {
+	return r.getByID(ctx, id, true)
+}
+
+func (r *orderRepository) getByID(ctx context.Context, id uuid.UUID, forUpdate bool) (*entities.Order, error) {
 	var order entities.Order
-	
+
 	orderQuery := `
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
@@ -123,7 +131,10 @@ func (r *orderRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.
 			   o.is_active
 		FROM orders o
 		WHERE o.id = $1 AND o.is_active = true`
-	
+	if forUpdate {
+		orderQuery += ` FOR UPDATE`
+	}
+
 	err := r.db.GetContext(ctx, &order, orderQuery, id)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -131,7 +142,7 @@ func (r *orderRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.
 		}
 		return nil, fmt.Errorf("failed to get order by ID: %w", err)
 	}
-	
+
 	// Convert timestamps to UTC (database stores without timezone)
 	order.ExpiresAt = order.ExpiresAt.UTC()
 	order.CreatedAt = order.CreatedAt.UTC()
@@ -157,7 +168,7 @@ func (r *orderRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.
 
 func (r *orderRepository) GetByCode(ctx context.Context, code string) (*entities.Order, error) {
 	var order entities.Order
-	
+
 	orderQuery := `
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
@@ -166,7 +177,7 @@ func (r *orderRepository) GetByCode(ctx context.Context, code string) (*entities
 			   o.is_active
 		FROM orders o
 		WHERE o.code = $1 AND o.is_active = true`
-	
+
 	err := r.db.GetContext(ctx, &order, orderQuery, code)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -191,7 +202,7 @@ func (r *orderRepository) GetByCode(ctx context.Context, code string) (*entities
 
 func (r *orderRepository) GetBySecret(ctx context.Context, secret string) (*entities.Order, error) {
 	var order entities.Order
-	
+
 	orderQuery := `
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
@@ -202,7 +213,7 @@ func (r *orderRepository) GetBySecret(ctx context.Context, secret string) (*enti
 		FROM orders o
 		JOIN events e ON o.event_id = e.id
 		WHERE o.secret = $1 AND o.is_active = true`
-	
+
 	err := r.db.GetContext(ctx, &order, orderQuery, secret)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -227,7 +238,7 @@ func (r *orderRepository) GetBySecret(ctx context.Context, secret string) (*enti
 
 func (r *orderRepository) Update(ctx context.Context, order *entities.Order) error {
 	order.UpdatedAt = time.Now()
-	
+
 	query := `
 		UPDATE orders SET
 			status = :status,
@@ -243,103 +254,103 @@ func (r *orderRepository) Update(ctx context.Context, order *entities.Order) err
 			expires_at = :expires_at,
 			updated_at = :updated_at
 		WHERE id = :id AND is_active = true`
-	
+
 	result, err := r.db.NamedExecContext(ctx, query, order)
 	if err != nil {
 		return fmt.Errorf("failed to update order: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrOrderNotFound
 	}
-	
+
 	return nil
 }
 
 func (r *orderRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	query := `UPDATE orders SET is_active = false WHERE id = $1 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to delete order: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrOrderNotFound
 	}
-	
+
 	return nil
 }
 
 func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFilter) ([]*entities.Order, *repositories.PaginationResult, error) {
 	var orders []*entities.Order
 	var totalCount int
-	
+
 	// Build WHERE clause
 	whereConditions := []string{"o.is_active = true"}
 	args := []interface{}{}
 	argIndex := 1
-	
+
 	if filter.Status != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("o.status = $%d", argIndex))
 		args = append(args, *filter.Status)
 		argIndex++
 	}
-	
+
 	if filter.EventID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("o.event_id = $%d", argIndex))
 		args = append(args, *filter.EventID)
 		argIndex++
 	}
-	
+
 	if filter.UserID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("o.user_id = $%d", argIndex))
 		args = append(args, *filter.UserID)
 		argIndex++
 	}
-	
+
 	if filter.Email != "" {
 		whereConditions = append(whereConditions, fmt.Sprintf("o.customer_email = $%d", argIndex))
 		args = append(args, filter.Email)
 		argIndex++
 	}
-	
+
 	if filter.CreatedFrom != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("o.created_at >= $%d", argIndex))
 		args = append(args, *filter.CreatedFrom)
 		argIndex++
 	}
-	
+
 	if filter.CreatedTo != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("o.created_at <= $%d", argIndex))
 		args = append(args, *filter.CreatedTo)
 		argIndex++
 	}
-	
+
 	whereClause := strings.Join(whereConditions, " AND ")
-	
+
 	// Count total records
 	countQuery := fmt.Sprintf(`
 		SELECT COUNT(*) 
 		FROM orders o 
 		JOIN events e ON o.event_id = e.id 
 		WHERE %s`, whereClause)
-	
+
 	err := r.db.GetContext(ctx, &totalCount, countQuery, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to count orders: %w", err)
 	}
-	
+
 	// Build ORDER BY clause
 	orderBy := "o.created_at DESC"
 	if filter.SortBy != "" {
@@ -349,7 +360,7 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 		}
 		orderBy = fmt.Sprintf("o.%s %s", filter.SortBy, direction)
 	}
-	
+
 	// Build main query with pagination
 	offset := (filter.Page - 1) * filter.Limit
 	query := fmt.Sprintf(`
@@ -364,14 +375,14 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 		WHERE %s 
 		ORDER BY %s 
 		LIMIT $%d OFFSET $%d`, whereClause, orderBy, argIndex, argIndex+1)
-	
+
 	args = append(args, filter.Limit, offset)
-	
+
 	err = r.db.SelectContext(ctx, &orders, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list orders: %w", err)
 	}
-	
+
 	// Load order lines for each order
 	for _, order := range orders {
 		lines, err := r.getOrderLines(ctx, order.ID)
@@ -384,7 +395,7 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 			order.OrderLines[i] = *line
 		}
 	}
-	
+
 	// Calculate pagination
 	totalPages := (totalCount + filter.Limit - 1) / filter.Limit
 	pagination := &repositories.PaginationResult{
@@ -393,7 +404,7 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 		Total:      totalCount,
 		TotalPages: totalPages,
 	}
-	
+
 	return orders, pagination, nil
 }
 
@@ -415,7 +426,7 @@ func (r *orderRepository) GetByEmail(ctx context.Context, email string, filter r
 func (r *orderRepository) GetExpired(ctx context.Context, filter repositories.OrderFilter) ([]*entities.Order, *repositories.PaginationResult, error) {
 	var orders []*entities.Order
 	var totalCount int
-	
+
 	// Build WHERE clause for expired orders
 	whereConditions := []string{
 		"o.is_active = true",
@@ -424,27 +435,27 @@ func (r *orderRepository) GetExpired(ctx context.Context, filter repositories.Or
 	}
 	args := []interface{}{}
 	argIndex := 1
-	
+
 	if filter.EventID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("o.event_id = $%d", argIndex))
 		args = append(args, *filter.EventID)
 		argIndex++
 	}
-	
+
 	whereClause := strings.Join(whereConditions, " AND ")
-	
+
 	// Count total records
 	countQuery := fmt.Sprintf(`
 		SELECT COUNT(*) 
 		FROM orders o 
 		JOIN events e ON o.event_id = e.id 
 		WHERE %s`, whereClause)
-	
+
 	err := r.db.GetContext(ctx, &totalCount, countQuery, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to count expired orders: %w", err)
 	}
-	
+
 	// Build main query with pagination
 	offset := (filter.Page - 1) * filter.Limit
 	query := fmt.Sprintf(`
@@ -459,14 +470,14 @@ func (r *orderRepository) GetExpired(ctx context.Context, filter repositories.Or
 		WHERE %s 
 		ORDER BY o.expires_at ASC 
 		LIMIT $%d OFFSET $%d`, whereClause, argIndex, argIndex+1)
-	
+
 	args = append(args, filter.Limit, offset)
-	
+
 	err = r.db.SelectContext(ctx, &orders, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list expired orders: %w", err)
 	}
-	
+
 	// Load order lines for each order
 	for _, order := range orders {
 		lines, err := r.getOrderLines(ctx, order.ID)
@@ -479,7 +490,7 @@ func (r *orderRepository) GetExpired(ctx context.Context, filter repositories.Or
 			order.OrderLines[i] = *line
 		}
 	}
-	
+
 	// Calculate pagination
 	totalPages := (totalCount + filter.Limit - 1) / filter.Limit
 	pagination := &repositories.PaginationResult{
@@ -488,7 +499,7 @@ func (r *orderRepository) GetExpired(ctx context.Context, filter repositories.Or
 		Total:      totalCount,
 		TotalPages: totalPages,
 	}
-	
+
 	return orders, pagination, nil
 }
 
@@ -497,21 +508,21 @@ func (r *orderRepository) UpdateStatus(ctx context.Context, orderID uuid.UUID, s
 		UPDATE orders 
 		SET status = $1, updated_at = NOW()
 		WHERE id = $2 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, status, orderID)
 	if err != nil {
 		return fmt.Errorf("failed to update order status: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrOrderNotFound
 	}
-	
+
 	return nil
 }
 
@@ -520,23 +531,23 @@ func (r *orderRepository) MarkExpired(ctx context.Context) (int, error) {
 		UPDATE orders 
 		SET status = 'expired', updated_at = NOW()
 		WHERE status = 'pending' AND expires_at < NOW() AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query)
 	if err != nil {
 		return 0, fmt.Errorf("failed to mark orders as expired: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	return int(rowsAffected), nil
 }
 
 func (r *orderRepository) GetOrderStats(ctx context.Context, orderID uuid.UUID) (*repositories.OrderStats, error) {
 	var stats repositories.OrderStats
-	
+
 	query := `
 		SELECT 
 			$1 as event_id,
@@ -556,58 +567,57 @@ func (r *orderRepository) GetOrderStats(ctx context.Context, orderID uuid.UUID) 
 		LEFT JOIN order_lines ol ON o.id = ol.order_id AND o.status = 'paid'
 		WHERE e.id = $1 AND e.is_active = true
 		GROUP BY e.id`
-	
+
 	err := r.db.GetContext(ctx, &stats, query, orderID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get order stats: %w", err)
 	}
-	
+
 	return &stats, nil
 }
 
 func (r *orderRepository) Exists(ctx context.Context, id uuid.UUID) (bool, error) {
 	var exists bool
 	query := `SELECT EXISTS(SELECT 1 FROM orders WHERE id = $1 AND is_active = true)`
-	
+
 	err := r.db.GetContext(ctx, &exists, query, id)
 	if err != nil {
 		return false, fmt.Errorf("failed to check order existence: %w", err)
 	}
-	
+
 	return exists, nil
 }
 
 func (r *orderRepository) ExistsByCode(ctx context.Context, code string) (bool, error) {
 	var exists bool
 	query := `SELECT EXISTS(SELECT 1 FROM orders WHERE code = $1 AND is_active = true)`
-	
+
 	err := r.db.GetContext(ctx, &exists, query, code)
 	if err != nil {
 		return false, fmt.Errorf("failed to check order code existence: %w", err)
 	}
-	
+
 	return exists, nil
 }
 
 // Helper function to load order lines
 func (r *orderRepository) getOrderLines(ctx context.Context, orderID uuid.UUID) ([]*entities.OrderLine, error) {
 	var lines []*entities.OrderLine
-	
+
 	query := `
 		SELECT ol.id, ol.order_id, ol.ticket_tier_id, ol.quantity, 
 			   ol.unit_price, ol.subtotal, ol.created_at, ol.updated_at
 		FROM order_lines ol
 		WHERE ol.order_id = $1
 		ORDER BY ol.created_at ASC`
-	
+
 	err := r.db.SelectContext(ctx, &lines, query, orderID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get order lines: %w", err)
 	}
-	
+
 	return lines, nil
 }
-
 
 // GetByEventID retrieves orders by event ID (simplified version of GetByEvent)
 func (r *orderRepository) GetByEventID(ctx context.Context, eventID uuid.UUID, limit, offset int) ([]*entities.Order, error) {
@@ -621,12 +631,12 @@ func (r *orderRepository) GetByEventID(ctx context.Context, eventID uuid.UUID, l
 		WHERE event_id = $1 AND is_active = true
 		ORDER BY created_at DESC
 		LIMIT $2 OFFSET $3`
-	
+
 	err := r.db.SelectContext(ctx, &orders, query, eventID.String(), limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get orders by event ID: %w", err)
 	}
-	
+
 	return orders, nil
 }
 
@@ -642,15 +652,14 @@ func (r *orderRepository) GetByUserID(ctx context.Context, userID uuid.UUID, lim
 		WHERE user_id = $1 AND is_active = true
 		ORDER BY created_at DESC
 		LIMIT $2 OFFSET $3`
-	
+
 	err := r.db.SelectContext(ctx, &orders, query, userID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get orders by user ID: %w", err)
 	}
-	
+
 	return orders, nil
 }
-
 
 // GetExpiredOrders retrieves expired orders (simplified version of GetExpired)
 func (r *orderRepository) GetExpiredOrders(ctx context.Context) ([]*entities.Order, error) {
@@ -663,12 +672,11 @@ func (r *orderRepository) GetExpiredOrders(ctx context.Context) ([]*entities.Ord
 		FROM orders 
 		WHERE status = 'pending' AND expires_at <= NOW() AND is_active = true
 		ORDER BY expires_at ASC`
-	
+
 	err := r.db.SelectContext(ctx, &orders, query)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get expired orders: %w", err)
 	}
-	
+
 	return orders, nil
 }
-

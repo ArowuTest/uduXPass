@@ -31,39 +31,39 @@ const (
 
 // Order represents shopping cart and purchase transactions
 type Order struct {
-	ID                 uuid.UUID              `json:"id" db:"id"`
-	Code               string                 `json:"code" db:"code"`
-	EventID            string                 `json:"event_id" db:"event_id"` // Changed to string to match usage
-	UserID             *uuid.UUID             `json:"user_id,omitempty" db:"user_id"`
-	Email              string                 `json:"email" db:"email"`
-	Phone              *string                `json:"phone,omitempty" db:"phone"`
-	FirstName          *string                `json:"first_name,omitempty" db:"first_name"`
-	LastName           *string                `json:"last_name,omitempty" db:"last_name"`
-	
+	ID        uuid.UUID  `json:"id" db:"id"`
+	Code      string     `json:"code" db:"code"`
+	EventID   string     `json:"event_id" db:"event_id"` // Changed to string to match usage
+	UserID    *uuid.UUID `json:"user_id,omitempty" db:"user_id"`
+	Email     string     `json:"email" db:"email"`
+	Phone     *string    `json:"phone,omitempty" db:"phone"`
+	FirstName *string    `json:"first_name,omitempty" db:"first_name"`
+	LastName  *string    `json:"last_name,omitempty" db:"last_name"`
+
 	// Customer fields that were missing
-	CustomerFirstName  *string                `json:"customer_first_name,omitempty" db:"customer_first_name"`
-	CustomerLastName   *string                `json:"customer_last_name,omitempty" db:"customer_last_name"`
-	CustomerEmail      *string                `json:"customer_email,omitempty" db:"customer_email"`
-	CustomerPhone      *string                `json:"customer_phone,omitempty" db:"customer_phone"`
-	
-	Status             OrderStatus            `json:"status" db:"status"`
-	TotalAmount        float64                `json:"total_amount" db:"total_amount"`
-	Currency           string                 `json:"currency" db:"currency"`
-	PaymentMethod      *PaymentMethod         `json:"payment_method,omitempty" db:"payment_method"`
-	PaymentID          *string                `json:"payment_id,omitempty" db:"payment_id"`
-	PaymentReference   *string                `json:"payment_reference,omitempty" db:"payment_reference"`
-	Notes              *string                `json:"notes,omitempty" db:"notes"`
-	ConfirmedAt        *time.Time             `json:"confirmed_at,omitempty" db:"confirmed_at"`
-	CancelledAt        *time.Time             `json:"cancelled_at,omitempty" db:"cancelled_at"`
-	PaidAt             *time.Time             `json:"paid_at,omitempty" db:"paid_at"`
-	ExpiresAt          time.Time              `json:"expires_at" db:"expires_at"`
-	Secret             string                 `json:"-" db:"secret"`
-	Locale             string                 `json:"locale" db:"locale"`
-	Comment            *string                `json:"comment,omitempty" db:"comment"`
-	MetaInfo           JSONB `json:"meta_info" db:"meta_info"`
-	IsActive           bool                   `json:"is_active" db:"is_active"`
-	CreatedAt          time.Time              `json:"created_at" db:"created_at"`
-	UpdatedAt          time.Time              `json:"updated_at" db:"updated_at"`
+	CustomerFirstName *string `json:"customer_first_name,omitempty" db:"customer_first_name"`
+	CustomerLastName  *string `json:"customer_last_name,omitempty" db:"customer_last_name"`
+	CustomerEmail     *string `json:"customer_email,omitempty" db:"customer_email"`
+	CustomerPhone     *string `json:"customer_phone,omitempty" db:"customer_phone"`
+
+	Status           OrderStatus    `json:"status" db:"status"`
+	TotalAmount      float64        `json:"total_amount" db:"total_amount"`
+	Currency         string         `json:"currency" db:"currency"`
+	PaymentMethod    *PaymentMethod `json:"payment_method,omitempty" db:"payment_method"`
+	PaymentID        *string        `json:"payment_id,omitempty" db:"payment_id"`
+	PaymentReference *string        `json:"payment_reference,omitempty" db:"payment_reference"`
+	Notes            *string        `json:"notes,omitempty" db:"notes"`
+	ConfirmedAt      *time.Time     `json:"confirmed_at,omitempty" db:"confirmed_at"`
+	CancelledAt      *time.Time     `json:"cancelled_at,omitempty" db:"cancelled_at"`
+	PaidAt           *time.Time     `json:"paid_at,omitempty" db:"paid_at"`
+	ExpiresAt        time.Time      `json:"expires_at" db:"expires_at"`
+	Secret           string         `json:"-" db:"secret"`
+	Locale           string         `json:"locale" db:"locale"`
+	Comment          *string        `json:"comment,omitempty" db:"comment"`
+	MetaInfo         JSONB          `json:"meta_info" db:"meta_info"`
+	IsActive         bool           `json:"is_active" db:"is_active"`
+	CreatedAt        time.Time      `json:"created_at" db:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at" db:"updated_at"`
 
 	// JOIN fields from related tables (populated in certain queries)
 	EventTitle     *string    `json:"event_title,omitempty" db:"event_title"`
@@ -71,10 +71,10 @@ type Order struct {
 	VenueName      *string    `json:"venue_name,omitempty" db:"venue_name"`
 	VenueCity      *string    `json:"venue_city,omitempty" db:"venue_city"`
 	// Relations
-	Event      *Event       `json:"event,omitempty"`
-	User       *User        `json:"user,omitempty"`
-	OrderLines []OrderLine  `json:"order_lines,omitempty"`
-	Payments   []Payment    `json:"payments,omitempty"`
+	Event      *Event      `json:"event,omitempty"`
+	User       *User       `json:"user,omitempty"`
+	OrderLines []OrderLine `json:"order_lines,omitempty"`
+	Payments   []Payment   `json:"payments,omitempty"`
 }
 
 // NewOrder creates a new order with generated code and secret
@@ -129,7 +129,10 @@ func (o *Order) MarkAsPaid() error {
 		})
 	}
 	o.Status = OrderStatusPaid
-	o.UpdatedAt = time.Now()
+	now := time.Now()
+	o.PaidAt = &now
+	o.ConfirmedAt = &now
+	o.UpdatedAt = now
 	return nil
 }
 
@@ -222,5 +225,6 @@ func (o *Order) MarkPaid() {
 	o.Status = OrderStatusPaid
 	now := time.Now()
 	o.ConfirmedAt = &now
+	o.PaidAt = &now
+	o.UpdatedAt = now
 }
-

@@ -11,11 +11,13 @@ ALTER TABLE tickets
     ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES orders(id) ON DELETE CASCADE,
     ADD COLUMN IF NOT EXISTS ticket_tier_id UUID REFERENCES ticket_tiers(id) ON DELETE CASCADE,
     ADD COLUMN IF NOT EXISTS code VARCHAR(50) UNIQUE,
-    ADD COLUMN IF NOT EXISTS qr_code VARCHAR(500),
+    ADD COLUMN IF NOT EXISTS qr_code TEXT,
     ADD COLUMN IF NOT EXISTS attendee_name VARCHAR(255),
     ADD COLUMN IF NOT EXISTS attendee_email VARCHAR(255),
     ADD COLUMN IF NOT EXISTS attendee_phone VARCHAR(50),
     ADD COLUMN IF NOT EXISTS meta_info JSONB;
+
+ALTER TABLE tickets ALTER COLUMN qr_code TYPE TEXT;
 
 -- Backfill order_id and ticket_tier_id from order_lines for existing tickets
 UPDATE tickets t
@@ -40,7 +42,6 @@ WHERE t.qr_code IS NULL AND t.qr_code_data IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tickets_order_id ON tickets(order_id);
 CREATE INDEX IF NOT EXISTS idx_tickets_ticket_tier_id ON tickets(ticket_tier_id);
 CREATE INDEX IF NOT EXISTS idx_tickets_code ON tickets(code);
-CREATE INDEX IF NOT EXISTS idx_tickets_qr_code ON tickets(qr_code);
 CREATE INDEX IF NOT EXISTS idx_tickets_attendee_email ON tickets(attendee_email);
 CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
 

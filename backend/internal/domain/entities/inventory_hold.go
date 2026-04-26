@@ -25,7 +25,7 @@ type InventoryHold struct {
 	Status       InventoryHoldStatus `json:"status" db:"status"`
 	ExpiresAt    time.Time           `json:"expires_at" db:"expires_at"`
 	CreatedAt    time.Time           `json:"created_at" db:"created_at"`
-	
+
 	// Related entities (for joins)
 	TicketTierName     string `json:"ticket_tier_name,omitempty" db:"ticket_tier_name"`
 	TicketTierCapacity int    `json:"ticket_tier_capacity,omitempty" db:"ticket_tier_capacity"`
@@ -42,6 +42,7 @@ func NewInventoryHold(orderID, ticketTierID uuid.UUID, quantity int, duration ti
 		OrderID:      orderID,
 		TicketTierID: ticketTierID,
 		Quantity:     quantity,
+		Status:       InventoryHoldStatusActive,
 		ExpiresAt:    time.Now().Add(duration),
 		CreatedAt:    time.Now(),
 	}
@@ -54,7 +55,7 @@ func (ih *InventoryHold) IsExpired() bool {
 
 // IsActive checks if the inventory hold is still active
 func (ih *InventoryHold) IsActive() bool {
-	return !ih.IsExpired()
+	return ih.Status == InventoryHoldStatusActive && !ih.IsExpired()
 }
 
 // TimeUntilExpiry returns the duration until the hold expires
@@ -75,23 +76,22 @@ func (ih *InventoryHold) Validate() error {
 	if ih.ID == uuid.Nil {
 		return ErrValidationError
 	}
-	
+
 	if ih.OrderID == uuid.Nil {
 		return ErrValidationError
 	}
-	
+
 	if ih.TicketTierID == uuid.Nil {
 		return ErrValidationError
 	}
-	
+
 	if ih.Quantity <= 0 {
 		return ErrValidationError
 	}
-	
+
 	if ih.ExpiresAt.Before(time.Now()) {
 		return ErrValidationError
 	}
-	
+
 	return nil
 }
-

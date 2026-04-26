@@ -117,6 +117,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Events(),
 		dbManager.TicketTiers(),
 		dbManager.Users(),
+		dbManager.UnitOfWork(),
 	)
 
 	// Initialize email service

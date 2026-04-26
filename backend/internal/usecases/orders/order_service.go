@@ -19,6 +19,7 @@ type OrderService struct {
 	eventRepo         repositories.EventRepository
 	ticketTierRepo    repositories.TicketTierRepository
 	userRepo          repositories.UserRepository
+	unitOfWork        repositories.UnitOfWork
 	holdDuration      time.Duration
 }
 
@@ -30,6 +31,7 @@ func NewOrderService(
 	eventRepo repositories.EventRepository,
 	ticketTierRepo repositories.TicketTierRepository,
 	userRepo repositories.UserRepository,
+	unitOfWork repositories.UnitOfWork,
 ) *OrderService {
 	return &OrderService{
 		orderRepo:         orderRepo,
@@ -38,6 +40,7 @@ func NewOrderService(
 		eventRepo:         eventRepo,
 		ticketTierRepo:    ticketTierRepo,
 		userRepo:          userRepo,
+		unitOfWork:        unitOfWork,
 		holdDuration:      10 * time.Minute, // SRS §3.2: 10-minute hold window (was 15)
 	}
 }
@@ -73,6 +76,11 @@ type CreateOrderLineItem struct {
 	Quantity     int       `json:"quantity" validate:"required,min=1"`
 }
 
+type normalizedOrderLine struct {
+	TicketTierID uuid.UUID
+	Quantity     int
+}
+
 // CustomerInfo represents customer information
 type CustomerInfo struct {
 	FirstName string `json:"first_name"`
@@ -98,20 +106,20 @@ type UpdateOrderRequest struct {
 
 // CreateOrder creates a new order with inventory holds
 func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest) (*CreateOrderResponse, error) {
+	lines, err := normalizeOrderLines(req.GetOrderLines())
+	if err != nil {
+		return nil, err
+	}
+
 	// Validate user exists
 	user, err := s.userRepo.GetByID(ctx, req.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user: %w", err)
 	}
 
-	// Validate at least one order line before anything else
-	if err := req.Validate(); err != nil {
-		return nil, err
-	}
-
 	// If EventID not provided, derive it from the first ticket tier
 	if req.EventID == uuid.Nil {
-		firstTierID := req.GetOrderLines()[0].TicketTierID
+		firstTierID := lines[0].TicketTierID
 		tier, err := s.ticketTierRepo.GetByID(ctx, firstTierID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get ticket tier: %w", err)
@@ -176,8 +184,14 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	expiresAt := time.Now().UTC().Add(s.holdDuration)
 	order.ExpiresAt = expiresAt
 
+	tx, err := s.unitOfWork.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin order transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	// Save order
-	if err := s.orderRepo.Create(ctx, order); err != nil {
+	if err := tx.Orders().Create(tx.Context(), order); err != nil {
 		return nil, fmt.Errorf("failed to create order: %w", err)
 	}
 
@@ -185,12 +199,15 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	var totalAmount float64
 
 	// Process each order line
-	for _, lineItem := range req.GetOrderLines() {
+	for _, lineItem := range lines {
 		// Get ticket tier
 		// Fetch tier price
-		ticketTier, err := s.ticketTierRepo.GetByID(ctx, lineItem.TicketTierID)
+		ticketTier, err := tx.TicketTiers().GetByID(tx.Context(), lineItem.TicketTierID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get ticket tier: %w", err)
+		}
+		if ticketTier.EventID != req.EventID {
+			return nil, entities.NewValidationError("ticket_tier_id", "all ticket tiers must belong to the selected event")
 		}
 
 		// ISSUE-016 fix: enforce per-transaction ticket limit (SRS FR-1.3, FR-4.3)
@@ -213,7 +230,7 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		// susceptible to TOCTOU race conditions under concurrent load.
 		// AtomicClaimCapacity executes a single UPDATE ... WHERE remaining >= qty
 		// and returns ErrInsufficientTickets if the reservation fails.
-		if err := s.ticketTierRepo.AtomicClaimCapacity(ctx, lineItem.TicketTierID, lineItem.Quantity); err != nil {
+		if err := tx.TicketTiers().AtomicClaimCapacity(tx.Context(), lineItem.TicketTierID, lineItem.Quantity); err != nil {
 			return nil, err // ErrInsufficientTickets or DB error
 		}
 
@@ -224,8 +241,9 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 			lineItem.Quantity,
 			s.holdDuration,
 		)
+		inventoryHold.Status = entities.InventoryHoldStatusActive
 
-		if err := s.inventoryHoldRepo.Create(ctx, inventoryHold); err != nil {
+		if err := tx.InventoryHolds().Create(tx.Context(), inventoryHold); err != nil {
 			return nil, fmt.Errorf("failed to create inventory hold: %w", err)
 		}
 
@@ -237,7 +255,7 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 			ticketTier.Price,
 		)
 
-		if err := s.orderLineRepo.Create(ctx, orderLine); err != nil {
+		if err := tx.OrderLines().Create(tx.Context(), orderLine); err != nil {
 			return nil, fmt.Errorf("failed to create order line: %w", err)
 		}
 
@@ -247,8 +265,11 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 
 	// Update order total
 	order.TotalAmount = totalAmount
-	if err := s.orderRepo.Update(ctx, order); err != nil {
+	if err := tx.Orders().Update(tx.Context(), order); err != nil {
 		return nil, fmt.Errorf("failed to update order total: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("failed to commit order transaction: %w", err)
 	}
 
 	return &CreateOrderResponse{
@@ -257,6 +278,36 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		TotalAmount: totalAmount,
 		ExpiresAt:   expiresAt,
 	}, nil
+}
+
+func normalizeOrderLines(items []CreateOrderLineItem) ([]normalizedOrderLine, error) {
+	if len(items) == 0 {
+		return nil, fmt.Errorf("at least one order line item is required")
+	}
+
+	quantities := make(map[uuid.UUID]int, len(items))
+	order := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		if item.TicketTierID == uuid.Nil {
+			return nil, entities.NewValidationError("ticket_tier_id", "ticket tier is required")
+		}
+		if item.Quantity < 1 {
+			return nil, entities.NewValidationError("quantity", "quantity must be at least 1")
+		}
+		if _, seen := quantities[item.TicketTierID]; !seen {
+			order = append(order, item.TicketTierID)
+		}
+		quantities[item.TicketTierID] += item.Quantity
+	}
+
+	lines := make([]normalizedOrderLine, 0, len(order))
+	for _, tierID := range order {
+		lines = append(lines, normalizedOrderLine{
+			TicketTierID: tierID,
+			Quantity:     quantities[tierID],
+		})
+	}
+	return lines, nil
 }
 
 // GetOrder retrieves an order by ID
@@ -359,7 +410,13 @@ func (s *OrderService) ConfirmOrder(ctx context.Context, orderID uuid.UUID, paym
 
 // CancelOrder cancels an order and releases inventory holds
 func (s *OrderService) CancelOrder(ctx context.Context, orderID uuid.UUID, reason string) error {
-	order, err := s.orderRepo.GetByID(ctx, orderID)
+	tx, err := s.unitOfWork.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin cancel transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	order, err := tx.Orders().GetByIDForUpdate(tx.Context(), orderID)
 	if err != nil {
 		return err
 	}
@@ -372,28 +429,38 @@ func (s *OrderService) CancelOrder(ctx context.Context, orderID uuid.UUID, reaso
 	if reason != "" {
 		order.Notes = &reason
 	}
-	if err := s.orderRepo.Update(ctx, order); err != nil {
+	if err := tx.Orders().Update(tx.Context(), order); err != nil {
 		return err
 	}
 
 	// PF-01 fix: release held inventory so capacity is available for other buyers
-	holds, err := s.inventoryHoldRepo.GetByOrderID(ctx, orderID)
+	holds, err := tx.InventoryHolds().GetByOrderID(tx.Context(), orderID)
 	if err != nil {
 		return err
 	}
 	for _, hold := range holds {
 		if hold.Status == entities.InventoryHoldStatusActive {
-			_ = s.ticketTierRepo.ReleaseCapacity(ctx, hold.TicketTierID, hold.Quantity)
+			if err := tx.TicketTiers().ReleaseCapacity(tx.Context(), hold.TicketTierID, hold.Quantity); err != nil {
+				return err
+			}
 			hold.Status = entities.InventoryHoldStatusReleased
-			_ = s.inventoryHoldRepo.Update(ctx, hold)
+			if err := tx.InventoryHolds().Update(tx.Context(), hold); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // ExpireOrder expires an order and releases inventory holds
 func (s *OrderService) ExpireOrder(ctx context.Context, orderID uuid.UUID) error {
-	order, err := s.orderRepo.GetByID(ctx, orderID)
+	tx, err := s.unitOfWork.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin expiry transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	order, err := tx.Orders().GetByIDForUpdate(tx.Context(), orderID)
 	if err != nil {
 		return err
 	}
@@ -402,23 +469,27 @@ func (s *OrderService) ExpireOrder(ctx context.Context, orderID uuid.UUID) error
 	}
 
 	order.Status = entities.OrderStatusExpired
-	if err := s.orderRepo.Update(ctx, order); err != nil {
+	if err := tx.Orders().Update(tx.Context(), order); err != nil {
 		return err
 	}
 
 	// PF-01 fix: release held inventory
-	holds, err := s.inventoryHoldRepo.GetByOrderID(ctx, orderID)
+	holds, err := tx.InventoryHolds().GetByOrderID(tx.Context(), orderID)
 	if err != nil {
 		return err
 	}
 	for _, hold := range holds {
 		if hold.Status == entities.InventoryHoldStatusActive {
-			_ = s.ticketTierRepo.ReleaseCapacity(ctx, hold.TicketTierID, hold.Quantity)
+			if err := tx.TicketTiers().ReleaseCapacity(tx.Context(), hold.TicketTierID, hold.Quantity); err != nil {
+				return err
+			}
 			hold.Status = entities.InventoryHoldStatusExpired
-			_ = s.inventoryHoldRepo.Update(ctx, hold)
+			if err := tx.InventoryHolds().Update(tx.Context(), hold); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // ProcessExpiredOrders processes expired orders (background job)

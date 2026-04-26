@@ -105,6 +105,21 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	// ISSUE-014 fix: Email verification gate — SRS FR-2.3.2 requires verified email
 	// before Paystack checkout proceeds. MoMo flow uses phone-based OTP so is exempt.
 	// UserID is resolved from the order if not supplied in the request.
+	eventID, err := uuid.Parse(order.EventID)
+	if err != nil {
+		return nil, entities.NewValidationError("event_id", "order has invalid event id")
+	}
+	event, err := s.eventRepo.GetByID(ctx, eventID)
+	if err != nil {
+		return nil, entities.NewNotFoundError("event", "event not found")
+	}
+	if req.PaymentMethod == entities.PaymentMethodPaystack && !event.EnablePaystack {
+		return nil, entities.NewBusinessRuleError("payment_method_disabled", "card payments are not enabled for this event", nil)
+	}
+	if req.PaymentMethod == entities.PaymentMethodMoMo && !event.EnableMomo {
+		return nil, entities.NewBusinessRuleError("payment_method_disabled", "mobile money payments are not enabled for this event", nil)
+	}
+
 	if req.PaymentMethod == entities.PaymentMethodPaystack {
 		userID := req.UserID
 		if userID == (uuid.UUID{}) && order.UserID != nil {
@@ -316,45 +331,17 @@ func (s *PaymentService) VerifyPayment(ctx context.Context, req *VerifyPaymentRe
 		return nil, fmt.Errorf("payment verification failed: %w", err)
 	}
 
-	// Update payment with provider response
-	payment.UpdateProviderResponse(providerResponse)
-
 	ticketsGenerated := false
 
-	if verified && payment.Status != entities.PaymentStatusCompleted {
-		// Start transaction for payment completion
-		tx, err := s.unitOfWork.Begin(ctx)
+	if verified {
+		payment, order, ticketsGenerated, err = s.completeVerifiedPayment(ctx, payment.ID, providerResponse)
 		if err != nil {
-			return nil, fmt.Errorf("failed to begin transaction: %w", err)
-		}
-		defer func() { _ = tx.Rollback() }()
-
-		// Mark payment as completed
-		if err := payment.MarkCompleted(); err != nil {
 			return nil, err
 		}
-
-		// Mark order as paid
-		order.MarkPaid()
-
-		// Update payment and order
-		if err := tx.Payments().Update(tx.Context(), payment); err != nil {
-			return nil, fmt.Errorf("failed to update payment: %w", err)
-		}
-
-		if err := tx.Orders().Update(tx.Context(), order); err != nil {
-			return nil, fmt.Errorf("failed to update order: %w", err)
-		}
-
-		// Generate tickets
-		if err := s.generateTickets(tx.Context(), tx, order); err != nil {
-			return nil, fmt.Errorf("failed to generate tickets: %w", err)
-		}
-		ticketsGenerated = true
-
-		// Commit transaction
-		if err := tx.Commit(); err != nil {
-			return nil, fmt.Errorf("failed to commit transaction: %w", err)
+	} else {
+		payment.UpdateProviderResponse(providerResponse)
+		if err := s.paymentRepo.Update(ctx, payment); err != nil {
+			return nil, fmt.Errorf("failed to update payment verification response: %w", err)
 		}
 	}
 
@@ -373,6 +360,99 @@ func (s *PaymentService) VerifyPayment(ctx context.Context, req *VerifyPaymentRe
 		OrderStatus:      order.Status,
 		TicketsGenerated: ticketsGenerated,
 	}, nil
+}
+
+func (s *PaymentService) completeVerifiedPayment(ctx context.Context, paymentID uuid.UUID, providerResponse map[string]interface{}) (*entities.Payment, *entities.Order, bool, error) {
+	tx, err := s.unitOfWork.Begin(ctx)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("failed to begin payment completion transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	payment, err := tx.Payments().GetByIDForUpdate(tx.Context(), paymentID)
+	if err != nil {
+		return nil, nil, false, entities.NewNotFoundError("payment", "payment not found")
+	}
+	order, err := tx.Orders().GetByIDForUpdate(tx.Context(), payment.OrderID)
+	if err != nil {
+		return nil, nil, false, entities.NewNotFoundError("order", "order not found")
+	}
+
+	payment.UpdateProviderResponse(providerResponse)
+
+	tickets, err := tx.Tickets().GetByOrder(tx.Context(), order.ID)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("failed to check existing tickets: %w", err)
+	}
+	if payment.Status == entities.PaymentStatusCompleted {
+		if err := tx.Payments().Update(tx.Context(), payment); err != nil {
+			return nil, nil, false, fmt.Errorf("failed to persist payment response: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, nil, false, fmt.Errorf("failed to commit idempotent payment response: %w", err)
+		}
+		return payment, order, false, nil
+	}
+	if payment.Status != entities.PaymentStatusPending {
+		if err := tx.Payments().Update(tx.Context(), payment); err != nil {
+			return nil, nil, false, fmt.Errorf("failed to persist non-pending payment response: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, nil, false, fmt.Errorf("failed to commit non-pending payment response: %w", err)
+		}
+		return payment, order, false, nil
+	}
+	if !order.CanBePaid() {
+		return nil, nil, false, entities.NewBusinessRuleError("payment_not_allowed", "order cannot be completed because it is expired or no longer payable", nil)
+	}
+
+	if err := payment.MarkCompleted(); err != nil {
+		return nil, nil, false, err
+	}
+	order.MarkPaid()
+
+	if err := tx.Payments().Update(tx.Context(), payment); err != nil {
+		return nil, nil, false, fmt.Errorf("failed to update payment: %w", err)
+	}
+	if err := tx.Orders().Update(tx.Context(), order); err != nil {
+		return nil, nil, false, fmt.Errorf("failed to update order: %w", err)
+	}
+
+	ticketsGenerated := false
+	if len(tickets) == 0 {
+		if err := s.generateTickets(tx.Context(), tx, order); err != nil {
+			return nil, nil, false, fmt.Errorf("failed to generate tickets: %w", err)
+		}
+		ticketsGenerated = true
+	}
+	if err := s.confirmInventoryHolds(tx.Context(), tx, order.ID); err != nil {
+		return nil, nil, false, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, nil, false, fmt.Errorf("failed to commit payment completion transaction: %w", err)
+	}
+	return payment, order, ticketsGenerated, nil
+}
+
+func (s *PaymentService) confirmInventoryHolds(ctx context.Context, tx repositories.Transaction, orderID uuid.UUID) error {
+	holds, err := tx.InventoryHolds().GetByOrderID(ctx, orderID)
+	if err != nil {
+		return fmt.Errorf("failed to load inventory holds: %w", err)
+	}
+	for _, hold := range holds {
+		if hold.Status != entities.InventoryHoldStatusActive {
+			continue
+		}
+		if err := tx.TicketTiers().ReleaseCapacity(ctx, hold.TicketTierID, hold.Quantity); err != nil {
+			return fmt.Errorf("failed to release held capacity after payment: %w", err)
+		}
+		hold.Status = entities.InventoryHoldStatusConfirmed
+		if err := tx.InventoryHolds().Update(ctx, hold); err != nil {
+			return fmt.Errorf("failed to confirm inventory hold: %w", err)
+		}
+	}
+	return nil
 }
 
 // verifyMoMoPayment verifies MoMo payment status
@@ -680,24 +760,23 @@ type ConfirmPaymentManuallyResponse struct {
 // trigger ticket generation. This bypasses the payment provider and is intended
 // for use in development/test environments or for cash/manual payment scenarios.
 func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *ConfirmPaymentManuallyRequest) (*ConfirmPaymentManuallyResponse, error) {
-	// Get the order
-	order, err := s.orderRepo.GetByID(ctx, req.OrderID)
-	if err != nil {
-		return nil, entities.NewNotFoundError("order", "order not found")
-	}
-
-	// Only pending orders can be manually confirmed; paid orders may already
-	// have tickets generated and must not be processed twice.
-	if order.Status != entities.OrderStatusPending {
-		return nil, entities.NewValidationError("status", fmt.Sprintf("order is already %s and cannot be confirmed", order.Status))
-	}
-
 	// Begin transaction
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	order, err := tx.Orders().GetByIDForUpdate(tx.Context(), req.OrderID)
+	if err != nil {
+		return nil, entities.NewNotFoundError("order", "order not found")
+	}
+	if order.Status != entities.OrderStatusPending {
+		return nil, entities.NewValidationError("status", fmt.Sprintf("order is already %s and cannot be confirmed", order.Status))
+	}
+	if !order.CanBePaid() {
+		return nil, entities.NewValidationError("status", "order is expired and cannot be confirmed")
+	}
 
 	// Mark order as paid
 	order.MarkPaid()
@@ -708,13 +787,21 @@ func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *Confir
 		return nil, fmt.Errorf("failed to update order: %w", err)
 	}
 
-	// Generate tickets
-	if err := s.generateTickets(tx.Context(), tx, order); err != nil {
-		return nil, fmt.Errorf("failed to generate tickets: %w", err)
+	tickets, err := tx.Tickets().GetByOrder(tx.Context(), order.ID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check existing tickets: %w", err)
+	}
+	if len(tickets) == 0 {
+		if err := s.generateTickets(tx.Context(), tx, order); err != nil {
+			return nil, fmt.Errorf("failed to generate tickets: %w", err)
+		}
+	}
+	if err := s.confirmInventoryHolds(tx.Context(), tx, order.ID); err != nil {
+		return nil, err
 	}
 
 	// Count generated tickets
-	tickets, _ := tx.Tickets().GetByOrder(tx.Context(), order.ID)
+	tickets, _ = tx.Tickets().GetByOrder(tx.Context(), order.ID)
 	ticketCount := len(tickets)
 
 	// Commit
