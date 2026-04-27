@@ -70,6 +70,7 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     }
 
     await page.waitForURL(/paystack|checkout|standard/i, { timeout: 60_000 });
+    await waitForHostedCheckout(page);
     await completePaystackCardPayment(page);
 
     await page.waitForURL(/\/orders\/[0-9a-f-]+/i, { timeout: 120_000 });
@@ -147,6 +148,23 @@ async function completePaystackCardPayment(page: Page) {
     'input[aria-label*="cvc" i]',
   ], "408");
   await clickFirstButton(page, /pay|complete|authorize|confirm/i);
+}
+
+async function waitForHostedCheckout(page: Page) {
+  await page.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => undefined);
+  await expect.poll(async () => {
+    let visibleControlCount = 0;
+    let textLength = 0;
+    for (const frame of page.frames()) {
+      try {
+        visibleControlCount += await frame.locator("input, button, [role='button']").count();
+        textLength += (await frame.locator("body").innerText({ timeout: 1_000 })).trim().length;
+      } catch {
+        // Cross-frame timing can race while Paystack is hydrating.
+      }
+    }
+    return visibleControlCount + textLength;
+  }, { timeout: 45_000, message: `Paystack checkout did not render controls.\n${await paystackDiagnostics(page)}` }).toBeGreaterThan(0);
 }
 
 async function safeResponseText(response: { text: () => Promise<string> }) {
