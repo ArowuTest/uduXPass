@@ -24,11 +24,11 @@ test.describe("buyer checkout browser gate", () => {
     const email = `buyer-e2e-${runId}@uduxpass.test`;
 
     await page.goto("/auth/register");
-    await page.getByLabel("First Name").fill("Browser");
-    await page.getByLabel("Last Name").fill("Gate");
-    await page.getByLabel("Email Address").fill(email);
-    await page.getByLabel("Password").fill(password);
-    await page.getByLabel("Confirm Password").fill(password);
+    await page.getByLabel("First Name", { exact: true }).fill("Browser");
+    await page.getByLabel("Last Name", { exact: true }).fill("Gate");
+    await page.getByLabel("Email Address", { exact: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByLabel("Confirm Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Create Account" }).click();
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
