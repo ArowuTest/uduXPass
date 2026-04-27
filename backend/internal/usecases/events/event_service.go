@@ -64,31 +64,31 @@ type TicketTierRequest struct {
 
 // CreateEventRequest represents the request to create an event
 type CreateEventRequest struct {
-	OrganizerID     uuid.UUID             `json:"organizer_id" validate:"required"`
-	TourID          *uuid.UUID            `json:"tour_id,omitempty"`
-	Name            string                `json:"name" validate:"required"`
-	Slug            string                `json:"slug"`                      // Auto-generated from Name if omitted
-	Status          entities.EventStatus  `json:"status,omitempty"`          // e.g. "published", "on_sale"; defaults to "draft"
-	Description     *string               `json:"description,omitempty"`
-	EventDate       time.Time             `json:"event_date" validate:"required"`
-	DoorsOpen       *time.Time            `json:"doors_open,omitempty"`
-	VenueName       string                `json:"venue_name" validate:"required"`
-	VenueAddress    string                `json:"venue_address" validate:"required"`
-	VenueCity       string                `json:"venue_city" validate:"required"`
-	VenueState      *string               `json:"venue_state,omitempty"`
-	VenueCountry    string                `json:"venue_country" validate:"required"`
-	VenueCapacity   *int                  `json:"venue_capacity,omitempty"`
-	VenueLatitude   *float64              `json:"venue_latitude,omitempty"`
-	VenueLongitude  *float64              `json:"venue_longitude,omitempty"`
-	EventImageURL   *string               `json:"event_image_url,omitempty"`
-	ThumbnailURL    *string               `json:"thumbnail_url,omitempty"`
-	PromoVideoURL   *string               `json:"promo_video_url,omitempty"`
-	GalleryImages   []string              `json:"gallery_images,omitempty"`
-	SaleStart       *time.Time            `json:"sale_start,omitempty"`
-	SaleEnd         *time.Time            `json:"sale_end,omitempty"`
-	TicketTiers     []TicketTierRequest   `json:"ticket_tiers,omitempty"`
-	EnableMomo      *bool                 `json:"enable_momo,omitempty"`
-	EnablePaystack  *bool                 `json:"enable_paystack,omitempty"`
+	OrganizerID    uuid.UUID            `json:"organizer_id" validate:"required"`
+	TourID         *uuid.UUID           `json:"tour_id,omitempty"`
+	Name           string               `json:"name" validate:"required"`
+	Slug           string               `json:"slug"`             // Auto-generated from Name if omitted
+	Status         entities.EventStatus `json:"status,omitempty"` // e.g. "published", "on_sale"; defaults to "draft"
+	Description    *string              `json:"description,omitempty"`
+	EventDate      time.Time            `json:"event_date" validate:"required"`
+	DoorsOpen      *time.Time           `json:"doors_open,omitempty"`
+	VenueName      string               `json:"venue_name" validate:"required"`
+	VenueAddress   string               `json:"venue_address" validate:"required"`
+	VenueCity      string               `json:"venue_city" validate:"required"`
+	VenueState     *string              `json:"venue_state,omitempty"`
+	VenueCountry   string               `json:"venue_country" validate:"required"`
+	VenueCapacity  *int                 `json:"venue_capacity,omitempty"`
+	VenueLatitude  *float64             `json:"venue_latitude,omitempty"`
+	VenueLongitude *float64             `json:"venue_longitude,omitempty"`
+	EventImageURL  *string              `json:"event_image_url,omitempty"`
+	ThumbnailURL   *string              `json:"thumbnail_url,omitempty"`
+	PromoVideoURL  *string              `json:"promo_video_url,omitempty"`
+	GalleryImages  []string             `json:"gallery_images,omitempty"`
+	SaleStart      *time.Time           `json:"sale_start,omitempty"`
+	SaleEnd        *time.Time           `json:"sale_end,omitempty"`
+	TicketTiers    []TicketTierRequest  `json:"ticket_tiers,omitempty"`
+	EnableMomo     *bool                `json:"enable_momo,omitempty"`
+	EnablePaystack *bool                `json:"enable_paystack,omitempty"`
 }
 
 // CreateEventResponse represents the response from event creation
@@ -111,7 +111,7 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	if !exists {
 		return nil, entities.NewNotFoundError("organizer", "organizer not found")
 	}
-	
+
 	// Verify tour exists if provided
 	if req.TourID != nil {
 		exists, err := s.tourRepo.Exists(ctx, *req.TourID)
@@ -122,7 +122,7 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 			return nil, entities.NewNotFoundError("tour", "tour not found")
 		}
 	}
-	
+
 	// Check if event slug already exists for this organizer
 	exists, err = s.eventRepo.ExistsBySlug(ctx, req.OrganizerID, req.Slug)
 	if err != nil {
@@ -131,7 +131,7 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	if exists {
 		return nil, entities.NewConflictError("event", "event with this slug already exists for this organizer", nil)
 	}
-	
+
 	// Create event entity
 	event := entities.NewEvent(
 		req.OrganizerID,
@@ -143,7 +143,7 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 		req.VenueCity,
 		req.VenueCountry,
 	)
-	
+
 	// Set optional fields
 	// TourID removed from schema
 	// if req.TourID != nil {
@@ -189,7 +189,7 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	if req.EnablePaystack != nil {
 		event.EnablePaystack = *req.EnablePaystack
 	}
-	
+
 	// Apply requested status (override default "draft" if caller specifies published/on_sale)
 	if req.Status == entities.EventStatusPublished || req.Status == entities.EventStatusOnSale {
 		event.Status = req.Status
@@ -199,7 +199,7 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	if err := event.Validate(); err != nil {
 		return nil, err
 	}
-	
+
 	// Begin transaction for atomic event creation
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {
@@ -210,18 +210,18 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 			_ = tx.Rollback()
 		}
 	}()
-	
+
 	// Create event within transaction
 	if err = tx.Events().Create(tx.Context(), event); err != nil {
 		return nil, fmt.Errorf("failed to create event: %w", err)
 	}
-	
+
 	// Create ticket tiers if provided (strategic implementation)
 	if len(req.TicketTiers) > 0 {
 		for _, tierReq := range req.TicketTiers {
 			// Create ticket tier entity
 			tier := entities.NewTicketTier(event.ID, tierReq.Name, tierReq.Price)
-			
+
 			// Set optional fields
 			if tierReq.Description != nil {
 				tier.Description = tierReq.Description
@@ -245,24 +245,24 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 					return nil, fmt.Errorf("invalid sale period: %w", err)
 				}
 			}
-			
+
 			// Validate tier
 			if err := tier.Validate(); err != nil {
 				return nil, fmt.Errorf("invalid ticket tier '%s': %w", tierReq.Name, err)
 			}
-			
+
 			// Create tier within transaction
 			if err = tx.TicketTiers().Create(tx.Context(), tier); err != nil {
 				return nil, fmt.Errorf("failed to create ticket tier '%s': %w", tierReq.Name, err)
 			}
 		}
 	}
-	
+
 	// Commit transaction (atomic: event + tiers)
 	if err = tx.Commit(); err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
-	
+
 	return &CreateEventResponse{
 		Event: mapEventToEventInfo(event),
 	}, nil
@@ -284,7 +284,7 @@ type GetPublicEventsRequest struct {
 
 // GetPublicEventsResponse represents the response from getting public events
 type GetPublicEventsResponse struct {
-	Events     []*PublicEventInfo           `json:"events"`
+	Events     []*PublicEventInfo             `json:"events"`
 	Pagination *repositories.PaginationResult `json:"pagination"`
 }
 
@@ -307,22 +307,22 @@ func (s *EventService) GetPublicEvents(ctx context.Context, req *GetPublicEvents
 		IncludeTicketTiers: true,
 		IncludeMinMaxPrice: true,
 	}
-	
+
 	// Validate filter
 	if err := filter.Validate(); err != nil {
 		return nil, err
 	}
-	
+
 	events, pagination, err := s.eventRepo.ListPublic(ctx, filter)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get public events: %w", err)
 	}
-	
+
 	publicEvents := make([]*PublicEventInfo, len(events))
 	for i, event := range events {
 		publicEvents[i] = mapEventToPublicEventInfo(event)
 	}
-	
+
 	return &GetPublicEventsResponse{
 		Events:     publicEvents,
 		Pagination: pagination,
@@ -336,9 +336,9 @@ type GetEventDetailsRequest struct {
 
 // GetEventDetailsResponse represents the response from getting event details
 type GetEventDetailsResponse struct {
-	Event       *EventInfo                      `json:"event"`
-	TicketTiers []*TicketTierAvailabilityInfo   `json:"ticket_tiers"`
-	Stats       *repositories.EventStats        `json:"stats,omitempty"`
+	Event       *EventInfo                    `json:"event"`
+	TicketTiers []*TicketTierAvailabilityInfo `json:"ticket_tiers"`
+	Stats       *repositories.EventStats      `json:"stats,omitempty"`
 }
 
 // GetEventDetails retrieves detailed information about an event
@@ -348,24 +348,24 @@ func (s *EventService) GetEventDetails(ctx context.Context, req *GetEventDetails
 	if err != nil {
 		return nil, entities.NewNotFoundError("event", "event not found")
 	}
-	
+
 	// Get ticket tier availability
 	availability, err := s.ticketTierRepo.GetAvailability(ctx, req.EventID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get ticket tier availability: %w", err)
 	}
-	
+
 	// Get event stats
 	stats, err := s.eventRepo.GetEventStats(ctx, req.EventID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get event stats: %w", err)
 	}
-	
+
 	ticketTiers := make([]*TicketTierAvailabilityInfo, len(availability))
 	for i, tier := range availability {
 		ticketTiers[i] = mapTicketTierAvailabilityToInfo(tier)
 	}
-	
+
 	return &GetEventDetailsResponse{
 		Event:       mapEventToEventInfo(event),
 		TicketTiers: ticketTiers,
@@ -391,17 +391,17 @@ func (s *EventService) PublishEvent(ctx context.Context, req *PublishEventReques
 	if err != nil {
 		return nil, entities.NewNotFoundError("event", "event not found")
 	}
-	
+
 	// Publish event
 	if err := event.Publish(); err != nil {
 		return nil, err
 	}
-	
+
 	// Update event
 	if err := s.eventRepo.Update(ctx, event); err != nil {
 		return nil, fmt.Errorf("failed to update event: %w", err)
 	}
-	
+
 	return &PublishEventResponse{
 		Event:   mapEventToEventInfo(event),
 		Message: "Event published successfully",
@@ -426,17 +426,17 @@ func (s *EventService) StartSale(ctx context.Context, req *StartSaleRequest) (*S
 	if err != nil {
 		return nil, entities.NewNotFoundError("event", "event not found")
 	}
-	
+
 	// Start sale
 	if err := event.StartSale(); err != nil {
 		return nil, err
 	}
-	
+
 	// Update event
 	if err := s.eventRepo.Update(ctx, event); err != nil {
 		return nil, fmt.Errorf("failed to update event: %w", err)
 	}
-	
+
 	return &StartSaleResponse{
 		Event:   mapEventToEventInfo(event),
 		Message: "Ticket sales started successfully",
@@ -445,54 +445,54 @@ func (s *EventService) StartSale(ctx context.Context, req *StartSaleRequest) (*S
 
 // Response types
 type EventInfo struct {
-	ID              uuid.UUID                `json:"id"`
-	OrganizerID     *uuid.UUID               `json:"organizer_id,omitempty"`
-	CategoryID      *uuid.UUID               `json:"category_id,omitempty"`
-	Name            string                   `json:"name"`
-	Slug            string                   `json:"slug"`
-	Description     *string                  `json:"description,omitempty"`
-	EventDate       time.Time                `json:"event_date"`
-	DoorsOpen       *time.Time               `json:"doors_open,omitempty"`
-	VenueName       string                   `json:"venue_name"`
-	VenueAddress    string                   `json:"venue_address"`
-	VenueCity       string                   `json:"venue_city"`
-	VenueState      *string                  `json:"venue_state,omitempty"`
-	VenueCountry    *string                  `json:"venue_country,omitempty"`
-	VenueCapacity   *int                     `json:"venue_capacity,omitempty"`
-	EventImageURL   *string                  `json:"event_image_url,omitempty"`
-	ThumbnailURL    *string                  `json:"thumbnail_url,omitempty"`
-	PromoVideoURL   *string                  `json:"promo_video_url,omitempty"`
-	GalleryImages   entities.JSONBArray      `json:"gallery_images,omitempty"`
-	Status          entities.EventStatus     `json:"status"`
-	SaleStart       *time.Time               `json:"sale_start,omitempty"`
-	SaleEnd         *time.Time               `json:"sale_end,omitempty"`
-	Currency        *string                  `json:"currency,omitempty"`
-	EnableMomo      bool                     `json:"enable_momo"`
-	EnablePaystack  bool                     `json:"enable_paystack"`
-	CreatedAt       time.Time                `json:"created_at"`
-	UpdatedAt       time.Time                `json:"updated_at"`
-	IsActive        bool                     `json:"is_active"`
-}
-
-type PublicEventInfo struct {
 	ID             uuid.UUID            `json:"id"`
+	OrganizerID    *uuid.UUID           `json:"organizer_id,omitempty"`
+	CategoryID     *uuid.UUID           `json:"category_id,omitempty"`
 	Name           string               `json:"name"`
 	Slug           string               `json:"slug"`
 	Description    *string              `json:"description,omitempty"`
 	EventDate      time.Time            `json:"event_date"`
 	DoorsOpen      *time.Time           `json:"doors_open,omitempty"`
 	VenueName      string               `json:"venue_name"`
-	VenueCity      string               `json:"venue_city"`
 	VenueAddress   string               `json:"venue_address"`
+	VenueCity      string               `json:"venue_city"`
+	VenueState     *string              `json:"venue_state,omitempty"`
+	VenueCountry   *string              `json:"venue_country,omitempty"`
+	VenueCapacity  *int                 `json:"venue_capacity,omitempty"`
 	EventImageURL  *string              `json:"event_image_url,omitempty"`
 	ThumbnailURL   *string              `json:"thumbnail_url,omitempty"`
 	PromoVideoURL  *string              `json:"promo_video_url,omitempty"`
 	GalleryImages  entities.JSONBArray  `json:"gallery_images,omitempty"`
 	Status         entities.EventStatus `json:"status"`
-	MinPrice       *float64             `json:"min_price,omitempty"`
-	MaxPrice       *float64             `json:"max_price,omitempty"`
-	Currency       string               `json:"currency"`
-	TourInfo       *TourInfo            `json:"tour_info,omitempty"`
+	SaleStart      *time.Time           `json:"sale_start,omitempty"`
+	SaleEnd        *time.Time           `json:"sale_end,omitempty"`
+	Currency       *string              `json:"currency,omitempty"`
+	EnableMomo     bool                 `json:"enable_momo"`
+	EnablePaystack bool                 `json:"enable_paystack"`
+	CreatedAt      time.Time            `json:"created_at"`
+	UpdatedAt      time.Time            `json:"updated_at"`
+	IsActive       bool                 `json:"is_active"`
+}
+
+type PublicEventInfo struct {
+	ID            uuid.UUID            `json:"id"`
+	Name          string               `json:"name"`
+	Slug          string               `json:"slug"`
+	Description   *string              `json:"description,omitempty"`
+	EventDate     time.Time            `json:"event_date"`
+	DoorsOpen     *time.Time           `json:"doors_open,omitempty"`
+	VenueName     string               `json:"venue_name"`
+	VenueCity     string               `json:"venue_city"`
+	VenueAddress  string               `json:"venue_address"`
+	EventImageURL *string              `json:"event_image_url,omitempty"`
+	ThumbnailURL  *string              `json:"thumbnail_url,omitempty"`
+	PromoVideoURL *string              `json:"promo_video_url,omitempty"`
+	GalleryImages entities.JSONBArray  `json:"gallery_images,omitempty"`
+	Status        entities.EventStatus `json:"status"`
+	MinPrice      *float64             `json:"min_price,omitempty"`
+	MaxPrice      *float64             `json:"max_price,omitempty"`
+	Currency      string               `json:"currency"`
+	TourInfo      *TourInfo            `json:"tour_info,omitempty"`
 }
 
 type TourInfo struct {
@@ -535,12 +535,12 @@ func mapEventToEventInfo(event *entities.Event) *EventInfo {
 		Status:         event.Status,
 		SaleStart:      event.SaleStart,
 		SaleEnd:        event.SaleEnd,
-		Currency:        func() *string { s := "NGN"; return &s }(), // Hardcoded to NGN for now
-		EnableMomo:      event.EnableMomo,
-		EnablePaystack:  event.EnablePaystack,
-		CreatedAt:       event.CreatedAt,
-		UpdatedAt:       event.UpdatedAt,
-		IsActive:        event.IsActive,
+		Currency:       func() *string { s := "NGN"; return &s }(), // Hardcoded to NGN for now
+		EnableMomo:     event.EnableMomo,
+		EnablePaystack: event.EnablePaystack,
+		CreatedAt:      event.CreatedAt,
+		UpdatedAt:      event.UpdatedAt,
+		IsActive:       event.IsActive,
 	}
 }
 
@@ -560,8 +560,9 @@ func mapEventToPublicEventInfo(event *entities.Event) *PublicEventInfo {
 		PromoVideoURL: event.PromoVideoURL,
 		GalleryImages: event.GalleryImages,
 		Status:        event.Status,
+		MinPrice:      event.MinPrice,
+		MaxPrice:      event.MaxPrice,
 		Currency:      "NGN",
-		// TODO: Calculate min/max prices from ticket tiers
 	}
 }
 
@@ -576,4 +577,3 @@ func mapTicketTierAvailabilityToInfo(tier *repositories.TicketTierAvailability) 
 		SaleStatus: tier.SaleStatus,
 	}
 }
-

@@ -29,14 +29,44 @@ async function getEvents() {
 }
 
 function normalizeEvent(event: any) {
+  const tiers = Array.isArray(event.tiers) ? event.tiers : (event.ticket_tiers ?? []);
+
   return {
     ...event,
     city: event.city ?? event.venue_city ?? "",
     venue: event.venue ?? event.venue_name ?? "Venue TBA",
     starts_at: event.starts_at ?? event.event_date ?? event.start_time,
     banner_url: event.banner_url ?? event.event_image_url ?? "",
-    tiers: Array.isArray(event.tiers) ? event.tiers : (event.ticket_tiers ?? []),
+    min_price: parseMoney(event.min_price ?? event.minPrice),
+    max_price: parseMoney(event.max_price ?? event.maxPrice),
+    tiers: tiers.map(normalizeTier),
   };
+}
+
+function normalizeTier(tier: any) {
+  return {
+    ...tier,
+    price: parseMoney(tier.price ?? tier.amount ?? tier.unit_price),
+    available: Number(tier.available ?? tier.available_count ?? Math.max((tier.capacity ?? tier.quota ?? 0) - (tier.sold_count ?? tier.sold ?? 0), 0)),
+    sold_count: Number(tier.sold_count ?? tier.sold ?? 0),
+    capacity: Number(tier.capacity ?? tier.quota ?? 0),
+  };
+}
+
+function parseMoney(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === "") return undefined;
+  const amount = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(amount) ? amount : undefined;
+}
+
+function lowestDisplayPrice(event: any): number | undefined {
+  if (typeof event.min_price === "number") return event.min_price;
+
+  const prices = (event.tiers ?? [])
+    .map((tier: any) => parseMoney(tier.price))
+    .filter((price: unknown): price is number => typeof price === "number");
+
+  return prices.length > 0 ? Math.min(...prices) : undefined;
 }
 
 const MOCK_EVENTS = [
@@ -94,7 +124,10 @@ export default async function EventsPage({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-24">
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {filtered.map((event: any, idx: number) => {
-              const minTier = event.tiers?.[0];
+              const minTier = event.tiers
+                ?.filter((tier: any) => typeof tier.price === "number")
+                ?.sort((a: any, b: any) => a.price - b.price)[0];
+              const displayPrice = lowestDisplayPrice(event);
               const status = minTier ? tierStatus(minTier.sold_count, minTier.capacity) : "available";
 
               return (
@@ -144,7 +177,7 @@ export default async function EventsPage({
                       <div>
                         <div className="text-xs text-[var(--color-text-tertiary)]">From</div>
                         <div className="font-black text-[var(--color-brand-400)]">
-                          {formatCurrency(minTier?.price ?? 0, event.currency)}
+                          {displayPrice === undefined ? "Price TBA" : formatCurrency(displayPrice, event.currency)}
                         </div>
                       </div>
                       <span className={`flex items-center gap-1 text-sm font-medium ${

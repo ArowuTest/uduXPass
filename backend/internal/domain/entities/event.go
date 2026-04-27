@@ -20,82 +20,84 @@ const (
 
 // Event represents an individual ticketed occasion
 type Event struct {
-	ID              uuid.UUID              `json:"id" db:"id"`
-	OrganizerID     *uuid.UUID             `json:"organizer_id,omitempty" db:"organizer_id"`
-	CategoryID      *uuid.UUID             `json:"category_id,omitempty" db:"category_id"`
-	Name            string                 `json:"name" db:"name"`
-	Slug            string                 `json:"slug" db:"slug"`
-	Description     *string                `json:"description,omitempty" db:"description"`
-	EventDate       time.Time              `json:"event_date" db:"event_date"`
-	DoorsOpen       *time.Time             `json:"doors_open,omitempty" db:"doors_open"`
-	VenueName       string                 `json:"venue_name" db:"venue_name"`
-	VenueAddress    string                 `json:"venue_address" db:"venue_address"`
-	VenueCity       string                 `json:"venue_city" db:"venue_city"`
-	VenueState      *string                `json:"venue_state,omitempty" db:"venue_state"`
-	VenueCountry    *string                `json:"venue_country,omitempty" db:"venue_country"`
-	VenueCapacity   *int                   `json:"venue_capacity,omitempty" db:"venue_capacity"`
-	EventImageURL   *string                `json:"event_image_url,omitempty" db:"event_image_url"`
-	ThumbnailURL    *string                `json:"thumbnail_url,omitempty" db:"thumbnail_url"`
-	PromoVideoURL   *string                `json:"promo_video_url,omitempty" db:"promo_video_url"`
-	GalleryImages   JSONBArray             `json:"gallery_images,omitempty" db:"gallery_images"`
-	Status          EventStatus            `json:"status" db:"status"`
-	SaleStart       *time.Time             `json:"sale_start,omitempty" db:"sale_start"`
-	SaleEnd         *time.Time             `json:"sale_end,omitempty" db:"sale_end"`
-	Settings        JSONB                  `json:"settings" db:"settings"`
-	EnableMomo      bool                   `json:"enable_momo" db:"enable_momo"`
-	EnablePaystack  bool                   `json:"enable_paystack" db:"enable_paystack"`
-	CreatedAt       time.Time              `json:"created_at" db:"created_at"`
-	UpdatedAt       time.Time              `json:"updated_at" db:"updated_at"`
-	IsActive        bool                   `json:"is_active" db:"is_active"`
+	ID             uuid.UUID   `json:"id" db:"id"`
+	OrganizerID    *uuid.UUID  `json:"organizer_id,omitempty" db:"organizer_id"`
+	CategoryID     *uuid.UUID  `json:"category_id,omitempty" db:"category_id"`
+	Name           string      `json:"name" db:"name"`
+	Slug           string      `json:"slug" db:"slug"`
+	Description    *string     `json:"description,omitempty" db:"description"`
+	EventDate      time.Time   `json:"event_date" db:"event_date"`
+	DoorsOpen      *time.Time  `json:"doors_open,omitempty" db:"doors_open"`
+	VenueName      string      `json:"venue_name" db:"venue_name"`
+	VenueAddress   string      `json:"venue_address" db:"venue_address"`
+	VenueCity      string      `json:"venue_city" db:"venue_city"`
+	VenueState     *string     `json:"venue_state,omitempty" db:"venue_state"`
+	VenueCountry   *string     `json:"venue_country,omitempty" db:"venue_country"`
+	VenueCapacity  *int        `json:"venue_capacity,omitempty" db:"venue_capacity"`
+	EventImageURL  *string     `json:"event_image_url,omitempty" db:"event_image_url"`
+	ThumbnailURL   *string     `json:"thumbnail_url,omitempty" db:"thumbnail_url"`
+	PromoVideoURL  *string     `json:"promo_video_url,omitempty" db:"promo_video_url"`
+	GalleryImages  JSONBArray  `json:"gallery_images,omitempty" db:"gallery_images"`
+	Status         EventStatus `json:"status" db:"status"`
+	SaleStart      *time.Time  `json:"sale_start,omitempty" db:"sale_start"`
+	SaleEnd        *time.Time  `json:"sale_end,omitempty" db:"sale_end"`
+	Settings       JSONB       `json:"settings" db:"settings"`
+	EnableMomo     bool        `json:"enable_momo" db:"enable_momo"`
+	EnablePaystack bool        `json:"enable_paystack" db:"enable_paystack"`
+	CreatedAt      time.Time   `json:"created_at" db:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at" db:"updated_at"`
+	IsActive       bool        `json:"is_active" db:"is_active"`
+	MinPrice       *float64    `json:"min_price,omitempty" db:"min_price"`
+	MaxPrice       *float64    `json:"max_price,omitempty" db:"max_price"`
 
 	// Relations
-	Organizer   *Organizer    `json:"organizer,omitempty"`
-	Tour        *Tour         `json:"tour,omitempty"`
-	TicketTiers []TicketTier  `json:"ticket_tiers,omitempty"`
-	Orders      []Order       `json:"orders,omitempty"`
-	Tickets     []Ticket      `json:"tickets,omitempty"`
+	Organizer   *Organizer   `json:"organizer,omitempty"`
+	Tour        *Tour        `json:"tour,omitempty"`
+	TicketTiers []TicketTier `json:"ticket_tiers,omitempty"`
+	Orders      []Order      `json:"orders,omitempty"`
+	Tickets     []Ticket     `json:"tickets,omitempty"`
 }
 
 // NewEvent creates a new event with default values
 func NewEvent(organizerID uuid.UUID, name, slug string, eventDate time.Time, venueName, venueAddress, venueCity, venueCountry string) *Event {
 	orgID := organizerID
 	vcountry := venueCountry
-		return &Event{
-			ID:             uuid.New(),
-			OrganizerID:    &orgID,
-			Name:           name,
-			Slug:           slug,
-			EventDate:      eventDate,
-			VenueName:      venueName,
-			VenueAddress:   venueAddress,
-			VenueCity:      venueCity,
-			VenueCountry:   &vcountry,
-			Status:         EventStatusDraft,
-			Settings:       make(map[string]interface{}),
-			EnableMomo:     true,  // Enable MoMo by default
-			EnablePaystack: true,  // Enable Paystack by default
-			CreatedAt:      time.Now(),
-			UpdatedAt:      time.Now(),
-			IsActive:       true,
-		}
+	return &Event{
+		ID:             uuid.New(),
+		OrganizerID:    &orgID,
+		Name:           name,
+		Slug:           slug,
+		EventDate:      eventDate,
+		VenueName:      venueName,
+		VenueAddress:   venueAddress,
+		VenueCity:      venueCity,
+		VenueCountry:   &vcountry,
+		Status:         EventStatusDraft,
+		Settings:       make(map[string]interface{}),
+		EnableMomo:     true, // Enable MoMo by default
+		EnablePaystack: true, // Enable Paystack by default
+		CreatedAt:      time.Now(),
+		UpdatedAt:      time.Now(),
+		IsActive:       true,
+	}
 }
 
 // IsOnSale checks if the event is currently on sale
 func (e *Event) IsOnSale() bool {
 	now := time.Now()
-	
+
 	if e.Status != EventStatusPublished && e.Status != EventStatusOnSale {
 		return false
 	}
-	
+
 	if e.SaleStart != nil && now.Before(*e.SaleStart) {
 		return false
 	}
-	
+
 	if e.SaleEnd != nil && now.After(*e.SaleEnd) {
 		return false
 	}
-	
+
 	return true
 }
 
@@ -159,35 +161,35 @@ func (e *Event) Validate() error {
 	if e.Name == "" {
 		return NewValidationError("name", "event name is required")
 	}
-	
+
 	if e.Slug == "" {
 		return NewValidationError("slug", "event slug is required")
 	}
-	
+
 	if e.VenueName == "" {
 		return NewValidationError("venue_name", "venue name is required")
 	}
-	
+
 	if e.VenueAddress == "" {
 		return NewValidationError("venue_address", "venue address is required")
 	}
-	
+
 	if e.VenueCity == "" {
 		return NewValidationError("venue_city", "venue city is required")
 	}
-	
+
 	if e.VenueCountry == nil || *e.VenueCountry == "" {
 		return NewValidationError("venue_country", "venue country is required")
 	}
-	
+
 	if e.EventDate.IsZero() {
 		return NewValidationError("event_date", "event date is required")
 	}
-	
+
 	if e.EventDate.Before(time.Now()) {
 		return NewValidationError("event_date", "event date cannot be in the past")
 	}
-	
+
 	return nil
 }
 
@@ -278,11 +280,11 @@ func (e *Event) SetSalePeriod(saleStart, saleEnd time.Time) error {
 	if saleEnd.Before(saleStart) {
 		return NewValidationError("sale_period", "sale end time must be after sale start time")
 	}
-	
+
 	e.SaleStart = &saleStart
 	e.SaleEnd = &saleEnd
 	e.UpdatedAt = time.Now()
-	
+
 	return nil
 }
 
@@ -291,18 +293,17 @@ func (e *Event) StartSale() error {
 	if e.Status == EventStatusOnSale {
 		return NewValidationError("status", "event is already on sale")
 	}
-	
+
 	if e.Status == EventStatusCancelled {
 		return NewValidationError("status", "cannot start sale for cancelled event")
 	}
-	
+
 	if e.Status == EventStatusCompleted {
 		return NewValidationError("status", "cannot start sale for completed event")
 	}
-	
+
 	e.Status = EventStatusOnSale
 	e.UpdatedAt = time.Now()
-	
+
 	return nil
 }
-

@@ -32,7 +32,7 @@ func NewEventRepositoryWithTx(tx *sqlx.Tx) repositories.EventRepository {
 }
 
 func (r *eventRepository) Create(ctx context.Context, event *entities.Event) error {
-		query := `
+	query := `
 			INSERT INTO events (
 				id, organizer_id, category_id, name, slug, description, 
 				event_date, doors_open, venue_name, venue_address, 
@@ -48,7 +48,7 @@ func (r *eventRepository) Create(ctx context.Context, event *entities.Event) err
 				:enable_momo, :enable_paystack,
 				:settings, :is_active, :created_at, :updated_at
 			)`
-	
+
 	_, err := r.db.NamedExecContext(ctx, query, event)
 	if err != nil {
 		if pqErr, ok := err.(*pq.Error); ok {
@@ -70,7 +70,7 @@ func (r *eventRepository) Create(ctx context.Context, event *entities.Event) err
 	if err != nil {
 		return fmt.Errorf("failed to set payment toggles: %w", err)
 	}
-	
+
 	return nil
 }
 
@@ -84,7 +84,7 @@ func (r *eventRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.
 			   e.enable_momo, e.enable_paystack, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.id = $1 AND e.is_active = true`
-	
+
 	err := r.db.GetContext(ctx, &event, query, id)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -92,7 +92,7 @@ func (r *eventRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.
 		}
 		return nil, fmt.Errorf("failed to get event by ID: %w", err)
 	}
-	
+
 	return &event, nil
 }
 
@@ -149,61 +149,61 @@ func (r *eventRepository) buildEventQuery(baseQuery string, filter repositories.
 	query := baseQuery + " WHERE e.is_active = true"
 	args := []interface{}{}
 	argIndex := 1
-	
+
 	if filter.OrganizerID != nil {
 		query += fmt.Sprintf(" AND e.organizer_id = $%d", argIndex)
 		args = append(args, *filter.OrganizerID)
 		argIndex++
 	}
-	
+
 	if filter.TourID != nil {
 		query += fmt.Sprintf(" AND e.tour_id = $%d", argIndex)
 		args = append(args, *filter.TourID)
 		argIndex++
 	}
-	
+
 	if filter.Status != nil {
 		query += fmt.Sprintf(" AND e.status = $%d", argIndex)
 		args = append(args, *filter.Status)
 		argIndex++
 	}
-	
+
 	if filter.City != "" {
 		query += fmt.Sprintf(" AND e.venue_city ILIKE $%d", argIndex)
 		args = append(args, "%"+filter.City+"%")
 		argIndex++
 	}
-	
+
 	if filter.Country != "" {
 		query += fmt.Sprintf(" AND e.venue_country ILIKE $%d", argIndex)
 		args = append(args, "%"+filter.Country+"%")
 		argIndex++
 	}
-	
+
 	if filter.Search != "" {
 		query += fmt.Sprintf(" AND (e.name ILIKE $%d OR e.description ILIKE $%d OR e.venue_name ILIKE $%d)", argIndex, argIndex, argIndex)
 		searchTerm := "%" + filter.Search + "%"
 		args = append(args, searchTerm)
 		argIndex++
 	}
-	
+
 	if filter.EventDateFrom != nil {
 		query += fmt.Sprintf(" AND e.event_date >= $%d", argIndex)
 		args = append(args, *filter.EventDateFrom)
 		argIndex++
 	}
-	
+
 	if filter.EventDateTo != nil {
 		query += fmt.Sprintf(" AND e.event_date <= $%d", argIndex)
 		args = append(args, *filter.EventDateTo)
 	}
-	
+
 	return query, args
 }
 
 func (r *eventRepository) List(ctx context.Context, filter repositories.EventFilter) ([]*entities.Event, *repositories.PaginationResult, error) {
 	var events []*entities.Event
-	
+
 	baseQuery := `
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address, 
@@ -211,128 +211,142 @@ func (r *eventRepository) List(ctx context.Context, filter repositories.EventFil
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end, 
 			   e.enable_momo, e.enable_paystack, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e`
-	
+
 	query, args := r.buildEventQuery(baseQuery, filter)
-	
+
 	// Add ordering
 	if filter.SortBy != "" {
 		query += fmt.Sprintf(" ORDER BY e.%s %s", filter.SortBy, filter.SortOrder)
 	} else {
 		query += " ORDER BY e.event_date DESC"
 	}
-	
+
 	// Count total records
 	countQuery := "SELECT COUNT(*) FROM events e"
 	countQuery, countArgs := r.buildEventQuery(countQuery, filter)
-	
+
 	var total int
 	err := r.db.GetContext(ctx, &total, countQuery, countArgs...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to count events: %w", err)
 	}
-	
+
 	// Add pagination
 	if filter.Limit > 0 {
 		query += fmt.Sprintf(" LIMIT $%d", len(args)+1)
 		args = append(args, filter.Limit)
-		
+
 		offset := (filter.Page - 1) * filter.Limit
 		if offset > 0 {
 			query += fmt.Sprintf(" OFFSET $%d", len(args)+1)
 			args = append(args, offset)
 		}
 	}
-	
+
 	err = r.db.SelectContext(ctx, &events, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list events: %w", err)
 	}
-	
+
 	pagination := repositories.NewPaginationResult(filter.Page, filter.Limit, total)
 	return events, pagination, nil
 }
 
 func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.PublicEventFilter) ([]*entities.Event, *repositories.PaginationResult, error) {
 	var events []*entities.Event
-	
+
 	query := `
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address, 
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end, 
-			   e.enable_momo, e.enable_paystack, e.settings, e.created_at, e.updated_at, e.is_active
+			   e.enable_momo, e.enable_paystack, e.settings, e.created_at, e.updated_at, e.is_active,
+			   (
+				   SELECT MIN(tt.price)
+				   FROM ticket_tiers tt
+				   WHERE tt.event_id = e.id
+				     AND tt.is_active = true
+				     AND COALESCE(tt.is_on_sale, true) = true
+			   ) AS min_price,
+			   (
+				   SELECT MAX(tt.price)
+				   FROM ticket_tiers tt
+				   WHERE tt.event_id = e.id
+				     AND tt.is_active = true
+				     AND COALESCE(tt.is_on_sale, true) = true
+			   ) AS max_price
 		FROM events e
 		WHERE e.is_active = true AND e.status IN ('published', 'on_sale')`
-	
+
 	args := []interface{}{}
 	argIndex := 1
-	
+
 	if filter.City != "" {
 		query += fmt.Sprintf(" AND e.venue_city ILIKE $%d", argIndex)
 		args = append(args, "%"+filter.City+"%")
 		argIndex++
 	}
-	
+
 	if filter.Country != "" {
 		query += fmt.Sprintf(" AND e.venue_country ILIKE $%d", argIndex)
 		args = append(args, "%"+filter.Country+"%")
 		argIndex++
 	}
-	
+
 	if filter.Search != "" {
 		query += fmt.Sprintf(" AND (e.name ILIKE $%d OR e.description ILIKE $%d)", argIndex, argIndex)
 		searchTerm := "%" + filter.Search + "%"
 		args = append(args, searchTerm)
 	}
-	
+
 	// Count total records with same filters
 	countQuery := "SELECT COUNT(*) FROM events e WHERE e.is_active = true AND e.status IN ('published', 'on_sale')"
 	countArgs := []interface{}{}
 	countArgIndex := 1
-	
+
 	if filter.City != "" {
 		countQuery += fmt.Sprintf(" AND e.venue_city ILIKE $%d", countArgIndex)
 		countArgs = append(countArgs, "%"+filter.City+"%")
 		countArgIndex++
 	}
-	
+
 	if filter.Country != "" {
 		countQuery += fmt.Sprintf(" AND e.venue_country ILIKE $%d", countArgIndex)
 		countArgs = append(countArgs, "%"+filter.Country+"%")
 		countArgIndex++
 	}
-	
+
 	if filter.Search != "" {
 		countQuery += fmt.Sprintf(" AND (e.name ILIKE $%d OR e.description ILIKE $%d)", countArgIndex, countArgIndex)
 		searchTerm := "%" + filter.Search + "%"
 		countArgs = append(countArgs, searchTerm)
 	}
-	
+
 	var total int
 	err := r.db.GetContext(ctx, &total, countQuery, countArgs...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to count public events: %w", err)
 	}
-	
+
 	// Add ordering and pagination
 	query += " ORDER BY e.event_date ASC"
-	
+
 	if filter.Limit > 0 {
 		query += fmt.Sprintf(" LIMIT $%d", len(args)+1)
 		args = append(args, filter.Limit)
-		
+
 		offset := (filter.Page - 1) * filter.Limit
 		if offset > 0 {
 			query += fmt.Sprintf(" OFFSET $%d", len(args)+1)
 			args = append(args, offset)
 		}
 	}
-	
+
 	err = r.db.SelectContext(ctx, &events, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list public events: %w", err)
 	}
-	
+
 	pagination := repositories.NewPaginationResult(filter.Page, filter.Limit, total)
 	return events, pagination, nil
 }
@@ -390,7 +404,7 @@ func (r *eventRepository) Update(ctx context.Context, event *entities.Event) err
 			settings = :settings,
 			updated_at = :updated_at
 		WHERE id = :id AND is_active = true`
-	
+
 	result, err := r.db.NamedExecContext(ctx, query, event)
 	if err != nil {
 		if pqErr, ok := err.(*pq.Error); ok {
@@ -403,12 +417,12 @@ func (r *eventRepository) Update(ctx context.Context, event *entities.Event) err
 		}
 		return fmt.Errorf("failed to update event: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrEventNotFound
 	}
@@ -426,45 +440,45 @@ func (r *eventRepository) Update(ctx context.Context, event *entities.Event) err
 
 func (r *eventRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	query := `UPDATE events SET is_active = false, updated_at = NOW() WHERE id = $1 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to delete event: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrEventNotFound
 	}
-	
+
 	return nil
 }
 
 func (r *eventRepository) Exists(ctx context.Context, id uuid.UUID) (bool, error) {
 	var exists bool
 	query := `SELECT EXISTS(SELECT 1 FROM events WHERE id = $1 AND is_active = true)`
-	
+
 	err := r.db.GetContext(ctx, &exists, query, id)
 	if err != nil {
 		return false, fmt.Errorf("failed to check if event exists: %w", err)
 	}
-	
+
 	return exists, nil
 }
 
 func (r *eventRepository) ExistsBySlug(ctx context.Context, organizerID uuid.UUID, slug string) (bool, error) {
 	var exists bool
 	query := `SELECT EXISTS(SELECT 1 FROM events WHERE organizer_id = $1 AND slug = $2 AND is_active = true)`
-	
+
 	err := r.db.GetContext(ctx, &exists, query, organizerID, slug)
 	if err != nil {
 		return false, fmt.Errorf("failed to check if event exists by slug: %w", err)
 	}
-	
+
 	return exists, nil
 }
 
@@ -566,21 +580,20 @@ func (r *eventRepository) GetEventStats(ctx context.Context, eventID uuid.UUID) 
 
 func (r *eventRepository) UpdateStatus(ctx context.Context, eventID uuid.UUID, status entities.EventStatus) error {
 	query := `UPDATE events SET status = $1, updated_at = NOW() WHERE id = $2 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, status, eventID)
 	if err != nil {
 		return fmt.Errorf("failed to update event status: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrEventNotFound
 	}
-	
+
 	return nil
 }
-
