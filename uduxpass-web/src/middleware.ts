@@ -51,7 +51,7 @@ export function middleware(request: NextRequest): NextResponse {
   }
 
   // ── User route guard ─────────────────────────────────────────────────────
-  if (USER_ROUTES.test(pathname)) {
+  if (process.env.ENABLE_COOKIE_AUTH_GUARD === "true" && USER_ROUTES.test(pathname)) {
     const token = request.cookies.get(COOKIE_USER)?.value ?? "";
     if (!token || !looksLikeJWT(token)) {
       const dest = new URL("/auth/login", request.url);
@@ -66,6 +66,7 @@ export function middleware(request: NextRequest): NextResponse {
 
 /** Attaches security headers to any response (ISSUE-011). */
 function addSecurityHeaders(response: NextResponse): NextResponse {
+  const apiOrigin = getOrigin(process.env.NEXT_PUBLIC_API_URL) ?? "https://api.uduxpass.com";
   response.headers.set("X-Frame-Options", "DENY");
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("X-XSS-Protection", "1; mode=block");
@@ -82,7 +83,7 @@ function addSecurityHeaders(response: NextResponse): NextResponse {
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https:",
       "font-src 'self' data:",
-      "connect-src 'self' https://api.uduxpass.com https://api.paystack.co",
+      `connect-src 'self' ${apiOrigin} https://api.uduxpass.com https://api.paystack.co`,
       "frame-src https://checkout.paystack.com",
       "frame-ancestors 'none'",
     ].join("; ")
@@ -94,6 +95,15 @@ function addSecurityHeaders(response: NextResponse): NextResponse {
     );
   }
   return response;
+}
+
+function getOrigin(value?: string): string | null {
+  if (!value) return null;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
 }
 
 export const config = {
