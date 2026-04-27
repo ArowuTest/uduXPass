@@ -20,7 +20,7 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     );
 
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const email = `paystack-e2e-${runId}@uduxpass.test`;
+    const email = `uduxpass.e2e.${runId}@gmail.com`;
     let selectedTicketCount = 1;
 
     await page.goto("/auth/register");
