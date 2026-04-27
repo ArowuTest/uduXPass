@@ -147,7 +147,7 @@ async function completePaystackCardPayment(page: Page) {
     'input[aria-label*="cvv" i]',
     'input[aria-label*="cvc" i]',
   ], "408");
-  await clickFirstButton(page, /pay|complete|authorize|confirm/i);
+  await clickFirstButton(page, /pay|complete|authorize|confirm|continue|next|submit/i);
 }
 
 async function waitForHostedCheckout(page: Page) {
@@ -243,8 +243,18 @@ async function clickFirstButton(page: Page, name: RegExp) {
       await button.click();
       return;
     }
+    const submit = scope.locator("button, input[type='submit'], [role='button']").filter({ hasText: name }).first();
+    if (await submit.count()) {
+      await submit.click();
+      return;
+    }
+    const text = scope.getByText(name).first();
+    if (await text.count()) {
+      await text.click();
+      return;
+    }
   }
-  throw new Error(`Unable to find Paystack button matching ${name}`);
+  throw new Error(`Unable to find Paystack button matching ${name}\n${await paystackDiagnostics(page)}`);
 }
 
 async function clickOptional(page: Page, name: RegExp) {
