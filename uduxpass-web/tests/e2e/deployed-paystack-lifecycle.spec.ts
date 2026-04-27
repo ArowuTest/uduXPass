@@ -18,6 +18,14 @@ test.describe("deployed Paystack ticket lifecycle", () => {
       process.env.UDUXPASS_DEPLOYED_E2E !== "YES",
       "Set UDUXPASS_DEPLOYED_E2E=YES to run against deployed Vercel/Render and Paystack test mode."
     );
+    page.on("pageerror", (error) => {
+      console.log(JSON.stringify({ phase: "pageerror", message: error.message, stack: error.stack }));
+    });
+    page.on("console", (message) => {
+      if (["error", "warning"].includes(message.type())) {
+        console.log(JSON.stringify({ phase: "browser-console", type: message.type(), text: message.text() }));
+      }
+    });
 
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const email = `uduxpass.e2e.${runId}@gmail.com`;
@@ -74,6 +82,8 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     await completePaystackCardPayment(page);
 
     await waitForReturnToOrder(page);
+    await page.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => undefined);
+    await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
     console.log(JSON.stringify({
       phase: "after-paystack-return",
       url: page.url(),
