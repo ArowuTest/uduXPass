@@ -2,6 +2,11 @@ name: Deployed E2E
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/deployed-e2e.yml"
 
 jobs:
   paystack-lifecycle:
