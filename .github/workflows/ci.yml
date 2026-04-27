@@ -189,7 +189,6 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL:              http://localhost:8080
           NEXT_PUBLIC_APP_URL:              http://localhost:3000
-          E2E_BASE_URL:                     http://localhost:3000
           NEXT_TELEMETRY_DISABLED:          "1"
           UDUXPASS_E2E_CREATE_TEST_DATA:    "YES"
           E2E_EVENT_SLUG:                   davido-timeless-lagos-e2e-test
