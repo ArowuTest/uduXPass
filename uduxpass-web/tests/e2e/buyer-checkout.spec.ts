@@ -86,8 +86,20 @@ test.describe("buyer checkout browser gate", () => {
     await expect(page.getByRole("heading", { name: "Order Summary" })).toBeVisible();
     await expect(page.getByText(selectedAmount!).first()).toBeVisible();
 
+    const orderResponsePromise = page
+      .waitForResponse((response) => response.url().includes("/orders"), { timeout: 30_000 })
+      .catch(() => null);
     await page.getByRole("button", { name: "Continue to Payment" }).click();
-    await expect(page.getByRole("heading", { name: "Payment Method" })).toBeVisible({ timeout: 30_000 });
+    const orderResponse = await orderResponsePromise;
+    if (orderResponse && !orderResponse.ok()) {
+      throw new Error(`Order API failed with ${orderResponse.status()}: ${await orderResponse.text()}`);
+    }
+    await expect(page.getByRole("heading", { name: "Payment Method" }))
+      .toBeVisible({ timeout: 30_000 })
+      .catch(async (error) => {
+        const pageText = await page.locator("body").innerText();
+        throw new Error(`${error.message}\nCheckout page text:\n${pageText}`);
+      });
     await expect(page.getByTestId("pay-now-button")).toBeVisible();
     await expect(page.getByTestId("pay-now-button")).toContainText(`Pay ${selectedAmount}`);
   });
