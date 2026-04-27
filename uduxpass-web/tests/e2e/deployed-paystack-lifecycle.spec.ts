@@ -74,6 +74,11 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     await completePaystackCardPayment(page);
 
     await waitForReturnToOrder(page);
+    console.log(JSON.stringify({
+      phase: "after-paystack-return",
+      url: page.url(),
+      text: await page.locator("body").innerText().catch(() => ""),
+    }));
     await expect(page.getByRole("heading", { name: /You're In/i })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText("Reference")).toBeVisible();
     await expect.poll(async () => page.getByText(/UDUX-/).count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(selectedTicketCount);
