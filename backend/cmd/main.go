@@ -193,6 +193,10 @@ func repairSchema(dsn string) error {
 		`ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS taxes DECIMAL(10,2) NOT NULL DEFAULT 0`,
 		`ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0`,
 		`ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()`,
+		// inventory_holds: repository creates order-scoped holds and tracks lifecycle status
+		`ALTER TABLE inventory_holds ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES orders(id) ON DELETE CASCADE`,
+		`ALTER TABLE inventory_holds ALTER COLUMN session_id DROP NOT NULL`,
+		`ALTER TABLE inventory_holds ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'active'`,
 		// tickets: order_id shortcut column (used by CreateBatch; tickets.order_line_id is canonical FK)
 		`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES orders(id) ON DELETE CASCADE`,
 		// tickets: qr_code_data holds a signed JWT — can exceed VARCHAR(500); widen to TEXT
