@@ -54,13 +54,20 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     const orderResponsePromise = page.waitForResponse((response) => response.url().includes("/orders") && response.request().method() === "POST");
     await page.getByRole("button", { name: "Continue to Payment" }).click();
     const orderResponse = await orderResponsePromise;
-    expect(orderResponse.ok(), await orderResponse.text()).toBe(true);
+    if (!orderResponse.ok()) {
+      throw new Error(await safeResponseText(orderResponse));
+    }
 
     await expect(page.getByRole("heading", { name: "Payment Method" })).toBeVisible();
-    const paymentResponsePromise = page.waitForResponse((response) => response.url().includes("/payments/initiate"));
+    const paymentResponsePromise = page.waitForResponse((response) =>
+      response.url().includes("/payments/initiate") &&
+      response.request().method() === "POST"
+    );
     await page.getByTestId("pay-now-button").click();
     const paymentResponse = await paymentResponsePromise;
-    expect(paymentResponse.ok(), await paymentResponse.text()).toBe(true);
+    if (!paymentResponse.ok()) {
+      throw new Error(await safeResponseText(paymentResponse));
+    }
     const paymentData = await paymentResponse.json();
     expect(paymentData.data?.authorization_url).toMatch(/^https?:\/\//);
     expect(paymentData.data?.amount).toBeGreaterThan(0);
@@ -132,6 +139,14 @@ async function completePaystackCardPayment(page: Page) {
     'input[placeholder*="CVV"]',
   ], "408");
   await clickFirstButton(page, /pay|complete|authorize|confirm/i);
+}
+
+async function safeResponseText(response: { text: () => Promise<string> }) {
+  try {
+    return await response.text();
+  } catch (error) {
+    return `Unable to read response body: ${String(error)}`;
+  }
 }
 
 async function resolveEvent(request: APIRequestContext) {
