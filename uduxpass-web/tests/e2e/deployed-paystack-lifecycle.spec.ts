@@ -73,7 +73,7 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     await waitForHostedCheckout(page);
     await completePaystackCardPayment(page);
 
-    await page.waitForURL(/\/orders\/[0-9a-f-]+/i, { timeout: 120_000 });
+    await waitForReturnToOrder(page);
     await expect(page.getByRole("heading", { name: /You're In/i })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText("Reference")).toBeVisible();
     await expect.poll(async () => page.getByText(/UDUX-/).count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(selectedTicketCount);
@@ -148,6 +148,18 @@ async function completePaystackCardPayment(page: Page) {
     'input[aria-label*="cvc" i]',
   ], "408");
   await clickFirstButton(page, /pay|complete|authorize|confirm|continue|next|submit/i);
+}
+
+async function waitForReturnToOrder(page: Page) {
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    if (/\/orders\/[0-9a-f-]+/i.test(page.url())) {
+      return;
+    }
+    await clickOptional(page, /complete|return|done|back to merchant|go back|continue/i);
+    await page.waitForTimeout(1_500);
+  }
+  throw new Error(`Paystack did not return to the order confirmation page.\n${await paystackDiagnostics(page)}`);
 }
 
 async function waitForHostedCheckout(page: Page) {
@@ -258,17 +270,19 @@ async function clickFirstButton(page: Page, name: RegExp) {
 
 async function clickOptional(page: Page, name: RegExp) {
   for (const scope of scopes(page)) {
-    const button = scope.getByRole("button", { name }).first();
-    if (await button.count()) {
-      await button.click();
-      await page.waitForTimeout(750);
-      return;
-    }
-    const text = scope.getByText(name).first();
-    if (await text.count()) {
-      await text.click();
-      await page.waitForTimeout(750);
-      return;
+    for (const locator of [
+      scope.getByRole("button", { name }),
+      scope.getByText(name),
+    ]) {
+      const count = Math.min(await locator.count(), 10);
+      for (let index = 0; index < count; index++) {
+        const candidate = locator.nth(index);
+        if (await candidate.isVisible().catch(() => false)) {
+          await candidate.click();
+          await page.waitForTimeout(750);
+          return;
+        }
+      }
     }
   }
 }
