@@ -8,7 +8,7 @@ import { Clock, CreditCard, Smartphone } from "lucide-react";
 import { Button, Card, ErrorMessage, Spinner } from "@/components/ui";
 import { ROUTES, formatCurrency } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
-import { eventsApi, ordersApi, paymentsApi } from "@/api";
+import { authApi, eventsApi, ordersApi, paymentsApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
 
@@ -41,7 +41,7 @@ function useCountdown(expiresAt: number | null) {
 function CheckoutPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { isAuthenticated } = useAuthStore();
+  const { accessToken, setAccessToken } = useAuthStore();
 
   const eventId = searchParams.get("event_id") ?? "";
   const itemsParam = searchParams.get("items") ?? "";
@@ -50,6 +50,7 @@ function CheckoutPageInner() {
   const [method, setMethod] = useState<PaymentMethod>("card");
   const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
   const [error, setError] = useState("");
   const [eventData, setEventData] = useState<any>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
@@ -57,12 +58,38 @@ function CheckoutPageInner() {
   const [orderExpiresAt, setOrderExpiresAt] = useState<number | null>(null);
   const { remaining, formatted, expired } = useCountdown(orderExpiresAt);
 
-  // Redirect to login if not authenticated
+  // Restore memory-only access token from the HttpOnly refresh cookie before checkout actions.
   useEffect(() => {
-    if (!isAuthenticated) {
-      router.replace(`${ROUTES.LOGIN}?redirect=${encodeURIComponent(ROUTES.CHECKOUT + window.location.search)}`);
+    let cancelled = false;
+    const checkoutQuery = searchParams.toString();
+    const checkoutPath = `${ROUTES.CHECKOUT}${checkoutQuery ? `?${checkoutQuery}` : ""}`;
+
+    async function ensureCheckoutSession() {
+      if (accessToken) {
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const res = await authApi.refresh();
+        const authPayload = res.data?.data ?? res.data;
+        if (!authPayload?.access_token) {
+          throw new Error("Refresh response did not include an access token");
+        }
+        if (!cancelled) {
+          setAccessToken(authPayload.access_token);
+          setAuthReady(true);
+        }
+      } catch {
+        if (!cancelled) {
+          router.replace(`${ROUTES.LOGIN}?redirect=${encodeURIComponent(checkoutPath)}`);
+        }
+      }
     }
-  }, [isAuthenticated, router]);
+
+    void ensureCheckoutSession();
+    return () => { cancelled = true; };
+  }, [accessToken, router, searchParams, setAccessToken]);
 
   // Parse items from URL: "tier_id:qty,tier_id:qty"
   const items = itemsParam
@@ -102,6 +129,7 @@ function CheckoutPageInner() {
   }, 0);
 
   const handleCreateOrder = async () => {
+    if (!authReady) return;
     setError("");
     setLoading(true);
     try {
@@ -200,7 +228,7 @@ function CheckoutPageInner() {
                     </div>
                   </div>
                   {error && <ErrorMessage message={error} />}
-                  <Button variant="primary" className="w-full" loading={loading} onClick={handleCreateOrder}>
+                  <Button variant="primary" className="w-full" loading={loading || !authReady} disabled={!authReady} onClick={handleCreateOrder}>
                     Continue to Payment
                   </Button>
                 </Card>

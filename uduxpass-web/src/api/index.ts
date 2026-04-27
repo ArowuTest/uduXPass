@@ -53,7 +53,8 @@ api.interceptors.response.use(
     const responseData = error.response?.data as { code?: string } | undefined;
     const url = original?.url ?? "";
     const isLoginRequest = url.includes("/auth/login") || url.includes("/auth/email/login");
-    if (isLoginRequest || responseData?.code === "TOTP_REQUIRED" || responseData?.code === "INVALID_TOTP") {
+    const isRefreshRequest = url.includes("/auth/refresh");
+    if (isLoginRequest || isRefreshRequest || responseData?.code === "TOTP_REQUIRED" || responseData?.code === "INVALID_TOTP") {
       return Promise.reject(error);
     }
     if (error.response?.status !== 401 || original._retry) {
