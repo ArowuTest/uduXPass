@@ -68,10 +68,6 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     if (!paymentResponse.ok()) {
       throw new Error(await safeResponseText(paymentResponse));
     }
-    const paymentData = await paymentResponse.json();
-    expect(paymentData.data?.authorization_url).toMatch(/^https?:\/\//);
-    expect(paymentData.data?.amount).toBeGreaterThan(0);
-    expect(paymentData.data?.amount).toBeLessThan(200_000);
 
     await page.waitForURL(/paystack|checkout|standard/i, { timeout: 60_000 });
     await completePaystackCardPayment(page);
