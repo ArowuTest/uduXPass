@@ -8,6 +8,7 @@ import (
 	"net/smtp"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/uduxpass/backend/internal/domain/entities"
@@ -170,9 +171,12 @@ func (s *SMTPEmailService) SendPasswordResetEmail(ctx context.Context, email, re
 
 // sendEmail sends an email using SMTP
 func (s *SMTPEmailService) sendEmail(to, subject, body string) error {
-	// If SMTP is not configured, log and return (dev mode)
+	// If SMTP is not configured, allow local/dev mode but fail loudly in
+	// production-like environments so ticket delivery cannot look successful.
 	if s.host == "" || s.port == "" {
-
+		if isProductionLikeEnv() && !emailDeliveryDisabled() {
+			return fmt.Errorf("SMTP is not configured; set SMTP_HOST and SMTP_PORT or EMAIL_DELIVERY_DISABLED=true")
+		}
 		return nil
 	}
 	if to == "" {
@@ -205,6 +209,20 @@ func (s *SMTPEmailService) sendEmail(to, subject, body string) error {
 		return fmt.Errorf("failed to send email: %w", err)
 	}
 	return nil
+}
+
+func isProductionLikeEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ENV"))) {
+	case "production", "staging":
+		return true
+	default:
+		return false
+	}
+}
+
+func emailDeliveryDisabled() bool {
+	value := strings.ToLower(strings.TrimSpace(os.Getenv("EMAIL_DELIVERY_DISABLED")))
+	return value == "true" || value == "1" || value == "yes"
 }
 
 func envFirst(keys ...string) string {

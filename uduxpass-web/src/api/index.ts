@@ -114,9 +114,13 @@ export const authApi = {
   // registration – accepts object OR individual params
   register:      (firstOrObj: string | { first_name: string; last_name: string; email: string; password: string }, last?: string, email?: string, password?: string) => {
     if (typeof firstOrObj === "object") {
-      return api.post("/auth/register", firstOrObj);
+      return api.post("/auth/register", {
+        ...firstOrObj,
+        firstName: firstOrObj.first_name,
+        lastName: firstOrObj.last_name,
+      });
     }
-    return api.post("/auth/register", { first_name: firstOrObj, last_name: last, email, password });
+    return api.post("/auth/register", { firstName: firstOrObj, lastName: last, email, password });
   },
   logout:        () =>
     api.post("/auth/logout"),

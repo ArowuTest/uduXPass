@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/uduxpass/backend/internal/domain/entities"
- )
+)
 
 // MoMoProvider implements payment processing for Mobile Money (MoMo PSB / MTN MoMo)
 type MoMoProvider struct {
@@ -56,9 +56,9 @@ func NewMoMoProvider(cfg MoMoConfig) *MoMoProvider {
 }
 
 // InitializePayment initializes a payment with Mobile Money
-func (m *MoMoProvider ) InitializePayment(order *entities.Order) (*PaymentResponse, error) {
+func (m *MoMoProvider) InitializePayment(order *entities.Order) (*PaymentResponse, error) {
 	url := fmt.Sprintf("%s/payments/initialize", m.baseURL)
-	
+
 	payload := map[string]interface{}{
 		"amount":      order.TotalAmount,
 		"currency":    "NGN",
@@ -69,47 +69,47 @@ func (m *MoMoProvider ) InitializePayment(order *entities.Order) (*PaymentRespon
 			"order_id": order.ID.String(),
 		},
 	}
-	
+
 	jsonPayload, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal payload: %w", err)
 	}
-	
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonPayload ))
+
+	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonPayload))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
-	
+
 	req.Header.Set("Authorization", "Bearer "+m.apiKey)
 	req.Header.Set("Content-Type", "application/json")
-	
+
 	resp, err := m.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to make request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	
+
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
-	
+
 	var momoResp map[string]interface{}
 	if err := json.Unmarshal(body, &momoResp); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal response: %w", err)
 	}
-	
+
 	status, ok := momoResp["status"].(string)
 	if !ok || status != "success" {
 		message, _ := momoResp["message"].(string)
 		return nil, fmt.Errorf("momo error: %s", message)
 	}
-	
+
 	transactionID, ok := momoResp["transaction_id"].(string)
 	if !ok {
 		return nil, fmt.Errorf("missing transaction_id in response")
 	}
-	
+
 	return &PaymentResponse{
 		ID:        transactionID,
 		Reference: order.ID.String(),
@@ -129,30 +129,30 @@ func (m *MoMoProvider ) InitializePayment(order *entities.Order) (*PaymentRespon
 // VerifyPayment verifies a payment with Mobile Money
 func (m *MoMoProvider) VerifyPayment(reference string) (*PaymentResponse, error) {
 	url := fmt.Sprintf("%s/payments/verify/%s", m.baseURL, reference)
-	
-	req, err := http.NewRequest("GET", url, nil )
+
+	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
-	
+
 	req.Header.Set("Authorization", "Bearer "+m.apiKey)
-	
+
 	resp, err := m.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to make request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	
+
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
-	
+
 	var verifyResp map[string]interface{}
 	if err := json.Unmarshal(body, &verifyResp); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal response: %w", err)
 	}
-	
+
 	// Convert status
 	var status PaymentStatus
 	statusStr, _ := verifyResp["status"].(string)
@@ -166,7 +166,7 @@ func (m *MoMoProvider) VerifyPayment(reference string) (*PaymentResponse, error)
 	default:
 		status = PaymentStatusPending
 	}
-	
+
 	// Parse paid_at timestamp
 	var paidAt *time.Time
 	if paidAtStr, ok := verifyResp["paid_at"].(string); ok && paidAtStr != "" {
@@ -174,13 +174,13 @@ func (m *MoMoProvider) VerifyPayment(reference string) (*PaymentResponse, error)
 			paidAt = &t
 		}
 	}
-	
+
 	amount, _ := verifyResp["amount"].(float64)
 	currency, _ := verifyResp["currency"].(string)
 	if currency == "" {
 		currency = "NGN"
 	}
-	
+
 	return &PaymentResponse{
 		ID:        reference,
 		Reference: reference,
@@ -200,12 +200,12 @@ func (m *MoMoProvider) ProcessWebhook(payload []byte) (*PaymentResponse, error) 
 	if err := json.Unmarshal(payload, &event); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal webhook payload: %w", err)
 	}
-	
+
 	reference, ok := event["reference"].(string)
 	if !ok {
 		return nil, fmt.Errorf("missing reference in webhook")
 	}
-	
+
 	// Verify the payment to ensure authenticity
 	return m.VerifyPayment(reference)
 }
@@ -226,7 +226,7 @@ func (m *MoMoProvider) RequestToPay(ctx context.Context, request MoMoPaymentRequ
 func (m *MoMoProvider) GetTransactionStatus(ctx context.Context, reference string) (*PaymentResponse, error) {
 	// Stub implementation for testing
 	return &PaymentResponse{
-		Status:        "completed",
+		Status:        "SUCCESSFUL",
 		Reference:     reference,
 		TransactionID: "txn_" + reference,
 		Message:       "Payment completed successfully",
@@ -242,4 +242,3 @@ type MoMoPaymentRequest struct {
 	PayerMessage string  `json:"payer_message"`
 	PayeeNote    string  `json:"payee_note"`
 }
-

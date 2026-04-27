@@ -325,7 +325,9 @@ func (s *Server) setupMiddleware() {
 // setupRoutes configures all routes
 func (s *Server) setupRoutes() {
 	// Health check endpoint
+	s.router.GET("/live", s.handleLive)
 	s.router.GET("/health", s.handleHealth)
+	s.router.GET("/ready", s.handleHealth)
 
 	// Serve uploaded files as static assets
 	if strings.EqualFold(getEnv("STORAGE_PROVIDER", "local"), "local") {
@@ -790,6 +792,13 @@ func (s *Server) handleUserLogout(c *gin.Context) {
 		SameSite: http.SameSiteStrictMode,
 	})
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "logged out"})
+}
+
+func (s *Server) handleLive(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"status":    "alive",
+		"timestamp": time.Now().Format(time.RFC3339),
+	})
 }
 
 func (s *Server) handleHealth(c *gin.Context) {

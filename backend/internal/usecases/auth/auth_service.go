@@ -1,9 +1,9 @@
 package auth
 
 import (
-	"log"
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -41,12 +41,24 @@ func NewAuthService(
 
 // RegisterRequest represents a user registration request
 type RegisterRequest struct {
-	Email       string `json:"email" validate:"required,email"`
-	Password    string `json:"password" validate:"required,min=8"`
-	FirstName   string `json:"firstName" validate:"required"` // Accept camelCase from frontend
-	LastName    string `json:"lastName" validate:"required"`  // Accept camelCase from frontend
-	PhoneNumber string `json:"phone_number" validate:"omitempty"` // Optional
-	Phone       string `json:"phone" validate:"omitempty"` // Optional - Alias for phone_number
+	Email          string `json:"email" validate:"required,email"`
+	Password       string `json:"password" validate:"required,min=8"`
+	FirstName      string `json:"firstName" validate:"required"`     // Accept camelCase from frontend
+	LastName       string `json:"lastName" validate:"required"`      // Accept camelCase from frontend
+	FirstNameSnake string `json:"first_name" validate:"omitempty"`   // Backwards-compatible alias
+	LastNameSnake  string `json:"last_name" validate:"omitempty"`    // Backwards-compatible alias
+	PhoneNumber    string `json:"phone_number" validate:"omitempty"` // Optional
+	Phone          string `json:"phone" validate:"omitempty"`        // Optional - Alias for phone_number
+}
+
+// NormalizeAliases accepts both current camelCase and legacy snake_case clients.
+func (r *RegisterRequest) NormalizeAliases() {
+	if r.FirstName == "" {
+		r.FirstName = r.FirstNameSnake
+	}
+	if r.LastName == "" {
+		r.LastName = r.LastNameSnake
+	}
 }
 
 // GetPhone returns the phone number from either field
@@ -148,14 +160,14 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest) (*AuthRespon
 	if user.PasswordHash == nil {
 		return nil, entities.NewValidationError("password", "Invalid email or password")
 	}
-	
+
 	valid, err := s.passwordSvc.VerifyPassword(req.Password, *user.PasswordHash)
 	if err != nil {
 		// Treat any password verification error as invalid credentials
 		// to avoid leaking internal bcrypt errors to the client
 		return nil, entities.NewValidationError("password", "Invalid email or password")
 	}
-	
+
 	if !valid {
 		// Increment failed attempts
 		_ = s.userRepo.IncrementFailedAttempts(ctx, user.ID)
@@ -253,23 +265,23 @@ func (s *AuthService) SendOTP(ctx context.Context, email string) error {
 	if err != nil {
 		return fmt.Errorf("failed to generate OTP: %w", err)
 	}
-	
+
 	// Create OTP token
 	phone := "unknown"
 	if user.Phone != nil && *user.Phone != "" {
 		phone = *user.Phone
 	}
-	
+
 	otpToken := &entities.OTPToken{
-		ID:        uuid.New(),
-		Phone:     phone,
-		Email:     user.Email,
-		Code:      otp,
-		Purpose:   entities.OTPPurposePasswordReset,
-		Status:    entities.OTPStatusPending,
-		ExpiresAt: time.Now().Add(15 * time.Minute), // 15 minutes
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		ID:           uuid.New(),
+		Phone:        phone,
+		Email:        user.Email,
+		Code:         otp,
+		Purpose:      entities.OTPPurposePasswordReset,
+		Status:       entities.OTPStatusPending,
+		ExpiresAt:    time.Now().Add(15 * time.Minute), // 15 minutes
+		CreatedAt:    time.Now(),
+		UpdatedAt:    time.Now(),
 		AttemptCount: 0,
 		MaxAttempts:  3,
 	}
@@ -356,4 +368,3 @@ func (s *AuthService) ResetPassword(ctx context.Context, email, otp, newPassword
 
 	return nil
 }
-

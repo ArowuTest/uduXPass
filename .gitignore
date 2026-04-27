@@ -32,6 +32,12 @@ backend/uploads/
 backend/gocache/
 backend/gomodcache/
 backend/gopath/
+.gocache/
+.gomodcache/
+.gopath/
+.go-build-cache/
+.go-mod-cache/
+.go-path/
 # Keep .gitkeep placeholders
 !backend/uploads/.gitkeep
 
@@ -80,3 +86,4 @@ Thumbs.db
 *.test.log
 test-results/
 playwright-report/
+deployed-e2e-artifacts/

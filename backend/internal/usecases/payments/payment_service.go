@@ -466,7 +466,7 @@ func (s *PaymentService) verifyMoMoPayment(ctx context.Context, payment *entitie
 		return false, nil, err
 	}
 
-	verified := status.Status == "SUCCESSFUL"
+	verified := isSuccessfulMoMoStatus(string(status.Status))
 	response := map[string]interface{}{
 		"status":         status.Status,
 		"message":        status.Message,
@@ -673,8 +673,8 @@ func (s *PaymentService) HandleWebhook(ctx context.Context, req *WebhookRequest)
 
 // handleMoMoWebhook handles MoMo payment webhooks
 func (s *PaymentService) handleMoMoWebhook(ctx context.Context, req *WebhookRequest) (*WebhookResponse, error) {
-	transactionID, ok := req.Data["transaction_id"].(string)
-	if !ok {
+	transactionID := firstString(req.Data, "transaction_id", "financialTransactionId", "reference")
+	if transactionID == "" {
 		return nil, fmt.Errorf("missing transaction_id in webhook data")
 	}
 
@@ -690,7 +690,7 @@ func (s *PaymentService) handleMoMoWebhook(ctx context.Context, req *WebhookRequ
 		return nil, fmt.Errorf("failed to update payment: %w", err)
 	}
 
-	if req.Event == "payment.success" {
+	if req.Event == "payment.success" || isSuccessfulMoMoStatus(req.Event) {
 		_, err := s.VerifyPayment(ctx, &VerifyPaymentRequest{PaymentID: payment.ID})
 		if err != nil {
 			return nil, fmt.Errorf("failed to verify payment: %w", err)
@@ -701,6 +701,24 @@ func (s *PaymentService) handleMoMoWebhook(ctx context.Context, req *WebhookRequ
 		Status:  "success",
 		Message: "Webhook processed successfully",
 	}, nil
+}
+
+func isSuccessfulMoMoStatus(status string) bool {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "SUCCESSFUL", "SUCCESS", "COMPLETED", "COMPLETE", "PAID":
+		return true
+	default:
+		return false
+	}
+}
+
+func firstString(data map[string]interface{}, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := data[key].(string); ok && strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 // handlePaystackWebhook handles Paystack payment webhooks
