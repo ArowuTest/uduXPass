@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - ".github/workflows/deployed-e2e.yml"
+      - "uduxpass-web/src/app/orders/[id]/page.tsx"
       - "uduxpass-web/tests/e2e/deployed-paystack-lifecycle.spec.ts"
 
 jobs:
@@ -31,6 +32,9 @@ jobs:
 
       - name: Install browser
         run: npx playwright install --with-deps chromium
+
+      - name: Wait for deployed frontend propagation
+        run: sleep 90
 
       - name: Run deployed Paystack lifecycle gate
         env:

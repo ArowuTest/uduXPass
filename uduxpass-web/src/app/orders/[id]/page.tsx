@@ -9,7 +9,8 @@ import { CheckCircle2, Download, Share2, Ticket, ChevronRight, QrCode } from "lu
 import { Button, Card, Spinner } from "@/components/ui";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
-import { ordersApi, paymentsApi } from "@/api";
+import { authApi, ordersApi, paymentsApi } from "@/api";
+import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
 
 interface TicketItem { id: string; serial_number: string; tier_name: string; price: number; }
@@ -23,14 +24,42 @@ function OrderConfirmationInner() {
   const router = useRouter();
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
+  const { accessToken, setAccessToken } = useAuthStore();
   const routeOrderId = params.id;
   const orderId = searchParams.get("order_id") ?? routeOrderId;
   const paymentReference = searchParams.get("reference") ?? searchParams.get("trxref");
   const [order, setOrder] = useState<OrderData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authReady, setAuthReady] = useState(false);
   const [error, setError] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
+    async function ensureSession() {
+      if (accessToken) {
+        setAuthReady(true);
+        return;
+      }
+      try {
+        const res = await authApi.refresh();
+        const authPayload = res.data?.data ?? res.data;
+        if (!authPayload?.access_token) throw new Error("missing access token");
+        if (!cancelled) {
+          setAccessToken(authPayload.access_token);
+          setAuthReady(true);
+        }
+      } catch {
+        if (!cancelled) {
+          setAuthReady(true);
+        }
+      }
+    }
+    void ensureSession();
+    return () => { cancelled = true; };
+  }, [accessToken, setAccessToken]);
+
+  useEffect(() => {
+    if (!authReady) return;
     const fetchOrder = async () => {
       if (!orderId) { setError(true); setLoading(false); return; }
       try {
@@ -47,7 +76,7 @@ function OrderConfirmationInner() {
       finally { setLoading(false); }
     };
     fetchOrder();
-  }, [orderId, paymentReference]);
+  }, [authReady, orderId, paymentReference]);
 
   const handleShare = async () => {
     if (!order) return;
