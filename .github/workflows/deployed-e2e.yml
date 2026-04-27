@@ -42,5 +42,6 @@ jobs:
           UDUXPASS_DEPLOYED_E2E: "YES"
           E2E_BASE_URL: https://uduxpass-web.vercel.app
           E2E_API_URL: https://uduxpass-api.onrender.com
+          E2E_SCANNER_URL: https://uduxpass-scanner.vercel.app
           E2E_EVENT_SLUG: davido-timeless-lagos-e2e-test
         run: npm run e2e:deployed

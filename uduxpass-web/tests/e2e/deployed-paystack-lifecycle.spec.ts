@@ -2,6 +2,7 @@ import { expect, type APIRequestContext, type Frame, type Page, test } from "@pl
 
 const baseURL = process.env.E2E_BASE_URL ?? "https://uduxpass-web.vercel.app";
 const apiURL = (process.env.E2E_API_URL ?? "https://uduxpass-api.onrender.com").replace(/\/$/, "");
+const scannerBaseURL = (process.env.E2E_SCANNER_URL ?? "https://uduxpass-scanner.vercel.app").replace(/\/$/, "");
 const configuredEventSlug = process.env.E2E_EVENT_SLUG ?? "";
 const password = "E2eTest!2345";
 const adminEmail = process.env.E2E_ADMIN_EMAIL ?? "tunde@uduxpass.com";
@@ -11,22 +12,13 @@ const scannerPassword = process.env.E2E_SCANNER_PASSWORD ?? "Scanner@123";
 
 test.describe("deployed Paystack ticket lifecycle", () => {
   test.use({ baseURL });
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
 
   test("buyer pays with Paystack test card, receives QR ticket, and scanner validates it", async ({ page, request }) => {
     test.skip(
       process.env.UDUXPASS_DEPLOYED_E2E !== "YES",
       "Set UDUXPASS_DEPLOYED_E2E=YES to run against deployed Vercel/Render and Paystack test mode."
     );
-    page.on("pageerror", (error) => {
-      console.log(JSON.stringify({ phase: "pageerror", message: error.message, stack: error.stack }));
-    });
-    page.on("console", (message) => {
-      if (["error", "warning"].includes(message.type())) {
-        console.log(JSON.stringify({ phase: "browser-console", type: message.type(), text: message.text() }));
-      }
-    });
-
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const email = `uduxpass.e2e.${runId}@gmail.com`;
     let selectedTicketCount = 1;
@@ -84,11 +76,6 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     await waitForReturnToOrder(page);
     await page.waitForLoadState("domcontentloaded", { timeout: 30_000 }).catch(() => undefined);
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
-    console.log(JSON.stringify({
-      phase: "after-paystack-return",
-      url: page.url(),
-      text: await page.locator("body").innerText().catch(() => ""),
-    }));
     await expect(page.getByRole("heading", { name: /You're In/i })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText("Reference")).toBeVisible();
     await expect.poll(async () => page.getByText(/UDUX-/).count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(selectedTicketCount);
@@ -126,7 +113,8 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     const qrToken = await qr.getAttribute("data-qr-token");
     expect(qrToken).toBeTruthy();
     const eventId = decodeTicketEventId(qrToken!);
-    await validateTicketWithScanner(request, eventId, qrToken!);
+    await prepareScannerForEvent(request, eventId);
+    await validateTicketWithScannerUi(page, selectedEvent.name, qrToken!);
   });
 });
 
@@ -380,7 +368,7 @@ async function verifyBuyerEmail(request: APIRequestContext, email: string) {
   expect(verifyResponse.ok(), await verifyResponse.text()).toBe(true);
 }
 
-async function validateTicketWithScanner(request: APIRequestContext, eventId: string, qrToken: string) {
+async function prepareScannerForEvent(request: APIRequestContext, eventId: string) {
   const scannerLogin = await request.post(`${apiURL}/v1/scanner/auth/login`, {
     data: { username: scannerUsername, password: scannerPassword },
   });
@@ -389,26 +377,66 @@ async function validateTicketWithScanner(request: APIRequestContext, eventId: st
   const scannerToken = scannerBody.access_token ?? scannerBody.data?.access_token;
   const scannerId = scannerBody.scanner?.id ?? scannerBody.data?.scanner?.id;
 
+  await request.post(`${apiURL}/v1/scanner/session/end`, {
+    headers: { Authorization: `Bearer ${scannerToken}` },
+    data: {},
+  }).catch(() => undefined);
+
   const token = await adminToken(request);
-  await request.post(`${apiURL}/v1/admin/scanner-users/${scannerId}/events`, {
+  const assign = await request.post(`${apiURL}/v1/admin/scanner-users/${scannerId}/events`, {
     headers: { Authorization: `Bearer ${token}` },
     data: { event_id: eventId },
   });
+  expect([200, 201, 409].includes(assign.status()), await assign.text()).toBe(true);
+}
 
-  const session = await request.post(`${apiURL}/v1/scanner/session/start`, {
-    headers: { Authorization: `Bearer ${scannerToken}` },
-    data: { event_id: eventId },
-  });
-  expect(session.ok(), await session.text()).toBe(true);
+async function validateTicketWithScannerUi(page: Page, eventName: string, qrToken: string) {
+  await page.goto(`${scannerBaseURL}/login`);
+  await page.getByPlaceholder("e.g. scanner1").fill(scannerUsername);
+  await page.getByPlaceholder("Enter your password").fill(scannerPassword);
+  await clickVisible(page, /sign in/i);
+  await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
-  const validation = await request.post(`${apiURL}/v1/scanner/validate`, {
-    headers: { Authorization: `Bearer ${scannerToken}` },
-    data: { ticket_code: qrToken, event_id: eventId, notes: "deployed Paystack E2E" },
-  });
-  expect(validation.ok(), await validation.text()).toBe(true);
-  const validationBody = await validation.json();
-  expect(validationBody.valid, JSON.stringify(validationBody)).toBe(true);
-  expect(validationBody.serial_number).toMatch(/^UDUX-/);
+  const startSession = page.getByRole("button", { name: /Start New Session/i });
+  if (await startSession.isVisible().catch(() => false)) {
+    await startSession.click();
+    await expect(page).toHaveURL(/\/create-session/, { timeout: 30_000 });
+    await clickVisible(page, /Select an event/i);
+    await clickVisible(page, new RegExp(escapeRegExp(eventName), "i"));
+    await clickVisible(page, /Start Scanning Session/i);
+    await expect(page).toHaveURL(/\/scan/, { timeout: 30_000 });
+  } else {
+    await clickVisible(page, /Scan Tickets/i);
+    await expect(page).toHaveURL(/\/scan/, { timeout: 30_000 });
+  }
+
+  await clickVisible(page, /Enter code manually/i);
+  await page.getByPlaceholder(/Paste or type the ticket QR code/i).fill(qrToken);
+  await clickVisible(page, /^Validate$/i);
+  await expect(page).toHaveURL(/\/validation-success/, { timeout: 60_000 });
+  await expect(page.getByRole("heading", { name: /ADMITTED/i })).toBeVisible();
+  await expect(page.getByText(/Valid Ticket/i)).toBeVisible();
+}
+
+async function clickVisible(page: Page, name: RegExp) {
+  for (const locator of [
+    page.getByRole("button", { name }),
+    page.getByText(name),
+  ]) {
+    const count = Math.min(await locator.count(), 10);
+    for (let index = 0; index < count; index++) {
+      const candidate = locator.nth(index);
+      if (await candidate.isVisible().catch(() => false)) {
+        await candidate.click();
+        return;
+      }
+    }
+  }
+  throw new Error(`Unable to find visible scanner UI control matching ${name}`);
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function decodeTicketEventId(qrToken: string) {
