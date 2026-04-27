@@ -29,7 +29,14 @@ test.describe("buyer checkout browser gate", () => {
     await page.getByLabel("Email Address", { exact: true }).fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByLabel("Confirm Password", { exact: true }).fill(password);
+    const registerResponsePromise = page
+      .waitForResponse((response) => response.url().includes("/auth/register"), { timeout: 30_000 })
+      .catch(() => null);
     await page.getByRole("button", { name: "Create Account" }).click();
+    const registerResponse = await registerResponsePromise;
+    if (registerResponse && !registerResponse.ok()) {
+      throw new Error(`Registration API failed with ${registerResponse.status()}: ${await registerResponse.text()}`);
+    }
     await expect(page)
       .toHaveURL(/\/dashboard/, { timeout: 30_000 })
       .catch(async (error) => {

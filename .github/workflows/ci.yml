@@ -168,6 +168,20 @@ jobs:
           if (!text.includes('davido-timeless-lagos-e2e-test')) {
             throw new Error(`E2E event seed missing from /v1/events response: ${text.slice(0, 1000)}`);
           }
+          const register = await fetch('http://127.0.0.1:8080/v1/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              firstName: 'Api',
+              lastName: 'Smoke',
+              email: `api-smoke-${Date.now()}@uduxpass.test`,
+              password: 'E2eTest!2345',
+            }),
+          });
+          const registerText = await register.text();
+          if (!register.ok) {
+            throw new Error(`register API returned ${register.status}: ${registerText}`);
+          }
           console.log('E2E seed API verified');
           NODE
 
