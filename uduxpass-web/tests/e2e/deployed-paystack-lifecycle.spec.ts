@@ -115,24 +115,36 @@ test.describe("deployed Paystack ticket lifecycle", () => {
 });
 
 async function completePaystackCardPayment(page: Page) {
+  await clickOptional(page, /card|pay with card/i);
   await fillFirst(page, [/card number/i, /card/i], [
     'input[name="cardnumber"]',
     'input[name="card_number"]',
     'input[name="cardNumber"]',
     'input[autocomplete="cc-number"]',
     'input[placeholder*="Card"]',
+    'input[placeholder*="0000"]',
+    'input[id*="card" i]',
+    'input[aria-label*="card" i]',
   ], "4084084084084081");
   await fillFirst(page, [/expiry|expiration|mm/i], [
     'input[name="expiry"]',
     'input[name="expirydate"]',
     'input[autocomplete="cc-exp"]',
     'input[placeholder*="MM"]',
+    'input[placeholder*="YY"]',
+    'input[id*="expir" i]',
+    'input[aria-label*="expir" i]',
   ], "1230");
   await fillFirst(page, [/cvv|cvc/i], [
     'input[name="cvv"]',
     'input[name="cvc"]',
     'input[autocomplete="cc-csc"]',
     'input[placeholder*="CVV"]',
+    'input[placeholder*="CVC"]',
+    'input[id*="cvv" i]',
+    'input[id*="cvc" i]',
+    'input[aria-label*="cvv" i]',
+    'input[aria-label*="cvc" i]',
   ], "408");
   await clickFirstButton(page, /pay|complete|authorize|confirm/i);
 }
@@ -203,7 +215,7 @@ async function fillFirst(page: Page, roleNames: RegExp[], selectors: string[], v
       }
     }
   }
-  throw new Error(`Unable to find Paystack field for value ending ${value.slice(-2)}`);
+  throw new Error(`Unable to find Paystack field for value ending ${value.slice(-2)}\n${await paystackDiagnostics(page)}`);
 }
 
 async function clickFirstButton(page: Page, name: RegExp) {
@@ -217,8 +229,51 @@ async function clickFirstButton(page: Page, name: RegExp) {
   throw new Error(`Unable to find Paystack button matching ${name}`);
 }
 
+async function clickOptional(page: Page, name: RegExp) {
+  for (const scope of scopes(page)) {
+    const button = scope.getByRole("button", { name }).first();
+    if (await button.count()) {
+      await button.click();
+      await page.waitForTimeout(750);
+      return;
+    }
+    const text = scope.getByText(name).first();
+    if (await text.count()) {
+      await text.click();
+      await page.waitForTimeout(750);
+      return;
+    }
+  }
+}
+
 function scopes(page: Page): Array<Page | Frame> {
   return [page, ...page.frames()];
+}
+
+async function paystackDiagnostics(page: Page) {
+  const frames = await Promise.all(page.frames().map(async (frame) => {
+    try {
+      const controls = await frame.locator("input, button").evaluateAll((nodes) =>
+        nodes.slice(0, 30).map((node) => {
+          const element = node as HTMLInputElement | HTMLButtonElement;
+          return {
+            tag: element.tagName.toLowerCase(),
+            type: element.getAttribute("type"),
+            name: element.getAttribute("name"),
+            id: element.getAttribute("id"),
+            placeholder: element.getAttribute("placeholder"),
+            aria: element.getAttribute("aria-label"),
+            text: element.textContent?.trim().slice(0, 80),
+          };
+        })
+      );
+      const text = (await frame.locator("body").innerText({ timeout: 2_000 })).replace(/\s+/g, " ").slice(0, 500);
+      return { url: frame.url(), text, controls };
+    } catch (error) {
+      return { url: frame.url(), error: String(error) };
+    }
+  }));
+  return JSON.stringify({ url: page.url(), frames }, null, 2);
 }
 
 async function adminToken(request: APIRequestContext) {
