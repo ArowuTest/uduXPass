@@ -132,6 +132,7 @@ jobs:
         env:
           DATABASE_URL:             postgres://postgres:postgres@127.0.0.1:5432/uduxpass_e2e?sslmode=disable
           ENV:                      test
+          UDUXPASS_E2E_SEED:        "YES"
           HOST:                     0.0.0.0
           PORT:                     "8080"
           JWT_SECRET:               test-secret-do-not-use

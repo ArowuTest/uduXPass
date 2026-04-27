@@ -74,6 +74,11 @@ func main() {
 		if repErr := repairSchema(dsn); repErr != nil {
 			log.Printf("WARNING: schema repair failed: %v — continuing startup", repErr)
 		}
+		if shouldSeedE2EData() {
+			if seedErr := seedE2EData(dsn); seedErr != nil {
+				log.Printf("WARNING: E2E seed failed: %v — continuing startup", seedErr)
+			}
+		}
 	} else {
 		log.Println("[repair] schema repair disabled; relying on migrations")
 	}
@@ -314,6 +319,9 @@ func runMigrations(dsn string) error {
 			}
 			// Log and continue — some migrations may contain IF NOT EXISTS or idempotent DDL
 			log.Printf("[migrate] WARN %s: %v", m.path, err)
+			if _, rollbackErr := db.Exec("ROLLBACK"); rollbackErr != nil {
+				log.Printf("[migrate] WARN rollback after %s: %v", filepath.Base(m.path), rollbackErr)
+			}
 		} else {
 			if _, err := db.Exec("INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", m.version); err != nil {
 				log.Printf("[migrate] WARN record %s: %v", m.version, err)
@@ -383,6 +391,136 @@ func shouldRunSchemaRepair(environment string) bool {
 	}
 	env := strings.ToLower(strings.TrimSpace(environment))
 	return env != "production" && env != "staging"
+}
+
+func shouldSeedE2EData() bool {
+	value := strings.ToLower(strings.TrimSpace(os.Getenv("UDUXPASS_E2E_SEED")))
+	return value == "true" || value == "1" || value == "yes"
+}
+
+func seedE2EData(dsn string) error {
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	stmts := []string{
+		`INSERT INTO organizers (
+			id, name, slug, email, phone, description, logo_url, is_active, created_at, updated_at
+		) VALUES (
+			'11111111-1111-1111-1111-111111111111',
+			'E2E Test Organizer',
+			'e2e-test-organizer',
+			'organizer@e2etest.com',
+			'+2348030000000',
+			'Test organizer for browser E2E verification',
+			'https://images.unsplash.com/photo-1540039155733-5bb30b4f5a1d?w=200',
+			true,
+			NOW(),
+			NOW()
+		)
+		ON CONFLICT (slug) DO UPDATE SET
+			name = EXCLUDED.name,
+			updated_at = NOW()`,
+		`INSERT INTO events (
+			id, organizer_id, tour_id, name, slug, description,
+			event_date, doors_open,
+			venue_name, venue_address, venue_city, venue_state, venue_country, venue_capacity,
+			event_image_url, thumbnail_url, promo_video_url, gallery_images,
+			status, sale_start, sale_end,
+			enable_momo, enable_paystack,
+			settings, is_active, created_at, updated_at
+		) VALUES (
+			'22222222-2222-2222-2222-222222222222',
+			'11111111-1111-1111-1111-111111111111',
+			NULL,
+			'Davido Timeless Lagos - E2E Test',
+			'davido-timeless-lagos-e2e-test',
+			'E2E test event for the buyer checkout browser gate.',
+			'2026-12-31 20:00:00+01',
+			'2026-12-31 18:00:00+01',
+			'Eko Atlantic Energy City',
+			'Plot 1, Eko Atlantic City',
+			'Lagos',
+			'Lagos',
+			'Nigeria',
+			50000,
+			'https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?w=800',
+			'https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?w=400',
+			NULL,
+			'[]'::jsonb,
+			'published',
+			'2026-01-01 00:00:00+01',
+			'2026-12-31 18:00:00+01',
+			true,
+			true,
+			'{}'::jsonb,
+			true,
+			NOW(),
+			NOW()
+		)
+		ON CONFLICT (organizer_id, slug) DO UPDATE SET
+			name = EXCLUDED.name,
+			status = EXCLUDED.status,
+			sale_start = EXCLUDED.sale_start,
+			sale_end = EXCLUDED.sale_end,
+			enable_momo = EXCLUDED.enable_momo,
+			enable_paystack = EXCLUDED.enable_paystack,
+			updated_at = NOW()`,
+		`INSERT INTO ticket_tiers (
+			id, event_id, name, description, price, quota,
+			sale_start, sale_end, min_per_order, max_per_order,
+			is_active, is_on_sale, created_at, updated_at
+		) VALUES
+			(
+				'33333333-3333-3333-3333-333333333333',
+				'22222222-2222-2222-2222-222222222222',
+				'Regular',
+				'General admission',
+				30000.00,
+				1000,
+				'2026-01-01 00:00:00+01',
+				'2026-12-31 18:00:00+01',
+				1,
+				10,
+				true,
+				true,
+				NOW(),
+				NOW()
+			),
+			(
+				'44444444-4444-4444-4444-444444444444',
+				'22222222-2222-2222-2222-222222222222',
+				'VIP Gold',
+				'Premium VIP experience',
+				150000.00,
+				100,
+				'2026-01-01 00:00:00+01',
+				'2026-12-31 18:00:00+01',
+				1,
+				10,
+				true,
+				true,
+				NOW(),
+				NOW()
+			)
+		ON CONFLICT (id) DO UPDATE SET
+			name = EXCLUDED.name,
+			price = EXCLUDED.price,
+			quota = EXCLUDED.quota,
+			is_active = true,
+			is_on_sale = true,
+			updated_at = NOW()`,
+	}
+
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	log.Println("[seed] E2E data ready")
+	return nil
 }
 
 func isProductionLike() bool {
