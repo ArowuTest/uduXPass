@@ -20,10 +20,23 @@ async function getEvents() {
     );
     if (!res.ok) throw new Error("fetch failed");
     const json = await res.json();
-    return json.data ?? MOCK_EVENTS;
+    const items = Array.isArray(json.data) ? json.data : json.data?.events;
+    if (!Array.isArray(items)) return MOCK_EVENTS;
+    return items.map(normalizeEvent);
   } catch {
     return MOCK_EVENTS;
   }
+}
+
+function normalizeEvent(event: any) {
+  return {
+    ...event,
+    city: event.city ?? event.venue_city ?? "",
+    venue: event.venue ?? event.venue_name ?? "Venue TBA",
+    starts_at: event.starts_at ?? event.event_date ?? event.start_time,
+    banner_url: event.banner_url ?? event.event_image_url ?? "",
+    tiers: Array.isArray(event.tiers) ? event.tiers : (event.ticket_tiers ?? []),
+  };
 }
 
 const MOCK_EVENTS = [
