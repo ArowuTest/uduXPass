@@ -18,6 +18,8 @@ export function formatCurrency(amount: number, currency = "NGN"): string {
 
 /** Format event date — "Fri, 18 Jul 2026 · 8:00 PM" */
 export function formatDate(iso: string): string {
+  const date = new Date(iso);
+  if (!iso || Number.isNaN(date.getTime())) return "Date TBA";
   return new Intl.DateTimeFormat("en-NG", {
     weekday: "short",
     day: "numeric",
@@ -26,7 +28,7 @@ export function formatDate(iso: string): string {
     hour: "numeric",
     minute: "2-digit",
     hour12: true,
-  }).format(new Date(iso));
+  }).format(date);
 }
 
 /** Format relative time — "in 3 days", "2 months ago" */

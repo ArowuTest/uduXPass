@@ -8,6 +8,7 @@ on:
     paths:
       - ".github/workflows/deployed-e2e.yml"
       - "uduxpass-web/src/app/orders/[id]/page.tsx"
+      - "uduxpass-web/src/lib/utils.ts"
       - "uduxpass-web/tests/e2e/deployed-paystack-lifecycle.spec.ts"
 
 jobs:
