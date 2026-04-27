@@ -12,11 +12,13 @@ export const metadata: Metadata = {
   keywords: ["event tickets", "Nigeria", "Africa", "concerts", "festivals", "live events"],
 };
 
+export const dynamic = "force-dynamic";
+
 async function getEvents() {
   try {
     const res = await fetch(
       apiV1("/events?status=on_sale,published&limit=24"),
-      { next: { revalidate: 60 } }
+      { cache: "no-store" }
     );
     if (!res.ok) throw new Error("fetch failed");
     const json = await res.json();
