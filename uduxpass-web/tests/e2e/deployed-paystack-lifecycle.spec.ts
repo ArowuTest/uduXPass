@@ -2,7 +2,7 @@ import { expect, type APIRequestContext, type Frame, type Page, test } from "@pl
 
 const baseURL = process.env.E2E_BASE_URL ?? "https://uduxpass-web.vercel.app";
 const apiURL = (process.env.E2E_API_URL ?? "https://uduxpass-api.onrender.com").replace(/\/$/, "");
-const eventSlug = process.env.E2E_EVENT_SLUG ?? "davido-timeless-lagos-e2e-test";
+const configuredEventSlug = process.env.E2E_EVENT_SLUG ?? "";
 const password = "E2eTest!2345";
 const adminEmail = process.env.E2E_ADMIN_EMAIL ?? "tunde@uduxpass.com";
 const adminPassword = process.env.E2E_ADMIN_PASSWORD ?? "Admin@123";
@@ -34,8 +34,10 @@ test.describe("deployed Paystack ticket lifecycle", () => {
 
     await verifyBuyerEmail(request, email);
 
-    await page.goto(`/events/${eventSlug}`);
-    await expect(page.getByRole("heading", { name: /uduXPass E2E Lifecycle|Afro Beats|Davido Timeless/i })).toBeVisible();
+    const selectedEvent = await resolveEvent(request);
+
+    await page.goto(`/events/${selectedEvent.slug}`);
+    await expect(page.getByRole("heading", { name: selectedEvent.name })).toBeVisible();
 
     const increaseButtons = page.getByRole("button", { name: /Increase (General|Regular|VIP|VVIP|Table)/ });
     await increaseButtons.first().click();
@@ -130,6 +132,47 @@ async function completePaystackCardPayment(page: Page) {
     'input[placeholder*="CVV"]',
   ], "408");
   await clickFirstButton(page, /pay|complete|authorize|confirm/i);
+}
+
+async function resolveEvent(request: APIRequestContext) {
+  if (configuredEventSlug) {
+    const configured = await request.get(`${apiURL}/v1/events/${configuredEventSlug}`);
+    if (configured.ok()) {
+      const body = await configured.json();
+      const event = body.data;
+      if (event?.slug && event?.name) {
+        return { slug: event.slug as string, name: event.name as string };
+      }
+    }
+  }
+
+  const response = await request.get(`${apiURL}/v1/events?limit=50`);
+  expect(response.ok(), await response.text()).toBe(true);
+  const body = await response.json();
+  const events = (body.data?.events ?? []) as Array<{
+    name?: string;
+    slug?: string;
+    status?: string;
+    min_price?: number;
+  }>;
+  const candidate =
+    events.find((event) =>
+      event.slug &&
+      event.name &&
+      event.status === "published" &&
+      (event.min_price ?? 0) > 0 &&
+      /e2e|uat|afro/i.test(`${event.name} ${event.slug}`)
+    ) ??
+    events.find((event) =>
+      event.slug &&
+      event.name &&
+      event.status === "published" &&
+      (event.min_price ?? 0) > 0
+    );
+
+  expect(candidate?.slug, "Unable to find a published paid event for deployed Paystack E2E").toBeTruthy();
+  expect(candidate?.name, "Unable to find a named published paid event for deployed Paystack E2E").toBeTruthy();
+  return { slug: candidate!.slug!, name: candidate!.name! };
 }
 
 async function fillFirst(page: Page, roleNames: RegExp[], selectors: string[], value: string) {

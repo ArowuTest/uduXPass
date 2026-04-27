@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - ".github/workflows/deployed-e2e.yml"
+      - "uduxpass-web/tests/e2e/deployed-paystack-lifecycle.spec.ts"
 
 jobs:
   paystack-lifecycle:
