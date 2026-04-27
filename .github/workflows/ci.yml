@@ -110,8 +110,8 @@ jobs:
 
       - name: Build
         env:
-          NEXT_PUBLIC_API_URL:     http://127.0.0.1:8080
-          NEXT_PUBLIC_APP_URL:     http://127.0.0.1:3000
+          NEXT_PUBLIC_API_URL:     http://localhost:8080
+          NEXT_PUBLIC_APP_URL:     http://localhost:3000
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm run build
 
@@ -137,8 +137,8 @@ jobs:
           PORT:                     "8080"
           JWT_SECRET:               test-secret-do-not-use
           CORS_ALLOWED_ORIGINS:     http://127.0.0.1:3000,http://localhost:3000
-          BASE_URL:                 http://127.0.0.1:8080
-          FRONTEND_URL:             http://127.0.0.1:3000
+          BASE_URL:                 http://localhost:8080
+          FRONTEND_URL:             http://localhost:3000
           PAYSTACK_SECRET_KEY:      test_sk
           PAYSTACK_PUBLIC_KEY:      test_pk
           PAYSTACK_WEBHOOK_SECRET:  test_whsec
@@ -149,7 +149,7 @@ jobs:
           go run ./cmd/main.go > /tmp/uduxpass-backend.log 2>&1 &
           echo $! > /tmp/uduxpass-backend.pid
           for i in {1..90}; do
-            if curl -fsS http://127.0.0.1:8080/health > /dev/null; then
+            if curl -fsS http://localhost:8080/health > /dev/null; then
               echo "Backend is ready"
               exit 0
             fi
@@ -162,13 +162,13 @@ jobs:
       - name: Verify isolated E2E seed API
         run: |
           node - <<'NODE'
-          const res = await fetch('http://127.0.0.1:8080/v1/events');
+          const res = await fetch('http://localhost:8080/v1/events');
           const text = await res.text();
           if (!res.ok) throw new Error(`events API returned ${res.status}: ${text}`);
           if (!text.includes('davido-timeless-lagos-e2e-test')) {
             throw new Error(`E2E event seed missing from /v1/events response: ${text.slice(0, 1000)}`);
           }
-          const register = await fetch('http://127.0.0.1:8080/v1/auth/register', {
+          const register = await fetch('http://localhost:8080/v1/auth/register', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -187,8 +187,9 @@ jobs:
 
       - name: Browser E2E buyer checkout gate
         env:
-          NEXT_PUBLIC_API_URL:              http://127.0.0.1:8080
-          NEXT_PUBLIC_APP_URL:              http://127.0.0.1:3000
+          NEXT_PUBLIC_API_URL:              http://localhost:8080
+          NEXT_PUBLIC_APP_URL:              http://localhost:3000
+          E2E_BASE_URL:                     http://localhost:3000
           NEXT_TELEMETRY_DISABLED:          "1"
           UDUXPASS_E2E_CREATE_TEST_DATA:    "YES"
           E2E_EVENT_SLUG:                   davido-timeless-lagos-e2e-test

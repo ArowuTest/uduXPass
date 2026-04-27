@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
+const baseURL = process.env.E2E_BASE_URL ?? "http://localhost:3000";
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -21,7 +21,7 @@ export default defineConfig({
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : {
-        command: "npm run start -- -H 127.0.0.1 -p 3000",
+        command: "npm run start -- -H localhost -p 3000",
         url: baseURL,
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,

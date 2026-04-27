@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -47,6 +49,7 @@ func (h *AuthHandler) RegisterEmailUser(c *gin.Context) {
 		return
 	}
 
+	setRefreshTokenCookie(c, response.RefreshToken)
 	c.JSON(http.StatusCreated, response)
 }
 
@@ -76,20 +79,11 @@ func (h *AuthHandler) LoginEmailUser(c *gin.Context) {
 		return
 	}
 
-	// GAP-2: Set HttpOnly SameSite=Strict refresh-token cookie so the Next.js
+	// GAP-2: Set HttpOnly refresh-token cookie so the Next.js
 	// frontend can silently refresh without ever reading the token in JS.
 	// Also keeps refresh_token in JSON body for backwards-compatibility with
 	// non-browser clients (mobile, scanner app).
-	isProd := c.GetHeader("X-Forwarded-Proto") == "https"
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     "refresh_token",
-		Value:    response.RefreshToken,
-		Path:     "/v1/auth",
-		MaxAge:   int((7 * 24 * time.Hour).Seconds()), // 7 days
-		HttpOnly: true,
-		Secure:   isProd,
-		SameSite: http.SameSiteStrictMode,
-	})
+	setRefreshTokenCookie(c, response.RefreshToken)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -201,17 +195,39 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	// Rotate cookie so every refresh extends the session
-	isProd := c.GetHeader("X-Forwarded-Proto") == "https"
+	// Rotate cookie so every refresh extends the session.
+	setRefreshTokenCookie(c, response.RefreshToken)
+
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
+}
+
+func setRefreshTokenCookie(c *gin.Context, refreshToken string) {
+	isHTTPS := c.GetHeader("X-Forwarded-Proto") == "https" || c.Request.TLS != nil
+	sameSite := http.SameSiteStrictMode
+	if isHTTPS && isCrossOriginRequest(c) {
+		sameSite = http.SameSiteNoneMode
+	}
+
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     "refresh_token",
-		Value:    response.RefreshToken,
+		Value:    refreshToken,
 		Path:     "/v1/auth",
 		MaxAge:   int((7 * 24 * time.Hour).Seconds()),
 		HttpOnly: true,
-		Secure:   isProd,
-		SameSite: http.SameSiteStrictMode,
+		Secure:   isHTTPS,
+		SameSite: sameSite,
 	})
+}
 
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
+func isCrossOriginRequest(c *gin.Context) bool {
+	origin := c.GetHeader("Origin")
+	if origin == "" {
+		return false
+	}
+
+	originURL, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	return !strings.EqualFold(originURL.Host, c.Request.Host)
 }
