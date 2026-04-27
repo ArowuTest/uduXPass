@@ -42,6 +42,19 @@
     --color-text-brand:       oklch(0.76 0.20 72);
     --color-text-on-brand:    oklch(0.08 0.010 260);
 
+    /* Legacy semantic aliases used by shared UI primitives */
+    --color-background:        var(--color-bg-primary);
+    --color-surface-1:         var(--color-bg-secondary);
+    --color-surface-2:         var(--color-bg-tertiary);
+    --color-surface-3:         var(--color-bg-overlay);
+    --color-border:            var(--color-border-primary);
+    --color-border-strong:     var(--color-border-brand);
+    --color-text:              var(--color-text-primary);
+    --color-text-muted:        var(--color-text-secondary);
+    --color-primary:           var(--color-brand-500);
+    --color-primary-fg:        var(--color-text-on-brand);
+    --color-destructive:       var(--color-error-fg);
+
     /* ── Semantic status ─────────────────────────────────────────── */
     --color-success-fg:    oklch(0.72 0.20 145);
     --color-success-bg:    oklch(0.72 0.20 145 / 0.12);

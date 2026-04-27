@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { Calendar, MapPin, Clock, Minus, Plus, ShoppingCart, AlertCircle, Navigation } from "lucide-react";
+import { Calendar, MapPin, Clock, Minus, Plus, ShoppingCart, AlertCircle, Navigation, ExternalLink } from "lucide-react";
 import { Button, Badge, Card, Spinner } from "@/components/ui";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
@@ -120,55 +120,59 @@ function TierStatusBadge({ tier }: { tier: TicketTier }) {
 }
 
 // ── FE-009: Venue Map ─────────────────────────────────────────────────────────
-/**
- * Embeds a Google Maps iframe using the venue address or name + city.
- * Uses the free /maps/embed endpoint — no API key required for basic embeds.
- * When lat/lng are provided we centre the map precisely; otherwise we use a
- * text search query which covers most venues reliably.
- */
 function VenueMap({ event }: { event: Event }) {
   const query = event.venue_address
     ? event.venue_address
     : `${event.venue_name}, ${event.city}, ${event.country}`;
-  const mapsKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY;
-
-  const mapSrc = mapsKey && event.venue_lat && event.venue_lng
-    ? `https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(mapsKey)}&q=${encodeURIComponent(query)}&center=${event.venue_lat},${event.venue_lng}&zoom=15`
-    : `https://maps.google.com/maps?q=${encodeURIComponent(query)}&output=embed&z=15`;
+  const directionsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 
   return (
     <motion.div variants={staggerItem}>
       <Card className="p-0 overflow-hidden">
-        {/* Map header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--color-border)]">
           <div className="flex items-center gap-2">
             <MapPin className="w-4 h-4 text-[var(--color-primary)]" />
             <span className="font-semibold text-sm">Venue Location</span>
           </div>
           <a
-            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`}
+            href={directionsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-primary)] transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs font-semibold text-[var(--color-text)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] transition-colors"
           >
             <Navigation className="w-3 h-3" />
             Get Directions
           </a>
         </div>
 
-        {/* Responsive iframe wrapper */}
-        <div className="relative w-full" style={{ paddingBottom: "56.25%" /* 16:9 */ }}>
-          <iframe
-            title={`Map — ${event.venue_name}`}
-            src={mapSrc}
-            className="absolute inset-0 w-full h-full border-0"
-            loading="lazy"
-            referrerPolicy="no-referrer-when-downgrade"
-            allowFullScreen
+        <div className="relative min-h-72 overflow-hidden bg-[var(--color-bg-tertiary)]">
+          <div className="absolute inset-0 opacity-25"
+            style={{
+              backgroundImage:
+                "linear-gradient(var(--color-border-secondary) 1px, transparent 1px), linear-gradient(90deg, var(--color-border-secondary) 1px, transparent 1px)",
+              backgroundSize: "36px 36px",
+            }}
           />
+          <div className="relative flex min-h-72 flex-col items-center justify-center px-6 text-center">
+            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--color-primary)] text-[var(--color-primary-fg)] shadow-lg shadow-[var(--color-primary)]/25">
+              <MapPin className="h-7 w-7" />
+            </div>
+            <h3 className="text-xl font-black">{event.venue_name}</h3>
+            <p className="mt-2 max-w-md text-sm text-[var(--color-text-muted)]">
+              {event.venue_address || `${event.city}, ${event.country}`}
+            </p>
+            <a
+              href={directionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-5 inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-3 text-sm font-black text-[var(--color-primary-fg)] shadow-lg shadow-[var(--color-primary)]/25 transition-opacity hover:opacity-90"
+            >
+              Open in Maps
+              <ExternalLink className="h-4 w-4" />
+            </a>
+          </div>
         </div>
 
-        {/* Venue address footer */}
         <div className="px-5 py-3 bg-[var(--color-surface-2)] border-t border-[var(--color-border)] text-xs text-[var(--color-text-muted)]">
           <span className="font-medium text-[var(--color-text)]">{event.venue_name}</span>
           {event.venue_address && (
@@ -398,12 +402,13 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
 
               <Button
                 variant="primary"
-                className="w-full"
+                size="lg"
+                className="w-full text-base font-black shadow-xl"
                 disabled={totalTickets === 0}
                 onClick={handleCheckout}
               >
                 <ShoppingCart className="w-4 h-4 mr-2" />
-                {totalTickets === 0 ? "Select Tickets" : `Checkout — ${formatCurrency(totalPrice)}`}
+                {totalTickets === 0 ? "Select Tickets" : `Continue to Checkout — ${formatCurrency(totalPrice)}`}
               </Button>
 
               <div className="mt-4 flex items-start gap-2 text-xs text-[var(--color-text-muted)] bg-[var(--color-surface-2)] rounded-xl p-3">
