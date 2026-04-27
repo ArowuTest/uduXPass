@@ -147,7 +147,7 @@ async function completePaystackCardPayment(page: Page) {
     'input[aria-label*="cvv" i]',
     'input[aria-label*="cvc" i]',
   ], "408");
-  await fillFirst(page, [/name on card|cardholder|card holder/i], [
+  await fillOptional(page, [/name on card|cardholder|card holder/i], [
     'input[name="cardHolderName"]',
     'input[id="cardHolderName"]',
     'input[placeholder*="Name on card" i]',
@@ -237,21 +237,39 @@ async function resolveEvent(request: APIRequestContext) {
 async function fillFirst(page: Page, roleNames: RegExp[], selectors: string[], value: string) {
   for (const scope of scopes(page)) {
     for (const name of roleNames) {
-      const locator = scope.getByRole("textbox", { name }).first();
-      if (await locator.count()) {
-        await locator.fill(value);
-        return;
+      const locator = scope.getByRole("textbox", { name });
+      const count = Math.min(await locator.count(), 10);
+      for (let index = 0; index < count; index++) {
+        const candidate = locator.nth(index);
+        if (await candidate.isVisible().catch(() => false)) {
+          await candidate.fill(value);
+          return;
+        }
       }
     }
     for (const selector of selectors) {
-      const locator = scope.locator(selector).first();
-      if (await locator.count()) {
-        await locator.fill(value);
-        return;
+      const locator = scope.locator(selector);
+      const count = Math.min(await locator.count(), 10);
+      for (let index = 0; index < count; index++) {
+        const candidate = locator.nth(index);
+        if (await candidate.isVisible().catch(() => false)) {
+          await candidate.fill(value);
+          return;
+        }
       }
     }
   }
   throw new Error(`Unable to find Paystack field for value ending ${value.slice(-2)}\n${await paystackDiagnostics(page)}`);
+}
+
+async function fillOptional(page: Page, roleNames: RegExp[], selectors: string[], value: string) {
+  try {
+    await fillFirst(page, roleNames, selectors, value);
+  } catch (error) {
+    if (!String(error).includes("Unable to find Paystack field")) {
+      throw error;
+    }
+  }
 }
 
 async function clickFirstButton(page: Page, name: RegExp) {
