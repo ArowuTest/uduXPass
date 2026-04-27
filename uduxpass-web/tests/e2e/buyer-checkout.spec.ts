@@ -84,7 +84,7 @@ test.describe("buyer checkout browser gate", () => {
     await checkoutCta.click();
     await expect(page).toHaveURL(/\/checkout\?event_id=.*items=/, { timeout: 30_000 });
     await expect(page.getByRole("heading", { name: "Order Summary" })).toBeVisible();
-    await expect(page.getByText(selectedAmount!)).toBeVisible();
+    await expect(page.getByText(selectedAmount!).first()).toBeVisible();
 
     await page.getByRole("button", { name: "Continue to Payment" }).click();
     await expect(page.getByRole("heading", { name: "Payment Method" })).toBeVisible({ timeout: 30_000 });
