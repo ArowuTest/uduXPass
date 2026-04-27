@@ -147,6 +147,12 @@ async function completePaystackCardPayment(page: Page) {
     'input[aria-label*="cvv" i]',
     'input[aria-label*="cvc" i]',
   ], "408");
+  await fillFirst(page, [/name on card|cardholder|card holder/i], [
+    'input[name="cardHolderName"]',
+    'input[id="cardHolderName"]',
+    'input[placeholder*="Name on card" i]',
+    'input[aria-label*="name" i]',
+  ], "Paystack Gate");
   await clickFirstButton(page, /pay|complete|authorize|confirm|continue|next|submit/i);
 }
 
