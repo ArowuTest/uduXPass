@@ -1,17 +1,17 @@
 import { expect, test } from "@playwright/test";
 
-const eventSlug = process.env.E2E_EVENT_SLUG ?? "uduxpass-e2e-20260427083108";
+const eventSlug = process.env.E2E_EVENT_SLUG ?? "davido-timeless-lagos-e2e-test";
 const password = "E2eTest!2345";
+const naira = "\u20A6";
 
 test.describe("buyer checkout browser gate", () => {
   test("event listing renders real prices and never shows a zero-price card", async ({ page }) => {
     await page.goto("/events");
 
     await expect(page.getByRole("heading", { name: "All Events" })).toBeVisible();
-    await expect(page.getByText(/^₦0$/)).toHaveCount(0);
-    const visiblePricedCards =
-      (await page.getByText("₦2,500").count()) + (await page.getByText("₦20,000").count());
-    expect(visiblePricedCards).toBeGreaterThan(0);
+    const bodyText = await page.locator("body").innerText();
+    expect(bodyText).not.toMatch(new RegExp(`${naira}0(\\b|$)`));
+    expect(bodyText).toMatch(new RegExp(`${naira}(?!0\\b)\\d[\\d,]*`));
   });
 
   test("event detail supports visible checkout flow through payment method selection", async ({ page }) => {
@@ -33,18 +33,20 @@ test.describe("buyer checkout browser gate", () => {
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
     await page.goto(`/events/${eventSlug}`);
-    await expect(page.getByRole("heading", { name: /uduXPass E2E Lifecycle|Afro Beats/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /uduXPass E2E Lifecycle|Afro Beats|Davido Timeless/i })).toBeVisible();
     await expect(page.getByText("Venue Location")).toBeVisible();
     await expect(page.getByText("Open in Maps")).toBeVisible();
     await expect(page.locator("iframe")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Increase General" }).click();
+    await page.getByRole("button", { name: /Increase (General|Regular)/ }).first().click();
 
     const checkoutCta = page.getByTestId("event-checkout-cta");
     await expect(checkoutCta).toBeVisible();
     await expect(checkoutCta).toBeEnabled();
     await expect(checkoutCta).toContainText("Continue to Checkout");
-    await expect(checkoutCta).toContainText("₦2,500");
+    await expect(checkoutCta).toContainText(new RegExp(`${naira}(?!0\\b)\\d[\\d,]*`));
+    const selectedAmount = (await checkoutCta.innerText()).match(new RegExp(`${naira}\\d[\\d,]*`))?.[0];
+    expect(selectedAmount).toBeTruthy();
 
     const styles = await checkoutCta.evaluate((element) => {
       const computed = window.getComputedStyle(element);
@@ -64,11 +66,11 @@ test.describe("buyer checkout browser gate", () => {
     await checkoutCta.click();
     await expect(page).toHaveURL(/\/checkout\?event_id=.*items=/, { timeout: 30_000 });
     await expect(page.getByRole("heading", { name: "Order Summary" })).toBeVisible();
-    await expect(page.getByText("₦2,500")).toBeVisible();
+    await expect(page.getByText(selectedAmount!)).toBeVisible();
 
     await page.getByRole("button", { name: "Continue to Payment" }).click();
     await expect(page.getByRole("heading", { name: "Payment Method" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("pay-now-button")).toBeVisible();
-    await expect(page.getByTestId("pay-now-button")).toContainText("Pay ₦2,500");
+    await expect(page.getByTestId("pay-now-button")).toContainText(`Pay ${selectedAmount}`);
   });
 });

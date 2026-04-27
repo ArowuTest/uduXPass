@@ -66,12 +66,32 @@ jobs:
   frontend:
     name: Frontend (Next.js)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: uduxpass_e2e
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d uduxpass_e2e"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: uduxpass-web
 
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
 
       - uses: actions/setup-node@v4
         with:
@@ -90,21 +110,61 @@ jobs:
 
       - name: Build
         env:
-          NEXT_PUBLIC_API_URL:     https://uduxpass-api.onrender.com
-          NEXT_PUBLIC_APP_URL:     https://uduxpass-web.vercel.app
+          NEXT_PUBLIC_API_URL:     http://127.0.0.1:8080
+          NEXT_PUBLIC_APP_URL:     http://127.0.0.1:3000
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm run build
 
       - name: Install browser for E2E
         run: npx playwright install --with-deps chromium
 
+      - name: Generate test ticket signing key
+        working-directory: backend
+        run: |
+          {
+            echo 'TICKET_JWT_PRIVATE_KEY_PEM<<EOF'
+            openssl genrsa 2048
+            echo EOF
+          } >> "$GITHUB_ENV"
+
+      - name: Start isolated backend for browser E2E
+        working-directory: backend
+        env:
+          DATABASE_URL:             postgres://postgres:postgres@127.0.0.1:5432/uduxpass_e2e?sslmode=disable
+          ENV:                      test
+          HOST:                     0.0.0.0
+          PORT:                     "8080"
+          JWT_SECRET:               test-secret-do-not-use
+          CORS_ALLOWED_ORIGINS:     http://127.0.0.1:3000,http://localhost:3000
+          BASE_URL:                 http://127.0.0.1:8080
+          FRONTEND_URL:             http://127.0.0.1:3000
+          PAYSTACK_SECRET_KEY:      test_sk
+          PAYSTACK_PUBLIC_KEY:      test_pk
+          PAYSTACK_WEBHOOK_SECRET:  test_whsec
+          MOMO_API_KEY:             test_momo_key
+          MOMO_API_SECRET:          test_momo_secret
+          MOMO_SUBSCRIPTION_KEY:    test_momo_subscription
+        run: |
+          go run ./cmd/main.go > /tmp/uduxpass-backend.log 2>&1 &
+          echo $! > /tmp/uduxpass-backend.pid
+          for i in {1..90}; do
+            if curl -fsS http://127.0.0.1:8080/health > /dev/null; then
+              echo "Backend is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Backend failed to become ready"
+          cat /tmp/uduxpass-backend.log
+          exit 1
+
       - name: Browser E2E buyer checkout gate
         env:
-          NEXT_PUBLIC_API_URL:              https://uduxpass-api.onrender.com
-          NEXT_PUBLIC_APP_URL:              https://uduxpass-web.vercel.app
+          NEXT_PUBLIC_API_URL:              http://127.0.0.1:8080
+          NEXT_PUBLIC_APP_URL:              http://127.0.0.1:3000
           NEXT_TELEMETRY_DISABLED:          "1"
           UDUXPASS_E2E_CREATE_TEST_DATA:    "YES"
-          E2E_EVENT_SLUG:                   uduxpass-e2e-20260427083108
+          E2E_EVENT_SLUG:                   davido-timeless-lagos-e2e-test
         run: npm run e2e:ci
 
   # ── Scanner PWA: type-check + build ───────────────────────────────────────
