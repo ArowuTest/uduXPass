@@ -263,6 +263,7 @@ function CheckoutPageInner() {
                   {error && <ErrorMessage message={error} />}
 
                   <Button variant="primary" className="w-full" loading={loading} onClick={handlePay}
+                    data-testid="pay-now-button"
                     disabled={method === "momo" && !phone}>
                     Pay {formatCurrency(totalAmount)}
                   </Button>

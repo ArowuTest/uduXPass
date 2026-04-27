@@ -350,6 +350,7 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                         {!soldOut && (
                           <div className="flex items-center gap-2 mt-1">
                             <button
+                              aria-label={`Decrease ${tier.name}`}
                               onClick={() => setQty(tier.id, -1, tier)}
                               disabled={qty === 0}
                               className="w-8 h-8 rounded-lg border border-[var(--color-border)] flex items-center justify-center text-[var(--color-text-muted)] hover:border-[var(--color-primary)]/50 disabled:opacity-30 transition-colors"
@@ -358,6 +359,7 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                             </button>
                             <span className="w-6 text-center font-bold text-sm">{qty}</span>
                             <button
+                              aria-label={`Increase ${tier.name}`}
                               onClick={() => setQty(tier.id, 1, tier)}
                               disabled={qty >= tier.max_purchase || qty >= tier.available}
                               className="w-8 h-8 rounded-lg border border-[var(--color-border)] flex items-center justify-center text-[var(--color-text-muted)] hover:border-[var(--color-primary)]/50 disabled:opacity-30 transition-colors"
@@ -406,6 +408,7 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                 className="w-full text-base font-black shadow-xl"
                 disabled={totalTickets === 0}
                 onClick={handleCheckout}
+                data-testid="event-checkout-cta"
               >
                 <ShoppingCart className="w-4 h-4 mr-2" />
                 {totalTickets === 0 ? "Select Tickets" : `Continue to Checkout — ${formatCurrency(totalPrice)}`}

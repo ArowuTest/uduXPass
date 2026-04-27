@@ -1,0 +1,74 @@
+import { expect, test } from "@playwright/test";
+
+const eventSlug = process.env.E2E_EVENT_SLUG ?? "uduxpass-e2e-20260427083108";
+const password = "E2eTest!2345";
+
+test.describe("buyer checkout browser gate", () => {
+  test("event listing renders real prices and never shows a zero-price card", async ({ page }) => {
+    await page.goto("/events");
+
+    await expect(page.getByRole("heading", { name: "All Events" })).toBeVisible();
+    await expect(page.getByText(/^₦0$/)).toHaveCount(0);
+    const visiblePricedCards =
+      (await page.getByText("₦2,500").count()) + (await page.getByText("₦20,000").count());
+    expect(visiblePricedCards).toBeGreaterThan(0);
+  });
+
+  test("event detail supports visible checkout flow through payment method selection", async ({ page }) => {
+    test.skip(
+      process.env.UDUXPASS_E2E_CREATE_TEST_DATA !== "YES",
+      "Set UDUXPASS_E2E_CREATE_TEST_DATA=YES to allow browser E2E to create a test buyer and order hold."
+    );
+
+    const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const email = `buyer-e2e-${runId}@uduxpass.test`;
+
+    await page.goto("/auth/register");
+    await page.getByLabel("First Name").fill("Browser");
+    await page.getByLabel("Last Name").fill("Gate");
+    await page.getByLabel("Email Address").fill(email);
+    await page.getByLabel("Password").fill(password);
+    await page.getByLabel("Confirm Password").fill(password);
+    await page.getByRole("button", { name: "Create Account" }).click();
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
+
+    await page.goto(`/events/${eventSlug}`);
+    await expect(page.getByRole("heading", { name: /uduXPass E2E Lifecycle|Afro Beats/i })).toBeVisible();
+    await expect(page.getByText("Venue Location")).toBeVisible();
+    await expect(page.getByText("Open in Maps")).toBeVisible();
+    await expect(page.locator("iframe")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Increase General" }).click();
+
+    const checkoutCta = page.getByTestId("event-checkout-cta");
+    await expect(checkoutCta).toBeVisible();
+    await expect(checkoutCta).toBeEnabled();
+    await expect(checkoutCta).toContainText("Continue to Checkout");
+    await expect(checkoutCta).toContainText("₦2,500");
+
+    const styles = await checkoutCta.evaluate((element) => {
+      const computed = window.getComputedStyle(element);
+      const box = element.getBoundingClientRect();
+      return {
+        backgroundColor: computed.backgroundColor,
+        color: computed.color,
+        height: box.height,
+        width: box.width,
+      };
+    });
+    expect(styles.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(styles.backgroundColor).not.toBe("transparent");
+    expect(styles.width).toBeGreaterThan(220);
+    expect(styles.height).toBeGreaterThan(44);
+
+    await checkoutCta.click();
+    await expect(page).toHaveURL(/\/checkout\?event_id=.*items=/, { timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: "Order Summary" })).toBeVisible();
+    await expect(page.getByText("₦2,500")).toBeVisible();
+
+    await page.getByRole("button", { name: "Continue to Payment" }).click();
+    await expect(page.getByRole("heading", { name: "Payment Method" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("pay-now-button")).toBeVisible();
+    await expect(page.getByTestId("pay-now-button")).toContainText("Pay ₦2,500");
+  });
+});

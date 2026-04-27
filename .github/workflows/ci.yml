@@ -90,10 +90,22 @@ jobs:
 
       - name: Build
         env:
-          NEXT_PUBLIC_API_URL:     https://api.uduxpass.com/api/v1
-          NEXT_PUBLIC_APP_URL:     https://uduxpass.com
+          NEXT_PUBLIC_API_URL:     https://uduxpass-api.onrender.com
+          NEXT_PUBLIC_APP_URL:     https://uduxpass-web.vercel.app
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm run build
+
+      - name: Install browser for E2E
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser E2E buyer checkout gate
+        env:
+          NEXT_PUBLIC_API_URL:              https://uduxpass-api.onrender.com
+          NEXT_PUBLIC_APP_URL:              https://uduxpass-web.vercel.app
+          NEXT_TELEMETRY_DISABLED:          "1"
+          UDUXPASS_E2E_CREATE_TEST_DATA:    "YES"
+          E2E_EVENT_SLUG:                   uduxpass-e2e-20260427083108
+        run: npm run e2e:ci
 
   # ── Scanner PWA: type-check + build ───────────────────────────────────────
   # Covers: gate scanner app (uduxpass-scanner-app/) — Vite React PWA
