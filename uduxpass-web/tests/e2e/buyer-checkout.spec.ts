@@ -22,6 +22,12 @@ test.describe("buyer checkout browser gate", () => {
 
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const email = `buyer-e2e-${runId}@uduxpass.test`;
+    const requestFailures: string[] = [];
+    page.on("requestfailed", (request) => {
+      if (request.url().includes("/auth/register")) {
+        requestFailures.push(request.failure()?.errorText ?? "unknown request failure");
+      }
+    });
 
     await page.goto("/auth/register");
     await page.getByLabel("First Name", { exact: true }).fill("Browser");
@@ -41,7 +47,7 @@ test.describe("buyer checkout browser gate", () => {
       .toHaveURL(/\/dashboard/, { timeout: 30_000 })
       .catch(async (error) => {
         const pageText = await page.locator("body").innerText();
-        throw new Error(`${error.message}\nRegister page text:\n${pageText}`);
+        throw new Error(`${error.message}\nRegister request failures: ${requestFailures.join(", ") || "none"}\nRegister page text:\n${pageText}`);
       });
 
     await page.goto(`/events/${eventSlug}`);

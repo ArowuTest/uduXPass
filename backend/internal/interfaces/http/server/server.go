@@ -303,8 +303,11 @@ func (s *Server) setupMiddleware() {
 		if allowOrigin != "" {
 			c.Writer.Header().Set("Access-Control-Allow-Origin", allowOrigin)
 			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With")
+			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token")
 			c.Writer.Header().Set("Access-Control-Max-Age", "43200") // 12 hours
+			if c.Request.Header.Get("Access-Control-Request-Private-Network") == "true" {
+				c.Writer.Header().Set("Access-Control-Allow-Private-Network", "true")
+			}
 
 			// Only set Allow-Credentials if not using wildcard
 			if allowOrigin != "*" {
