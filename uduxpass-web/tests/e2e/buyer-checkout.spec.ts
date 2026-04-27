@@ -30,7 +30,12 @@ test.describe("buyer checkout browser gate", () => {
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByLabel("Confirm Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Create Account" }).click();
-    await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
+    await expect(page)
+      .toHaveURL(/\/dashboard/, { timeout: 30_000 })
+      .catch(async (error) => {
+        const pageText = await page.locator("body").innerText();
+        throw new Error(`${error.message}\nRegister page text:\n${pageText}`);
+      });
 
     await page.goto(`/events/${eventSlug}`);
     await expect(page.getByRole("heading", { name: /uduXPass E2E Lifecycle|Afro Beats|Davido Timeless/i })).toBeVisible();

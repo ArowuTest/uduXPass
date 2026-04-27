@@ -177,8 +177,15 @@ func repairSchema(dsn string) error {
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_first_name VARCHAR(100)`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_last_name VARCHAR(100)`,
 		// orders: payment tracking columns
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_id VARCHAR(255)`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference VARCHAR(255)`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP WITH TIME ZONE`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS notes TEXT`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMP WITH TIME ZONE`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP WITH TIME ZONE`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS locale VARCHAR(10) NOT NULL DEFAULT 'en-NG'`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS comment TEXT`,
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS meta_info JSONB NOT NULL DEFAULT '{}'`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true`,
 		// order_lines: extra financial columns
 		`ALTER TABLE order_lines ADD COLUMN IF NOT EXISTS subtotal DECIMAL(10,2) NOT NULL DEFAULT 0`,
@@ -420,8 +427,10 @@ func seedE2EData(dsn string) error {
 			NOW(),
 			NOW()
 		)
-		ON CONFLICT (slug) DO UPDATE SET
+		ON CONFLICT (id) DO UPDATE SET
+			slug = EXCLUDED.slug,
 			name = EXCLUDED.name,
+			email = EXCLUDED.email,
 			updated_at = NOW()`,
 		`INSERT INTO events (
 			id, organizer_id, tour_id, name, slug, description,

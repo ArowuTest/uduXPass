@@ -159,6 +159,18 @@ jobs:
           cat /tmp/uduxpass-backend.log
           exit 1
 
+      - name: Verify isolated E2E seed API
+        run: |
+          node - <<'NODE'
+          const res = await fetch('http://127.0.0.1:8080/v1/events');
+          const text = await res.text();
+          if (!res.ok) throw new Error(`events API returned ${res.status}: ${text}`);
+          if (!text.includes('davido-timeless-lagos-e2e-test')) {
+            throw new Error(`E2E event seed missing from /v1/events response: ${text.slice(0, 1000)}`);
+          }
+          console.log('E2E seed API verified');
+          NODE
+
       - name: Browser E2E buyer checkout gate
         env:
           NEXT_PUBLIC_API_URL:              http://127.0.0.1:8080
