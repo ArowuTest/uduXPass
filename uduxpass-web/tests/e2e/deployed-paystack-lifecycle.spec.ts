@@ -1,0 +1,228 @@
+import { expect, type APIRequestContext, type Frame, type Page, test } from "@playwright/test";
+
+const baseURL = process.env.E2E_BASE_URL ?? "https://uduxpass-web.vercel.app";
+const apiURL = (process.env.E2E_API_URL ?? "https://uduxpass-api.onrender.com").replace(/\/$/, "");
+const eventSlug = process.env.E2E_EVENT_SLUG ?? "davido-timeless-lagos-e2e-test";
+const password = "E2eTest!2345";
+const adminEmail = process.env.E2E_ADMIN_EMAIL ?? "tunde@uduxpass.com";
+const adminPassword = process.env.E2E_ADMIN_PASSWORD ?? "Admin@123";
+const scannerUsername = process.env.E2E_SCANNER_USERNAME ?? "bisi";
+const scannerPassword = process.env.E2E_SCANNER_PASSWORD ?? "Scanner@123";
+
+test.describe("deployed Paystack ticket lifecycle", () => {
+  test.use({ baseURL });
+  test.setTimeout(240_000);
+
+  test("buyer pays with Paystack test card, receives QR ticket, and scanner validates it", async ({ page, request }) => {
+    test.skip(
+      process.env.UDUXPASS_DEPLOYED_E2E !== "YES",
+      "Set UDUXPASS_DEPLOYED_E2E=YES to run against deployed Vercel/Render and Paystack test mode."
+    );
+
+    const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const email = `paystack-e2e-${runId}@uduxpass.test`;
+    let selectedTicketCount = 1;
+
+    await page.goto("/auth/register");
+    await page.getByLabel("First Name", { exact: true }).fill("Paystack");
+    await page.getByLabel("Last Name", { exact: true }).fill("Gate");
+    await page.getByLabel("Email Address", { exact: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByLabel("Confirm Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Create Account" }).click();
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
+
+    await verifyBuyerEmail(request, email);
+
+    await page.goto(`/events/${eventSlug}`);
+    await expect(page.getByRole("heading", { name: /uduXPass E2E Lifecycle|Afro Beats|Davido Timeless/i })).toBeVisible();
+
+    const increaseButtons = page.getByRole("button", { name: /Increase (General|Regular|VIP|VVIP|Table)/ });
+    await increaseButtons.first().click();
+    if (await increaseButtons.count() > 1) {
+      await increaseButtons.nth(1).click();
+      selectedTicketCount = 2;
+    }
+
+    const checkoutCta = page.getByTestId("event-checkout-cta");
+    await expect(checkoutCta).toContainText("Continue to Checkout");
+    await checkoutCta.click();
+
+    await expect(page.getByRole("heading", { name: "Order Summary" })).toBeVisible();
+    const orderResponsePromise = page.waitForResponse((response) => response.url().includes("/orders") && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Continue to Payment" }).click();
+    const orderResponse = await orderResponsePromise;
+    expect(orderResponse.ok(), await orderResponse.text()).toBe(true);
+
+    await expect(page.getByRole("heading", { name: "Payment Method" })).toBeVisible();
+    const paymentResponsePromise = page.waitForResponse((response) => response.url().includes("/payments/initiate"));
+    await page.getByTestId("pay-now-button").click();
+    const paymentResponse = await paymentResponsePromise;
+    expect(paymentResponse.ok(), await paymentResponse.text()).toBe(true);
+    const paymentData = await paymentResponse.json();
+    expect(paymentData.data?.authorization_url).toMatch(/^https?:\/\//);
+    expect(paymentData.data?.amount).toBeGreaterThan(0);
+    expect(paymentData.data?.amount).toBeLessThan(200_000);
+
+    await page.waitForURL(/paystack|checkout|standard/i, { timeout: 60_000 });
+    await completePaystackCardPayment(page);
+
+    await page.waitForURL(/\/orders\/[0-9a-f-]+/i, { timeout: 120_000 });
+    await expect(page.getByRole("heading", { name: /You're In/i })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText("Reference")).toBeVisible();
+    await expect.poll(async () => page.getByText(/UDUX-/).count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(selectedTicketCount);
+
+    await page.getByRole("button", { name: /View My Tickets/i }).click();
+    await expect(page).toHaveURL(/\/dashboard/);
+    await expect(page.getByText("My Tickets")).toBeVisible();
+    await expect(page.getByText(/UDUX-/).first()).toBeVisible({ timeout: 60_000 });
+
+    await page.getByRole("link", { name: /UDUX-/ }).first().click();
+    await expect(page).toHaveURL(/\/tickets\/[0-9a-f-]+/i);
+    await expect(page.getByText("Your Ticket")).toBeVisible();
+    await expect(page.getByText(/UDUX-/)).toBeVisible();
+    const qr = page.getByTestId("ticket-qr");
+    await expect(qr.locator("svg")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Save PDF/i })).toBeVisible();
+
+    let printCalled = false;
+    await page.evaluate(() => {
+      window.print = () => {
+        window.dispatchEvent(new Event("uduxpass-print-called"));
+      };
+    });
+    await page.exposeFunction("markPrintCalled", () => {
+      printCalled = true;
+    });
+    await page.evaluate(() => {
+      window.addEventListener("uduxpass-print-called", () => {
+        void (window as unknown as { markPrintCalled: () => Promise<void> }).markPrintCalled();
+      });
+    });
+    await page.getByRole("button", { name: /Save PDF/i }).click();
+    await expect.poll(() => printCalled).toBe(true);
+
+    const qrToken = await qr.getAttribute("data-qr-token");
+    expect(qrToken).toBeTruthy();
+    const eventId = decodeTicketEventId(qrToken!);
+    await validateTicketWithScanner(request, eventId, qrToken!);
+  });
+});
+
+async function completePaystackCardPayment(page: Page) {
+  await fillFirst(page, [/card number/i, /card/i], [
+    'input[name="cardnumber"]',
+    'input[name="card_number"]',
+    'input[name="cardNumber"]',
+    'input[autocomplete="cc-number"]',
+    'input[placeholder*="Card"]',
+  ], "4084084084084081");
+  await fillFirst(page, [/expiry|expiration|mm/i], [
+    'input[name="expiry"]',
+    'input[name="expirydate"]',
+    'input[autocomplete="cc-exp"]',
+    'input[placeholder*="MM"]',
+  ], "1230");
+  await fillFirst(page, [/cvv|cvc/i], [
+    'input[name="cvv"]',
+    'input[name="cvc"]',
+    'input[autocomplete="cc-csc"]',
+    'input[placeholder*="CVV"]',
+  ], "408");
+  await clickFirstButton(page, /pay|complete|authorize|confirm/i);
+}
+
+async function fillFirst(page: Page, roleNames: RegExp[], selectors: string[], value: string) {
+  for (const scope of scopes(page)) {
+    for (const name of roleNames) {
+      const locator = scope.getByRole("textbox", { name }).first();
+      if (await locator.count()) {
+        await locator.fill(value);
+        return;
+      }
+    }
+    for (const selector of selectors) {
+      const locator = scope.locator(selector).first();
+      if (await locator.count()) {
+        await locator.fill(value);
+        return;
+      }
+    }
+  }
+  throw new Error(`Unable to find Paystack field for value ending ${value.slice(-2)}`);
+}
+
+async function clickFirstButton(page: Page, name: RegExp) {
+  for (const scope of scopes(page)) {
+    const button = scope.getByRole("button", { name }).first();
+    if (await button.count()) {
+      await button.click();
+      return;
+    }
+  }
+  throw new Error(`Unable to find Paystack button matching ${name}`);
+}
+
+function scopes(page: Page): Array<Page | Frame> {
+  return [page, ...page.frames()];
+}
+
+async function adminToken(request: APIRequestContext) {
+  const response = await request.post(`${apiURL}/v1/admin/auth/login`, {
+    data: { email: adminEmail, password: adminPassword },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  const body = await response.json();
+  return body.access_token ?? body.data?.access_token;
+}
+
+async function verifyBuyerEmail(request: APIRequestContext, email: string) {
+  const token = await adminToken(request);
+  const usersResponse = await request.get(`${apiURL}/v1/admin/users?limit=100`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(usersResponse.ok(), await usersResponse.text()).toBe(true);
+  const usersBody = await usersResponse.json();
+  const user = usersBody.data?.users?.find((item: { email?: string }) => item.email === email);
+  expect(user?.id, `Unable to find registered buyer ${email} for email verification`).toBeTruthy();
+  const verifyResponse = await request.post(`${apiURL}/v1/admin/users/${user.id}/verify-email`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(verifyResponse.ok(), await verifyResponse.text()).toBe(true);
+}
+
+async function validateTicketWithScanner(request: APIRequestContext, eventId: string, qrToken: string) {
+  const scannerLogin = await request.post(`${apiURL}/v1/scanner/auth/login`, {
+    data: { username: scannerUsername, password: scannerPassword },
+  });
+  expect(scannerLogin.ok(), await scannerLogin.text()).toBe(true);
+  const scannerBody = await scannerLogin.json();
+  const scannerToken = scannerBody.access_token ?? scannerBody.data?.access_token;
+  const scannerId = scannerBody.scanner?.id ?? scannerBody.data?.scanner?.id;
+
+  const token = await adminToken(request);
+  await request.post(`${apiURL}/v1/admin/scanner-users/${scannerId}/events`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { event_id: eventId },
+  });
+
+  const session = await request.post(`${apiURL}/v1/scanner/session/start`, {
+    headers: { Authorization: `Bearer ${scannerToken}` },
+    data: { event_id: eventId },
+  });
+  expect(session.ok(), await session.text()).toBe(true);
+
+  const validation = await request.post(`${apiURL}/v1/scanner/validate`, {
+    headers: { Authorization: `Bearer ${scannerToken}` },
+    data: { ticket_code: qrToken, event_id: eventId, notes: "deployed Paystack E2E" },
+  });
+  expect(validation.ok(), await validation.text()).toBe(true);
+  const validationBody = await validation.json();
+  expect(validationBody.valid, JSON.stringify(validationBody)).toBe(true);
+  expect(validationBody.serial_number).toMatch(/^UDUX-/);
+}
+
+function decodeTicketEventId(qrToken: string) {
+  const payload = JSON.parse(Buffer.from(qrToken.split(".")[1], "base64url").toString("utf8"));
+  return payload.eid;
+}

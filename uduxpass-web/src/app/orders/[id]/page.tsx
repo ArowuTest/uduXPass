@@ -2,13 +2,14 @@
 
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { CheckCircle2, Download, Share2, Ticket, ChevronRight, QrCode } from "lucide-react";
 import { Button, Card, Spinner } from "@/components/ui";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
-import { ordersApi } from "@/api";
+import { ordersApi, paymentsApi } from "@/api";
 import { toast } from "sonner";
 
 interface TicketItem { id: string; serial_number: string; tier_name: string; price: number; }
@@ -20,8 +21,11 @@ interface OrderData {
 
 function OrderConfirmationInner() {
   const router = useRouter();
+  const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
-  const orderId = searchParams.get("order_id");
+  const routeOrderId = params.id;
+  const orderId = searchParams.get("order_id") ?? routeOrderId;
+  const paymentReference = searchParams.get("reference") ?? searchParams.get("trxref");
   const [order, setOrder] = useState<OrderData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -30,7 +34,12 @@ function OrderConfirmationInner() {
     const fetchOrder = async () => {
       if (!orderId) { setError(true); setLoading(false); return; }
       try {
-        const res = await ordersApi.getById(orderId);
+        let confirmedOrderId = orderId;
+        if (paymentReference) {
+          const verifyRes = await paymentsApi.verify(paymentReference);
+          confirmedOrderId = verifyRes.data?.data?.order_id ?? confirmedOrderId;
+        }
+        const res = await ordersApi.getById(confirmedOrderId);
         setOrder(res.data.data);
       } catch {
         setError(true);
@@ -38,7 +47,7 @@ function OrderConfirmationInner() {
       finally { setLoading(false); }
     };
     fetchOrder();
-  }, [orderId]);
+  }, [orderId, paymentReference]);
 
   const handleShare = async () => {
     if (!order) return;

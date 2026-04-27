@@ -3,9 +3,11 @@ package handlers
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/usecases/orders"
 	"github.com/uduxpass/backend/internal/usecases/payments"
 )
@@ -14,16 +16,19 @@ import (
 type OrderHandler struct {
 	orderService   *orders.OrderService
 	paymentService *payments.PaymentService
+	ticketRepo     repositories.TicketRepository
 }
 
 // NewOrderHandler creates a new order handler
 func NewOrderHandler(
 	orderService *orders.OrderService,
 	paymentService *payments.PaymentService,
+	ticketRepo repositories.TicketRepository,
 ) *OrderHandler {
 	return &OrderHandler{
 		orderService:   orderService,
 		paymentService: paymentService,
+		ticketRepo:     ticketRepo,
 	}
 }
 
@@ -137,13 +142,76 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 		}
 	}
 
+	tickets, err := h.ticketRepo.GetByOrder(c.Request.Context(), orderID)
+	if err != nil {
+		tickets = nil
+	}
+
+	type ticketItem struct {
+		ID           string  `json:"id"`
+		SerialNumber string  `json:"serial_number"`
+		TierName     string  `json:"tier_name"`
+		Price        float64 `json:"price"`
+	}
+	ticketItems := make([]ticketItem, len(tickets))
+	for i, ticket := range tickets {
+		tierName := ""
+		if ticket.TierName != nil {
+			tierName = *ticket.TierName
+		}
+		price := 0.0
+		if ticket.TierPrice != nil {
+			price = *ticket.TierPrice
+		}
+		ticketItems[i] = ticketItem{
+			ID:           ticket.ID.String(),
+			SerialNumber: ticket.SerialNumber,
+			TierName:     tierName,
+			Price:        price,
+		}
+	}
+
+	eventName := ""
+	if order.EventTitle != nil {
+		eventName = *order.EventTitle
+	}
+	eventDate := ""
+	if order.EventEventDate != nil {
+		eventDate = order.EventEventDate.Format("2006-01-02T15:04:05Z07:00")
+	}
+	eventVenue := strings.Trim(strings.Join([]string{stringValue(order.VenueName), stringValue(order.VenueCity)}, ", "), ", ")
+	paymentMethod := ""
+	if order.PaymentMethod != nil {
+		paymentMethod = string(*order.PaymentMethod)
+	}
+	paidAt := ""
+	if order.PaidAt != nil {
+		paidAt = order.PaidAt.Format("2006-01-02T15:04:05Z07:00")
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"order":       order,
-			"order_lines": orderLines,
+			"id":             order.ID,
+			"code":           order.Code,
+			"event_name":     eventName,
+			"event_date":     eventDate,
+			"event_venue":    eventVenue,
+			"total_amount":   order.TotalAmount,
+			"tickets":        ticketItems,
+			"payment_method": paymentMethod,
+			"paid_at":        paidAt,
+			"order":          order,
+			"order_lines":    orderLines,
 		},
 	})
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 // GetUserOrders retrieves orders for the authenticated user

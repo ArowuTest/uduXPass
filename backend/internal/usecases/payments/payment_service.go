@@ -243,7 +243,7 @@ func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entit
 func (s *PaymentService) initiatePaystackPayment(ctx context.Context, payment *entities.Payment, order *entities.Order, customerInfo PaymentCustomerInfo, callbackURL string) (*InitiatePaymentResponse, error) {
 	// Convert to infrastructure type
 	paystackReq := payments.PaystackPaymentRequest{
-		Amount:      payment.Amount * 100, // Paystack expects amount in kobo
+		Amount:      payment.Amount,
 		Currency:    payment.Currency,
 		Email:       customerInfo.Email,
 		Reference:   payment.ID.String(),
@@ -488,7 +488,7 @@ func (s *PaymentService) verifyPaystackPayment(ctx context.Context, payment *ent
 		return false, nil, err
 	}
 
-	verified := status.Status == "success"
+	verified := status.Status == payments.PaymentStatusSuccess
 	response := map[string]interface{}{
 		"status":         status.Status,
 		"message":        status.Message,

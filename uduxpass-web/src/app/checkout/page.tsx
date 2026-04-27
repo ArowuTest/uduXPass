@@ -160,6 +160,7 @@ function CheckoutPageInner() {
         order_id: orderId,
         method,
         phone: method === "momo" ? phone : undefined,
+        callback_url: `${window.location.origin}${ROUTES.orderConfirmation(orderId)}`,
       });
       const paymentUrl = res.data.data.authorization_url;
       if (paymentUrl) {

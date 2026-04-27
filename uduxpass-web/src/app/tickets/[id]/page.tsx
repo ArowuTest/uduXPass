@@ -117,7 +117,7 @@ export default function TicketViewPage() {
             <div className="bg-[var(--color-surface-1)] border border-[var(--color-border)] rounded-b-3xl border-t-0 p-6">
               {ticket.status === "active" ? (
                 <div className="flex flex-col items-center">
-                  <div className="bg-white p-4 rounded-2xl mb-4">
+                  <div className="bg-white p-4 rounded-2xl mb-4" data-testid="ticket-qr" data-qr-token={ticket.qr_token}>
                     <QRCode value={ticket.qr_token} size={180} level="H" fgColor="#09090b" />
                   </div>
                   <p className="text-xs text-[var(--color-text-muted)] text-center mb-1">Show at the gate — scans once</p>

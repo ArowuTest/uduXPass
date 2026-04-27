@@ -1,0 +1,35 @@
+name: Deployed E2E
+
+on:
+  workflow_dispatch:
+
+jobs:
+  paystack-lifecycle:
+    name: Paystack Ticket Lifecycle
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: uduxpass-web
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: uduxpass-web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run deployed Paystack lifecycle gate
+        env:
+          UDUXPASS_DEPLOYED_E2E: "YES"
+          E2E_BASE_URL: https://uduxpass-web.vercel.app
+          E2E_API_URL: https://uduxpass-api.onrender.com
+          E2E_EVENT_SLUG: davido-timeless-lagos-e2e-test
+        run: npm run e2e:deployed

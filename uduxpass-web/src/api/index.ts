@@ -167,7 +167,7 @@ export const ordersApi = {
   getMyOrders: () =>
     api.get("/user/orders"),
   getById:   (orderId: string) =>
-    api.get(`/user/orders/${orderId}`),
+    api.get(`/orders/${orderId}`),
   cancel:    (orderId: string) =>
     api.post(`/orders/${orderId}/cancel`),
   // FE-013: initiatePayment removed — use paymentsApi.initiate() instead (avoids API drift)

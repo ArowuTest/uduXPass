@@ -228,7 +228,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		authHandler:        authHandler,
 		adminHandler:       adminHandler,
 		scannerHandler:     scannerHandler,
-		orderHandler:       handlers.NewOrderHandler(orderService, paymentService),
+		orderHandler:       handlers.NewOrderHandler(orderService, paymentService, dbManager.Tickets()),
 		uploadHandler:      handlers.NewUploadHandler(mediaStore),
 	}
 
@@ -1410,10 +1410,15 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if userID, ok := s.getUserID(c); ok {
+		req.UserID = userID
+	} else {
+		return
+	}
 	// Set callback URL to frontend order confirmation page if not provided
 	if req.CallbackURL == "" {
 		frontendURL := getEnv("FRONTEND_URL", "http://localhost:3000")
-		req.CallbackURL = frontendURL + "/orders/" + req.OrderID.String() + "/confirmation"
+		req.CallbackURL = frontendURL + "/orders/" + req.OrderID.String()
 	}
 	// Populate CustomerInfo from the order when not provided in the request
 	if req.CustomerInfo.Email == "" && req.OrderID != uuid.Nil {

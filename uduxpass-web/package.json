@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint src/",
     "e2e": "playwright test",
-    "e2e:ci": "playwright test --reporter=line"
+    "e2e:ci": "playwright test --reporter=line",
+    "e2e:deployed": "playwright test tests/e2e/deployed-paystack-lifecycle.spec.ts --reporter=line"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",

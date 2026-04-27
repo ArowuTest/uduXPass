@@ -8,7 +8,7 @@ import { Ticket, User, LogOut, ChevronRight, CheckCircle2, Clock, XCircle, Calen
 import { Button, Card, Badge, Spinner } from "@/components/ui";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
-import { ordersApi, ticketsApi, userApi } from "@/api";
+import { authApi, ordersApi, ticketsApi, userApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
 
@@ -50,7 +50,7 @@ const orderStatusConfig = {
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { isAuthenticated, clearTokens } = useAuthStore();
+  const { accessToken, setAccessToken, clearTokens } = useAuthStore();
   const [tab, setTab] = useState<Tab>("tickets");
 
   // DASH-02: separate state for individual tickets vs. orders
@@ -58,6 +58,7 @@ export default function DashboardPage() {
   const [orders,  setOrders]    = useState<Order[]>([]);
   const [profile, setProfile]   = useState<Profile | null>(null);
   const [loading, setLoading]   = useState(true);
+  const [authReady, setAuthReady] = useState(false);
 
   const [editMode,  setEditMode]  = useState(false);
   const [editFirst, setEditFirst] = useState("");
@@ -65,7 +66,30 @@ export default function DashboardPage() {
   const [saving,    setSaving]    = useState(false);
 
   useEffect(() => {
-    if (!isAuthenticated) { router.replace(ROUTES.LOGIN); return; }
+    let cancelled = false;
+    async function ensureSession() {
+      if (accessToken) {
+        setAuthReady(true);
+        return;
+      }
+      try {
+        const res = await authApi.refresh();
+        const authPayload = res.data?.data ?? res.data;
+        if (!authPayload?.access_token) throw new Error("missing access token");
+        if (!cancelled) {
+          setAccessToken(authPayload.access_token);
+          setAuthReady(true);
+        }
+      } catch {
+        if (!cancelled) router.replace(ROUTES.LOGIN);
+      }
+    }
+    void ensureSession();
+    return () => { cancelled = true; };
+  }, [accessToken, router, setAccessToken]);
+
+  useEffect(() => {
+    if (!authReady) return;
     const load = async () => {
       try {
         const [ticketsRes, ordersRes, profileRes] = await Promise.all([
@@ -74,7 +98,7 @@ export default function DashboardPage() {
           userApi.getProfile(),
         ]);
         setTickets((ticketsRes.data.data?.items as TicketSummary[]) ?? []);
-        setOrders(ordersRes.data.data ?? []);
+        setOrders(ordersRes.data.data?.orders ?? []);
         setProfile(profileRes.data.data);
       } catch {
         setTickets([]);
@@ -83,7 +107,7 @@ export default function DashboardPage() {
       } finally { setLoading(false); }
     };
     load();
-  }, [isAuthenticated, router]);
+  }, [authReady]);
 
   const handleLogout = () => { clearTokens(); router.push(ROUTES.HOME); };
 
