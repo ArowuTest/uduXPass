@@ -41,7 +41,11 @@ export default function RegisterPage() {
     setLoading(true);
     try {
       const res = await authApi.register(form.first_name, form.last_name, form.email, form.password);
-      const { access_token, refresh_token } = res.data.data;
+      const authPayload = res.data?.data ?? res.data;
+      const { access_token, refresh_token } = authPayload;
+      if (!access_token || !refresh_token) {
+        throw new Error("Registration response did not include session tokens");
+      }
       setTokens(access_token, refresh_token);
       toast.success("Account created! Check your email to verify.");
       router.push(ROUTES.DASHBOARD);
