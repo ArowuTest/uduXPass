@@ -29,7 +29,15 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     await page.getByLabel("Email Address", { exact: true }).fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByLabel("Confirm Password", { exact: true }).fill(password);
+    const registerResponsePromise = page.waitForResponse((response) =>
+      response.url().includes("/auth/register") &&
+      response.request().method() === "POST"
+    );
     await page.getByRole("button", { name: "Create Account" }).click();
+    const registerResponse = await registerResponsePromise;
+    if (!registerResponse.ok()) {
+      throw new Error(await safeResponseText(registerResponse));
+    }
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
     await verifyBuyerEmail(request, email);
@@ -417,18 +425,22 @@ async function validateTicketWithScannerUi(page: Page, qrToken: string) {
 }
 
 async function clickVisible(page: Page, name: RegExp) {
-  for (const locator of [
-    page.getByRole("button", { name }),
-    page.getByText(name),
-  ]) {
-    const count = Math.min(await locator.count(), 10);
-    for (let index = 0; index < count; index++) {
-      const candidate = locator.nth(index);
-      if (await candidate.isVisible().catch(() => false)) {
-        await candidate.click();
-        return;
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    for (const locator of [
+      page.getByRole("button", { name }),
+      page.getByText(name),
+    ]) {
+      const count = Math.min(await locator.count(), 10);
+      for (let index = 0; index < count; index++) {
+        const candidate = locator.nth(index);
+        if (await candidate.isVisible().catch(() => false)) {
+          await candidate.click();
+          return;
+        }
       }
     }
+    await page.waitForTimeout(500);
   }
   throw new Error(`Unable to find visible scanner UI control matching ${name}`);
 }
