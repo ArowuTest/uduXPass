@@ -114,7 +114,7 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     expect(qrToken).toBeTruthy();
     const eventId = decodeTicketEventId(qrToken!);
     await prepareScannerForEvent(request, eventId);
-    await validateTicketWithScannerUi(page, selectedEvent.name, qrToken!);
+    await validateTicketWithScannerUi(page, qrToken!);
   });
 });
 
@@ -376,6 +376,8 @@ async function prepareScannerForEvent(request: APIRequestContext, eventId: strin
   const scannerBody = await scannerLogin.json();
   const scannerToken = scannerBody.access_token ?? scannerBody.data?.access_token;
   const scannerId = scannerBody.scanner?.id ?? scannerBody.data?.scanner?.id;
+  expect(scannerToken, "Scanner login did not return an access token").toBeTruthy();
+  expect(scannerId, "Scanner login did not return a scanner id").toBeTruthy();
 
   await request.post(`${apiURL}/v1/scanner/session/end`, {
     headers: { Authorization: `Bearer ${scannerToken}` },
@@ -388,27 +390,23 @@ async function prepareScannerForEvent(request: APIRequestContext, eventId: strin
     data: { event_id: eventId },
   });
   expect([200, 201, 409].includes(assign.status()), await assign.text()).toBe(true);
+
+  const start = await request.post(`${apiURL}/v1/scanner/session/start`, {
+    headers: { Authorization: `Bearer ${scannerToken}` },
+    data: { event_id: eventId },
+  });
+  expect(start.ok(), await start.text()).toBe(true);
 }
 
-async function validateTicketWithScannerUi(page: Page, eventName: string, qrToken: string) {
+async function validateTicketWithScannerUi(page: Page, qrToken: string) {
   await page.goto(`${scannerBaseURL}/login`);
   await page.getByPlaceholder("e.g. scanner1").fill(scannerUsername);
   await page.getByPlaceholder("Enter your password").fill(scannerPassword);
   await clickVisible(page, /sign in/i);
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
-  const startSession = page.getByRole("button", { name: /Start New Session/i });
-  if (await startSession.isVisible().catch(() => false)) {
-    await startSession.click();
-    await expect(page).toHaveURL(/\/create-session/, { timeout: 30_000 });
-    await clickVisible(page, /Select an event/i);
-    await clickVisible(page, new RegExp(escapeRegExp(eventName), "i"));
-    await clickVisible(page, /Start Scanning Session/i);
-    await expect(page).toHaveURL(/\/scan/, { timeout: 30_000 });
-  } else {
-    await clickVisible(page, /Scan Tickets/i);
-    await expect(page).toHaveURL(/\/scan/, { timeout: 30_000 });
-  }
+  await clickVisible(page, /Scan Tickets/i);
+  await expect(page).toHaveURL(/\/scan/, { timeout: 30_000 });
 
   await clickVisible(page, /Enter code manually/i);
   await page.getByPlaceholder(/Paste or type the ticket QR code/i).fill(qrToken);
@@ -433,10 +431,6 @@ async function clickVisible(page: Page, name: RegExp) {
     }
   }
   throw new Error(`Unable to find visible scanner UI control matching ${name}`);
-}
-
-function escapeRegExp(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function decodeTicketEventId(qrToken: string) {
