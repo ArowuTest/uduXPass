@@ -358,7 +358,7 @@ export default function AdminScannersPage() {
                 {scanners.length} scanner{scanners.length !== 1 ? "s" : ""} registered
               </p>
             </div>
-            <Button variant="primary" onClick={() => openModal("create")}>
+            <Button variant="primary" onClick={() => openModal("create")} disabled={loading}>
               <Plus className="w-4 h-4 mr-1.5" /> New Scanner
             </Button>
           </div>

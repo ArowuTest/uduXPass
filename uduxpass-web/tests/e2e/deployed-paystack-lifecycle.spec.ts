@@ -182,6 +182,7 @@ async function verifyAdminScannerManagementUi(page: Page, runId: string, eventNa
 
   await page.goto("/admin/scanners");
   await expect(page.getByRole("heading", { name: /Scanner Accounts/i })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("table")).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: /New Scanner/i }).click();
   await page.getByLabel("Full Name", { exact: true }).fill(`Ops Gate ${runId.slice(-6)}`);
   await page.getByLabel("Username", { exact: true }).fill(username);
