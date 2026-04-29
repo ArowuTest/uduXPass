@@ -193,6 +193,16 @@ export interface ScannerStats {
 // Legacy alias
 export type SessionStats = ScannerStats;
 
+export interface TicketValidation {
+  id: string;
+  ticket_id?: string;
+  scanner_id: string;
+  session_id: string;
+  validation_result: string;
+  validation_timestamp: string;
+  notes?: string;
+}
+
 // ─── API Methods ───────────────────────────────────────────────────────────────
 export const scannerApi = {
   // Authentication
@@ -254,6 +264,18 @@ export const scannerApi = {
   getAllSessions: async (): Promise<ScanningSession[]> => {
     const session = await scannerApi.getCurrentSession();
     return session ? [session] : [];
+  },
+
+  getValidationHistory: async (params?: {
+    page?: number;
+    limit?: number;
+    session_id?: string;
+    validation_result?: string;
+    date_from?: string;
+    date_to?: string;
+  }): Promise<TicketValidation[]> => {
+    const response = await api.get('/v1/scanner/validation-history', { params });
+    return response.data?.data || [];
   },
 
   // Backend: POST /v1/scanner/session/end

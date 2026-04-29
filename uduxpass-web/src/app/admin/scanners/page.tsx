@@ -34,29 +34,34 @@ import { useAuthStore } from "@/store/auth";
 interface ScannerUser {
   id: string;
   username: string;
-  first_name: string;
-  last_name: string;
-  email?: string;
-  phone?: string;
-  is_active: boolean;
-  last_login_at?: string;
+  name: string;
+  email: string;
+  role: "scanner_operator" | "lead_scanner" | "scanner_supervisor" | string;
+  status: "active" | "inactive" | "locked" | "suspended" | string;
+  must_change_password?: boolean;
+  last_login?: string;
   assigned_events?: AssignedEvent[];
 }
 
 interface AssignedEvent {
-  id: string;
-  name: string;
-  starts_at: string;
+  id?: string;
+  event_id?: string;
+  name?: string;
+  event_name?: string;
+  starts_at?: string;
+  event_date?: string;
   venue_name: string;
-  city: string;
+  city?: string;
+  venue_city?: string;
 }
 
 interface AvailableEvent {
   id: string;
   name: string;
-  starts_at: string;
-  venue_name: string;
-  city: string;
+  starts_at?: string;
+  event_date?: string;
+  venue_name?: string;
+  city?: string;
   status: string;
 }
 
@@ -71,6 +76,38 @@ const navItems = [
   { icon: Users,           label: "Scanners",   href: "/admin/scanners",       active: true  },
   { icon: Settings,        label: "Settings",   href: "/admin/settings",       active: false },
 ];
+
+function normalizeScanner(raw: any): ScannerUser {
+  const name = raw.name || [raw.first_name, raw.last_name].filter(Boolean).join(" ").trim() || raw.username || "Scanner";
+  const status = raw.status || (raw.is_active === false ? "inactive" : "active");
+  return {
+    ...raw,
+    id: raw.id,
+    username: raw.username,
+    name,
+    email: raw.email || "",
+    role: raw.role || "scanner_operator",
+    status,
+    last_login: raw.last_login || raw.last_login_at,
+    assigned_events: Array.isArray(raw.assigned_events) ? raw.assigned_events : [],
+  };
+}
+
+function eventIdOf(event: AssignedEvent): string {
+  return event.event_id || event.id || "";
+}
+
+function eventNameOf(event: AssignedEvent): string {
+  return event.event_name || event.name || "Untitled event";
+}
+
+function eventVenueOf(event: AssignedEvent | AvailableEvent): string {
+  return [event.venue_name, "venue_city" in event ? event.venue_city : event.city].filter(Boolean).join(", ");
+}
+
+function initials(name: string) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]?.toUpperCase()).join("") || "SC";
+}
 
 // ── Main Component ─────────────────────────────────────────────────────────
 
@@ -88,7 +125,7 @@ export default function AdminScannersPage() {
 
   // Create/Edit form fields
   const [form, setForm] = useState({
-    username: "", password: "", first_name: "", last_name: "", email: "", phone: "",
+    username: "", password: "", name: "", email: "", role: "scanner_operator",
   });
 
   // Reset password
@@ -113,10 +150,11 @@ export default function AdminScannersPage() {
     setLoading(true);
     try {
       const res = await adminApi.getScannerUsers();
-      setScanners(res.data?.data?.scanners ?? res.data?.data ?? []);
+      const items = res.data?.data?.scannerUsers ?? res.data?.data?.scanners ?? res.data?.data ?? [];
+      setScanners(Array.isArray(items) ? items.map(normalizeScanner) : []);
     } catch {
       toast.error("Failed to load scanners");
-      setScanners(MOCK_SCANNERS);
+      setScanners([]);
     } finally {
       setLoading(false);
     }
@@ -126,18 +164,18 @@ export default function AdminScannersPage() {
     try {
       const [assignedRes, eventsRes] = await Promise.allSettled([
         adminApi.getScannerEvents(scannerId),
-        adminApi.getEvents({ status: "on_sale,upcoming", limit: 100 }),
+        adminApi.getEvents({ limit: 100 }),
       ]);
       const assigned: AssignedEvent[] = assignedRes.status === "fulfilled"
         ? assignedRes.value.data?.data ?? []
         : [];
       const available: AvailableEvent[] = eventsRes.status === "fulfilled"
         ? eventsRes.value.data?.data?.events ?? []
-        : MOCK_EVENTS;
-      setAssignedEventIds(new Set(assigned.map(e => e.id)));
+        : [];
+      setAssignedEventIds(new Set(assigned.map(eventIdOf).filter(Boolean)));
       setAvailableEvents(available);
     } catch {
-      setAvailableEvents(MOCK_EVENTS);
+      setAvailableEvents([]);
     }
   };
 
@@ -150,13 +188,12 @@ export default function AdminScannersPage() {
       setForm({
         username: scanner.username,
         password: "",
-        first_name: scanner.first_name,
-        last_name: scanner.last_name,
-        email: scanner.email ?? "",
-        phone: scanner.phone ?? "",
+        name: scanner.name,
+        email: scanner.email,
+        role: scanner.role || "scanner_operator",
       });
     } else if (type === "create") {
-      setForm({ username: "", password: "", first_name: "", last_name: "", email: "", phone: "" });
+      setForm({ username: "", password: "", name: "", email: "", role: "scanner_operator" });
     } else if (type === "assign-events" && scanner) {
       await loadAssignedEvents(scanner.id);
     } else if (type === "reset-pw") {
@@ -174,16 +211,18 @@ export default function AdminScannersPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.username || !form.password || !form.first_name || !form.last_name) {
-      setModalError("Username, password, first name and last name are required");
+    if (!form.username || !form.password || !form.name || !form.email) {
+      setModalError("Username, password, name and email are required");
       return;
     }
     setModalLoading(true);
     try {
       await adminApi.createScannerUser({
-        username: form.username, password: form.password,
-        first_name: form.first_name, last_name: form.last_name,
-        email: form.email || undefined, phone: form.phone || undefined,
+        username: form.username,
+        password: form.password,
+        name: form.name,
+        email: form.email,
+        role: form.role,
       });
       toast.success(`Scanner @${form.username} created`);
       closeModal();
@@ -199,8 +238,9 @@ export default function AdminScannersPage() {
     setModalLoading(true);
     try {
       await adminApi.updateScannerUser(selected.id, {
-        first_name: form.first_name, last_name: form.last_name,
-        email: form.email || undefined,
+        name: form.name,
+        email: form.email,
+        role: form.role,
       });
       toast.success("Scanner updated");
       closeModal();
@@ -226,8 +266,9 @@ export default function AdminScannersPage() {
 
   const handleToggleStatus = async (scanner: ScannerUser) => {
     try {
-      await adminApi.updateScannerStatus(scanner.id, !scanner.is_active);
-      toast.success(`Scanner ${scanner.is_active ? "disabled" : "enabled"}`);
+      const nextStatus = scanner.status === "active" ? "inactive" : "active";
+      await adminApi.updateScannerStatus(scanner.id, nextStatus);
+      toast.success(`Scanner ${nextStatus === "inactive" ? "disabled" : "enabled"}`);
       loadScanners();
     } catch { toast.error("Status update failed"); }
   };
@@ -267,13 +308,13 @@ export default function AdminScannersPage() {
 
   const filtered = scanners.filter(s =>
     s.username.toLowerCase().includes(search.toLowerCase()) ||
-    s.first_name.toLowerCase().includes(search.toLowerCase()) ||
-    s.last_name.toLowerCase().includes(search.toLowerCase())
+    s.name.toLowerCase().includes(search.toLowerCase()) ||
+    s.email.toLowerCase().includes(search.toLowerCase())
   );
 
   const filteredEvents = availableEvents.filter(e =>
     e.name.toLowerCase().includes(eventSearch.toLowerCase()) ||
-    e.city.toLowerCase().includes(eventSearch.toLowerCase())
+    (e.city ?? "").toLowerCase().includes(eventSearch.toLowerCase())
   );
 
   // ── Render ─────────────────────────────────────────────────────────────
@@ -353,11 +394,11 @@ export default function AdminScannersPage() {
                         {/* Name */}
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2.5">
-                            <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold ${scanner.is_active ? "bg-[var(--color-primary)]/20 text-[var(--color-primary)]" : "bg-[var(--color-surface-3)] text-[var(--color-text-muted)]"}`}>
-                              {scanner.first_name[0]}{scanner.last_name[0]}
+                            <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold ${scanner.status === "active" ? "bg-[var(--color-primary)]/20 text-[var(--color-primary)]" : "bg-[var(--color-surface-3)] text-[var(--color-text-muted)]"}`}>
+                              {initials(scanner.name)}
                             </div>
                             <div>
-                              <div className="font-medium">{scanner.first_name} {scanner.last_name}</div>
+                              <div className="font-medium">{scanner.name}</div>
                               {scanner.email && <div className="text-xs text-[var(--color-text-muted)]">{scanner.email}</div>}
                             </div>
                           </div>
@@ -366,8 +407,8 @@ export default function AdminScannersPage() {
                         <td className="px-4 py-3 font-mono text-xs text-[var(--color-primary)]">@{scanner.username}</td>
                         {/* Status */}
                         <td className="px-4 py-3">
-                          <Badge variant={scanner.is_active ? "success" : "default"}>
-                            {scanner.is_active ? "Active" : "Disabled"}
+                          <Badge variant={scanner.status === "active" ? "success" : "default"}>
+                            {scanner.status === "active" ? "Active" : scanner.status}
                           </Badge>
                         </td>
                         {/* Events */}
@@ -381,8 +422,8 @@ export default function AdminScannersPage() {
                         </td>
                         {/* Last active */}
                         <td className="px-4 py-3 text-xs text-[var(--color-text-muted)]">
-                          {scanner.last_login_at
-                            ? new Date(scanner.last_login_at).toLocaleDateString()
+                          {scanner.last_login
+                            ? new Date(scanner.last_login).toLocaleDateString()
                             : "Never"}
                         </td>
                         {/* Actions */}
@@ -400,8 +441,8 @@ export default function AdminScannersPage() {
                               className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors">
                               <KeyRound className="w-3.5 h-3.5" />
                             </button>
-                            <button title={scanner.is_active ? "Disable" : "Enable"} onClick={() => handleToggleStatus(scanner)}
-                              className={`p-1.5 rounded-lg transition-colors ${scanner.is_active ? "text-red-400 hover:bg-red-400/10" : "text-green-400 hover:bg-green-400/10"}`}>
+                            <button title={scanner.status === "active" ? "Disable" : "Enable"} onClick={() => handleToggleStatus(scanner)}
+                              className={`p-1.5 rounded-lg transition-colors ${scanner.status === "active" ? "text-red-400 hover:bg-red-400/10" : "text-green-400 hover:bg-green-400/10"}`}>
                               <Power className="w-3.5 h-3.5" />
                             </button>
                             <button title="Delete" onClick={() => openModal("delete", scanner)}
@@ -421,7 +462,7 @@ export default function AdminScannersPage() {
                                 <span className="text-xs text-[var(--color-text-muted)] italic">No events assigned</span>
                               ) : scanner.assigned_events.map(ev => (
                                 <span key={ev.id} className="inline-flex items-center gap-1 bg-[var(--color-primary)]/10 border border-[var(--color-primary)]/20 text-[var(--color-primary)] rounded-full px-2.5 py-0.5 text-xs">
-                                  <Ticket className="w-2.5 h-2.5" /> {ev.name}
+                                  <Ticket className="w-2.5 h-2.5" /> {eventNameOf(ev)}
                                 </span>
                               ))}
                             </div>
@@ -463,14 +504,22 @@ export default function AdminScannersPage() {
                     <button onClick={closeModal}><X className="w-5 h-5 text-[var(--color-text-muted)]" /></button>
                   </div>
                   <form onSubmit={handleCreate} className="space-y-3">
-                    <div className="grid grid-cols-2 gap-3">
-                      <Input label="First Name" value={form.first_name} onChange={setFormField("first_name")} required />
-                      <Input label="Last Name" value={form.last_name} onChange={setFormField("last_name")} required />
-                    </div>
+                    <Input label="Full Name" value={form.name} onChange={setFormField("name")} required />
                     <Input label="Username" value={form.username} onChange={setFormField("username")} placeholder="e.g. scanner01" required />
                     <Input label="Password" type="password" value={form.password} onChange={setFormField("password")} placeholder="Min 8 characters" required />
-                    <Input label="Email (optional)" type="email" value={form.email} onChange={setFormField("email")} />
-                    <Input label="Phone (optional)" value={form.phone} onChange={setFormField("phone")} />
+                    <Input label="Email" type="email" value={form.email} onChange={setFormField("email")} required />
+                    <label className="block text-xs font-semibold text-[var(--color-text-muted)]">
+                      Role
+                      <select
+                        value={form.role}
+                        onChange={e => setForm(f => ({ ...f, role: e.target.value }))}
+                        className="mt-1 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2 text-sm text-[var(--color-text)] outline-none"
+                      >
+                        <option value="scanner_operator">Scanner Operator</option>
+                        <option value="lead_scanner">Lead Scanner</option>
+                        <option value="scanner_supervisor">Supervisor</option>
+                      </select>
+                    </label>
                     {modalError && <ErrorMessage message={modalError} />}
                     <div className="flex gap-2 pt-2">
                       <Button type="button" variant="outline" className="flex-1" onClick={closeModal}>Cancel</Button>
@@ -488,11 +537,20 @@ export default function AdminScannersPage() {
                     <button onClick={closeModal}><X className="w-5 h-5 text-[var(--color-text-muted)]" /></button>
                   </div>
                   <form onSubmit={handleEdit} className="space-y-3">
-                    <div className="grid grid-cols-2 gap-3">
-                      <Input label="First Name" value={form.first_name} onChange={setFormField("first_name")} required />
-                      <Input label="Last Name" value={form.last_name} onChange={setFormField("last_name")} required />
-                    </div>
-                    <Input label="Email" type="email" value={form.email} onChange={setFormField("email")} />
+                    <Input label="Full Name" value={form.name} onChange={setFormField("name")} required />
+                    <Input label="Email" type="email" value={form.email} onChange={setFormField("email")} required />
+                    <label className="block text-xs font-semibold text-[var(--color-text-muted)]">
+                      Role
+                      <select
+                        value={form.role}
+                        onChange={e => setForm(f => ({ ...f, role: e.target.value }))}
+                        className="mt-1 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2 text-sm text-[var(--color-text)] outline-none"
+                      >
+                        <option value="scanner_operator">Scanner Operator</option>
+                        <option value="lead_scanner">Lead Scanner</option>
+                        <option value="scanner_supervisor">Supervisor</option>
+                      </select>
+                    </label>
                     {modalError && <ErrorMessage message={modalError} />}
                     <div className="flex gap-2 pt-2">
                       <Button type="button" variant="outline" className="flex-1" onClick={closeModal}>Cancel</Button>
@@ -555,7 +613,7 @@ export default function AdminScannersPage() {
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="text-sm font-medium truncate">{ev.name}</div>
-                            <div className="text-xs text-[var(--color-text-muted)]">{ev.venue_name}, {ev.city}</div>
+                            <div className="text-xs text-[var(--color-text-muted)]">{eventVenueOf(ev) || ev.status}</div>
                           </div>
                           <Badge variant={isAssigned ? "success" : "default"} className="flex-shrink-0 text-[10px]">
                             {isAssigned ? "Assigned" : "Add"}
@@ -595,34 +653,3 @@ export default function AdminScannersPage() {
     </div>
   );
 }
-
-// ── Mock data for development ─────────────────────────────────────────────
-
-const MOCK_SCANNERS: ScannerUser[] = [
-  {
-    id: "sc_1", username: "scanner01", first_name: "Emeka", last_name: "Nwodu",
-    email: "emeka@uduxpass.com", is_active: true, last_login_at: new Date().toISOString(),
-    assigned_events: [
-      { id: "evt_1", name: "Lagos Show", starts_at: "2026-07-18T20:00:00Z", venue_name: "Eko Centre", city: "Lagos" },
-    ],
-  },
-  {
-    id: "sc_2", username: "scanner02", first_name: "Ngozi", last_name: "Okafor",
-    is_active: true, last_login_at: "2026-04-10T10:00:00Z",
-    assigned_events: [],
-  },
-  {
-    id: "sc_3", username: "scanner03", first_name: "Dayo", last_name: "Adeleke",
-    is_active: false, last_login_at: "2026-03-01T08:00:00Z",
-    assigned_events: [
-      { id: "evt_1", name: "Lagos Show", starts_at: "2026-07-18T20:00:00Z", venue_name: "Eko Centre", city: "Lagos" },
-      { id: "evt_2", name: "Abuja Show", starts_at: "2026-07-25T20:00:00Z", venue_name: "ICC", city: "Abuja" },
-    ],
-  },
-];
-
-const MOCK_EVENTS: AvailableEvent[] = [
-  { id: "evt_1", name: "Afrobeats Night — Lagos",        starts_at: "2026-06-14T20:00:00Z", venue_name: "Eko Convention Centre", city: "Lagos",         status: "on_sale"  },
-  { id: "evt_2", name: "Gospel Praise Festival — Abuja", starts_at: "2026-06-21T17:00:00Z", venue_name: "National Stadium",       city: "Abuja",         status: "on_sale"  },
-  { id: "evt_3", name: "Comedy Night — Port Harcourt",   starts_at: "2026-07-04T19:30:00Z", venue_name: "Carnival Arena",         city: "Port Harcourt", status: "upcoming" },
-];

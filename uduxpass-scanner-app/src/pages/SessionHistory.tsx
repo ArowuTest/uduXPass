@@ -8,7 +8,7 @@
 
 import { useState, useEffect } from 'react';
 import { useLocation } from 'wouter';
-import { scannerApi, ScanningSession } from '@/lib/api';
+import { scannerApi, ScanningSession, TicketValidation } from '@/lib/api';
 import {
   ArrowLeft,
   Scan,
@@ -26,6 +26,7 @@ import { toast } from 'sonner';
 export default function SessionHistory() {
   const [, setLocation] = useLocation();
   const [sessions, setSessions] = useState<ScanningSession[]>([]);
+  const [validations, setValidations] = useState<TicketValidation[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -34,8 +35,12 @@ export default function SessionHistory() {
 
   const loadSessions = async () => {
     try {
-      const session = await scannerApi.getCurrentSession();
+      const [session, history] = await Promise.all([
+        scannerApi.getCurrentSession(),
+        scannerApi.getValidationHistory({ limit: 50 }),
+      ]);
       setSessions(session ? [session] : []);
+      setValidations(history);
     } catch {
       toast.error('Failed to load session history');
     } finally {
@@ -125,7 +130,7 @@ export default function SessionHistory() {
               <p style={{ fontSize: '13px', color: 'oklch(0.50 0.015 240)' }}>Loading sessions...</p>
             </div>
           </div>
-        ) : sessions.length === 0 ? (
+        ) : sessions.length === 0 && validations.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <div
               className="w-16 h-16 rounded-3xl flex items-center justify-center mb-4"
@@ -375,6 +380,51 @@ export default function SessionHistory() {
                 </div>
               );
             })}
+
+            <div className="pt-3">
+              <p style={{ fontSize: '11px', fontWeight: 700, color: 'oklch(0.50 0.015 240)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 10 }}>
+                Recent Validations
+              </p>
+              {validations.length === 0 ? (
+                <div className="rounded-3xl p-5 text-center" style={{ background: 'oklch(0.17 0.025 245)', border: '1px solid oklch(0.24 0.025 245)' }}>
+                  <p style={{ fontSize: '13px', color: 'oklch(0.55 0.015 240)' }}>No scan history for this scanner yet.</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {validations.map((validation) => {
+                    const result = validation.validation_result || 'unknown';
+                    const isValid = result === 'valid';
+                    return (
+                      <div
+                        key={validation.id}
+                        className="rounded-2xl p-4 flex items-center gap-3"
+                        style={{ background: 'oklch(0.17 0.025 245)', border: '1px solid oklch(0.24 0.025 245)' }}
+                      >
+                        <div
+                          className="w-10 h-10 rounded-2xl flex items-center justify-center"
+                          style={{ background: isValid ? 'rgba(16,185,129,0.12)' : 'rgba(244,63,94,0.12)' }}
+                        >
+                          {isValid ? <CheckCircle2 size={18} style={{ color: '#10B981' }} /> : <XCircle size={18} style={{ color: '#F43F5E' }} />}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p style={{ fontSize: '14px', fontWeight: 700, color: 'oklch(0.97 0.005 240)', textTransform: 'capitalize' }}>
+                            {result.replace(/_/g, ' ')}
+                          </p>
+                          <p style={{ fontSize: '12px', color: 'oklch(0.50 0.015 240)' }}>
+                            {formatDateTime(validation.validation_timestamp)}
+                          </p>
+                          {validation.ticket_id && (
+                            <p style={{ fontSize: '11px', color: 'oklch(0.45 0.015 240)', fontFamily: 'monospace', marginTop: 2 }}>
+                              {validation.ticket_id}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             <p
               className="text-center pt-2"

@@ -219,13 +219,12 @@ export const adminApi = {
     api.get(`/admin/scanner-users/${id}`),
   // Create scanner account
   createScannerUser: (data: {
-    username: string; password: string;
-    first_name: string; last_name: string;
-    email?: string; phone?: string;
+    username: string; password: string; name: string; email: string;
+    role?: string; permissions?: string[]; event_ids?: string[];
   }) => api.post("/admin/scanner-users", data),
   // Update scanner account (name, status, etc.)
   updateScannerUser: (id: string, data: Partial<{
-    first_name: string; last_name: string; email: string; is_active: boolean;
+    name: string; email: string; role: string; status: string; permissions: string[];
   }>) => api.put(`/admin/scanner-users/${id}`, data),
   // Soft-delete scanner
   deleteScannerUser: (id: string) =>
@@ -234,8 +233,8 @@ export const adminApi = {
   resetScannerPassword: (id: string, new_password: string) =>
     api.post(`/admin/scanner-users/${id}/reset-password`, { new_password }),
   // Toggle active/inactive
-  updateScannerStatus: (id: string, is_active: boolean) =>
-    api.put(`/admin/scanner-users/${id}/status`, { is_active }),
+  updateScannerStatus: (id: string, status: "active" | "inactive" | "locked" | "suspended") =>
+    api.put(`/admin/scanner-users/${id}/status`, { status }),
   // Get events assigned to scanner
   getScannerEvents: (scannerId: string) =>
     api.get(`/admin/scanner-users/${scannerId}/events`),

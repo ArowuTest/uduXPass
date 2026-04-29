@@ -22,6 +22,9 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const email = `uduxpass.e2e.${runId}@gmail.com`;
     let selectedTicketCount = 1;
+    const selectedEvent = await resolveEvent(request);
+
+    await verifyAdminScannerManagementUi(page, runId, selectedEvent.name);
 
     await page.goto("/auth/register");
     await page.getByLabel("First Name", { exact: true }).fill("Paystack");
@@ -41,8 +44,6 @@ test.describe("deployed Paystack ticket lifecycle", () => {
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
     await verifyBuyerEmail(request, email);
-
-    const selectedEvent = await resolveEvent(request);
 
     await page.goto(`/events/${selectedEvent.slug}`);
     await expect(page.getByRole("heading", { name: selectedEvent.name })).toBeVisible();
@@ -167,6 +168,46 @@ async function completePaystackCardPayment(page: Page) {
     'input[aria-label*="name" i]',
   ], "Paystack Gate");
   await clickFirstButton(page, /pay|complete|authorize|confirm|continue|next|submit/i);
+}
+
+async function verifyAdminScannerManagementUi(page: Page, runId: string, eventName: string) {
+  const username = `ops-${runId.replace(/[^a-z0-9]/gi, "").slice(-12).toLowerCase()}`;
+  await page.goto("/admin/login");
+  if (!/\/admin\/dashboard/i.test(page.url())) {
+    await page.getByLabel("Email", { exact: true }).fill(adminEmail);
+    await page.getByLabel("Password", { exact: true }).fill(adminPassword);
+    await page.getByRole("button", { name: /Sign In/i }).click();
+    await expect(page).toHaveURL(/\/admin\/dashboard/, { timeout: 30_000 });
+  }
+
+  await page.goto("/admin/scanners");
+  await expect(page.getByRole("heading", { name: /Scanner Accounts/i })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: /New Scanner/i }).click();
+  await page.getByLabel("Full Name", { exact: true }).fill(`Ops Gate ${runId.slice(-6)}`);
+  await page.getByLabel("Username", { exact: true }).fill(username);
+  await page.getByLabel("Password", { exact: true }).fill("Scanner@123");
+  await page.getByLabel("Email", { exact: true }).fill(`${username}@example.com`);
+  await page.locator("select").selectOption("scanner_operator");
+  await page.getByRole("button", { name: /^Create$/i }).click();
+  await expect(page.getByText(`@${username}`)).toBeVisible({ timeout: 30_000 });
+
+  await page.getByPlaceholder(/Search by name or username/i).fill(username);
+  const scannerRow = page.locator("tr").filter({ hasText: `@${username}` }).first();
+  await expect(scannerRow).toBeVisible();
+  await scannerRow.getByTitle("Assign events").click();
+  await page.getByPlaceholder(/Search events/i).fill(eventName);
+  await page.getByRole("button", { name: new RegExp(escapeRegExp(eventName), "i") }).first().click();
+  await expect(page.getByText("Assigned").first()).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: /^Done$/i }).click();
+
+  await scannerRow.getByTitle("Disable").click();
+  await expect(scannerRow.getByText(/inactive/i)).toBeVisible({ timeout: 15_000 });
+  await scannerRow.getByTitle("Enable").click();
+  await expect(scannerRow.getByText(/Active/i)).toBeVisible({ timeout: 15_000 });
+
+  await scannerRow.getByTitle("Delete").click();
+  await page.getByRole("button", { name: /^Delete$/i }).click();
+  await expect(page.getByText(`@${username}`)).toHaveCount(0, { timeout: 30_000 });
 }
 
 async function waitForReturnToOrder(page: Page) {
@@ -337,6 +378,10 @@ async function clickOptional(page: Page, name: RegExp) {
 
 function scopes(page: Page): Array<Page | Frame> {
   return [page, ...page.frames()];
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 async function paystackDiagnostics(page: Page) {
