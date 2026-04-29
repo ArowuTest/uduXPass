@@ -173,11 +173,11 @@ async function completePaystackCardPayment(page: Page) {
 async function verifyAdminScannerManagementUi(page: Page, runId: string, eventName: string) {
   const username = `ops-${runId.replace(/[^a-z0-9]/gi, "").slice(-12).toLowerCase()}`;
   await page.goto("/admin/login");
-  if (!/\/admin\/dashboard/i.test(page.url())) {
+  if (!/\/admin(?:\/dashboard)?\/?$/i.test(page.url())) {
     await page.getByLabel("Email", { exact: true }).fill(adminEmail);
     await page.getByLabel("Password", { exact: true }).fill(adminPassword);
     await page.getByRole("button", { name: /Sign In/i }).click();
-    await expect(page).toHaveURL(/\/admin\/dashboard/, { timeout: 30_000 });
+    await expect(page).toHaveURL(/\/admin(?:\/dashboard)?\/?$/, { timeout: 30_000 });
   }
 
   await page.goto("/admin/scanners");
