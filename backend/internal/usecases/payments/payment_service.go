@@ -686,6 +686,10 @@ func (s *PaymentService) handleMoMoWebhook(ctx context.Context, req *WebhookRequ
 	payment.MarkWebhookReceived()
 	payment.UpdateProviderResponse(req.Data)
 
+	if err := applyProviderTerminalStatus(payment, req.Event, firstString(req.Data, "status")); err != nil {
+		return nil, err
+	}
+
 	if err := s.paymentRepo.Update(ctx, payment); err != nil {
 		return nil, fmt.Errorf("failed to update payment: %w", err)
 	}
@@ -741,6 +745,10 @@ func (s *PaymentService) handlePaystackWebhook(ctx context.Context, req *Webhook
 	payment.MarkWebhookReceived()
 	payment.UpdateProviderResponse(req.Data)
 
+	if err := applyProviderTerminalStatus(payment, req.Event, firstString(data, "status")); err != nil {
+		return nil, err
+	}
+
 	if err := s.paymentRepo.Update(ctx, payment); err != nil {
 		return nil, fmt.Errorf("failed to update payment: %w", err)
 	}
@@ -756,6 +764,29 @@ func (s *PaymentService) handlePaystackWebhook(ctx context.Context, req *Webhook
 		Status:  "success",
 		Message: "Webhook processed successfully",
 	}, nil
+}
+
+func applyProviderTerminalStatus(payment *entities.Payment, event string, status string) error {
+	if payment.Status != entities.PaymentStatusPending {
+		return nil
+	}
+
+	normalized := strings.ToLower(strings.TrimSpace(event + " " + status))
+	switch {
+	case strings.Contains(normalized, "fail"),
+		strings.Contains(normalized, "declin"),
+		strings.Contains(normalized, "reject"),
+		strings.Contains(normalized, "timeout"):
+		if err := payment.MarkFailed(); err != nil {
+			return fmt.Errorf("failed to mark payment failed from provider webhook: %w", err)
+		}
+	case strings.Contains(normalized, "abandon"),
+		strings.Contains(normalized, "cancel"):
+		if err := payment.Cancel(); err != nil {
+			return fmt.Errorf("failed to mark payment cancelled from provider webhook: %w", err)
+		}
+	}
+	return nil
 }
 
 // ConfirmPaymentManuallyRequest is used by admins to manually confirm a payment

@@ -19,9 +19,11 @@ type EmailAttachment struct {
 
 // sendEmailWithAttachments sends an email with PDF attachments
 func (s *SMTPEmailService) sendEmailWithAttachments(to, subject, htmlBody string, attachments []EmailAttachment) error {
-	// If SMTP is not configured, log and return (dev mode)
-	if s.host == "" || s.port == "" {
-
+	configured, err := s.validateSendConfig(to)
+	if err != nil {
+		return err
+	}
+	if !configured {
 		return nil
 	}
 
@@ -34,7 +36,7 @@ func (s *SMTPEmailService) sendEmailWithAttachments(to, subject, htmlBody string
 
 	// Write email headers
 	headers := make(map[string]string)
-	headers["From"] = s.from
+	headers["From"] = s.fromHeader()
 	headers["To"] = to
 	headers["Subject"] = subject
 	headers["MIME-Version"] = "1.0"
@@ -73,7 +75,7 @@ func (s *SMTPEmailService) sendEmailWithAttachments(to, subject, htmlBody string
 
 		// Encode attachment data to base64
 		encoded := base64.StdEncoding.EncodeToString(attachment.Data)
-		
+
 		// Write in chunks of 76 characters (RFC 2045)
 		for i := 0; i < len(encoded); i += 76 {
 			end := i + 76

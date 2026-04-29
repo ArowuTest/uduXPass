@@ -171,25 +171,15 @@ func (s *SMTPEmailService) SendPasswordResetEmail(ctx context.Context, email, re
 
 // sendEmail sends an email using SMTP
 func (s *SMTPEmailService) sendEmail(to, subject, body string) error {
-	// If SMTP is not configured, allow local/dev mode but fail loudly in
-	// production-like environments so ticket delivery cannot look successful.
-	if s.host == "" || s.port == "" {
-		if isProductionLikeEnv() && !emailDeliveryDisabled() {
-			return fmt.Errorf("SMTP is not configured; set SMTP_HOST and SMTP_PORT or EMAIL_DELIVERY_DISABLED=true")
-		}
+	configured, err := s.validateSendConfig(to)
+	if err != nil {
+		return err
+	}
+	if !configured {
 		return nil
 	}
-	if to == "" {
-		return fmt.Errorf("recipient email is required")
-	}
-	if s.username == "" || s.password == "" || s.from == "" {
-		return fmt.Errorf("SMTP is partially configured; username, password, and from address are required")
-	}
 
-	fromHeader := s.from
-	if s.fromName != "" {
-		fromHeader = fmt.Sprintf("%s <%s>", s.fromName, s.from)
-	}
+	fromHeader := s.fromHeader()
 
 	// Build email message
 	msg := []byte(fmt.Sprintf("From: %s\r\n"+
@@ -204,11 +194,37 @@ func (s *SMTPEmailService) sendEmail(to, subject, body string) error {
 	auth := smtp.PlainAuth("", s.username, s.password, s.host)
 	addr := fmt.Sprintf("%s:%s", s.host, s.port)
 
-	err := smtp.SendMail(addr, auth, s.from, []string{to}, msg)
+	err = smtp.SendMail(addr, auth, s.from, []string{to}, msg)
 	if err != nil {
 		return fmt.Errorf("failed to send email: %w", err)
 	}
 	return nil
+}
+
+func (s *SMTPEmailService) validateSendConfig(to string) (bool, error) {
+	if to == "" {
+		return false, fmt.Errorf("recipient email is required")
+	}
+	// If SMTP is not configured, allow local/dev mode but fail loudly in
+	// production-like environments so ticket delivery cannot look successful.
+	if s.host == "" || s.port == "" {
+		if isProductionLikeEnv() && !emailDeliveryDisabled() {
+			return false, fmt.Errorf("SMTP is not configured; set SMTP_HOST and SMTP_PORT or EMAIL_DELIVERY_DISABLED=true")
+		}
+		return false, nil
+	}
+	if s.username == "" || s.password == "" || s.from == "" {
+		return false, fmt.Errorf("SMTP is partially configured; username, password, and from address are required")
+	}
+	return true, nil
+}
+
+func (s *SMTPEmailService) fromHeader() string {
+	fromHeader := s.from
+	if s.fromName != "" {
+		fromHeader = fmt.Sprintf("%s <%s>", s.fromName, s.from)
+	}
+	return fromHeader
 }
 
 func isProductionLikeEnv() bool {
