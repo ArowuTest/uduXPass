@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Frame, type Page, test } from "@playwright/test";
+import { expect, type APIRequestContext, type Frame, type Locator, type Page, test } from "@playwright/test";
 
 const baseURL = process.env.E2E_BASE_URL ?? "https://uduxpass-web.vercel.app";
 const apiURL = (process.env.E2E_API_URL ?? "https://uduxpass-api.onrender.com").replace(/\/$/, "");
@@ -129,9 +129,11 @@ test.describe("deployed Paystack ticket lifecycle", () => {
 async function completePaystackCardPayment(page: Page) {
   await clickOptional(page, /card|pay with card/i);
   await fillFirst(page, [/card number/i, /card/i], [
+    'input[name="number"]',
     'input[name="cardnumber"]',
     'input[name="card_number"]',
     'input[name="cardNumber"]',
+    'input[id="cardNumber"]',
     'input[autocomplete="cc-number"]',
     'input[placeholder*="Card"]',
     'input[placeholder*="0000"]',
@@ -253,7 +255,7 @@ async function fillFirst(page: Page, roleNames: RegExp[], selectors: string[], v
       for (let index = 0; index < count; index++) {
         const candidate = locator.nth(index);
         if (await candidate.isVisible().catch(() => false)) {
-          await candidate.fill(value);
+          await fillPaystackInput(candidate, value);
           return;
         }
       }
@@ -264,13 +266,24 @@ async function fillFirst(page: Page, roleNames: RegExp[], selectors: string[], v
       for (let index = 0; index < count; index++) {
         const candidate = locator.nth(index);
         if (await candidate.isVisible().catch(() => false)) {
-          await candidate.fill(value);
+          await fillPaystackInput(candidate, value);
           return;
         }
       }
     }
   }
   throw new Error(`Unable to find Paystack field for value ending ${value.slice(-2)}\n${await paystackDiagnostics(page)}`);
+}
+
+async function fillPaystackInput(locator: Locator, value: string) {
+  await locator.click();
+  await locator.fill("");
+  await locator.pressSequentially(value, { delay: 25 });
+  const expectedDigits = value.replace(/\D/g, "");
+  await expect.poll(async () => {
+    const current = await locator.inputValue().catch(() => "");
+    return expectedDigits ? current.replace(/\D/g, "") : current.trim();
+  }, { timeout: 5_000 }).toContain(expectedDigits ? expectedDigits.slice(0, 4) : value.slice(0, 4));
 }
 
 async function fillOptional(page: Page, roleNames: RegExp[], selectors: string[], value: string) {
