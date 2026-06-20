@@ -37,10 +37,23 @@ export const api: AxiosInstance = axios.create({
 });
 
 /* ── Request interceptor: attach access token from memory ───────────────── */
+// Admin routes (/admin/*) use adminToken; all other routes use the user accessToken.
+// This prevents admin API calls from accidentally using the user token (which would
+// cause 401 → refresh loop → redirect to /auth/login?session=expired).
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = useAuthStore.getState().accessToken;
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+  const url = config.url ?? "";
+  const isAdminRoute = url.startsWith("/admin/") || url === "/admin";
+  if (isAdminRoute) {
+    // For admin routes, prefer adminToken; fall back to accessToken for login endpoint
+    const adminToken = useAuthStore.getState().adminToken;
+    if (adminToken) {
+      config.headers.Authorization = `Bearer ${adminToken}`;
+    }
+  } else {
+    const token = useAuthStore.getState().accessToken;
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
   }
   return config;
 });
@@ -89,7 +102,12 @@ api.interceptors.response.use(
       processQueue(null, refreshError);
       useAuthStore.getState().clear();
       if (typeof window !== "undefined") {
-        window.location.href = "/auth/login?session=expired";
+        // Admin routes should redirect to admin login, not user login
+        const failedUrl = original?.url ?? "";
+        const isAdminRoute = failedUrl.startsWith("/admin/") || failedUrl === "/admin";
+        window.location.href = isAdminRoute
+          ? "/admin/login?session=expired"
+          : "/auth/login?session=expired";
       }
       return Promise.reject(refreshError);
     } finally {
@@ -198,7 +216,7 @@ export const adminApi = {
   getEvents:    (params?: Record<string, string | number>) =>
     api.get("/admin/events", { params }),
   getDashboard: () =>
-    api.get("/admin/dashboard"),
+    api.get("/admin/analytics/dashboard"),
   getOrders:    (params?: Record<string, string | number>) =>
     api.get("/admin/orders", { params }),
   getUsers:     (params?: Record<string, string | number>) =>

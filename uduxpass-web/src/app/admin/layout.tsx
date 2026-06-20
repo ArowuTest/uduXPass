@@ -67,7 +67,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const handleLogout = () => {
     useAuthStore.getState().clearAdmin();
-    if (typeof window !== "undefined") sessionStorage.removeItem("adminUser");
+    if (typeof window !== "undefined") {
+      sessionStorage.removeItem("adminUser");
+      // Clear the admin_access_token cookie so the middleware stops granting access
+      document.cookie = "admin_access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict; Secure";
+    }
     router.push("/admin/login");
   };
 
