@@ -516,11 +516,13 @@ func (r *scannerUserRepository) CreateSession(ctx context.Context, session *enti
 
 func (r *scannerUserRepository) GetActiveSession(ctx context.Context, scannerID uuid.UUID) (*entities.ScannerSession, error) {
 	query := `
-		SELECT id, scanner_id, event_id, start_time, end_time, scans_count, 
-			   valid_scans, invalid_scans, total_revenue, is_active, notes
-		FROM scanner_sessions 
-		WHERE scanner_id = $1 AND end_time IS NULL
-		ORDER BY start_time DESC
+		SELECT ss.id, ss.scanner_id, ss.event_id, COALESCE(e.name, '') as event_name,
+			   ss.start_time, ss.end_time, ss.scans_count,
+			   ss.valid_scans, ss.invalid_scans, ss.total_revenue, ss.is_active, ss.notes
+		FROM scanner_sessions ss
+		LEFT JOIN events e ON ss.event_id = e.id
+		WHERE ss.scanner_id = $1 AND ss.end_time IS NULL
+		ORDER BY ss.start_time DESC
 		LIMIT 1`
 
 	var session entities.ScannerSession

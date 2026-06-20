@@ -135,6 +135,9 @@ type PaymentRepository interface {
 	// GetByProviderTransactionID retrieves a payment by provider transaction ID
 	GetByProviderTransactionID(ctx context.Context, provider entities.PaymentMethod, transactionID string) (*entities.Payment, error)
 
+	// GetByReference retrieves a payment by its provider_transaction_id string (e.g. Paystack trxref)
+	GetByReference(ctx context.Context, reference string) (*entities.Payment, error)
+
 	// Update updates an existing payment
 	Update(ctx context.Context, payment *entities.Payment) error
 

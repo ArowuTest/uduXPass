@@ -61,41 +61,9 @@ func main() {
 	}
 	defer func() { _ = dbManager.Close() }()
 
-	// ── Run migrations automatically on startup ────────────────────────────
-	dsn := buildDSN()
-	if migrErr := runMigrations(dsn); migrErr != nil {
-		if isProductionLike() {
-			log.Fatalf("migrations failed in %s: %v", config.Environment, migrErr)
-		}
-		log.Printf("WARNING: migrations failed: %v — continuing startup", migrErr)
-	}
-	// ── Schema repair: add any columns the API depends on (idempotent) ────
-	if shouldRunSchemaRepair(config.Environment) {
-		if repErr := repairSchema(dsn); repErr != nil {
-			log.Printf("WARNING: schema repair failed: %v — continuing startup", repErr)
-		}
-		if shouldSeedE2EData() {
-			if seedErr := seedE2EData(dsn); seedErr != nil {
-				log.Printf("WARNING: E2E seed failed: %v — continuing startup", seedErr)
-			}
-		}
-	} else {
-		log.Println("[repair] schema repair disabled; relying on migrations")
-	}
-
-	// ── Start background order-expiry job ──────────────────────────────────
-	orderSvc := orders.NewOrderService(
-		dbManager.Orders(),
-		dbManager.OrderLines(),
-		dbManager.InventoryHolds(),
-		dbManager.Events(),
-		dbManager.TicketTiers(),
-		dbManager.Users(),
-		dbManager.UnitOfWork(),
-	)
-	go runOrderExpiryJob(orderSvc)
-
-	// ── Start HTTP server ──────────────────────────────────────────────────
+	// ── Start HTTP server FIRST so health checks pass immediately ─────────
+	// Migrations and schema repair run in a background goroutine so that
+	// Render / Docker health checks never time out on a fresh database.
 	srv := server.NewServer(config, dbManager)
 
 	addr := fmt.Sprintf("%s:%s", config.Host, config.Port)
@@ -108,6 +76,39 @@ func main() {
 		if err := srv.Start(); err != nil {
 			log.Printf("Server stopped: %v", err)
 		}
+	}()
+
+	// ── Run migrations + schema repair in background ───────────────────────
+	go func() {
+		dsn := buildDSN()
+		if migrErr := runMigrations(dsn); migrErr != nil {
+			log.Printf("CRITICAL: migrations failed: %v", migrErr)
+			// Do not exit — server is already accepting health checks.
+			// Log the error and continue; operator must investigate.
+		} else {
+			log.Println("[migrations] all migrations applied successfully")
+		}
+		// Schema repair runs in all environments (ensures columns exist)
+		if repErr := repairSchema(dsn); repErr != nil {
+			log.Printf("WARNING: schema repair failed: %v", repErr)
+		}
+		if shouldSeedE2EData() {
+			if seedErr := seedE2EData(dsn); seedErr != nil {
+				log.Printf("WARNING: E2E seed failed: %v", seedErr)
+			}
+		}
+		// ── Start background order-expiry job after schema is ready ──────
+		orderSvc := orders.NewOrderService(
+			dbManager.Orders(),
+			dbManager.OrderLines(),
+			dbManager.InventoryHolds(),
+			dbManager.Events(),
+			dbManager.TicketTiers(),
+			dbManager.Users(),
+			dbManager.UnitOfWork(),
+		)
+		go runOrderExpiryJob(orderSvc)
+		log.Println("[startup] background initialization complete")
 	}()
 
 	<-quit

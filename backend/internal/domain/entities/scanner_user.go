@@ -71,6 +71,7 @@ type ScannerSession struct {
 	ID           uuid.UUID  `json:"id" db:"id"`
 	ScannerID    uuid.UUID  `json:"scanner_id" db:"scanner_id"`
 	EventID      uuid.UUID  `json:"event_id" db:"event_id"`
+	EventName    string     `json:"event_name" db:"event_name"`
 	StartTime    time.Time  `json:"start_time" db:"start_time"`
 	EndTime      *time.Time `json:"end_time,omitempty" db:"end_time"`
 	ScansCount   int        `json:"scans_count" db:"scans_count"`

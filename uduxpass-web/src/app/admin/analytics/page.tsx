@@ -34,7 +34,8 @@ export default function AdminAnalyticsPage() {
       const res = await adminFetch("/api/v1/admin/analytics/dashboard");
       if (res.ok) {
         const result = await res.json();
-        const actual = result?.data?.data || result?.data || null;
+        // Backend returns { success, data: { total_events, total_revenue, ... } } — flat under data
+        const actual = result?.data || null;
         setStats(actual);
       } else {
         setError(`API error ${res.status}`);

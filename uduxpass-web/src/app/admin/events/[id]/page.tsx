@@ -52,19 +52,25 @@ export default function AdminEventDetailPage() {
 
   useEffect(() => {
     if (!id) return;
-    adminFetch(`/api/v1/events/${id}`)
+    // Admin GET /api/v1/admin/events/:id returns { success, data: EventWithTiers }
+    // EventWithTiers embeds EventInfo fields directly (id, name, event_date, venue_name…)
+    // plus ticket_tiers[] and stats at the top level of data — no nested .event key.
+    adminFetch(`/api/v1/admin/events/${id}`)
       .then(r => r.json()).then(d => {
-        const raw = d?.data?.data || d?.data || null;
+        // d.data IS the EventWithTiers object — fields are flat at d.data level
+        const raw = d?.data || null;
+        const tiers = raw?.ticket_tiers || [];
+        const stats = raw?.stats || null;
         if (raw) {
           setEvent({
             id: raw.id, name: raw.name, description: raw.description || "",
             startDate: raw.event_date,
             venue: { name: raw.venue_name || "", city: raw.venue_city || "", address: raw.venue_address || "" },
             status: raw.status,
-            ticketsSold: raw.stats?.sold_tickets || 0,
-            revenue: raw.stats?.confirmed_revenue || 0,
-            capacity: raw.venue_capacity || 0,
-            ticketTiers: (raw.ticket_tiers || []).map((t: RawTier) => ({
+            ticketsSold: stats?.sold_tickets || raw.tickets_sold || 0,
+            revenue: stats?.confirmed_revenue || raw.revenue || 0,
+            capacity: raw.venue_capacity || raw.capacity || 0,
+            ticketTiers: (tiers || []).map((t: RawTier) => ({
               name: t.name, price: t.price, quantity: t.quota || t.available || 0, sold: t.sold || 0,
             })),
           });

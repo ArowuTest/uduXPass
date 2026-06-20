@@ -1463,12 +1463,23 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 
 func (s *Server) handleVerifyPayment(c *gin.Context) {
 	paymentIDStr := c.Param("id")
-	paymentID, err := uuid.Parse(paymentIDStr)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid payment ID"})
-		return
+	ctx := c.Request.Context()
+
+	// Accept either a payment UUID (internal ID) or a Paystack provider reference
+	// (trxref / reference query param that Paystack appends to the callback URL).
+	// Strategy: try UUID parse first; on failure look up by provider_transaction_id.
+	paymentID, parseErr := uuid.Parse(paymentIDStr)
+	if parseErr != nil {
+		// Not a UUID — treat as a provider reference (e.g. Paystack trxref)
+		payment, err := s.dbManager.Payments().GetByReference(ctx, paymentIDStr)
+		if err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Payment not found for reference: " + paymentIDStr})
+			return
+		}
+		paymentID = payment.ID
 	}
-	resp, err := s.paymentService.VerifyPayment(c.Request.Context(), &paymentservice.VerifyPaymentRequest{PaymentID: paymentID})
+
+	resp, err := s.paymentService.VerifyPayment(ctx, &paymentservice.VerifyPaymentRequest{PaymentID: paymentID})
 	if err != nil {
 		statusCode := http.StatusInternalServerError
 		if isNotFoundError(err) {
