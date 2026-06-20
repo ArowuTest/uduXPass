@@ -26,6 +26,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const router = useRouter();
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
   // FE: derive adminName at mount via lazy initializer — avoids synchronous setState in effect
   const [adminName] = useState<string>(() => {
     if (typeof window === "undefined") return "Admin";
@@ -38,19 +40,26 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     } catch {}
     return "Admin";
   });
-  const adminToken = useAuthStore(state => state.adminToken);
-
-  // Rehydrate adminToken from cookie on mount (covers direct navigation / page refresh).
-  // The middleware already validated the cookie server-side, so if the cookie exists and
-  // the Zustand store is empty we can trust it and restore the session.
-  useEffect(() => {
-    if (!adminToken && typeof document !== "undefined") {
-      const match = document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/);
-      if (match?.[1]) {
-        useAuthStore.getState().setAdminToken(match[1]);
-        return; // store update will re-run this effect with the token set
-      }
+  // Rehydrate adminToken from cookie synchronously before first render.
+  // This runs on the client only (window check) and populates the Zustand store
+  // from the admin_access_token cookie set by the login page, so that direct
+  // navigation and page refreshes don't trigger a spurious redirect to /admin/login.
+  const [adminToken] = useState<string | null>(() => {
+    // Server-side: can't read document.cookie — return store value (null on SSR)
+    if (typeof document === "undefined") return useAuthStore.getState().adminToken;
+    const storeToken = useAuthStore.getState().adminToken;
+    if (storeToken) return storeToken;
+    // Try to restore from cookie
+    const match = document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/);
+    const cookieToken = match?.[1] ?? null;
+    if (cookieToken) {
+      // Sync the store immediately so API interceptors have the token
+      useAuthStore.getState().setAdminToken(cookieToken);
     }
+    return cookieToken;
+  });
+
+  useEffect(() => {
     if (!adminToken && pathname !== "/admin/login") {
       router.push("/admin/login");
     }
@@ -152,8 +161,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}>
             <Menu size={20} />
           </button>
-          <div className="text-sm" style={{ color: "#475569" }}>
-            {new Date().toLocaleDateString("en-NG", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
+          <div className="text-sm" style={{ color: "#475569" }} suppressHydrationWarning>
+            {mounted ? new Date().toLocaleDateString("en-NG", { weekday: "long", year: "numeric", month: "long", day: "numeric" }) : ""}
           </div>
         </header>
 
