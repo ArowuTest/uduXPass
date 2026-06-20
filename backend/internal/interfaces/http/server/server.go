@@ -339,10 +339,13 @@ func (s *Server) setupRoutes() {
 	s.router.NoRoute(func(c *gin.Context) {
 		if strings.HasPrefix(c.Request.URL.Path, "/api/v1/") || c.Request.URL.Path == "/api/v1" {
 			c.Request.URL.Path = strings.TrimPrefix(c.Request.URL.Path, "/api")
-			if c.Request.URL.RawQuery != "" {
-				c.Request.URL.RawPath = c.Request.URL.Path
-			}
+			c.Request.URL.RawPath = ""
+			// Reset params so Gin re-matches the rewritten path cleanly.
+			c.Params = nil
 			s.router.HandleContext(c)
+			// Abort prevents the NoRoute handler from writing a second response
+			// after HandleContext has already written one.
+			c.Abort()
 			return
 		}
 		c.JSON(404, gin.H{"error": "Not found"})
