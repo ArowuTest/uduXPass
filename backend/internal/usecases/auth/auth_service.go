@@ -146,7 +146,8 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest) (*AuthRespon
 	user, err := s.userRepo.GetByEmail(ctx, req.Email)
 	if err != nil {
 		if err == entities.ErrUserNotFound {
-			return nil, entities.NewValidationError("email", "Invalid email or password")
+			// Use ErrInvalidCredentials (401) not ValidationError (400) — avoids user enumeration
+			return nil, entities.ErrInvalidCredentials
 		}
 		return nil, fmt.Errorf("failed to get user: %w", err)
 	}
@@ -158,20 +159,19 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest) (*AuthRespon
 
 	// Verify password
 	if user.PasswordHash == nil {
-		return nil, entities.NewValidationError("password", "Invalid email or password")
+		return nil, entities.ErrInvalidCredentials
 	}
 
 	valid, err := s.passwordSvc.VerifyPassword(req.Password, *user.PasswordHash)
 	if err != nil {
-		// Treat any password verification error as invalid credentials
-		// to avoid leaking internal bcrypt errors to the client
-		return nil, entities.NewValidationError("password", "Invalid email or password")
+		// Treat any password verification error as invalid credentials (401)
+		return nil, entities.ErrInvalidCredentials
 	}
 
 	if !valid {
 		// Increment failed attempts
 		_ = s.userRepo.IncrementFailedAttempts(ctx, user.ID)
-		return nil, entities.NewValidationError("password", "Invalid email or password")
+		return nil, entities.ErrInvalidCredentials
 	}
 
 	// Reset failed attempts on successful login
