@@ -396,15 +396,6 @@ func getEnv(key, defaultValue string) string {
 	return defaultValue
 }
 
-func shouldRunSchemaRepair(environment string) bool {
-	value := strings.ToLower(strings.TrimSpace(os.Getenv("ENABLE_SCHEMA_REPAIR")))
-	if value == "true" || value == "1" || value == "yes" {
-		return true
-	}
-	env := strings.ToLower(strings.TrimSpace(environment))
-	return env != "production" && env != "staging"
-}
-
 func shouldSeedE2EData() bool {
 	value := strings.ToLower(strings.TrimSpace(os.Getenv("UDUXPASS_E2E_SEED")))
 	return value == "true" || value == "1" || value == "yes"

@@ -26,8 +26,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const router = useRouter();
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => { setMounted(true); }, []);
   // FE: derive adminName at mount via lazy initializer — avoids synchronous setState in effect
   const [adminName] = useState<string>(() => {
     if (typeof window === "undefined") return "Admin";
@@ -166,7 +164,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <Menu size={20} />
           </button>
           <div className="text-sm" style={{ color: "#475569" }} suppressHydrationWarning>
-            {mounted ? new Date().toLocaleDateString("en-NG", { weekday: "long", year: "numeric", month: "long", day: "numeric" }) : ""}
+            {new Date().toLocaleDateString("en-NG", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
           </div>
         </header>
 
