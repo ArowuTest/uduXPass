@@ -245,12 +245,9 @@ func (s *Server) setupMiddleware() {
 
 	// Backward-compatible API prefix normalization. The canonical backend API is
 	// /v1, but older frontend/Vercel configs used /api/v1.
-	s.router.Use(func(c *gin.Context) {
-		if strings.HasPrefix(c.Request.URL.Path, "/api/v1") {
-			c.Request.URL.Path = strings.TrimPrefix(c.Request.URL.Path, "/api")
-		}
-		c.Next()
-	})
+	// NOTE: Gin matches routes before middleware runs, so we must use NoRoute
+	// to catch /api/v1/* paths that didn't match any registered route.
+	// This is set up in setupRoutes() after all routes are registered.
 
 	// Logger middleware
 	s.router.Use(gin.Logger())
@@ -336,6 +333,20 @@ func (s *Server) setupRoutes() {
 	if strings.EqualFold(getEnv("STORAGE_PROVIDER", "local"), "local") {
 		s.router.Static("/uploads", getEnv("UPLOAD_DIR", "./uploads"))
 	}
+
+	// Backward-compatible /api/v1 → /v1 rewrite via NoRoute handler.
+	// Must be registered BEFORE route groups so it catches unmatched /api/v1/* paths.
+	s.router.NoRoute(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/v1/") || c.Request.URL.Path == "/api/v1" {
+			c.Request.URL.Path = strings.TrimPrefix(c.Request.URL.Path, "/api")
+			if c.Request.URL.RawQuery != "" {
+				c.Request.URL.RawPath = c.Request.URL.Path
+			}
+			s.router.HandleContext(c)
+			return
+		}
+		c.JSON(404, gin.H{"error": "Not found"})
+	})
 
 	// API v1 routes
 	v1 := s.router.Group("/v1")
