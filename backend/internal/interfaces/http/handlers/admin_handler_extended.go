@@ -735,184 +735,41 @@ func (h *AdminHandlerExtended) ValidateTicket(c *gin.Context) {
 // Analytics Methods
 
 func (h *AdminHandlerExtended) GetDashboard(c *gin.Context) {
-	ctx := c.Request.Context()
+ctx := c.Request.Context()
 
-	// --- Total events (all statuses) ---
-	_, allEventsPagination, _ := h.eventRepo.List(ctx, repositories.EventFilter{
-		BaseFilter: repositories.BaseFilter{Page: 1, Limit: 1},
-	})
-	totalEvents := 0
-	if allEventsPagination != nil {
-		totalEvents = allEventsPagination.Total
-	}
+// Fetch all dashboard metrics in 3 DB round-trips instead of the previous 21.
+stats, err := h.analyticsRepo.GetDashboardStats(ctx)
+if err != nil {
+c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch dashboard stats", "detail": err.Error()})
+return
+}
+topEvents, err := h.analyticsRepo.GetTopEvents(ctx, 5)
+if err != nil {
+c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch top events", "detail": err.Error()})
+return
+}
+recentOrders, err := h.analyticsRepo.GetRecentOrders(ctx, 5)
+if err != nil {
+c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch recent orders", "detail": err.Error()})
+return
+}
 
-	// --- Active events (published or on_sale) ---
-	onSaleStatus := entities.EventStatusOnSale
-	_, onSalePagination, _ := h.eventRepo.List(ctx, repositories.EventFilter{
-		BaseFilter: repositories.BaseFilter{Page: 1, Limit: 1},
-		Status:     &onSaleStatus,
-	})
-	activeEvents := 0
-	if onSalePagination != nil {
-		activeEvents = onSalePagination.Total
-	}
-	publishedStatus := entities.EventStatusPublished
-	_, publishedPagination, _ := h.eventRepo.List(ctx, repositories.EventFilter{
-		BaseFilter: repositories.BaseFilter{Page: 1, Limit: 1},
-		Status:     &publishedStatus,
-	})
-	if publishedPagination != nil {
-		activeEvents += publishedPagination.Total
-	}
-
-	// --- Total orders (all statuses) ---
-	_, allOrdersPagination, _ := h.orderRepo.List(ctx, repositories.OrderFilter{
-		BaseFilter: repositories.BaseFilter{Page: 1, Limit: 1},
-	})
-	totalOrders := 0
-	if allOrdersPagination != nil {
-		totalOrders = allOrdersPagination.Total
-	}
-
-	// --- Paid orders and revenue ---
-	paidStatus := entities.OrderStatusPaid
-	paidOrders, paidPagination, _ := h.orderRepo.List(ctx, repositories.OrderFilter{
-		BaseFilter: repositories.BaseFilter{Page: 1, Limit: 1000},
-		Status:     &paidStatus,
-	})
-	totalPaidOrders := 0
-	if paidPagination != nil {
-		totalPaidOrders = paidPagination.Total
-	}
-	totalRevenue := 0.0
-	for _, o := range paidOrders {
-		totalRevenue += o.TotalAmount
-	}
-
-	// --- Monthly stats (current month) ---
-	now := time.Now()
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
-	_, monthOrdersPagination, _ := h.orderRepo.List(ctx, repositories.OrderFilter{
-		BaseFilter:  repositories.BaseFilter{Page: 1, Limit: 1000},
-		Status:      &paidStatus,
-		CreatedFrom: &monthStart,
-	})
-	ordersThisMonth := 0
-	if monthOrdersPagination != nil {
-		ordersThisMonth = monthOrdersPagination.Total
-	}
-	monthPaidOrders, _, _ := h.orderRepo.List(ctx, repositories.OrderFilter{
-		BaseFilter:  repositories.BaseFilter{Page: 1, Limit: 1000},
-		Status:      &paidStatus,
-		CreatedFrom: &monthStart,
-	})
-	revenueThisMonth := 0.0
-	for _, o := range monthPaidOrders {
-		revenueThisMonth += o.TotalAmount
-	}
-
-	// --- Total tickets sold (active + redeemed) ---
-	_, allTicketsPagination, _ := h.ticketRepo.List(ctx, repositories.TicketFilter{
-		BaseFilter: repositories.BaseFilter{Page: 1, Limit: 1},
-	})
-	totalTicketsSold := 0
-	if allTicketsPagination != nil {
-		totalTicketsSold = allTicketsPagination.Total
-	}
-
-	// --- Total tickets scanned (redeemed) ---
-	redeemedStatus := entities.TicketStatusRedeemed
-	_, redeemedPagination, _ := h.ticketRepo.List(ctx, repositories.TicketFilter{
-		BaseFilter: repositories.BaseFilter{Page: 1, Limit: 1},
-		Status:     &redeemedStatus,
-	})
-	totalTicketsScanned := 0
-	if redeemedPagination != nil {
-		totalTicketsScanned = redeemedPagination.Total
-	}
-
-	// --- Top events (by tickets sold) ---
-	topEventsList, _, _ := h.eventRepo.List(ctx, repositories.EventFilter{
-		BaseFilter: repositories.BaseFilter{Page: 1, Limit: 10},
-	})
-	topEvents := make([]gin.H, 0)
-	for _, ev := range topEventsList {
-		// Count tickets sold for this event
-		evID := ev.ID
-		eventTickets, _, _ := h.ticketRepo.List(ctx, repositories.TicketFilter{
-			BaseFilter: repositories.BaseFilter{Page: 1, Limit: 1},
-			EventID:    &evID,
-		})
-		_ = eventTickets
-		// Get paid orders for this event to calculate revenue
-		paidSt := entities.OrderStatusPaid
-		eventOrders, _, _ := h.orderRepo.List(ctx, repositories.OrderFilter{
-			BaseFilter: repositories.BaseFilter{Page: 1, Limit: 1000},
-			EventID:    &evID,
-			Status:     &paidSt,
-		})
-		eventRevenue := 0.0
-		eventTicketCount := 0
-		for _, ord := range eventOrders {
-			eventRevenue += ord.TotalAmount
-			eventTicketCount++
-		}
-		topEvents = append(topEvents, gin.H{
-			"id":           ev.ID,
-			"name":         ev.Name,
-			"event_date":   ev.EventDate,
-			"venue_city":   ev.VenueCity,
-			"status":       ev.Status,
-			"tickets_sold": eventTicketCount,
-			"revenue":      eventRevenue,
-		})
-	}
-	// Sort by tickets_sold descending and take top 5
-	for i := 0; i < len(topEvents)-1; i++ {
-		for j := i + 1; j < len(topEvents); j++ {
-			if topEvents[j]["tickets_sold"].(int) > topEvents[i]["tickets_sold"].(int) {
-				topEvents[i], topEvents[j] = topEvents[j], topEvents[i]
-			}
-		}
-	}
-	if len(topEvents) > 5 {
-		topEvents = topEvents[:5]
-	}
-
-	// --- Recent orders (last 5 paid orders) ---
-	recentOrdersList, _, _ := h.orderRepo.List(ctx, repositories.OrderFilter{
-		BaseFilter: repositories.BaseFilter{Page: 1, Limit: 5, SortBy: "created_at", SortOrder: repositories.SortOrderDesc},
-		Status:     &paidStatus,
-	})
-	recentOrders := make([]gin.H, 0)
-	for _, o := range recentOrdersList {
-		recentOrders = append(recentOrders, gin.H{
-			"id":             o.ID,
-			"code":           o.Code,
-			"customer_email": o.CustomerEmail,
-			"total_amount":   o.TotalAmount,
-			"currency":       o.Currency,
-			"status":         o.Status,
-			"created_at":     o.CreatedAt,
-		})
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data": gin.H{
-			"total_events":          totalEvents,
-			"active_events":         activeEvents,
-			"total_orders":          totalOrders,
-			"paid_orders":           totalPaidOrders,
-			"total_revenue":         totalRevenue,
-			"total_tickets_sold":    totalTicketsSold,
-			"total_tickets_scanned": totalTicketsScanned,
-			"revenue_this_month":    revenueThisMonth,
-			"orders_this_month":     ordersThisMonth,
-			"top_events":            topEvents,
-			"recent_orders":         recentOrders,
-		},
-	})
+c.JSON(http.StatusOK, gin.H{
+"success": true,
+"data": gin.H{
+"total_events":          stats.TotalEvents,
+"active_events":         stats.ActiveEvents,
+"total_orders":          stats.TotalOrders,
+"paid_orders":           stats.PaidOrders,
+"total_revenue":         stats.TotalRevenue,
+"total_tickets_sold":    stats.TotalTicketsSold,
+"total_tickets_scanned": stats.TotalTicketsScanned,
+"revenue_this_month":    stats.RevenueThisMonth,
+"orders_this_month":     stats.OrdersThisMonth,
+"top_events":            topEvents,
+"recent_orders":         recentOrders,
+},
+})
 }
 
 func (h *AdminHandlerExtended) GetSalesAnalytics(c *gin.Context) {

@@ -79,6 +79,42 @@ type OrderExportRow struct {
 	ExpiresAt     time.Time `db:"expires_at"`
 }
 
+// DashboardStats holds all summary metrics for the admin dashboard in a single query.
+// Replaces the 21-query N+1 pattern in GetDashboard.
+type DashboardStats struct {
+	TotalEvents         int     `db:"total_events"          json:"total_events"`
+	ActiveEvents        int     `db:"active_events"         json:"active_events"`
+	TotalOrders         int     `db:"total_orders"          json:"total_orders"`
+	PaidOrders          int     `db:"paid_orders"           json:"paid_orders"`
+	TotalRevenue        float64 `db:"total_revenue"         json:"total_revenue"`
+	OrdersThisMonth     int     `db:"orders_this_month"     json:"orders_this_month"`
+	RevenueThisMonth    float64 `db:"revenue_this_month"    json:"revenue_this_month"`
+	TotalTicketsSold    int     `db:"total_tickets_sold"    json:"total_tickets_sold"`
+	TotalTicketsScanned int     `db:"total_tickets_scanned" json:"total_tickets_scanned"`
+}
+
+// TopEventRow holds per-event summary for the dashboard top-events list.
+type TopEventRow struct {
+	EventID     string  `db:"event_id"     json:"id"`
+	Name        string  `db:"name"         json:"name"`
+	EventDate   *string `db:"event_date"   json:"event_date"`
+	VenueCity   *string `db:"venue_city"   json:"venue_city"`
+	Status      string  `db:"status"       json:"status"`
+	TicketsSold int     `db:"tickets_sold" json:"tickets_sold"`
+	Revenue     float64 `db:"revenue"      json:"revenue"`
+}
+
+// RecentOrderRow holds the fields for the dashboard recent-orders list.
+type RecentOrderRow struct {
+	ID            string  `db:"id"             json:"id"`
+	Code          string  `db:"code"           json:"code"`
+	CustomerEmail *string `db:"customer_email" json:"customer_email"`
+	TotalAmount   float64 `db:"total_amount"   json:"total_amount"`
+	Currency      string  `db:"currency"       json:"currency"`
+	Status        string  `db:"status"         json:"status"`
+	CreatedAt     string  `db:"created_at"     json:"created_at"`
+}
+
 // AnalyticsRepository defines the contract for all analytics and reporting queries.
 // All implementations must live in infrastructure/database/postgres.
 type AnalyticsRepository interface {
@@ -99,4 +135,14 @@ type AnalyticsRepository interface {
 	// ExportOrders returns all orders (optionally filtered by eventID) for CSV export.
 	// Pass a nil eventID to export all orders.
 	ExportOrders(ctx context.Context, eventID *uuid.UUID) ([]OrderExportRow, error)
+
+	// GetDashboardStats returns all admin dashboard summary metrics in a single DB round-trip.
+	// Replaces the 21-query N+1 pattern previously in GetDashboard.
+	GetDashboardStats(ctx context.Context) (*DashboardStats, error)
+
+	// GetTopEvents returns the top N events by tickets sold for the dashboard.
+	GetTopEvents(ctx context.Context, limit int) ([]TopEventRow, error)
+
+	// GetRecentOrders returns the most recent paid orders for the dashboard.
+	GetRecentOrders(ctx context.Context, limit int) ([]RecentOrderRow, error)
 }

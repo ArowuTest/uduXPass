@@ -175,3 +175,90 @@ func (r *analyticsRepository) ExportOrders(ctx context.Context, eventID *uuid.UU
 	}
 	return rows, nil
 }
+
+// GetDashboardStats returns all admin dashboard summary metrics in a single DB round-trip.
+// Replaces the 21-query N+1 pattern that was previously in GetDashboard.
+func (r *analyticsRepository) GetDashboardStats(ctx context.Context) (*repositories.DashboardStats, error) {
+	query := `
+		SELECT
+			(SELECT COUNT(*) FROM events WHERE is_active = true)                                           AS total_events,
+			(SELECT COUNT(*) FROM events WHERE is_active = true AND status::text IN ('published','on_sale')) AS active_events,
+			(SELECT COUNT(*) FROM orders WHERE is_active = true)                                           AS total_orders,
+			(SELECT COUNT(*) FROM orders WHERE is_active = true AND status = 'paid')                       AS paid_orders,
+			(SELECT COALESCE(SUM(total_amount), 0) FROM orders WHERE is_active = true AND status = 'paid') AS total_revenue,
+			(SELECT COUNT(*) FROM orders
+			 WHERE is_active = true AND status = 'paid'
+			   AND created_at >= DATE_TRUNC('month', NOW()))                                               AS orders_this_month,
+			(SELECT COALESCE(SUM(total_amount), 0) FROM orders
+			 WHERE is_active = true AND status = 'paid'
+			   AND created_at >= DATE_TRUNC('month', NOW()))                                               AS revenue_this_month,
+			(SELECT COALESCE(SUM(sold), 0) FROM ticket_tiers WHERE is_active = true)                       AS total_tickets_sold,
+			(SELECT COUNT(*) FROM tickets WHERE status = 'redeemed')                                       AS total_tickets_scanned`
+	var stats repositories.DashboardStats
+	if err := r.db.GetContext(ctx, &stats, query); err != nil {
+		return nil, fmt.Errorf("analyticsRepository.GetDashboardStats: %w", err)
+	}
+	return &stats, nil
+}
+
+// GetTopEvents returns the top N events by tickets sold for the dashboard.
+func (r *analyticsRepository) GetTopEvents(ctx context.Context, limit int) ([]repositories.TopEventRow, error) {
+	query := `
+		SELECT
+			e.id::text                                                          AS event_id,
+			e.name,
+			TO_CHAR(e.event_date, 'YYYY-MM-DD')                                AS event_date,
+			e.venue_city,
+			e.status::text                                                      AS status,
+			COALESCE(tt_agg.tickets_sold, 0)                                   AS tickets_sold,
+			COALESCE(o_agg.revenue, 0)                                         AS revenue
+		FROM events e
+		LEFT JOIN (
+			SELECT event_id, COALESCE(SUM(sold), 0) AS tickets_sold
+			FROM ticket_tiers
+			WHERE is_active = true
+			GROUP BY event_id
+		) tt_agg ON tt_agg.event_id = e.id
+		LEFT JOIN (
+			SELECT event_id, COALESCE(SUM(total_amount), 0) AS revenue
+			FROM orders
+			WHERE is_active = true AND status = 'paid'
+			GROUP BY event_id
+		) o_agg ON o_agg.event_id = e.id
+		WHERE e.is_active = true
+		ORDER BY tickets_sold DESC
+		LIMIT $1`
+	var rows []repositories.TopEventRow
+	if err := r.db.SelectContext(ctx, &rows, query, limit); err != nil {
+		return nil, fmt.Errorf("analyticsRepository.GetTopEvents: %w", err)
+	}
+	if rows == nil {
+		rows = []repositories.TopEventRow{}
+	}
+	return rows, nil
+}
+
+// GetRecentOrders returns the most recent paid orders for the dashboard.
+func (r *analyticsRepository) GetRecentOrders(ctx context.Context, limit int) ([]repositories.RecentOrderRow, error) {
+	query := `
+		SELECT
+			id::text,
+			code,
+			customer_email,
+			total_amount,
+			currency,
+			status::text AS status,
+			TO_CHAR(created_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+		FROM orders
+		WHERE is_active = true AND status = 'paid'
+		ORDER BY created_at DESC
+		LIMIT $1`
+	var rows []repositories.RecentOrderRow
+	if err := r.db.SelectContext(ctx, &rows, query, limit); err != nil {
+		return nil, fmt.Errorf("analyticsRepository.GetRecentOrders: %w", err)
+	}
+	if rows == nil {
+		rows = []repositories.RecentOrderRow{}
+	}
+	return rows, nil
+}

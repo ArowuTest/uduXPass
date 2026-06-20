@@ -61,10 +61,17 @@ func NewDatabaseManager(databaseURL string) (*DatabaseManager, error) {
 		}
 	}
 
-	// Configure connection pool
-	db.SetMaxOpenConns(25)
-	db.SetMaxIdleConns(5)
+	// Configure connection pool for high-concurrency workloads.
+	// MaxOpenConns: 50 allows ~50 simultaneous DB operations per instance.
+	// On Render's starter tier the DB accepts ~97 connections total;
+	// with two API instances this stays safely within limits.
+	// MaxIdleConns: keep 10 warm connections to avoid reconnect overhead on bursts.
+	// ConnMaxLifetime: recycle connections every 5 min to avoid stale TCP issues.
+	// ConnMaxIdleTime: close connections idle for 2 min to free DB-side resources.
+	db.SetMaxOpenConns(50)
+	db.SetMaxIdleConns(10)
 	db.SetConnMaxLifetime(5 * time.Minute)
+	db.SetConnMaxIdleTime(2 * time.Minute)
 	
 	return &DatabaseManager{
 		db:                db,

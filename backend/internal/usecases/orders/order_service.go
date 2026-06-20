@@ -370,42 +370,51 @@ func (s *OrderService) UpdateOrder(ctx context.Context, orderID uuid.UUID, req *
 	return order, nil
 }
 
-// ConfirmOrder confirms an order and converts holds to actual allocations
+// ConfirmOrder confirms an order and converts holds to actual allocations.
+// Uses SELECT FOR UPDATE inside a transaction to prevent double-confirmation
+// under concurrent webhook delivery or manual admin confirmation.
+// Idempotent: calling on an already-paid order is a no-op (returns nil).
 func (s *OrderService) ConfirmOrder(ctx context.Context, orderID uuid.UUID, paymentID uuid.UUID) error {
-	// Get order
-	order, err := s.orderRepo.GetByID(ctx, orderID)
+	tx, err := s.unitOfWork.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin confirm transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	order, err := tx.Orders().GetByIDForUpdate(tx.Context(), orderID)
 	if err != nil {
 		return err
 	}
 
+	// Idempotency guard: already confirmed — return success without re-processing.
+	if order.Status == entities.OrderStatusPaid {
+		return nil
+	}
 	if order.Status != entities.OrderStatusPending {
-		return fmt.Errorf("order is not in pending status")
+		return fmt.Errorf("order cannot be confirmed: current status is %s", order.Status)
 	}
 
-	// Update order status
 	order.Status = entities.OrderStatusPaid
 	paymentIDStr := paymentID.String()
 	order.PaymentID = &paymentIDStr
 	order.ConfirmedAt = &[]time.Time{time.Now()}[0]
 
-	if err := s.orderRepo.Update(ctx, order); err != nil {
+	if err := tx.Orders().Update(tx.Context(), order); err != nil {
 		return err
 	}
 
 	// Convert inventory holds to actual allocations
-	holds, err := s.inventoryHoldRepo.GetByOrderID(ctx, orderID)
+	holds, err := tx.InventoryHolds().GetByOrderID(tx.Context(), orderID)
 	if err != nil {
 		return err
 	}
-
 	for _, hold := range holds {
 		hold.Status = entities.InventoryHoldStatusConfirmed
-		if err := s.inventoryHoldRepo.Update(ctx, hold); err != nil {
+		if err := tx.InventoryHolds().Update(tx.Context(), hold); err != nil {
 			return err
 		}
 	}
-
-	return nil
+	return tx.Commit()
 }
 
 // CancelOrder cancels an order and releases inventory holds
