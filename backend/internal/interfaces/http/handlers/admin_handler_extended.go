@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/csv"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/jmoiron/sqlx"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/usecases/admin"
@@ -19,7 +17,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// AdminHandlerExtended handles all admin-related HTTP requests
+// AdminHandlerExtended handles all admin-related HTTP requests.
+// It depends only on repository interfaces and usecase services — no direct DB access.
 type AdminHandlerExtended struct {
 	adminAuthService *admin.AdminAuthService
 	eventService     *events.EventService
@@ -32,10 +31,11 @@ type AdminHandlerExtended struct {
 	adminUserRepo    repositories.AdminUserRepository
 	ticketTierRepo   repositories.TicketTierRepository
 	tourRepo         repositories.TourRepository
-	db               *sqlx.DB
+	analyticsRepo    repositories.AnalyticsRepository
+	settingsRepo     repositories.SystemSettingsRepository
 }
 
-// NewAdminHandlerExtended creates a new extended admin handler
+// NewAdminHandlerExtended creates a new extended admin handler.
 func NewAdminHandlerExtended(
 	adminAuthService *admin.AdminAuthService,
 	eventService *events.EventService,
@@ -48,7 +48,8 @@ func NewAdminHandlerExtended(
 	adminUserRepo repositories.AdminUserRepository,
 	ticketTierRepo repositories.TicketTierRepository,
 	tourRepo repositories.TourRepository,
-	db *sqlx.DB,
+	analyticsRepo repositories.AnalyticsRepository,
+	settingsRepo repositories.SystemSettingsRepository,
 ) *AdminHandlerExtended {
 	return &AdminHandlerExtended{
 		adminAuthService: adminAuthService,
@@ -62,7 +63,8 @@ func NewAdminHandlerExtended(
 		adminUserRepo:    adminUserRepo,
 		ticketTierRepo:   ticketTierRepo,
 		tourRepo:         tourRepo,
-		db:               db,
+		analyticsRepo:    analyticsRepo,
+		settingsRepo:     settingsRepo,
 	}
 }
 
@@ -150,28 +152,9 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 		return
 	}
 
-	// Enrich each event with per-event stats via a single bulk query
-	// Build a map of eventID -> stats using a single aggregation query
-	type eventStatsRow struct {
-		EventID     string  `db:"event_id"`
-		TicketsSold int     `db:"tickets_sold"`
-		Revenue     float64 `db:"revenue"`
-	}
-	bulkStatsQuery := `
-		SELECT
-			o.event_id::text AS event_id,
-			COUNT(t.id) AS tickets_sold,
-			COALESCE(SUM(CASE WHEN o.status = 'paid' THEN o.total_amount ELSE 0 END), 0) AS revenue
-		FROM orders o
-		LEFT JOIN order_lines ol ON ol.order_id = o.id
-		LEFT JOIN tickets t ON t.order_line_id = ol.id
-		WHERE o.is_active = true
-		GROUP BY o.event_id`
-
-	var statsRows []eventStatsRow
-	_ = h.db.SelectContext(ctx, &statsRows, bulkStatsQuery) // ignore error — stats are optional
-
-	statsMap := map[string]eventStatsRow{}
+	// Enrich each event with per-event stats via a single bulk query through the analytics repository.
+	statsRows, _ := h.analyticsRepo.GetBulkEventStats(ctx) // ignore error — stats are optional
+	statsMap := map[string]repositories.EventStatsRow{}
 	for _, row := range statsRows {
 		statsMap[row.EventID] = row
 	}
@@ -389,9 +372,8 @@ func (h *AdminHandlerExtended) DeleteEvent(c *gin.Context) {
 	// Guard: prevent deletion of published events that have paid orders
 	// (they have issued tickets — require explicit cancellation of all orders first)
 	if event.Status == "published" {
-		var paidOrderCount int
-		countQuery := `SELECT COUNT(*) FROM orders WHERE event_id = $1 AND status IN ('paid', 'completed')`
-		if err := h.db.GetContext(ctx, &paidOrderCount, countQuery, eventID); err == nil && paidOrderCount > 0 {
+		paidOrderCount, err := h.analyticsRepo.GetPaidOrderCountForEvent(ctx, eventID)
+		if err == nil && paidOrderCount > 0 {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{
 				"error": fmt.Sprintf("Cannot delete a published event with %d paid order(s). Cancel all orders first.", paidOrderCount),
 			})
@@ -953,46 +935,12 @@ func (h *AdminHandlerExtended) GetSalesAnalytics(c *gin.Context) {
 		}
 	}
 
-	// Daily sales breakdown
-	type SalesRow struct {
-		Date         string  `db:"sale_date"`
-		OrderCount   int     `db:"order_count"`
-		TotalRevenue float64 `db:"total_revenue"`
+	salesResult, err := h.analyticsRepo.GetSalesAnalytics(ctx, startDate, endDate)
+	if err != nil {
+		log.Printf("error: GetSalesAnalytics err=%v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch sales analytics"})
+		return
 	}
-	var dailySales []SalesRow
-	dailyQuery := `
-		SELECT
-			TO_CHAR(DATE(created_at), 'YYYY-MM-DD') AS sale_date,
-			COUNT(*) AS order_count,
-			COALESCE(SUM(total_amount), 0) AS total_revenue
-		FROM orders
-		WHERE status IN ('confirmed', 'completed', 'paid')
-			AND created_at >= $1
-			AND created_at <= $2
-		GROUP BY DATE(created_at)
-		ORDER BY sale_date ASC
-	`
-	_ = h.db.SelectContext(ctx, &dailySales, dailyQuery, startDate, endDate)
-	if dailySales == nil {
-		dailySales = []SalesRow{}
-	}
-
-	// Summary totals
-	type SummaryRow struct {
-		TotalOrders  int     `db:"total_orders"`
-		TotalRevenue float64 `db:"total_revenue"`
-	}
-	var summary SummaryRow
-	summaryQuery := `
-		SELECT
-			COUNT(*) AS total_orders,
-			COALESCE(SUM(total_amount), 0) AS total_revenue
-		FROM orders
-		WHERE status IN ('confirmed', 'completed', 'paid')
-			AND created_at >= $1
-			AND created_at <= $2
-	`
-	_ = h.db.GetContext(ctx, &summary, summaryQuery, startDate, endDate)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -1002,10 +950,10 @@ func (h *AdminHandlerExtended) GetSalesAnalytics(c *gin.Context) {
 				"end_date":   endDate.Format("2006-01-02"),
 			},
 			"summary": gin.H{
-				"total_orders":  summary.TotalOrders,
-				"total_revenue": summary.TotalRevenue,
+				"total_orders":  salesResult.Summary.TotalOrders,
+				"total_revenue": salesResult.Summary.TotalRevenue,
 			},
-			"daily_sales": dailySales,
+			"daily_sales": salesResult.DailySales,
 		},
 	})
 }
@@ -1029,71 +977,12 @@ func (h *AdminHandlerExtended) GetUserAnalytics(c *gin.Context) {
 		}
 	}
 
-	// --- Total & active user counts ---
-	type UserSummary struct {
-		TotalUsers  int `db:"total_users"`
-		ActiveUsers int `db:"active_users"`
-		NewUsers    int `db:"new_users"`
+	userResult, err := h.analyticsRepo.GetUserAnalytics(ctx, startDate, endDate)
+	if err != nil {
+		log.Printf("error: GetUserAnalytics err=%v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch user analytics"})
+		return
 	}
-	var summary UserSummary
-	_ = h.db.GetContext(ctx, &summary, `
-		SELECT
-			COUNT(*) AS total_users,
-			COUNT(*) FILTER (WHERE is_active = true) AS active_users,
-			COUNT(*) FILTER (WHERE created_at >= $1 AND created_at <= $2) AS new_users
-		FROM users`, startDate, endDate)
-
-	// --- Auth provider breakdown ---
-	type ProviderRow struct {
-		Provider string `db:"auth_provider"`
-		Count    int    `db:"count"`
-	}
-	var providerBreakdown []ProviderRow
-	_ = h.db.SelectContext(ctx, &providerBreakdown, `
-		SELECT auth_provider, COUNT(*) AS count
-		FROM users
-		GROUP BY auth_provider
-		ORDER BY count DESC`)
-	if providerBreakdown == nil {
-		providerBreakdown = []ProviderRow{}
-	}
-
-	// --- Daily new user registrations over the period ---
-	type DailyRow struct {
-		Date  string `db:"reg_date"`
-		Count int    `db:"count"`
-	}
-	var dailyRegistrations []DailyRow
-	_ = h.db.SelectContext(ctx, &dailyRegistrations, `
-		SELECT
-			TO_CHAR(DATE(created_at), 'YYYY-MM-DD') AS reg_date,
-			COUNT(*) AS count
-		FROM users
-		WHERE created_at >= $1 AND created_at <= $2
-		GROUP BY DATE(created_at)
-		ORDER BY reg_date ASC`, startDate, endDate)
-	if dailyRegistrations == nil {
-		dailyRegistrations = []DailyRow{}
-	}
-
-	// --- Verified vs unverified ---
-	type VerificationRow struct {
-		EmailVerified int `db:"email_verified_count"`
-		PhoneVerified int `db:"phone_verified_count"`
-	}
-	var verification VerificationRow
-	_ = h.db.GetContext(ctx, &verification, `
-		SELECT
-			COUNT(*) FILTER (WHERE email_verified = true) AS email_verified_count,
-			COUNT(*) FILTER (WHERE phone_verified = true) AS phone_verified_count
-		FROM users`)
-
-	// --- Users with at least one paid order (buyers) ---
-	var buyerCount int
-	_ = h.db.GetContext(ctx, &buyerCount, `
-		SELECT COUNT(DISTINCT user_id)
-		FROM orders
-		WHERE status IN ('paid', 'completed') AND user_id IS NOT NULL`)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -1103,15 +992,15 @@ func (h *AdminHandlerExtended) GetUserAnalytics(c *gin.Context) {
 				"end_date":   endDate.Format("2006-01-02"),
 			},
 			"summary": gin.H{
-				"total_users":         summary.TotalUsers,
-				"active_users":        summary.ActiveUsers,
-				"new_users_in_period": summary.NewUsers,
-				"email_verified":      verification.EmailVerified,
-				"phone_verified":      verification.PhoneVerified,
-				"buyers":              buyerCount,
+				"total_users":         userResult.Summary.TotalUsers,
+				"active_users":        userResult.Summary.ActiveUsers,
+				"new_users_in_period": userResult.Summary.NewUsers,
+				"email_verified":      userResult.Summary.EmailVerified,
+				"phone_verified":      userResult.Summary.PhoneVerified,
+				"buyers":              userResult.Summary.BuyerCount,
 			},
-			"auth_provider_breakdown": providerBreakdown,
-			"daily_registrations":     dailyRegistrations,
+			"auth_provider_breakdown": userResult.ProviderBreakdown,
+			"daily_registrations":     userResult.DailyRegistrations,
 		},
 	})
 }
@@ -1460,33 +1349,10 @@ func (h *AdminHandlerExtended) UpdateScannerUserStatus(c *gin.Context) {
 func (h *AdminHandlerExtended) GetSettings(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	// Fetch all settings from the system_settings table
-	rows, err := h.db.QueryContext(ctx, `SELECT key, value FROM system_settings ORDER BY key`)
+	settingsMap, err := h.settingsRepo.GetAll(ctx)
 	if err != nil {
-		log.Printf("error: GetSettings query err=%v", err)
+		log.Printf("error: GetSettings err=%v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch settings", "detail": err.Error()})
-		return
-	}
-	defer func() { _ = rows.Close() }()
-
-	settingsMap := map[string]interface{}{}
-	for rows.Next() {
-		var key string
-		var rawValue []byte
-		if err := rows.Scan(&key, &rawValue); err != nil {
-			continue
-		}
-		var val interface{}
-		if err := json.Unmarshal(rawValue, &val); err != nil {
-			// Store as string if not valid JSON
-			settingsMap[key] = string(rawValue)
-		} else {
-			settingsMap[key] = val
-		}
-	}
-	if err := rows.Err(); err != nil {
-		log.Printf("error: GetSettings rows err=%v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to read settings", "detail": err.Error()})
 		return
 	}
 
@@ -1505,21 +1371,10 @@ func (h *AdminHandlerExtended) UpdateSettings(c *gin.Context) {
 		return
 	}
 
-	for key, val := range payload {
-		valBytes, err := json.Marshal(val)
-		if err != nil {
-			continue
-		}
-		_, err = h.db.ExecContext(ctx,
-			`INSERT INTO system_settings (key, value, updated_at)
-			 VALUES ($1, $2, NOW())
-			 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-			key, valBytes,
-		)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save setting: " + key})
-			return
-		}
+	if err := h.settingsRepo.SetBulk(ctx, payload); err != nil {
+		log.Printf("error: UpdateSettings err=%v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save settings", "detail": err.Error()})
+		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -1531,32 +1386,21 @@ func (h *AdminHandlerExtended) UpdateSettings(c *gin.Context) {
 // Export Methods — SRS FR-4.5: export sales and attendee data to CSV
 
 // ExportOrders streams a CSV of all orders with optional event_id filtering.
-// Uses a direct SQL query to avoid issues with aliased JOIN columns in orderRepo.List.
 func (h *AdminHandlerExtended) ExportOrders(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	query := `
-		SELECT o.id, o.code, o.event_id::text, COALESCE(o.user_id::text,''),
-		       COALESCE(o.customer_email,''), COALESCE(o.customer_phone,''),
-		       o.total_amount, o.currency, o.status,
-		       COALESCE(o.payment_method::text,''), o.created_at, o.expires_at
-		FROM orders o
-		WHERE o.is_active = true`
-	args := []interface{}{}
-	if eventID := c.Query("event_id"); eventID != "" {
-		if _, err := uuid.Parse(eventID); err == nil {
-			query += " AND o.event_id = $1"
-			args = append(args, eventID)
+	var eventIDPtr *uuid.UUID
+	if eventIDStr := c.Query("event_id"); eventIDStr != "" {
+		if parsed, err := uuid.Parse(eventIDStr); err == nil {
+			eventIDPtr = &parsed
 		}
 	}
-	query += " ORDER BY o.created_at DESC LIMIT 10000"
 
-	rows, err := h.db.QueryContext(ctx, query, args...)
+	orderRows, err := h.analyticsRepo.ExportOrders(ctx, eventIDPtr)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch orders", "message": err.Error()})
 		return
 	}
-	defer rows.Close()
 
 	c.Header("Content-Type", "text/csv")
 	c.Header("Content-Disposition", "attachment; filename=orders.csv")
@@ -1570,21 +1414,11 @@ func (h *AdminHandlerExtended) ExportOrders(c *gin.Context) {
 		"status", "payment_method", "created_at", "expires_at",
 	})
 
-	for rows.Next() {
-		var (
-			id, code, evID, usrID, email, phone string
-			total                               float64
-			currency, status, payMethod         string
-			createdAt, expiresAt                time.Time
-		)
-		if err := rows.Scan(&id, &code, &evID, &usrID, &email, &phone,
-			&total, &currency, &status, &payMethod, &createdAt, &expiresAt); err != nil {
-			continue
-		}
+	for _, row := range orderRows {
 		_ = w.Write([]string{
-			id, code, evID, usrID, email, phone,
-			fmt.Sprintf("%.2f", total), currency, status, payMethod,
-			createdAt.Format(time.RFC3339), expiresAt.Format(time.RFC3339),
+			row.ID, row.Code, row.EventID, row.UserID, row.CustomerEmail, row.CustomerPhone,
+			fmt.Sprintf("%.2f", row.TotalAmount), row.Currency, row.Status, row.PaymentMethod,
+			row.CreatedAt.Format(time.RFC3339), row.ExpiresAt.Format(time.RFC3339),
 		})
 	}
 }
