@@ -81,6 +81,33 @@ func handleError(c *gin.Context, err error) {
 			return
 		}
 
+		// Sentinel not-found errors — return 404 instead of 500
+		notFoundSentinels := []error{
+			entities.ErrNotFoundError,
+			entities.ErrUserNotFound,
+			entities.ErrAdminNotFound,
+			entities.ErrEventNotFound,
+			entities.ErrTicketNotFound,
+			entities.ErrOrderNotFound,
+			entities.ErrPaymentNotFound,
+			entities.ErrOrganizerNotFound,
+			entities.ErrTourNotFound,
+			entities.ErrTicketTierNotFound,
+			entities.ErrOTPNotFound,
+			entities.ErrOTPTokenNotFound,
+			entities.ErrScannerNotFound,
+			entities.ErrInventoryHoldNotFound,
+		}
+		for _, sentinel := range notFoundSentinels {
+			if errors.Is(err, sentinel) {
+				c.JSON(http.StatusNotFound, gin.H{
+					"error":   "Resource not found",
+					"message": err.Error(),
+				})
+				return
+			}
+		}
+
 		// Business rule errors that should return 422 not 500
 		if errors.Is(err, entities.ErrEventNotActive) {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{

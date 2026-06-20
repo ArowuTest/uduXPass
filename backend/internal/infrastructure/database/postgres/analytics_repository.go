@@ -26,7 +26,7 @@ func (r *analyticsRepository) GetBulkEventStats(ctx context.Context) ([]reposito
 			o.event_id::text AS event_id,
 			COUNT(DISTINCT o.id)                                          AS order_count,
 			COUNT(t.id)                                                   AS tickets_sold,
-			COALESCE(SUM(CASE WHEN o.status IN ('paid','completed','confirmed') THEN o.total_amount ELSE 0 END), 0) AS revenue
+			COALESCE(SUM(CASE WHEN o.status::text IN ('paid','confirmed','completed') THEN o.total_amount ELSE 0 END), 0) AS revenue
 		FROM orders o
 		LEFT JOIN order_lines ol ON ol.order_id = o.id
 		LEFT JOIN tickets t      ON t.order_line_id = ol.id
@@ -45,7 +45,7 @@ func (r *analyticsRepository) GetBulkEventStats(ctx context.Context) ([]reposito
 // GetPaidOrderCountForEvent returns the count of paid/completed orders for a given event.
 func (r *analyticsRepository) GetPaidOrderCountForEvent(ctx context.Context, eventID uuid.UUID) (int, error) {
 	var count int
-	query := `SELECT COUNT(*) FROM orders WHERE event_id = $1 AND status IN ('paid', 'completed')`
+	query := `SELECT COUNT(*) FROM orders WHERE event_id = $1 AND status::text IN ('paid', 'confirmed', 'completed')`
 	if err := r.db.GetContext(ctx, &count, query, eventID); err != nil {
 		return 0, fmt.Errorf("analyticsRepository.GetPaidOrderCountForEvent: %w", err)
 	}
@@ -61,7 +61,7 @@ func (r *analyticsRepository) GetSalesAnalytics(ctx context.Context, start, end 
 			COUNT(*)                                 AS order_count,
 			COALESCE(SUM(total_amount), 0)           AS total_revenue
 		FROM orders
-		WHERE status IN ('confirmed', 'completed', 'paid')
+		WHERE status::text IN ('paid', 'confirmed', 'completed')
 			AND created_at >= $1
 			AND created_at <= $2
 		GROUP BY DATE(created_at)
@@ -80,7 +80,7 @@ func (r *analyticsRepository) GetSalesAnalytics(ctx context.Context, start, end 
 			COUNT(*)                       AS total_orders,
 			COALESCE(SUM(total_amount), 0) AS total_revenue
 		FROM orders
-		WHERE status IN ('confirmed', 'completed', 'paid')
+		WHERE status::text IN ('paid', 'confirmed', 'completed')
 			AND created_at >= $1
 			AND created_at <= $2`
 	var summary repositories.SalesSummary
@@ -106,7 +106,7 @@ func (r *analyticsRepository) GetUserAnalytics(ctx context.Context, start, end t
 			COUNT(*) FILTER (WHERE email_verified = true)                           AS email_verified_count,
 			COUNT(*) FILTER (WHERE phone_verified = true)                           AS phone_verified_count,
 			(SELECT COUNT(DISTINCT user_id) FROM orders
-			 WHERE status IN ('paid','completed') AND user_id IS NOT NULL)           AS buyer_count
+			 WHERE status::text IN ('paid','confirmed','completed') AND user_id IS NOT NULL) AS buyer_count
 		FROM users`, start, end); err != nil {
 		return nil, fmt.Errorf("analyticsRepository.GetUserAnalytics summary: %w", err)
 	}
