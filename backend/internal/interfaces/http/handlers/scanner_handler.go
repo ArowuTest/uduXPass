@@ -208,7 +208,7 @@ func (h *ScannerHandler) StartSession(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	c.JSON(http.StatusCreated, gin.H{
 		"success": true,
 		"data":    session,
 		"message": "Session started successfully",
@@ -414,9 +414,11 @@ func (h *ScannerHandler) GetCurrentSession(c *gin.Context) {
 
 	session, err := h.repoManager.ScannerUsers().GetActiveSession(c.Request.Context(), scannerID.(uuid.UUID))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"success": false,
-			"message": "No active session found",
+		// No active session is a valid state - return 200 with null data
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"data":    nil,
+			"message": "No active session",
 		})
 		return
 	}

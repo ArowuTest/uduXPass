@@ -464,6 +464,7 @@ func (s *Server) setupRoutes() {
 			adminAuth := admin.Group("/auth")
 			{
 				adminAuth.POST("/login", s.adminHandler.Login)
+				adminAuth.POST("/refresh", s.adminHandler.RefreshToken)
 			}
 
 			// Admin auth protected routes (token required)

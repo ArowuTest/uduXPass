@@ -93,6 +93,35 @@ func (h *AdminHandlerExtended) Login(c *gin.Context) {
 	})
 }
 
+// RefreshToken handles admin token refresh requests
+func (h *AdminHandlerExtended) RefreshToken(c *gin.Context) {
+	var req struct {
+		RefreshToken string `json:"refresh_token" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "Invalid request",
+			"message": err.Error(),
+		})
+		return
+	}
+	refreshReq := &admin.RefreshTokenRequest{
+		RefreshToken: req.RefreshToken,
+	}
+	response, err := h.adminAuthService.RefreshToken(c.Request.Context(), refreshReq)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"error":   "Token refresh failed",
+			"message": err.Error(),
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    response,
+	})
+}
+
 // Event Management Methods
 
 func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
