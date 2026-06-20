@@ -216,6 +216,23 @@ func repairSchema(dsn string) error {
 			('Other','other','📅','#B8B8D1',6)
 		ON CONFLICT (slug) DO NOTHING`,
 
+		// system_settings table (required by SystemSettingsRepository)
+		`CREATE TABLE IF NOT EXISTS system_settings (
+			key         VARCHAR(255) PRIMARY KEY,
+			value       TEXT         NOT NULL DEFAULT '',
+			description TEXT,
+			updated_at  TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+		)`,
+		`INSERT INTO system_settings (key, value, description) VALUES
+			('maintenance_mode',       'false',                'Set to true to enable maintenance mode'),
+			('max_tickets_per_order',  '10',                   'Maximum tickets a single user can buy per order'),
+			('booking_fee_percentage', '2.5',                  'Platform booking fee as a percentage of order total'),
+			('support_email',          'support@uduxpass.com', 'Customer support email address'),
+			('currency',               'NGN',                  'Default currency for all transactions'),
+			('paystack_enabled',       'true',                 'Enable Paystack payment gateway'),
+			('momo_enabled',           'true',                 'Enable MoMo payment gateway')
+		ON CONFLICT (key) DO NOTHING`,
+
 		// ── Admin user: tunde@uduxpass.com / Admin@123 ────────────────────
 		// Hash: bcrypt cost 10 of "Admin@123"
 		`INSERT INTO admin_users (id, email, password_hash, first_name, last_name, role,
