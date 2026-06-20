@@ -40,7 +40,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   });
   const adminToken = useAuthStore(state => state.adminToken);
 
+  // Rehydrate adminToken from cookie on mount (covers direct navigation / page refresh).
+  // The middleware already validated the cookie server-side, so if the cookie exists and
+  // the Zustand store is empty we can trust it and restore the session.
   useEffect(() => {
+    if (!adminToken && typeof document !== "undefined") {
+      const match = document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/);
+      if (match?.[1]) {
+        useAuthStore.getState().setAdminToken(match[1]);
+        return; // store update will re-run this effect with the token set
+      }
+    }
     if (!adminToken && pathname !== "/admin/login") {
       router.push("/admin/login");
     }
