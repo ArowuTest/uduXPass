@@ -938,7 +938,7 @@ func (h *AdminHandlerExtended) GetSalesAnalytics(c *gin.Context) {
 	salesResult, err := h.analyticsRepo.GetSalesAnalytics(ctx, startDate, endDate)
 	if err != nil {
 		log.Printf("error: GetSalesAnalytics err=%v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch sales analytics"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch sales analytics", "detail": err.Error()})
 		return
 	}
 
@@ -980,7 +980,7 @@ func (h *AdminHandlerExtended) GetUserAnalytics(c *gin.Context) {
 	userResult, err := h.analyticsRepo.GetUserAnalytics(ctx, startDate, endDate)
 	if err != nil {
 		log.Printf("error: GetUserAnalytics err=%v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch user analytics"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch user analytics", "detail": err.Error()})
 		return
 	}
 
