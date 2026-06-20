@@ -37,7 +37,8 @@ const nextConfig: NextConfig = {
               // Images: self, data URIs (QR codes), blob (camera), approved CDNs
               "img-src 'self' data: blob: https://images.unsplash.com https://res.cloudinary.com https://storage.googleapis.com",
               // API calls + Paystack payment page
-              "connect-src 'self' https://api.uduxpass.com https://*.paystack.com wss://api.uduxpass.com",
+              // Includes both the Render deployment URL and the future custom domain
+              "connect-src 'self' https://uduxpass-api.onrender.com https://api.uduxpass.com https://*.paystack.com wss://uduxpass-api.onrender.com wss://api.uduxpass.com",
               // Paystack embedded checkout + Google Maps embed (FE-009)
               "frame-src https://checkout.paystack.com https://maps.google.com https://www.google.com",
               "media-src 'none'",

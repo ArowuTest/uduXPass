@@ -266,9 +266,20 @@ func (s *Server) setupMiddleware() {
 		allowOrigin := ""
 		if s.config.CORSAllowedOrigins != "" {
 			// Explicit whitelist from env var (comma-separated)
+			// A single "*" entry means allow all origins (useful for public APIs)
 			allowedOrigins := strings.Split(s.config.CORSAllowedOrigins, ",")
 			for _, allowed := range allowedOrigins {
-				if strings.TrimSpace(allowed) == origin {
+				trimmed := strings.TrimSpace(allowed)
+				if trimmed == "*" {
+					// Wildcard: reflect the request origin (enables credentials support)
+					if origin != "" {
+						allowOrigin = origin
+					} else {
+						allowOrigin = "*"
+					}
+					break
+				}
+				if trimmed == origin {
 					allowOrigin = origin
 					break
 				}
@@ -305,11 +316,14 @@ func (s *Server) setupMiddleware() {
 			if c.Request.Header.Get("Access-Control-Request-Private-Network") == "true" {
 				c.Writer.Header().Set("Access-Control-Allow-Private-Network", "true")
 			}
-
-			// Only set Allow-Credentials if not using wildcard
+			// Allow-Credentials: only when a specific origin is reflected (not raw *)
 			if allowOrigin != "*" {
 				c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
 			}
+		}
+		// HSTS — tell browsers to always use HTTPS (1 year)
+		if s.config.Environment == "production" || s.config.Environment == "staging" {
+			c.Writer.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 
 		// Handle preflight requests
