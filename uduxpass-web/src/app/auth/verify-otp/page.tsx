@@ -68,6 +68,10 @@ function VerifyOTPPageInner() {
       const res = await authApi.verifyOTP(normalized, otp);
       const { access_token, refresh_token } = res.data.data;
       setTokens(access_token, refresh_token);
+      // Write access_token cookie so Edge Middleware can protect /dashboard etc.
+      // (mirrors email/admin login — phone login previously skipped this).
+      const maxAge = 24 * 60 * 60;
+      document.cookie = `access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
       toast.success("Verified!");
       router.push(ROUTES.DASHBOARD);
     } catch (err: any) {

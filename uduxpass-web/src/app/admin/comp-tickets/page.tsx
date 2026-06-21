@@ -1,0 +1,207 @@
+"use client";
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+import { useEffect, useState } from "react";
+import { adminApi } from "@/api";
+import { toast } from "sonner";
+
+interface AllocResult {
+  total: number;
+  issued: number;
+  skipped: number;
+  failed: number;
+  results: { phone: string; status: string; message?: string }[];
+}
+
+export default function CompTicketsPage() {
+  const [events, setEvents] = useState<any[]>([]);
+  const [eventId, setEventId] = useState("");
+  const [tiers, setTiers] = useState<any[]>([]);
+  const [tierId, setTierId] = useState("");
+  const [numbersText, setNumbersText] = useState("");
+  const [note, setNote] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<AllocResult | null>(null);
+
+  useEffect(() => {
+    adminApi
+      .getEvents({ limit: 100 })
+      .then((res) => {
+        const d = res.data?.data;
+        setEvents(Array.isArray(d) ? d : d?.events ?? d?.items ?? []);
+      })
+      .catch(() => toast.error("Failed to load events"));
+  }, []);
+
+  useEffect(() => {
+    if (!eventId) {
+      setTiers([]);
+      setTierId("");
+      return;
+    }
+    adminApi
+      .getEventTiers(eventId)
+      .then((res) => {
+        const d = res.data?.data;
+        const list = Array.isArray(d) ? d : d?.tiers ?? d?.items ?? [];
+        setTiers(list);
+        setTierId(list[0]?.id ?? "");
+      })
+      .catch(() => toast.error("Failed to load ticket tiers"));
+  }, [eventId]);
+
+  // Accept newline-, comma-, space-, or semicolon-separated numbers.
+  const parseNumbers = (raw: string): string[] =>
+    Array.from(
+      new Set(
+        raw
+          .split(/[\s,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    );
+
+  const numbers = parseNumbers(numbersText);
+
+  const handleSubmit = async () => {
+    if (!eventId || !tierId) {
+      toast.error("Select an event and ticket tier");
+      return;
+    }
+    if (numbers.length === 0) {
+      toast.error("Enter at least one phone number");
+      return;
+    }
+    setLoading(true);
+    setResult(null);
+    try {
+      const res = await adminApi.allocateCompTickets(eventId, {
+        ticket_tier_id: tierId,
+        phone_numbers: numbers,
+        note: note || undefined,
+      });
+      const data: AllocResult = res.data?.data ?? res.data;
+      setResult(data);
+      toast.success(`Issued ${data.issued} of ${data.total} free tickets`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error ?? "Allocation failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="max-w-2xl mx-auto p-6 space-y-6">
+      <div>
+        <h1 className="text-2xl font-black">Free Ticket Allocation</h1>
+        <p className="text-sm text-[var(--color-text-muted)] mt-1">
+          Issue complimentary tickets to a list of mobile numbers (e.g. a partner
+          like MTN sponsoring free entry). Recipients log in with their number and an
+          OTP to see the ticket on their dashboard.
+        </p>
+      </div>
+
+      <div className="space-y-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-1)] p-5">
+        <div>
+          <label className="block text-sm font-medium mb-1.5">Event</label>
+          <select
+            value={eventId}
+            onChange={(e) => setEventId(e.target.value)}
+            className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2.5 text-sm"
+          >
+            <option value="">Select an event…</option>
+            {events.map((ev) => (
+              <option key={ev.id} value={ev.id}>
+                {ev.name ?? ev.title}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium mb-1.5">Ticket Tier</label>
+          <select
+            value={tierId}
+            onChange={(e) => setTierId(e.target.value)}
+            disabled={!eventId || tiers.length === 0}
+            className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2.5 text-sm disabled:opacity-50"
+          >
+            {tiers.length === 0 && <option value="">No tiers</option>}
+            {tiers.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} {t.quota != null ? `(${(t.quota ?? 0) - (t.sold ?? 0)} left)` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium mb-1.5">
+            Mobile numbers{" "}
+            <span className="text-[var(--color-text-muted)] font-normal">
+              ({numbers.length} unique)
+            </span>
+          </label>
+          <textarea
+            value={numbersText}
+            onChange={(e) => setNumbersText(e.target.value)}
+            rows={8}
+            placeholder={"08031234567\n08123456789\n+2348099999999"}
+            className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2.5 text-sm font-mono"
+          />
+          <p className="text-xs text-[var(--color-text-muted)] mt-1">
+            One per line, or separated by commas/spaces. Duplicates are ignored.
+          </p>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium mb-1.5">Note (optional)</label>
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="e.g. MTN subscriber promo"
+            className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2.5 text-sm"
+          />
+        </div>
+
+        <button
+          onClick={handleSubmit}
+          disabled={loading || !eventId || !tierId || numbers.length === 0}
+          className="w-full rounded-xl bg-[var(--color-primary)] text-[var(--color-primary-fg)] font-bold py-3 text-sm disabled:opacity-50"
+        >
+          {loading ? "Allocating…" : `Allocate ${numbers.length} free ticket(s)`}
+        </button>
+      </div>
+
+      {result && (
+        <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-1)] p-5">
+          <div className="flex gap-4 text-sm font-medium mb-3">
+            <span>Total: {result.total}</span>
+            <span className="text-green-500">Issued: {result.issued}</span>
+            <span className="text-amber-500">Skipped: {result.skipped}</span>
+            <span className="text-red-500">Failed: {result.failed}</span>
+          </div>
+          <div className="max-h-64 overflow-auto text-xs font-mono space-y-1">
+            {result.results.map((r, i) => (
+              <div key={i} className="flex justify-between gap-2">
+                <span>{r.phone}</span>
+                <span
+                  className={
+                    r.status === "issued"
+                      ? "text-green-500"
+                      : r.status === "skipped_duplicate"
+                        ? "text-amber-500"
+                        : "text-red-500"
+                  }
+                >
+                  {r.status}
+                  {r.message ? ` — ${r.message}` : ""}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -54,6 +54,11 @@ function CheckoutPageInner() {
   const [error, setError] = useState("");
   const [eventData, setEventData] = useState<any>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
+  // Authoritative amounts from the backend once the order is created. The backend
+  // adds the platform booking fee, so the charged total differs from the client
+  // subtotal — surface it rather than quoting a lower number.
+  const [orderTotal, setOrderTotal] = useState<number | null>(null);
+  const [orderFee, setOrderFee] = useState<number>(0);
   // FE-010: hold server's expires_at (ms epoch) for accurate countdown
   const [orderExpiresAt, setOrderExpiresAt] = useState<number | null>(null);
   const { remaining, formatted, expired } = useCountdown(orderExpiresAt);
@@ -139,6 +144,11 @@ function CheckoutPageInner() {
       const res = await ordersApi.create({ event_id: eventId, items });
       const orderData = res.data.data;
       setOrderId(orderData.id);
+      // Capture authoritative total + booking fee from the created order.
+      const srvTotal = orderData.total_amount ?? orderData.order?.total_amount ?? null;
+      const srvFee = orderData.order?.booking_fee ?? orderData.booking_fee ?? (srvTotal != null ? srvTotal - totalAmount : 0);
+      if (srvTotal != null) setOrderTotal(srvTotal);
+      if (srvFee != null) setOrderFee(srvFee);
       // FE-010: use server expires_at if present, else fall back to 10-min from now
       if (orderData.expires_at) {
         setOrderExpiresAt(new Date(orderData.expires_at).getTime());
@@ -287,9 +297,21 @@ function CheckoutPageInner() {
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between mb-4 text-sm font-medium">
-                    <span className="text-[var(--color-text-muted)]">Amount Due</span>
-                    <span className="font-black text-[var(--color-primary)] text-lg">{formatCurrency(totalAmount)}</span>
+                  <div className="space-y-1.5 mb-4 text-sm">
+                    <div className="flex items-center justify-between text-[var(--color-text-muted)]">
+                      <span>Subtotal</span>
+                      <span>{formatCurrency(totalAmount)}</span>
+                    </div>
+                    {orderFee > 0 && (
+                      <div className="flex items-center justify-between text-[var(--color-text-muted)]">
+                        <span>Booking fee</span>
+                        <span>{formatCurrency(orderFee)}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between pt-1.5 border-t border-[var(--color-border)] font-medium">
+                      <span className="text-[var(--color-text-muted)]">Amount Due</span>
+                      <span className="font-black text-[var(--color-primary)] text-lg">{formatCurrency(orderTotal ?? totalAmount)}</span>
+                    </div>
                   </div>
 
                   {error && <ErrorMessage message={error} />}
@@ -297,7 +319,7 @@ function CheckoutPageInner() {
                   <Button variant="primary" className="w-full" loading={loading} onClick={handlePay}
                     data-testid="pay-now-button"
                     disabled={method === "momo" && !phone}>
-                    Pay {formatCurrency(totalAmount)}
+                    Pay {formatCurrency(orderTotal ?? totalAmount)}
                   </Button>
                 </Card>
               </motion.div>

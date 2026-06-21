@@ -262,6 +262,14 @@ export const adminApi = {
   // Remove event assignment
   unassignEventFromScanner: (scannerId: string, eventId: string) =>
     api.delete(`/admin/scanner-users/${scannerId}/events/${eventId}`),
+
+  // ── Complimentary (free) ticket allocation ──────────────────────────────
+  // List ticket tiers for an event (admin view).
+  getEventTiers: (eventId: string) =>
+    api.get(`/admin/events/${eventId}/ticket-tiers`),
+  // Bulk-allocate free tickets to a list of MSISDNs for a partner event.
+  allocateCompTickets: (eventId: string, data: { ticket_tier_id: string; phone_numbers: string[]; note?: string }) =>
+    api.post(`/admin/events/${eventId}/comp-tickets`, data),
 };
 
 /* ── Scanner endpoints ──────────────────────────────────────────────────── */

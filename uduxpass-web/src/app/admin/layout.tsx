@@ -7,12 +7,13 @@ import { useAuthStore } from "@/store/auth";
 import {
   LayoutDashboard, CalendarDays, ShoppingCart, Users, Scan,
   CreditCard, Building, BarChart3, Settings, LogOut, Menu, X,
-  ChevronRight,
+  ChevronRight, Gift,
 } from "lucide-react";
 
 const NAV = [
   { href: "/admin/dashboard", icon: LayoutDashboard, label: "Dashboard", perm: null },
   { href: "/admin/events",    icon: CalendarDays,    label: "Events",    perm: "events_view" },
+  { href: "/admin/comp-tickets", icon: Gift,         label: "Free Tickets", perm: "events_view" },
   { href: "/admin/orders",    icon: ShoppingCart,    label: "Orders",    perm: "orders_view" },
   { href: "/admin/users",     icon: Users,           label: "Admin Users", perm: "users_view" },
   { href: "/admin/scanner-users", icon: Scan,        label: "Scanner Users", perm: "scanners_view" },
