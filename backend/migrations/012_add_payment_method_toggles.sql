@@ -2,10 +2,12 @@
 -- Created: 2026-02-22
 -- Purpose: Allow admins to enable/disable specific payment methods per event
 
--- Add payment method toggle columns to events table
-ALTER TABLE events 
-ADD COLUMN enable_momo BOOLEAN DEFAULT true,
-ADD COLUMN enable_paystack BOOLEAN DEFAULT true;
+-- Add payment method toggle columns to events table (idempotent — these columns
+-- may already exist via repairSchema or an earlier unrecorded run, so guard with
+-- IF NOT EXISTS to keep re-runs from failing on a drifted migration ledger).
+ALTER TABLE events
+ADD COLUMN IF NOT EXISTS enable_momo BOOLEAN DEFAULT true,
+ADD COLUMN IF NOT EXISTS enable_paystack BOOLEAN DEFAULT true;
 
 -- Update existing events to have both payment methods enabled by default
 UPDATE events 

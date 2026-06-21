@@ -1,9 +1,10 @@
 -- Migration 013: Fix inventory_holds schema
 -- Add order_id column and make session_id nullable
 
--- Add order_id column with foreign key to orders table
+-- Add order_id column with foreign key to orders table (idempotent — guard with
+-- IF NOT EXISTS so a re-run on a drifted ledger doesn't fail on duplicate column).
 ALTER TABLE inventory_holds
-ADD COLUMN order_id UUID REFERENCES orders(id) ON DELETE CASCADE;
+ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES orders(id) ON DELETE CASCADE;
 
 -- Make session_id nullable (it was NOT NULL before)
 ALTER TABLE inventory_holds
