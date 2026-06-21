@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -15,7 +16,7 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 	"github.com/uduxpass/backend/internal/infrastructure/database"
 	"github.com/uduxpass/backend/internal/interfaces/http/server"
 	"github.com/uduxpass/backend/internal/usecases/orders"
@@ -278,6 +279,30 @@ func min(a, b int) int {
 	return b
 }
 
+// isAlreadyAppliedDDLError reports whether a migration error is a benign
+// "object already exists" condition (duplicate column/table/object/etc.). These
+// occur because repairSchema() and historically-unrecorded migration runs add
+// the same objects, leaving schema_migrations out of sync with the live schema.
+// Such errors mean the migration's intent is already satisfied, so it is safe to
+// mark it applied and continue instead of failing the deploy.
+func isAlreadyAppliedDDLError(err error) bool {
+	var pqErr *pq.Error
+	if !errors.As(err, &pqErr) {
+		return false
+	}
+	switch pqErr.Code {
+	case "42701", // duplicate_column
+		"42P07", // duplicate_table
+		"42710", // duplicate_object (incl. constraints, enum values, indexes)
+		"42723", // duplicate_function
+		"42P06", // duplicate_schema
+		"42P04": // duplicate_database
+		return true
+	default:
+		return false
+	}
+}
+
 // runMigrationsCtx applies pending SQL migrations synchronously with a context deadline.
 // Fix #12: called before srv.Start() so the schema is ready before the first request.
 func runMigrationsCtx(ctx context.Context, dsn string) error {
@@ -352,6 +377,17 @@ func runMigrationsCtx(ctx context.Context, dsn string) error {
 			return fmt.Errorf("migration aborted (context deadline): %w", err)
 		}
 		if _, err := db.ExecContext(ctx, string(sqlBytes)); err != nil {
+			// Schema-drift tolerance: repairSchema() and earlier (unrecorded) runs may
+			// have already created objects this migration adds. A "duplicate/already
+			// exists" error therefore means the desired state is present — record the
+			// migration as applied and continue rather than crash-looping in prod.
+			if isAlreadyAppliedDDLError(err) {
+				log.Printf("[migrate] ~ %s already satisfied (idempotent), marking applied: %v", filepath.Base(m.path), err)
+				if _, recErr := db.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", m.version); recErr != nil {
+					log.Printf("[migrate] WARN record %s: %v", m.version, recErr)
+				}
+				continue
+			}
 			if isProductionLike() {
 				return fmt.Errorf("apply %s: %w", m.path, err)
 			}
