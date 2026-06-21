@@ -109,12 +109,15 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		Cost: 12, // ISSUE-024 fix: OWASP 2023 recommends min 12 (~250ms hash time)
 	})
 
-	// Initialize use case services
+	// Initialize use case services.
+	// smsSender is nil until an SMS provider (Termii/vas2nets) is wired; phone
+	// OTPs are written to the server log in the meantime (readable in Render logs).
 	authService := auth.NewAuthService(
 		dbManager.Users(),
 		dbManager.OTPTokens(),
 		jwtService,
 		passwordService,
+		nil,
 	)
 
 	totpIssuer := getEnv("TOTP_ISSUER", "uduXPass")
@@ -423,7 +426,16 @@ func (s *Server) setupRoutes() {
 			auth.POST("/register", s.authHandler.RegisterEmailUser) // alias for /auth/email/register
 			auth.POST("/login", s.authHandler.LoginEmailUser)       // alias for /auth/email/login
 
-			// MoMo authentication
+			// Phone (mobile number) + OTP authentication — generic identity,
+			// independent of MoMo payment. Sign-up and sign-in share this flow.
+			phone := auth.Group("/phone")
+			{
+				phone.POST("/initiate", s.authHandler.InitiatePhoneAuth)
+				phone.POST("/verify", s.authHandler.VerifyPhoneAuth)
+			}
+
+			// MoMo authentication — backwards-compatible aliases for the phone flow
+			// so existing clients keep working.
 			momo := auth.Group("/momo")
 			{
 				momo.POST("/initiate", s.authHandler.InitiateMoMoAuth)

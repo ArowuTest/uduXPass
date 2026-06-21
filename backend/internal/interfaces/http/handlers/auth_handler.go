@@ -91,82 +91,68 @@ func (h *AuthHandler) LoginEmailUser(c *gin.Context) {
 	})
 }
 
-// InitiateMoMoAuth handles MoMo authentication initiation
-func (h *AuthHandler) InitiateMoMoAuth(c *gin.Context) {
-	type InitiateMoMoAuthRequest struct {
+// InitiatePhoneAuth handles mobile-number + OTP sign-in/sign-up initiation.
+// Generic phone identity, independent of MoMo payment. Same entry point for new
+// and returning users — the account is created on first successful verification.
+func (h *AuthHandler) InitiatePhoneAuth(c *gin.Context) {
+	var req struct {
 		Phone string `json:"phone" validate:"required"`
 	}
-
-	var req InitiateMoMoAuthRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Invalid request format",
-			"details": err.Error(),
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
 		return
 	}
-
-	// Validate request
 	if err := validateStruct(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Validation failed",
-			"details": err.Error(),
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "a valid phone number is required"})
 		return
 	}
 
-	// For now, use email-based OTP as a stub
-	// In production, this would integrate with MoMo API
-	err := h.authService.SendOTP(c.Request.Context(), req.Phone+"@momo.temp")
-	if err != nil {
+	if err := h.authService.InitiatePhoneAuth(c.Request.Context(), req.Phone); err != nil {
 		handleError(c, err)
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"message": "OTP sent to phone number",
+		"success": true,
+		"message": "Verification code sent to your phone",
 		"phone":   req.Phone,
 	})
 }
 
-// VerifyMoMoOTP handles MoMo OTP verification
-func (h *AuthHandler) VerifyMoMoOTP(c *gin.Context) {
-	type VerifyMoMoOTPRequest struct {
+// VerifyPhoneAuth verifies the phone OTP and returns an authenticated session
+// (creating the user on first verification), mirroring the email login response.
+func (h *AuthHandler) VerifyPhoneAuth(c *gin.Context) {
+	var req struct {
 		Phone string `json:"phone" validate:"required"`
-		OTP   string `json:"otp" validate:"required"`
+		OTP   string `json:"otp"`
+		Code  string `json:"code"`
 	}
-
-	var req VerifyMoMoOTPRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Invalid request format",
-			"details": err.Error(),
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
 		return
 	}
-
-	// Validate request
-	if err := validateStruct(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Validation failed",
-			"details": err.Error(),
-		})
-		return
+	code := req.OTP
+	if code == "" {
+		code = req.Code
 	}
 
-	// For now, use email-based OTP verification as a stub
-	// In production, this would integrate with MoMo API
-	err := h.authService.VerifyOTP(c.Request.Context(), req.Phone+"@momo.temp", req.OTP)
+	response, err := h.authService.VerifyPhoneAuth(c.Request.Context(), req.Phone, code)
 	if err != nil {
 		handleError(c, err)
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"message": "OTP verified successfully",
-		"phone":   req.Phone,
-	})
+	setRefreshTokenCookie(c, response.RefreshToken)
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
 }
+
+// InitiateMoMoAuth is a backwards-compatible alias for InitiatePhoneAuth so the
+// existing /auth/momo/* routes and frontend keep working. Phone identity and MoMo
+// payment are now separate concerns; both use the same phone-OTP login.
+func (h *AuthHandler) InitiateMoMoAuth(c *gin.Context) { h.InitiatePhoneAuth(c) }
+
+// VerifyMoMoOTP is a backwards-compatible alias for VerifyPhoneAuth.
+func (h *AuthHandler) VerifyMoMoOTP(c *gin.Context) { h.VerifyPhoneAuth(c) }
 
 // RefreshToken handles token refresh.
 // GAP-2: accepts refresh token from HttpOnly cookie (Next.js web) OR JSON body (mobile/scanner).

@@ -12,6 +12,9 @@ type AuthProvider string
 const (
 	AuthProviderEmail AuthProvider = "email"
 	AuthProviderMoMo  AuthProvider = "momo"
+	// AuthProviderPhone is a generic mobile-number + OTP identity, independent of
+	// any payment rail. A phone user may still pay via MoMo, card, etc.
+	AuthProviderPhone AuthProvider = "phone"
 )
 
 // User represents a unified user management entity for all authentication types
@@ -92,6 +95,24 @@ func NewMoMoUser(phone, momoID string) *User {
 		AuthProvider:  AuthProviderMoMo,
 		EmailVerified: false,
 		PhoneVerified: true, // MoMo users are phone verified by default
+		IsActive:      true,
+		Settings:      make(map[string]interface{}),
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+}
+
+// NewPhoneUser creates a new user identified by a mobile number (MSISDN) and
+// authenticated via OTP. This is a generic phone identity, decoupled from MoMo
+// payment. The number is treated as verified once the OTP has been confirmed.
+func NewPhoneUser(phone string) *User {
+	now := time.Now()
+	return &User{
+		ID:            uuid.New(),
+		Phone:         &phone,
+		AuthProvider:  AuthProviderPhone,
+		EmailVerified: false,
+		PhoneVerified: true,
 		IsActive:      true,
 		Settings:      make(map[string]interface{}),
 		CreatedAt:     now,

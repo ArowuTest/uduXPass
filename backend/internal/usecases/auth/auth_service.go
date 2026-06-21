@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +16,13 @@ import (
 	"github.com/uduxpass/backend/pkg/security"
 )
 
+// SMSSender delivers a text message to a phone number. Implementations live in
+// infrastructure (e.g. Termii, vas2nets). A nil sender falls back to logging the
+// message so OTPs can be read from the server log until an SMS provider is wired.
+type SMSSender interface {
+	Send(ctx context.Context, phone, message string) error
+}
+
 // AuthService handles user authentication
 type AuthService struct {
 	userRepo    repositories.UserRepository
@@ -21,14 +30,18 @@ type AuthService struct {
 	jwtService  jwt.Service
 	passwordSvc security.PasswordService
 	otpService  security.OTPService
+	smsSender   SMSSender
 }
 
-// NewAuthService creates a new auth service
+// NewAuthService creates a new auth service. smsSender may be nil, in which case
+// OTP codes are written to the server log (read them from Render logs) until a
+// real SMS provider is configured.
 func NewAuthService(
 	userRepo repositories.UserRepository,
 	otpRepo repositories.OTPTokenRepository,
 	jwtService jwt.Service,
 	passwordSvc security.PasswordService,
+	smsSender SMSSender,
 ) *AuthService {
 	return &AuthService{
 		userRepo:    userRepo,
@@ -36,6 +49,7 @@ func NewAuthService(
 		jwtService:  jwtService,
 		passwordSvc: passwordSvc,
 		otpService:  security.NewOTPService(),
+		smsSender:   smsSender,
 	}
 }
 
@@ -367,4 +381,149 @@ func (s *AuthService) ResetPassword(ctx context.Context, email, otp, newPassword
 	}
 
 	return nil
+}
+
+// ── Phone (MSISDN) + OTP authentication ─────────────────────────────────────
+// A generic mobile-number identity, decoupled from MoMo payment. Signing up and
+// logging in are the same flow: request a code, verify it; the user is created
+// on first successful verification.
+
+var phoneDigitsRe = regexp.MustCompile(`\D`)
+
+// NormalizePhone canonicalises a Nigerian/intl MSISDN to E.164-ish digits.
+// "08031234567" -> "2348031234567"; "+234 803 123 4567" -> "234..."; leaves
+// other international numbers as their digit string.
+func NormalizePhone(raw string) string {
+	digits := phoneDigitsRe.ReplaceAllString(strings.TrimSpace(raw), "")
+	switch {
+	case strings.HasPrefix(digits, "0") && len(digits) == 11:
+		return "234" + digits[1:]
+	case strings.HasPrefix(digits, "234"):
+		return digits
+	default:
+		return digits
+	}
+}
+
+// InitiatePhoneAuth generates and delivers a login OTP for a mobile number.
+// Same entry point for new and returning users.
+func (s *AuthService) InitiatePhoneAuth(ctx context.Context, rawPhone string) error {
+	phone := NormalizePhone(rawPhone)
+	if len(phone) < 10 {
+		return entities.NewValidationError("phone", "a valid mobile number is required")
+	}
+
+	// Basic abuse guard: cap OTP requests per number within a short window.
+	since := time.Now().Add(-10 * time.Minute)
+	if recent, err := s.otpRepo.CountTokensByPhoneAndTimeRange(ctx, phone, since, time.Now()); err == nil && recent >= 5 {
+		return entities.NewValidationError("phone", "too many code requests, please wait a few minutes and try again")
+	}
+
+	code, err := s.otpService.GenerateNumericOTP(6)
+	if err != nil {
+		return fmt.Errorf("failed to generate OTP: %w", err)
+	}
+
+	otpToken := &entities.OTPToken{
+		ID:           uuid.New(),
+		Phone:        phone,
+		Code:         code,
+		Purpose:      entities.OTPPurposeLogin,
+		Status:       entities.OTPStatusPending,
+		ExpiresAt:    time.Now().Add(10 * time.Minute),
+		CreatedAt:    time.Now(),
+		UpdatedAt:    time.Now(),
+		AttemptCount: 0,
+		MaxAttempts:  5,
+	}
+	if err := s.otpRepo.Create(ctx, otpToken); err != nil {
+		return fmt.Errorf("failed to save OTP token: %w", err)
+	}
+
+	message := fmt.Sprintf("Your uduXPass verification code is %s. It expires in 10 minutes.", code)
+	delivered := false
+	if s.smsSender != nil {
+		if sendErr := s.smsSender.Send(ctx, phone, message); sendErr != nil {
+			log.Printf("warn: SMS delivery failed phone=%s err=%v", phone, sendErr)
+		} else {
+			delivered = true
+		}
+	}
+	if !delivered {
+		// Temporary fallback until an SMS provider is integrated: surface the OTP
+		// in the server log so it can be read from Render logs. Remove once SMS is live.
+		log.Printf("[OTP-FALLBACK] phone=%s code=%s purpose=login (no SMS provider configured)", phone, code)
+	}
+
+	return nil
+}
+
+// VerifyPhoneAuth verifies a phone OTP and returns an authenticated session.
+// Creates the user on first successful verification (find-or-create by MSISDN).
+func (s *AuthService) VerifyPhoneAuth(ctx context.Context, rawPhone, code string) (*AuthResponse, error) {
+	phone := NormalizePhone(rawPhone)
+	code = strings.TrimSpace(code)
+	if phone == "" || code == "" {
+		return nil, entities.NewValidationError("otp", "phone and code are required")
+	}
+
+	// Look up the latest active login OTP for THIS phone (scoped — not a global
+	// code lookup) so codes cannot be brute-forced across accounts.
+	otpToken, err := s.otpRepo.GetActiveByPhoneAndPurpose(ctx, phone, entities.OTPPurposeLogin)
+	if err != nil || otpToken == nil {
+		return nil, entities.NewValidationError("otp", "invalid or expired code")
+	}
+	if !otpToken.IsValid() || otpToken.UsedAt != nil {
+		return nil, entities.NewValidationError("otp", "invalid or expired code")
+	}
+
+	// Enforce per-token attempt limit (constant-ish comparison).
+	if otpToken.Code != code {
+		otpToken.IncrementAttempt()
+		if otpToken.AttemptCount >= otpToken.MaxAttempts {
+			otpToken.Status = entities.OTPStatusExpired
+		}
+		_ = s.otpRepo.Update(ctx, otpToken)
+		return nil, entities.NewValidationError("otp", "invalid or expired code")
+	}
+
+	// Success — consume the OTP.
+	otpToken.MarkAsUsed()
+	if err := s.otpRepo.Update(ctx, otpToken); err != nil {
+		return nil, fmt.Errorf("failed to consume OTP: %w", err)
+	}
+
+	// Find-or-create the user by MSISDN.
+	user, err := s.userRepo.GetByPhone(ctx, phone)
+	if err != nil || user == nil {
+		user = entities.NewPhoneUser(phone)
+		if createErr := s.userRepo.Create(ctx, user); createErr != nil {
+			return nil, fmt.Errorf("failed to create user: %w", createErr)
+		}
+	} else {
+		if !user.IsActive {
+			return nil, entities.NewValidationError("account", "Account is deactivated")
+		}
+		if !user.PhoneVerified {
+			user.PhoneVerified = true
+			_ = s.userRepo.Update(ctx, user)
+		}
+		_ = s.userRepo.UpdateLastLogin(ctx, user.ID)
+	}
+
+	accessToken, err := s.jwtService.GenerateAccessToken(user.ID, "user")
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate access token: %w", err)
+	}
+	refreshToken, err := s.jwtService.GenerateRefreshToken(user.ID, "user")
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate refresh token: %w", err)
+	}
+
+	return &AuthResponse{
+		AccessToken:  accessToken,
+		RefreshToken: refreshToken,
+		ExpiresIn:    int64(s.jwtService.AccessTokenTTL().Seconds()),
+		User:         user,
+	}, nil
 }
