@@ -639,7 +639,7 @@ export default function AdminScannersPage() {
 
               {/* Delete Confirm */}
               {modal === "delete" && selected && (
-                <div className="p-6 text-center">
+                <div className="p-6 text-center" data-testid="delete-confirm-modal">
                   <div className="w-14 h-14 rounded-full bg-red-500/15 border border-red-500/30 flex items-center justify-center mx-auto mb-4">
                     <Trash2 className="w-7 h-7 text-red-400" />
                   </div>

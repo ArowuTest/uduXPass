@@ -210,7 +210,8 @@ async function verifyAdminScannerManagementUi(page: Page, runId: string, eventNa
   await expect(scannerRow.getByText(/Active/i)).toBeVisible({ timeout: 15_000 });
 
   await scannerRow.getByTitle("Delete").click();
-  await page.getByRole("button", { name: /^Delete$/i }).click();
+  // Scope to the confirmation modal to avoid matching the icon button in the table row.
+  await page.getByTestId("delete-confirm-modal").getByRole("button", { name: /^Delete$/i }).click();
   // Scope to table cells to avoid false match on a lingering success/delete toast
   // that also contains the username text.
   await expect(page.getByRole("cell", { name: `@${username}` })).toHaveCount(0, { timeout: 30_000 });
