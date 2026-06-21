@@ -68,20 +68,6 @@ func (r *mockTicketRepo) MarkRedeemed(_ context.Context, id uuid.UUID, _ string)
 	return nil
 }
 
-// ─── Stub implementations of interfaces not under test ───────────────────────
-
-type noopScannerUserRepo struct{}
-
-func (noopScannerUserRepo) UpdateSessionStats(_ context.Context, _ uuid.UUID, _, _, _, _ int) error {
-	return nil
-}
-func (noopScannerUserRepo) ValidateTicket(_ context.Context, _ *entities.TicketValidation) error {
-	return nil
-}
-func (noopScannerUserRepo) RecordScan(_ context.Context, _ *entities.TicketValidation) error {
-	return nil
-}
-
 // ─── Helper: build a minimal active ticket ───────────────────────────────────
 
 func makeActiveTicket(eventID uuid.UUID) *entities.Ticket {
@@ -228,4 +214,6 @@ func simulateStatusCheck(ticket *entities.Ticket) scanResponse {
 
 // ─── Satisfy unused-import check ─────────────────────────────────────────────
 
-var _ repositories.TicketTierRepository // referenced to keep import live
+// Ensure repositories import is used (TicketTierRepository is a complex interface
+// that confirms the repositories package is reachable from this test package).
+var _ = repositories.TicketTierFilter{}
