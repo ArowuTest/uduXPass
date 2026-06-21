@@ -29,6 +29,7 @@ import (
 	"github.com/uduxpass/backend/internal/interfaces/http/middleware"
 	adminusecase "github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/internal/usecases/auth"
+	"github.com/uduxpass/backend/internal/usecases/comps"
 	"github.com/uduxpass/backend/internal/usecases/events"
 	"github.com/uduxpass/backend/internal/usecases/orders"
 	paymentservice "github.com/uduxpass/backend/internal/usecases/payments"
@@ -66,6 +67,7 @@ type Server struct {
 	orderService       *orders.OrderService
 	paymentService     *paymentservice.PaymentService
 	scannerAuthService *scanner.ScannerAuthService
+	compService        *comps.CompService
 
 	// Middleware
 	rbacMiddleware *middleware.AdminAuthMiddleware
@@ -238,6 +240,18 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager,
 	)
 
+	// Complimentary (free) ticket allocation for partner events (e.g. MTN).
+	// Reuses the RS256 ticket signer so comp tickets scan identically to paid ones.
+	// SMS notifier is nil for now (logs instead); shares the auth phone normaliser.
+	compService := comps.NewCompService(
+		dbManager.Events(),
+		dbManager.TicketTiers(),
+		dbManager.UnitOfWork(),
+		ticketSigner,
+		nil,
+		auth.NormalizePhone,
+	)
+
 	// Set Gin mode based on environment
 	if config.Environment == "production" {
 		gin.SetMode(gin.ReleaseMode)
@@ -267,6 +281,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		orderService:       orderService,
 		paymentService:     paymentService,
 		scannerAuthService: scannerAuthService,
+		compService:        compService,
 		rbacMiddleware:     middleware.NewAdminAuthMiddleware(adminJWTService, dbManager.AdminUsers()),
 		authHandler:        authHandler,
 		adminHandler:       adminHandler,
@@ -575,6 +590,8 @@ func (s *Server) setupRoutes() {
 					{
 						eventsWrite.POST("/events", s.adminHandler.CreateEvent)
 						eventsWrite.PUT("/events/:id", s.adminHandler.UpdateEvent)
+						// Bulk-allocate complimentary tickets to a list of MSISDNs (partner events).
+						eventsWrite.POST("/events/:id/comp-tickets", s.handleAdminAllocateFreeTickets)
 						eventsWrite.POST("/events/:id/ticket-tiers", s.adminHandler.CreateTicketTier)
 						eventsWrite.PATCH("/events/:id/ticket-tiers/:tier_id", s.adminHandler.UpdateTicketTier)
 					}
@@ -1786,6 +1803,58 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 			statusCode = http.StatusBadRequest
 		}
 		c.JSON(statusCode, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
+}
+
+// handleAdminAllocateFreeTickets issues complimentary tickets to a list of mobile
+// numbers for a partner event. Body: { ticket_tier_id, phone_numbers: [...], note? }.
+// Each MSISDN gets a phone-identity account (created if new) and a zero-value comp
+// ticket; recipients log in with their number + OTP to see it on their dashboard.
+func (s *Server) handleAdminAllocateFreeTickets(c *gin.Context) {
+	eventID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid event ID"})
+		return
+	}
+	var body struct {
+		TicketTierID string   `json:"ticket_tier_id" binding:"required"`
+		PhoneNumbers []string `json:"phone_numbers" binding:"required"`
+		Note         string   `json:"note"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ticket_tier_id and phone_numbers are required"})
+		return
+	}
+	tierID, err := uuid.Parse(body.TicketTierID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid ticket_tier_id"})
+		return
+	}
+	if len(body.PhoneNumbers) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "at least one phone number is required"})
+		return
+	}
+	if len(body.PhoneNumbers) > 10000 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "maximum 10,000 numbers per allocation"})
+		return
+	}
+
+	resp, err := s.compService.AllocateFreeTickets(c.Request.Context(), &comps.AllocateRequest{
+		EventID:      eventID,
+		TicketTierID: tierID,
+		PhoneNumbers: body.PhoneNumbers,
+		Note:         body.Note,
+	})
+	if err != nil {
+		statusCode := http.StatusInternalServerError
+		if isNotFoundError(err) {
+			statusCode = http.StatusNotFound
+		} else if isValidationError(err) {
+			statusCode = http.StatusBadRequest
+		}
+		c.JSON(statusCode, gin.H{"error": "could not allocate free tickets"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
