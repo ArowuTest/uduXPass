@@ -265,12 +265,23 @@ export default function AdminScannersPage() {
   };
 
   const handleToggleStatus = async (scanner: ScannerUser) => {
+    const nextStatus = scanner.status === "active" ? "inactive" : "active";
+    // Optimistic update: flip status in local state immediately so the table row
+    // stays visible and the badge updates without a full reload flash.
+    setScanners(prev => prev.map(s => s.id === scanner.id ? { ...s, status: nextStatus } : s));
     try {
-      const nextStatus = scanner.status === "active" ? "inactive" : "active";
       await adminApi.updateScannerStatus(scanner.id, nextStatus);
       toast.success(`Scanner ${nextStatus === "inactive" ? "disabled" : "enabled"}`);
-      loadScanners();
-    } catch { toast.error("Status update failed"); }
+      // Background refresh to sync server state — no loading flash.
+      adminApi.getScannerUsers().then(res => {
+        const items = res.data?.data?.scannerUsers ?? res.data?.data?.scanners ?? res.data?.data ?? [];
+        if (Array.isArray(items)) setScanners(items.map(normalizeScanner));
+      }).catch(() => undefined);
+    } catch {
+      // Revert optimistic update on failure.
+      setScanners(prev => prev.map(s => s.id === scanner.id ? { ...s, status: scanner.status } : s));
+      toast.error("Status update failed");
+    }
   };
 
   const handleDelete = async () => {
