@@ -190,7 +190,10 @@ async function verifyAdminScannerManagementUi(page: Page, runId: string, eventNa
   await page.getByLabel("Email", { exact: true }).fill(`${username}@example.com`);
   await page.locator("select").selectOption("scanner_operator");
   await page.getByRole("button", { name: /^Create$/i }).click();
-  await expect(page.getByText(`@${username}`)).toBeVisible({ timeout: 30_000 });
+  // Use a cell-scoped locator to avoid strict-mode violation when the success
+  // toast ("Scanner @username created") is also present in the DOM at the same
+  // time as the table row cell containing "@username".
+  await expect(page.getByRole("cell", { name: `@${username}` })).toBeVisible({ timeout: 30_000 });
 
   await page.getByPlaceholder(/Search by name or username/i).fill(username);
   const scannerRow = page.locator("tr").filter({ hasText: `@${username}` }).first();
@@ -208,7 +211,9 @@ async function verifyAdminScannerManagementUi(page: Page, runId: string, eventNa
 
   await scannerRow.getByTitle("Delete").click();
   await page.getByRole("button", { name: /^Delete$/i }).click();
-  await expect(page.getByText(`@${username}`)).toHaveCount(0, { timeout: 30_000 });
+  // Scope to table cells to avoid false match on a lingering success/delete toast
+  // that also contains the username text.
+  await expect(page.getByRole("cell", { name: `@${username}` })).toHaveCount(0, { timeout: 30_000 });
 }
 
 async function waitForReturnToOrder(page: Page) {
