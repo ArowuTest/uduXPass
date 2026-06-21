@@ -265,8 +265,10 @@ func (s *AdminAuthService) ChangePassword(ctx context.Context, req *ChangePasswo
 		return fmt.Errorf("failed to hash new password: %w", err)
 	}
 
-	// Update password
+	// Update password and clear the forced-change flag so the admin can resume
+	// normal access. Seeded/default accounts are created with must_change_password=true.
 	admin.PasswordHash = hashedPassword
+	admin.MustChangePassword = false
 	now := time.Now()
 	admin.UpdatedAt = now
 

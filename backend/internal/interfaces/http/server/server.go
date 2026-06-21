@@ -527,6 +527,7 @@ func (s *Server) setupRoutes() {
 			{
 				adminAuthProtected.GET("/me", s.adminHandler.GetProfile)
 				adminAuthProtected.POST("/logout", s.adminHandler.Logout)
+				adminAuthProtected.POST("/change-password", s.handleAdminChangePassword)
 				// TOTP 2FA enrollment endpoints
 				adminAuthProtected.POST("/2fa/enroll", s.handleAdminTOTPEnroll)
 				adminAuthProtected.POST("/2fa/verify-enroll", s.handleAdminTOTPVerifyEnroll)
@@ -817,6 +818,19 @@ func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 				}
 				c.Set("admin_permissions", perms)
 				c.Set("admin", admin)
+
+				// Fix: enforce must_change_password server-side. Seeded/default
+				// accounts (and any admin flagged for reset) must change their
+				// password before doing anything else. Only the change-password
+				// endpoint is reachable until the flag is cleared.
+				if admin.MustChangePassword && !strings.HasSuffix(c.Request.URL.Path, "/change-password") {
+					c.JSON(http.StatusForbidden, gin.H{
+						"error": "password_change_required",
+						"code":  "PASSWORD_CHANGE_REQUIRED",
+					})
+					c.Abort()
+					return
+				}
 			}
 		}
 
@@ -1763,6 +1777,49 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
+}
+
+// handleAdminChangePassword lets an authenticated admin change their own password.
+// The admin ID is taken from the validated token (never the request body) so an
+// admin can only change their own password. Clears must_change_password so the
+// forced-change gate in adminAuthMiddleware is satisfied afterwards.
+func (s *Server) handleAdminChangePassword(c *gin.Context) {
+	adminIDVal, exists := c.Get("admin_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+	adminID, err := uuid.Parse(fmt.Sprintf("%v", adminIDVal))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid admin ID"})
+		return
+	}
+	var body struct {
+		CurrentPassword string `json:"current_password" binding:"required"`
+		NewPassword     string `json:"new_password" binding:"required"`
+		ConfirmPassword string `json:"confirm_password"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "current_password and new_password are required"})
+		return
+	}
+	if body.ConfirmPassword != "" && body.NewPassword != body.ConfirmPassword {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "new passwords do not match"})
+		return
+	}
+	if err := s.adminAuthService.ChangePassword(c.Request.Context(), &adminusecase.ChangePasswordRequest{
+		AdminID:         adminID,
+		CurrentPassword: body.CurrentPassword,
+		NewPassword:     body.NewPassword,
+	}); err != nil {
+		statusCode := http.StatusInternalServerError
+		if isValidationError(err) {
+			statusCode = http.StatusBadRequest
+		}
+		c.JSON(statusCode, gin.H{"error": "could not change password"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "password changed successfully"})
 }
 
 func (s *Server) handleGetOrderTickets(c *gin.Context) {
