@@ -115,6 +115,17 @@ services:
       - key: UPLOAD_DIR
         value: ./uploads
 
+      # ── Redis (optional — enables payment idempotency SET NX guard) ──────────────
+      # Provision a Render Redis instance and paste its Internal URL here.
+      # When unset the DB unique partial index on payments(order_id) is the sole guard.
+      # To enable: uncomment the fromService block and provision uduxpass-redis below.
+      - key: REDIS_URL
+        sync: false
+        # fromService:
+        #   name: uduxpass-redis
+        #   type: redis
+        #   property: connectionString
+
       # ── Rate limiting ──
       - key: BCRYPT_COST
         value: "12"
@@ -133,3 +144,14 @@ databases:
     region: oregon
     plan: starter                     # $7/month with daily backups; use 'free' for dev
     ipAllowList: []                   # Allow only internal Render network (most secure)
+
+# ── Redis (optional — uncomment to provision) ────────────────────────────────
+# Render managed Redis. Uncomment this block, then switch the REDIS_URL env var
+# above from sync:false to fromService to wire it automatically.
+#
+# services:
+#   - type: redis
+#     name: uduxpass-redis
+#     region: oregon
+#     plan: starter                   # $10/month — 25MB RAM, no persistence
+#     ipAllowList: []                 # Internal Render network only

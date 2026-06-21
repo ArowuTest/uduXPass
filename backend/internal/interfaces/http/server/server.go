@@ -34,6 +34,7 @@ import (
 	paymentservice "github.com/uduxpass/backend/internal/usecases/payments"
 	"github.com/uduxpass/backend/internal/usecases/scanner"
 	"github.com/uduxpass/backend/pkg/jwt"
+	"github.com/uduxpass/backend/pkg/redisclient"
 	"github.com/uduxpass/backend/pkg/security"
 	"github.com/uduxpass/backend/pkg/ticketjwt"
 )
@@ -146,6 +147,17 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		CallbackURL:     getEnv("MOMO_CALLBACK_URL", frontendURL+"/api/v1/webhooks/momo"),
 	})
 
+	// Initialize Redis client (optional — degrades gracefully when REDIS_URL is not set).
+	// Used for payment initiation idempotency locks (SET NX).
+	redisClient, redisErr := redisclient.New()
+	if redisErr != nil {
+		log.Printf("WARNING: Redis connection failed: %v — payment idempotency will rely on DB unique index only", redisErr)
+	} else if redisClient == nil {
+		log.Println("INFO: REDIS_URL not set — Redis idempotency guard disabled; DB unique index is active")
+	} else {
+		log.Println("INFO: Redis connected — payment idempotency SET NX guard active")
+	}
+
 	// Load RSA key pair for ticket JWT signing (RS256)
 	// Private key: backend payment service only (signs tickets)
 	// Public key:  scanner service only (verifies, cannot forge)
@@ -169,6 +181,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.UnitOfWork(),
 		emailService,
 		ticketSigner,
+		redisClient, // nil when REDIS_URL is not set; service degrades gracefully
 	)
 
 	scannerAuthService := scanner.NewScannerAuthService(

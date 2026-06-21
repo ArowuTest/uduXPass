@@ -15,6 +15,7 @@ import (
 	"github.com/uduxpass/backend/internal/domain/services"
 	"github.com/uduxpass/backend/internal/infrastructure/payments"
 	"github.com/uduxpass/backend/pkg/qrcode"
+	"github.com/uduxpass/backend/pkg/redisclient"
 	"github.com/uduxpass/backend/pkg/ticketjwt"
 )
 
@@ -33,6 +34,10 @@ type PaymentService struct {
 	qrGenerator       *qrcode.Generator
 	emailService      services.EmailService
 	ticketSigner      *ticketjwt.Signer
+	// redisClient is optional. When non-nil it provides a fast SET NX idempotency
+	// guard before the DB-level unique partial index on payments(order_id).
+	// When nil (Redis not configured) the DB constraint is the sole guard.
+	redisClient       *redisclient.Client
 }
 
 // NewPaymentService creates a new payment service
@@ -49,6 +54,7 @@ func NewPaymentService(
 	unitOfWork repositories.UnitOfWork,
 	emailService services.EmailService,
 	ticketSigner *ticketjwt.Signer,
+	redisClient *redisclient.Client,
 ) *PaymentService {
 	return &PaymentService{
 		paymentRepo:       paymentRepo,
@@ -64,6 +70,7 @@ func NewPaymentService(
 		qrGenerator:       qrcode.NewGenerator(),
 		emailService:      emailService,
 		ticketSigner:      ticketSigner,
+		redisClient:       redisClient,
 	}
 }
 
@@ -91,6 +98,29 @@ type InitiatePaymentResponse struct {
 
 // InitiatePayment initiates payment for an order
 func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePaymentRequest) (*InitiatePaymentResponse, error) {
+	// Redis idempotency guard (first line of defence).
+	// Acquires a SET NX lock keyed on the order ID with a 30-second TTL.
+	// This prevents a double-click or network retry from creating two pending
+	// payment rows before the DB unique partial index can reject the second INSERT.
+	// The lock is released on failure so the user can retry after a genuine error.
+	// When Redis is unavailable (nil client) we fall through to the DB-level guard.
+	var redisLockKey string
+	if s.redisClient != nil {
+		redisLockKey = fmt.Sprintf("payment:initiate:lock:%s", req.OrderID)
+		acquired, lockErr := s.redisClient.SetNX(ctx, redisLockKey, "1", 30*time.Second)
+		if lockErr != nil {
+			// Redis error — log and continue; DB unique index is the fallback.
+			log.Printf("warn: redis idempotency lock failed order=%s err=%v", req.OrderID, lockErr)
+			redisLockKey = "" // don't attempt Del on failure
+		} else if !acquired {
+			return nil, entities.NewBusinessRuleError(
+				"payment_in_progress",
+				"a payment is already being initiated for this order, please wait a moment and try again",
+				nil,
+			)
+		}
+	}
+
 	// Get order
 	order, err := s.orderRepo.GetByID(ctx, req.OrderID)
 	if err != nil {
@@ -180,6 +210,12 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	}
 
 	if err != nil {
+		// Release the Redis idempotency lock so the user can retry.
+		if s.redisClient != nil && redisLockKey != "" {
+			if delErr := s.redisClient.Del(ctx, redisLockKey); delErr != nil {
+				log.Printf("warn: failed to release redis lock key=%s err=%v", redisLockKey, delErr)
+			}
+		}
 		// ISSUE-023 fix: MarkFailed() return value was silently discarded
 		if markErr := payment.MarkFailed(); markErr != nil {
 			// Payment may already be non-pending (e.g., retried) — log and continue

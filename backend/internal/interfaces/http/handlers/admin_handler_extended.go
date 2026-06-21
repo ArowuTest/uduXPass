@@ -14,6 +14,7 @@ import (
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/internal/usecases/events"
+	"github.com/uduxpass/backend/pkg/ttlcache"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -33,6 +34,9 @@ type AdminHandlerExtended struct {
 	tourRepo         repositories.TourRepository
 	analyticsRepo    repositories.AnalyticsRepository
 	settingsRepo     repositories.SystemSettingsRepository
+	// dashboardCache holds the last assembled dashboard payload for up to 15 seconds.
+	// This eliminates 3 DB round-trips on repeated admin dashboard loads.
+	dashboardCache   *ttlcache.Cache
 }
 
 // NewAdminHandlerExtended creates a new extended admin handler.
@@ -65,6 +69,7 @@ func NewAdminHandlerExtended(
 		tourRepo:         tourRepo,
 		analyticsRepo:    analyticsRepo,
 		settingsRepo:     settingsRepo,
+		dashboardCache:   ttlcache.New(15 * time.Second),
 	}
 }
 
@@ -735,41 +740,54 @@ func (h *AdminHandlerExtended) ValidateTicket(c *gin.Context) {
 // Analytics Methods
 
 func (h *AdminHandlerExtended) GetDashboard(c *gin.Context) {
-ctx := c.Request.Context()
+	ctx := c.Request.Context()
 
-// Fetch all dashboard metrics in 3 DB round-trips instead of the previous 21.
-stats, err := h.analyticsRepo.GetDashboardStats(ctx)
-if err != nil {
-c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch dashboard stats", "detail": err.Error()})
-return
-}
-topEvents, err := h.analyticsRepo.GetTopEvents(ctx, 5)
-if err != nil {
-c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch top events", "detail": err.Error()})
-return
-}
-recentOrders, err := h.analyticsRepo.GetRecentOrders(ctx, 5)
-if err != nil {
-c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch recent orders", "detail": err.Error()})
-return
-}
+	const cacheKey = "admin:dashboard"
 
-c.JSON(http.StatusOK, gin.H{
-"success": true,
-"data": gin.H{
-"total_events":          stats.TotalEvents,
-"active_events":         stats.ActiveEvents,
-"total_orders":          stats.TotalOrders,
-"paid_orders":           stats.PaidOrders,
-"total_revenue":         stats.TotalRevenue,
-"total_tickets_sold":    stats.TotalTicketsSold,
-"total_tickets_scanned": stats.TotalTicketsScanned,
-"revenue_this_month":    stats.RevenueThisMonth,
-"orders_this_month":     stats.OrdersThisMonth,
-"top_events":            topEvents,
-"recent_orders":         recentOrders,
-},
-})
+	// Serve from cache if available (TTL = 15 seconds).
+	// The cache is invalidated on any write that changes dashboard metrics
+	// (e.g., new event, new order). For now we rely on TTL expiry; explicit
+	// invalidation can be added later if near-real-time accuracy is required.
+	if cached, ok := h.dashboardCache.Get(cacheKey); ok {
+		c.JSON(http.StatusOK, cached)
+		return
+	}
+
+	// Cache miss — fetch all dashboard metrics in 3 DB round-trips.
+	stats, err := h.analyticsRepo.GetDashboardStats(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch dashboard stats", "detail": err.Error()})
+		return
+	}
+	topEvents, err := h.analyticsRepo.GetTopEvents(ctx, 5)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch top events", "detail": err.Error()})
+		return
+	}
+	recentOrders, err := h.analyticsRepo.GetRecentOrders(ctx, 5)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch recent orders", "detail": err.Error()})
+		return
+	}
+
+	payload := gin.H{
+		"success": true,
+		"data": gin.H{
+			"total_events":          stats.TotalEvents,
+			"active_events":         stats.ActiveEvents,
+			"total_orders":          stats.TotalOrders,
+			"paid_orders":           stats.PaidOrders,
+			"total_revenue":         stats.TotalRevenue,
+			"total_tickets_sold":    stats.TotalTicketsSold,
+			"total_tickets_scanned": stats.TotalTicketsScanned,
+			"revenue_this_month":    stats.RevenueThisMonth,
+			"orders_this_month":     stats.OrdersThisMonth,
+			"top_events":            topEvents,
+			"recent_orders":         recentOrders,
+		},
+	}
+	h.dashboardCache.Set(cacheKey, payload)
+	c.JSON(http.StatusOK, payload)
 }
 
 func (h *AdminHandlerExtended) GetSalesAnalytics(c *gin.Context) {
