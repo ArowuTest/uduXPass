@@ -287,15 +287,29 @@ func (r *ticketTierRepository) List(ctx context.Context, filter repositories.Tic
 		return nil, nil, fmt.Errorf("failed to count ticket tiers: %w", err)
 	}
 
-	// Build ORDER BY clause
-	orderBy := "tt.position ASC, tt.created_at ASC"
-	if filter.SortBy != "" {
-		direction := "ASC"
-		if filter.SortOrder == "desc" {
-			direction = "DESC"
-		}
-		orderBy = fmt.Sprintf("tt.%s %s", filter.SortBy, direction)
+	// Sorting — whitelist permitted columns to prevent SQL injection (Fix #2)
+	sortCol := "tt.position"
+	switch filter.SortBy {
+	case "id":
+		sortCol = "tt.id"
+	case "name":
+		sortCol = "tt.name"
+	case "price":
+		sortCol = "tt.price"
+	case "position":
+		sortCol = "tt.position"
+	case "created_at":
+		sortCol = "tt.created_at"
+	case "updated_at":
+		sortCol = "tt.updated_at"
 	}
+	sortDir := "ASC"
+	if strings.ToUpper(string(filter.SortOrder)) == "ASC" {
+		sortDir = "ASC"
+	} else if strings.ToUpper(string(filter.SortOrder)) == "DESC" {
+		sortDir = "DESC"
+	}
+	orderBy := fmt.Sprintf("%s %s", sortCol, sortDir)
 
 	// Build main query with pagination
 	offset := (filter.Page - 1) * filter.Limit

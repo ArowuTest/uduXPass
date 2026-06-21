@@ -6,8 +6,9 @@
  *   const res = await adminFetch("/api/v1/admin/events");
  *   const res = await adminFetch("/api/v1/admin/settings", { method: "PUT", body: JSON.stringify(data) });
  *
- * Falls back to sessionStorage("adminSession") for page-reload persistence,
- * matching the sessionStorage write done by admin/login on successful auth.
+ * Fix #8: Falls back to admin_access_token cookie for page-reload persistence.
+ * All admin auth state is now consolidated to a single mechanism (cookie + Zustand memory).
+ * sessionStorage and localStorage are no longer used for admin auth.
  */
 
 import { useAuthStore } from "@/store/auth";
@@ -22,15 +23,21 @@ function normalizeApiUrl(url: string): string {
   return `${API_ORIGIN}${canonicalPath}`;
 }
 
-/** Resolve the current admin token from Zustand memory first, then sessionStorage fallback */
+/** Resolve the current admin token from Zustand memory first, then cookie fallback (Fix #8) */
 function getAdminToken(): string | null {
   // Primary: in-memory Zustand store (fastest, most secure)
   const memToken = useAuthStore.getState().adminToken;
   if (memToken) return memToken;
 
-  // Fallback: sessionStorage (survives page refresh within the same browser tab)
-  if (typeof window !== "undefined") {
-    return sessionStorage.getItem("adminSession");
+  // Fix #8: Fallback to admin_access_token cookie — consistent with Edge Middleware
+  if (typeof document !== "undefined") {
+    const match = document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/);
+    const cookieToken = match?.[1] ?? null;
+    if (cookieToken) {
+      // Sync back into Zustand so subsequent calls use the memory path
+      useAuthStore.getState().setAdminToken(cookieToken);
+    }
+    return cookieToken;
   }
   return null;
 }

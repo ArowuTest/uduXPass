@@ -135,7 +135,7 @@ func (s *AuthService) Register(ctx context.Context, req *RegisterRequest) (*Auth
 	return &AuthResponse{
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
-		ExpiresIn:    3600, // 1 hour
+		ExpiresIn:    int64(s.jwtService.AccessTokenTTL().Seconds()), // actual JWT TTL
 		User:         user,
 	}, nil
 }
@@ -200,7 +200,7 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest) (*AuthRespon
 	return &AuthResponse{
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
-		ExpiresIn:    3600, // 1 hour
+		ExpiresIn:    int64(s.jwtService.AccessTokenTTL().Seconds()), // actual JWT TTL
 		User:         user,
 	}, nil
 }
@@ -244,7 +244,7 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (*A
 	return &AuthResponse{
 		AccessToken:  accessToken,
 		RefreshToken: newRefreshToken,
-		ExpiresIn:    3600, // 1 hour
+		ExpiresIn:    int64(s.jwtService.AccessTokenTTL().Seconds()), // actual JWT TTL
 		User:         user,
 	}, nil
 }

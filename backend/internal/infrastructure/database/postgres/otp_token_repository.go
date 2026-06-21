@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -245,15 +246,25 @@ func (r *otpTokenRepository) List(ctx context.Context, filter *repositories.OTPT
 		FROM otp_tokens %s
 	`, whereClause)
 	
-	// Add sorting
+	// Whitelist permitted sort columns to prevent SQL injection (Fix #2)
+	sortCol := "created_at"
 	if filter.SortBy != nil {
-		query += fmt.Sprintf(" ORDER BY %s", *filter.SortBy)
-		if filter.SortOrder != nil {
-			query += " " + *filter.SortOrder
+		switch *filter.SortBy {
+		case "id":
+			sortCol = "id"
+		case "token_type", "purpose":
+			sortCol = "purpose"
+		case "created_at":
+			sortCol = "created_at"
+		case "expires_at":
+			sortCol = "expires_at"
 		}
-	} else {
-		query += " ORDER BY created_at DESC"
 	}
+	sortDir := "DESC"
+	if filter.SortOrder != nil && strings.ToUpper(string(*filter.SortOrder)) == "ASC" {
+		sortDir = "ASC"
+	}
+	query += " ORDER BY " + sortCol + " " + sortDir
 	
 	// Add pagination
 	limit := 20

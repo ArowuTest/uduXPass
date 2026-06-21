@@ -28,7 +28,7 @@ func (h *AdminHandler) Login(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "Invalid request",
-			Message: err.Error(),
+			Message: "internal server error",
 		})
 		return
 	}
@@ -82,7 +82,7 @@ func (h *AdminHandler) ChangePassword(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "Invalid request",
-			Message: err.Error(),
+			Message: "internal server error",
 		})
 		return
 	}
@@ -131,7 +131,7 @@ func (h *AdminHandler) CreateAdmin(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "Invalid request",
-			Message: err.Error(),
+			Message: "internal server error",
 		})
 		return
 	}
@@ -231,7 +231,7 @@ func (h *AdminHandler) UpdateAdmin(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "Invalid request",
-			Message: err.Error(),
+			Message: "internal server error",
 		})
 		return
 	}
@@ -448,7 +448,7 @@ func (h *AdminHandler) RefreshToken(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "Invalid request",
-			Message: err.Error(),
+			Message: "internal server error",
 		})
 		return
 	}

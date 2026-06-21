@@ -236,15 +236,23 @@ func (r *tourRepository) List(ctx context.Context, filter repositories.TourFilte
 		filter.Limit = 20
 	}
 
-	// ORDER BY
-	orderBy := "t.created_at DESC"
-	if filter.SortBy != "" {
-		direction := "ASC"
-		if filter.SortOrder == "desc" {
-			direction = "DESC"
-		}
-		orderBy = fmt.Sprintf("t.%s %s", filter.SortBy, direction)
+	// ORDER BY — whitelist permitted columns to prevent SQL injection (Fix #2)
+	sortCol := "t.created_at"
+	switch filter.SortBy {
+	case "id":
+		sortCol = "t.id"
+	case "name":
+		sortCol = "t.name"
+	case "created_at":
+		sortCol = "t.created_at"
+	case "updated_at":
+		sortCol = "t.updated_at"
 	}
+	sortDir := "DESC"
+	if strings.ToUpper(string(filter.SortOrder)) == "ASC" {
+		sortDir = "ASC"
+	}
+	orderBy := sortCol + " " + sortDir
 
 	offset := (filter.Page - 1) * filter.Limit
 	query := fmt.Sprintf(`SELECT %s FROM tours t WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d`,

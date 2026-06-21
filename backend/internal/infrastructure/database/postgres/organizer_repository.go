@@ -239,15 +239,29 @@ func (r *organizerRepository) List(ctx context.Context, filter repositories.Orga
 		return nil, nil, fmt.Errorf("failed to count organizers: %w", err)
 	}
 	
-	// Build ORDER BY clause
-	orderBy := "created_at DESC"
-	if filter.SortBy != "" {
-		direction := "ASC"
-		if filter.SortOrder == "desc" {
-			direction = "DESC"
-		}
-		orderBy = fmt.Sprintf("%s %s", filter.SortBy, direction)
+	// Sorting — whitelist permitted columns to prevent SQL injection (Fix #2)
+	sortCol := "created_at"
+	switch filter.SortBy {
+	case "id":
+		sortCol = "id"
+	case "name":
+		sortCol = "name"
+	case "email":
+		sortCol = "email"
+	case "created_at":
+		sortCol = "created_at"
+	case "updated_at":
+		sortCol = "updated_at"
+	case "is_active":
+		sortCol = "is_active"
 	}
+	sortDir := "DESC"
+	if strings.ToUpper(string(filter.SortOrder)) == "ASC" {
+		sortDir = "ASC"
+	} else if strings.ToUpper(string(filter.SortOrder)) == "DESC" {
+		sortDir = "DESC"
+	}
+	orderBy := fmt.Sprintf("%s %s", sortCol, sortDir)
 	
 	// Handle pagination defaults
 	if filter.Limit <= 0 {

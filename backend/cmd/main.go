@@ -61,9 +61,24 @@ func main() {
 	}
 	defer func() { _ = dbManager.Close() }()
 
-	// ── Start HTTP server FIRST so health checks pass immediately ─────────
-	// Migrations and schema repair run in a background goroutine so that
-	// Render / Docker health checks never time out on a fresh database.
+	// ── Run migrations + schema repair BEFORE serving traffic ────────────
+	// Fix #12: migrations run synchronously so the schema is fully up-to-date
+	// before the first request is accepted. A 30-second timeout prevents
+	// indefinite hangs on a cold database; Render health checks start after
+	// the process is up, so a brief startup delay is acceptable.
+	dsn := buildDSN()
+	migrCtx, migrCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer migrCancel()
+	if migrErr := runMigrationsCtx(migrCtx, dsn); migrErr != nil {
+		if environment == "production" {
+			log.Fatalf("FATAL: migrations failed in production: %v", migrErr)
+		}
+		log.Printf("WARNING: migrations failed: %v", migrErr)
+	}
+	if repErr := repairSchema(dsn); repErr != nil {
+		log.Printf("WARNING: schema repair failed: %v", repErr)
+	}
+
 	srv := server.NewServer(config, dbManager)
 
 	addr := fmt.Sprintf("%s:%s", config.Host, config.Port)
@@ -78,26 +93,14 @@ func main() {
 		}
 	}()
 
-	// ── Run migrations + schema repair in background ───────────────────────
+	// ── Background jobs (start after schema is ready) ──────────────────────
 	go func() {
-		dsn := buildDSN()
-		if migrErr := runMigrations(dsn); migrErr != nil {
-			log.Printf("CRITICAL: migrations failed: %v", migrErr)
-			// Do not exit — server is already accepting health checks.
-			// Log the error and continue; operator must investigate.
-		} else {
-			log.Println("[migrations] all migrations applied successfully")
-		}
-		// Schema repair runs in all environments (ensures columns exist)
-		if repErr := repairSchema(dsn); repErr != nil {
-			log.Printf("WARNING: schema repair failed: %v", repErr)
-		}
 		if shouldSeedE2EData() {
 			if seedErr := seedE2EData(dsn); seedErr != nil {
 				log.Printf("WARNING: E2E seed failed: %v", seedErr)
 			}
 		}
-		// ── Start background order-expiry job after schema is ready ──────
+		// ── Start background order-expiry job ────────────────────────────
 		orderSvc := orders.NewOrderService(
 			dbManager.Orders(),
 			dbManager.OrderLines(),
@@ -106,6 +109,7 @@ func main() {
 			dbManager.TicketTiers(),
 			dbManager.Users(),
 			dbManager.UnitOfWork(),
+			dbManager.SystemSettings(), // Fix #4: booking fee
 		)
 		go runOrderExpiryJob(orderSvc)
 		log.Println("[startup] background initialization complete")
@@ -178,6 +182,7 @@ func repairSchema(dsn string) error {
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_first_name VARCHAR(100)`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_last_name VARCHAR(100)`,
 		// orders: payment tracking columns
+		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS booking_fee DECIMAL(10,2) NOT NULL DEFAULT 0`, // Fix #4
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_id VARCHAR(255)`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference VARCHAR(255)`,
 		`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP WITH TIME ZONE`,
@@ -233,29 +238,28 @@ func repairSchema(dsn string) error {
 			('momo_enabled',           'true',                 'Enable MoMo payment gateway')
 		ON CONFLICT (key) DO NOTHING`,
 
-		// ── Admin user: tunde@uduxpass.com / Admin@123 ────────────────────
-		// Hash: bcrypt cost 10 of "Admin@123"
+		// ── Admin user: seed ONCE on first boot only (DO NOTHING on conflict) ──────
+		// Fix #1: DO UPDATE was silently resetting the password on every deploy.
+		// must_change_password=true forces the operator to set a real password
+		// before the account can be used in production.
+		// Hash: bcrypt cost 10 of "Admin@123" (CHANGE IMMEDIATELY AFTER FIRST LOGIN)
 		`INSERT INTO admin_users (id, email, password_hash, first_name, last_name, role,
 			is_active, must_change_password, login_attempts, created_at, updated_at)
 		VALUES ('55555555-5555-5555-5555-555555555555',
 			'tunde@uduxpass.com',
 			'$2a$10$tmacJjLIQB4d/nInSMPtZulK0y4ivOU2LBu0TEiv/1LdQ8oRkL.xy',
-			'Tunde','Adeyemi','super_admin',true,false,0,NOW(),NOW())
-		ON CONFLICT (email) DO UPDATE SET
-			password_hash = '$2a$10$tmacJjLIQB4d/nInSMPtZulK0y4ivOU2LBu0TEiv/1LdQ8oRkL.xy',
-			is_active = true, must_change_password = false,
-			login_attempts = 0, locked_until = NULL, updated_at = NOW()`,
+			'Tunde','Adeyemi','super_admin',true,true,0,NOW(),NOW())
+		ON CONFLICT (email) DO NOTHING`,
 
-		// ── Scanner user: bisi / Scanner@123 ─────────────────────────────
+		// ── Scanner user: seed ONCE on first boot only (DO NOTHING on conflict) ────
+		// Fix #1: same as above — DO NOTHING prevents password reset on every deploy.
+		// Hash: bcrypt cost 10 of "Scanner@123" (CHANGE IMMEDIATELY AFTER FIRST LOGIN)
 		`INSERT INTO scanner_users (id, username, password_hash, name, email, role,
 			status, must_change_password, login_attempts, created_at, updated_at)
 		VALUES ('66666666-6666-6666-6666-666666666666','bisi',
 			'$2a$10$w67rO8jTyEfIKSk8yyM20ONHr0.xtV93PpvmP3uu1J54k293./J3C',
-			'Bisi Okafor','bisi@uduxpass.com','scanner_operator','active',false,0,NOW(),NOW())
-		ON CONFLICT (username) DO UPDATE SET
-			password_hash = '$2a$10$w67rO8jTyEfIKSk8yyM20ONHr0.xtV93PpvmP3uu1J54k293./J3C',
-			status = 'active', must_change_password = false,
-			login_attempts = 0, locked_until = NULL, updated_at = NOW()`,
+			'Bisi Okafor','bisi@uduxpass.com','scanner_operator','active',true,0,NOW(),NOW())
+		ON CONFLICT (username) DO NOTHING`,
 	}
 
 	for _, stmt := range stmts {
@@ -274,8 +278,9 @@ func min(a, b int) int {
 	return b
 }
 
-// runMigrations applies any pending .sql migrations from ./migrations/ directory.
-func runMigrations(dsn string) error {
+// runMigrationsCtx applies pending SQL migrations synchronously with a context deadline.
+// Fix #12: called before srv.Start() so the schema is ready before the first request.
+func runMigrationsCtx(ctx context.Context, dsn string) error {
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return fmt.Errorf("open: %w", err)
@@ -283,7 +288,7 @@ func runMigrations(dsn string) error {
 	defer func() { _ = db.Close() }()
 
 	// Ensure migrations table exists
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    VARCHAR(255) PRIMARY KEY,
 		applied_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 	)`); err != nil {
@@ -291,7 +296,7 @@ func runMigrations(dsn string) error {
 	}
 
 	// Read applied versions
-	rows, err := db.Query("SELECT version FROM schema_migrations")
+	rows, err := db.QueryContext(ctx, "SELECT version FROM schema_migrations")
 	if err != nil {
 		return fmt.Errorf("read migrations: %w", err)
 	}
@@ -342,7 +347,11 @@ func runMigrations(dsn string) error {
 		if err != nil {
 			return fmt.Errorf("read %s: %w", m.path, err)
 		}
-		if _, err := db.Exec(string(sqlBytes)); err != nil {
+		// Check context before each migration
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("migration aborted (context deadline): %w", err)
+		}
+		if _, err := db.ExecContext(ctx, string(sqlBytes)); err != nil {
 			if isProductionLike() {
 				return fmt.Errorf("apply %s: %w", m.path, err)
 			}
@@ -352,7 +361,7 @@ func runMigrations(dsn string) error {
 				log.Printf("[migrate] WARN rollback after %s: %v", filepath.Base(m.path), rollbackErr)
 			}
 		} else {
-			if _, err := db.Exec("INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", m.version); err != nil {
+			if _, err := db.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", m.version); err != nil {
 				log.Printf("[migrate] WARN record %s: %v", m.version, err)
 			} else {
 				log.Printf("[migrate] ✓ %s", filepath.Base(m.path))

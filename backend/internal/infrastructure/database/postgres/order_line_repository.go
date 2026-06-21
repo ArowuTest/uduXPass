@@ -318,15 +318,25 @@ func (r *orderLineRepository) List(ctx context.Context, filter repositories.Orde
 		return nil, nil, fmt.Errorf("failed to count order lines: %w", err)
 	}
 	
-	// Build ORDER BY clause
-	orderBy := "ol.created_at ASC"
-	if filter.SortBy != "" {
-		direction := "ASC"
-		if filter.SortOrder == "desc" {
-			direction = "DESC"
-		}
-		orderBy = fmt.Sprintf("ol.%s %s", filter.SortBy, direction)
+	// Sorting — whitelist permitted columns to prevent SQL injection (Fix #2)
+	sortCol := "ol.created_at"
+	switch filter.SortBy {
+	case "id":
+		sortCol = "ol.id"
+	case "quantity":
+		sortCol = "ol.quantity"
+	case "unit_price":
+		sortCol = "ol.unit_price"
+	case "created_at":
+		sortCol = "ol.created_at"
 	}
+	sortDir := "ASC"
+	if strings.ToUpper(string(filter.SortOrder)) == "ASC" {
+		sortDir = "ASC"
+	} else if strings.ToUpper(string(filter.SortOrder)) == "DESC" {
+		sortDir = "DESC"
+	}
+	orderBy := fmt.Sprintf("%s %s", sortCol, sortDir)
 	
 	// Build main query with pagination
 	offset := (filter.Page - 1) * filter.Limit

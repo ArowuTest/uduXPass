@@ -27,13 +27,15 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // FE: derive adminName at mount via lazy initializer — avoids synchronous setState in effect
+  // Fix #8: adminName derived from JWT cookie payload (no sessionStorage)
   const [adminName] = useState<string>(() => {
-    if (typeof window === "undefined") return "Admin";
+    if (typeof document === "undefined") return "Admin";
     try {
-      const raw = sessionStorage.getItem("adminUser");
-      if (raw) {
-        const u = JSON.parse(raw);
-        return u.firstName || u.first_name || u.email || "Admin";
+      const match = document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/);
+      if (match?.[1]) {
+        // Decode JWT payload (middle segment) — no verification needed here (cosmetic only)
+        const payload = JSON.parse(atob(match[1].split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+        return payload.email || payload.sub || "Admin";
       }
     } catch {}
     return "Admin";
@@ -66,7 +68,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const handleLogout = () => {
     useAuthStore.getState().clearAdmin();
     if (typeof window !== "undefined") {
-      sessionStorage.removeItem("adminUser");
+      // Fix #8: no sessionStorage to clear
       // Clear the admin_access_token cookie so the middleware stops granting access
       document.cookie = "admin_access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict; Secure";
     }

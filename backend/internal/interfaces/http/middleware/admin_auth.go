@@ -13,12 +13,12 @@ import (
 
 // AdminAuthMiddleware handles admin authentication
 type AdminAuthMiddleware struct {
-	jwtService *jwt.JWTService
+	jwtService jwt.Service
 	adminRepo  repositories.AdminUserRepository
 }
 
 // NewAdminAuthMiddleware creates a new admin authentication middleware
-func NewAdminAuthMiddleware(jwtService *jwt.JWTService, adminRepo repositories.AdminUserRepository) *AdminAuthMiddleware {
+func NewAdminAuthMiddleware(jwtService jwt.Service, adminRepo repositories.AdminUserRepository) *AdminAuthMiddleware {
 	return &AdminAuthMiddleware{
 		jwtService: jwtService,
 		adminRepo:  adminRepo,

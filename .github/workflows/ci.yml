@@ -60,6 +60,14 @@ jobs:
 
       - name: Build binary
         run: go build -o /dev/null ./cmd/main.go
+      - name: Security scan (govulncheck)
+        # Fix #11: scan for known vulnerabilities in dependencies and Go stdlib.
+        # Uses continue-on-error so a new CVE doesn't block unrelated PRs;
+        # the step still reports findings in the CI log for triage.
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+        continue-on-error: true
 
   # ── Frontend (Next.js): type-check + lint + build ──────────────────────────
   # Covers: user portal + admin portal (uduxpass-web/)

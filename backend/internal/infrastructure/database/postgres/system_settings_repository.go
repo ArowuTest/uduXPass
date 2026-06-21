@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/jmoiron/sqlx"
@@ -18,28 +17,21 @@ func NewSystemSettingsRepository(db *sqlx.DB) repositories.SystemSettingsReposit
 	return &systemSettingsRepository{db: db}
 }
 
-// GetAll returns all settings as a map of key → decoded value.
-func (r *systemSettingsRepository) GetAll(ctx context.Context) (map[string]interface{}, error) {
+// GetAll returns all settings as a map of key → string value.
+func (r *systemSettingsRepository) GetAll(ctx context.Context) (map[string]string, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT key, value FROM system_settings ORDER BY key`)
 	if err != nil {
 		return nil, fmt.Errorf("systemSettingsRepository.GetAll: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	result := map[string]interface{}{}
+	result := map[string]string{}
 	for rows.Next() {
-		var key string
-		var rawValue []byte
-		if err := rows.Scan(&key, &rawValue); err != nil {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
 			continue
 		}
-		var val interface{}
-		if err := json.Unmarshal(rawValue, &val); err != nil {
-			// Fall back to raw string if value is not valid JSON
-			result[key] = string(rawValue)
-		} else {
-			result[key] = val
-		}
+		result[key] = value
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("systemSettingsRepository.GetAll rows: %w", err)
@@ -48,16 +40,12 @@ func (r *systemSettingsRepository) GetAll(ctx context.Context) (map[string]inter
 }
 
 // Set upserts a single setting by key.
-func (r *systemSettingsRepository) Set(ctx context.Context, key string, value interface{}) error {
-	valBytes, err := json.Marshal(value)
-	if err != nil {
-		return fmt.Errorf("systemSettingsRepository.Set marshal: %w", err)
-	}
-	_, err = r.db.ExecContext(ctx,
+func (r *systemSettingsRepository) Set(ctx context.Context, key string, value string) error {
+	_, err := r.db.ExecContext(ctx,
 		`INSERT INTO system_settings (key, value, updated_at)
 		 VALUES ($1, $2, NOW())
 		 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-		key, valBytes,
+		key, value,
 	)
 	if err != nil {
 		return fmt.Errorf("systemSettingsRepository.Set upsert: %w", err)
@@ -67,7 +55,7 @@ func (r *systemSettingsRepository) Set(ctx context.Context, key string, value in
 
 // SetBulk upserts multiple settings. Each key is upserted individually.
 // For true atomicity, wrap in a UnitOfWork transaction if needed.
-func (r *systemSettingsRepository) SetBulk(ctx context.Context, settings map[string]interface{}) error {
+func (r *systemSettingsRepository) SetBulk(ctx context.Context, settings map[string]string) error {
 	for key, val := range settings {
 		if err := r.Set(ctx, key, val); err != nil {
 			return fmt.Errorf("systemSettingsRepository.SetBulk key=%q: %w", key, err)

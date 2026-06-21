@@ -8,6 +8,15 @@ import (
 	"github.com/google/uuid"
 )
 
+// Audience constants — each token type carries a distinct audience claim so that
+// a user token cannot be replayed as an admin token even if the same secret is used.
+// Fix #6: JWT audience separation.
+const (
+	AudienceUser    = "uduxpass:user"
+	AudienceAdmin   = "uduxpass:admin"
+	AudienceScanner = "uduxpass:scanner"
+)
+
 // Service interface defines JWT operations
 type Service interface {
 	GenerateAccessToken(userID uuid.UUID, role string) (string, error)
@@ -17,6 +26,9 @@ type Service interface {
 	RefreshAccessToken(refreshToken string) (string, error)
 	GetUserIDFromToken(tokenString string) (uuid.UUID, error)
 	GetRoleFromToken(tokenString string) (string, error)
+	// AccessTokenTTL returns the configured access token lifetime.
+	// Used by auth services to populate the expires_in response field accurately.
+	AccessTokenTTL() time.Duration
 }
 
 // JWTService implements the Service interface
@@ -24,7 +36,8 @@ type JWTService struct {
 	secretKey        []byte
 	accessTokenTTL   time.Duration
 	refreshTokenTTL  time.Duration
-	issuer          string
+	issuer           string
+	audience         string // expected audience claim for this service instance
 }
 
 // Claims represents JWT claims with all required fields
@@ -42,7 +55,21 @@ func NewJWTService(secretKey string, accessTTL, refreshTTL time.Duration, issuer
 		secretKey:       []byte(secretKey),
 		accessTokenTTL:  accessTTL,
 		refreshTokenTTL: refreshTTL,
-		issuer:         issuer,
+		issuer:          issuer,
+		audience:        AudienceUser, // default; override via NewJWTServiceWithAudience
+	}
+}
+
+// NewJWTServiceWithAudience creates a JWT service with an explicit audience claim.
+// Use this to create distinct services for admin and scanner tokens so that
+// tokens issued for one principal cannot be accepted by another validator.
+func NewJWTServiceWithAudience(secretKey string, accessTTL, refreshTTL time.Duration, issuer, audience string) Service {
+	return &JWTService{
+		secretKey:       []byte(secretKey),
+		accessTokenTTL:  accessTTL,
+		refreshTokenTTL: refreshTTL,
+		issuer:          issuer,
+		audience:        audience,
 	}
 }
 
@@ -59,6 +86,7 @@ func (j *JWTService) GenerateAccessToken(userID uuid.UUID, role string) (string,
 			NotBefore: jwt.NewNumericDate(time.Now()),
 			Issuer:    j.issuer,
 			Subject:   userID.String(),
+			Audience:  jwt.ClaimStrings{j.audience},
 		},
 	}
 
@@ -79,6 +107,7 @@ func (j *JWTService) GenerateRefreshToken(userID uuid.UUID, role string) (string
 			NotBefore: jwt.NewNumericDate(time.Now()),
 			Issuer:    j.issuer,
 			Subject:   userID.String(),
+			Audience:  jwt.ClaimStrings{j.audience},
 		},
 	}
 
@@ -96,7 +125,7 @@ func (j *JWTService) ValidateRefreshToken(tokenString string) (*Claims, error) {
 	return j.validateToken(tokenString, "refresh")
 }
 
-// validateToken validates a token and checks its type
+// validateToken validates a token and checks its type and audience
 func (j *JWTService) validateToken(tokenString, expectedType string) (*Claims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -116,6 +145,23 @@ func (j *JWTService) validateToken(tokenString, expectedType string) (*Claims, e
 
 	if claims.Type != expectedType {
 		return nil, errors.New("invalid token type")
+	}
+
+	// Fix #6: enforce audience separation — reject tokens issued for a different principal
+	if j.audience != "" {
+		hasAudience := false
+		for _, aud := range claims.Audience {
+			if aud == j.audience {
+				hasAudience = true
+				break
+			}
+		}
+		// Allow tokens with no audience claim for backward compatibility with existing tokens
+		// that were issued before this fix. Once all tokens have rotated (TTL elapsed) this
+		// backward-compat branch can be removed.
+		if !hasAudience && len(claims.Audience) > 0 {
+			return nil, errors.New("token audience mismatch")
+		}
 	}
 
 	return claims, nil
@@ -154,5 +200,10 @@ func (j *JWTService) GetRoleFromToken(tokenString string) (string, error) {
 	}
 
 	return claims.Role, nil
+}
+
+// AccessTokenTTL returns the configured access token lifetime (Fix: expires_in accuracy).
+func (j *JWTService) AccessTokenTTL() time.Duration {
+	return j.accessTokenTTL
 }
 

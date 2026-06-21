@@ -79,7 +79,7 @@ func (h *AdminHandlerExtended) Login(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request",
-			"message": err.Error(),
+			"message": "internal server error",
 		})
 		return
 	}
@@ -108,7 +108,7 @@ func (h *AdminHandlerExtended) RefreshToken(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request",
-			"message": err.Error(),
+			"message": "internal server error",
 		})
 		return
 	}
@@ -119,7 +119,7 @@ func (h *AdminHandlerExtended) RefreshToken(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error":   "Token refresh failed",
-			"message": err.Error(),
+			"message": "internal server error",
 		})
 		return
 	}
@@ -231,7 +231,7 @@ func (h *AdminHandlerExtended) CreateEvent(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request",
-			"message": err.Error(),
+			"message": "internal server error",
 		})
 		return
 	}
@@ -311,7 +311,7 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 		EnablePaystack *bool   `json:"enable_paystack,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
 	if req.Name != nil {
@@ -352,7 +352,7 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 	}
 	event.UpdatedAt = time.Now()
 	if err := h.eventRepo.Update(ctx, event); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update event: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update event"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": event})
@@ -430,7 +430,7 @@ func (h *AdminHandlerExtended) GetEventAnalytics(c *gin.Context) {
 	ctx := c.Request.Context()
 	stats, err := h.eventRepo.GetEventStats(ctx, eventID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get event analytics: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to get event analytics"})
 		return
 	}
 	scanStats, _ := h.scannerUserRepo.GetEventScanStats(ctx, eventID)
@@ -583,7 +583,7 @@ func (h *AdminHandlerExtended) UpdateOrder(c *gin.Context) {
 		Notes  *string `json:"notes,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
 	// Map frontend status values to backend entity statuses
@@ -606,7 +606,7 @@ func (h *AdminHandlerExtended) UpdateOrder(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Order not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update order: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update order"})
 		return
 	}
 	order, _ := h.orderRepo.GetByID(ctx, orderID)
@@ -625,7 +625,7 @@ func (h *AdminHandlerExtended) DeleteOrder(c *gin.Context) {
 		return
 	}
 	if err := h.orderRepo.Delete(c.Request.Context(), orderID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete order: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete order"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Order deleted"})
@@ -756,17 +756,17 @@ func (h *AdminHandlerExtended) GetDashboard(c *gin.Context) {
 	// Cache miss — fetch all dashboard metrics in 3 DB round-trips.
 	stats, err := h.analyticsRepo.GetDashboardStats(ctx)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch dashboard stats", "detail": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch dashboard stats"})
 		return
 	}
 	topEvents, err := h.analyticsRepo.GetTopEvents(ctx, 5)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch top events", "detail": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch top events"})
 		return
 	}
 	recentOrders, err := h.analyticsRepo.GetRecentOrders(ctx, 5)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch recent orders", "detail": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch recent orders"})
 		return
 	}
 
@@ -813,7 +813,7 @@ func (h *AdminHandlerExtended) GetSalesAnalytics(c *gin.Context) {
 	salesResult, err := h.analyticsRepo.GetSalesAnalytics(ctx, startDate, endDate)
 	if err != nil {
 		log.Printf("error: GetSalesAnalytics err=%v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch sales analytics", "detail": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch sales analytics"})
 		return
 	}
 
@@ -855,7 +855,7 @@ func (h *AdminHandlerExtended) GetUserAnalytics(c *gin.Context) {
 	userResult, err := h.analyticsRepo.GetUserAnalytics(ctx, startDate, endDate)
 	if err != nil {
 		log.Printf("error: GetUserAnalytics err=%v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch user analytics", "detail": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch user analytics"})
 		return
 	}
 
@@ -921,7 +921,7 @@ func (h *AdminHandlerExtended) GetScannerUsers(c *gin.Context) {
 func (h *AdminHandlerExtended) CreateScannerUser(c *gin.Context) {
 	var req entities.ScannerCreateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
 
@@ -975,7 +975,7 @@ func (h *AdminHandlerExtended) CreateScannerUser(c *gin.Context) {
 	}
 
 	if err := h.scannerUserRepo.Create(c.Request.Context(), scanner); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create scanner user: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create scanner user"})
 		return
 	}
 
@@ -1034,7 +1034,7 @@ func (h *AdminHandlerExtended) UpdateScannerUser(c *gin.Context) {
 		Status *entities.ScannerStatus `json:"status,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
 	if req.Name != nil {
@@ -1051,7 +1051,7 @@ func (h *AdminHandlerExtended) UpdateScannerUser(c *gin.Context) {
 	}
 	scanner.UpdatedAt = time.Now()
 	if err := h.scannerUserRepo.Update(ctx, scanner); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update scanner user: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update scanner user"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": scanner})
@@ -1067,7 +1067,7 @@ func (h *AdminHandlerExtended) GetScannerUserEvents(c *gin.Context) {
 	}
 	events, err := h.scannerUserRepo.GetAssignedEvents(c.Request.Context(), scannerID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch assigned events: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch assigned events"})
 		return
 	}
 	if events == nil {
@@ -1091,7 +1091,7 @@ func (h *AdminHandlerExtended) AssignScannerUserEvent(c *gin.Context) {
 		EventID string `json:"event_id" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
 	eventID, err := uuid.Parse(req.EventID)
@@ -1109,7 +1109,7 @@ func (h *AdminHandlerExtended) AssignScannerUserEvent(c *gin.Context) {
 		}
 	}
 	if err := h.scannerUserRepo.AssignToEvent(c.Request.Context(), scannerID, eventID, assignedBy); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to assign event: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to assign event"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -1133,7 +1133,7 @@ func (h *AdminHandlerExtended) UnassignScannerUserEvent(c *gin.Context) {
 		return
 	}
 	if err := h.scannerUserRepo.UnassignFromEvent(c.Request.Context(), scannerID, eventID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to unassign event: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to unassign event"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -1150,7 +1150,7 @@ func (h *AdminHandlerExtended) DeleteScannerUser(c *gin.Context) {
 		return
 	}
 	if err := h.scannerUserRepo.Delete(c.Request.Context(), scannerID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete scanner user: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete scanner user"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Scanner user deleted"})
@@ -1184,7 +1184,7 @@ func (h *AdminHandlerExtended) ResetScannerUserPassword(c *gin.Context) {
 	scanner.PasswordHash = string(hashedPassword)
 	scanner.UpdatedAt = time.Now()
 	if err := h.scannerUserRepo.Update(ctx, scanner); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset password: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to reset password"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Password reset successfully"})
@@ -1201,7 +1201,7 @@ func (h *AdminHandlerExtended) UpdateScannerUserStatus(c *gin.Context) {
 		Status entities.ScannerStatus `json:"status" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
 	ctx := c.Request.Context()
@@ -1213,7 +1213,7 @@ func (h *AdminHandlerExtended) UpdateScannerUserStatus(c *gin.Context) {
 	scanner.Status = req.Status
 	scanner.UpdatedAt = time.Now()
 	if err := h.scannerUserRepo.Update(ctx, scanner); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update scanner status: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update scanner status"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": scanner})
@@ -1227,7 +1227,7 @@ func (h *AdminHandlerExtended) GetSettings(c *gin.Context) {
 	settingsMap, err := h.settingsRepo.GetAll(ctx)
 	if err != nil {
 		log.Printf("error: GetSettings err=%v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch settings", "detail": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch settings"})
 		return
 	}
 
@@ -1240,15 +1240,24 @@ func (h *AdminHandlerExtended) GetSettings(c *gin.Context) {
 func (h *AdminHandlerExtended) UpdateSettings(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	var payload map[string]interface{}
-	if err := c.ShouldBindJSON(&payload); err != nil {
+	var rawPayload map[string]interface{}
+	if err := c.ShouldBindJSON(&rawPayload); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
-
+	// Convert all values to strings — settings are stored as plain strings
+	payload := make(map[string]string, len(rawPayload))
+	for k, v := range rawPayload {
+		switch sv := v.(type) {
+		case string:
+			payload[k] = sv
+		default:
+			payload[k] = fmt.Sprintf("%v", v)
+		}
+	}
 	if err := h.settingsRepo.SetBulk(ctx, payload); err != nil {
 		log.Printf("error: UpdateSettings err=%v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save settings", "detail": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save settings"})
 		return
 	}
 
@@ -1273,7 +1282,7 @@ func (h *AdminHandlerExtended) ExportOrders(c *gin.Context) {
 
 	orderRows, err := h.analyticsRepo.ExportOrders(ctx, eventIDPtr)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch orders", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch orders", "message": "internal server error"})
 		return
 	}
 
@@ -1419,7 +1428,7 @@ func (h *AdminHandlerExtended) GetAdminUsers(c *gin.Context) {
 
 	adminUsers, err := h.adminUserRepo.List(ctx, limit, offset)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch admin users: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch admin users"})
 		return
 	}
 
@@ -1508,7 +1517,7 @@ func (h *AdminHandlerExtended) GetProfile(c *gin.Context) {
 
 	response, err := h.adminAuthService.GetAdmin(c.Request.Context(), adminID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get profile", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get profile", "message": "internal server error"})
 		return
 	}
 
@@ -1555,7 +1564,7 @@ func (h *AdminHandlerExtended) CreateTicketTier(c *gin.Context) {
 		SaleEnd     *time.Time `json:"sale_end,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": "bad request"})
 		return
 	}
 
@@ -1587,7 +1596,7 @@ func (h *AdminHandlerExtended) CreateTicketTier(c *gin.Context) {
 	}
 
 	if err := h.ticketTierRepo.Create(ctx, tier); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create ticket tier", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create ticket tier", "message": "internal server error"})
 		return
 	}
 
@@ -1611,7 +1620,7 @@ func (h *AdminHandlerExtended) ListTicketTiers(c *gin.Context) {
 	ctx := c.Request.Context()
 	tiers, err := h.ticketTierRepo.GetByEvent(ctx, eventID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch ticket tiers", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch ticket tiers", "message": "internal server error"})
 		return
 	}
 
@@ -1658,7 +1667,7 @@ func (h *AdminHandlerExtended) UpdateTicketTier(c *gin.Context) {
 		IsActive    *bool      `json:"is_active,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": "bad request"})
 		return
 	}
 
@@ -1670,25 +1679,25 @@ func (h *AdminHandlerExtended) UpdateTicketTier(c *gin.Context) {
 	}
 	if req.Price != nil {
 		if err := tier.UpdatePrice(*req.Price); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 			return
 		}
 	}
 	if req.Quota != nil {
 		if err := tier.SetQuota(*req.Quota); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 			return
 		}
 	}
 	if req.MinPurchase != nil && req.MaxPurchase != nil {
 		if err := tier.SetPurchaseLimits(*req.MinPurchase, *req.MaxPurchase); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 			return
 		}
 	}
 	if req.SaleStart != nil && req.SaleEnd != nil {
 		if err := tier.SetSalePeriod(*req.SaleStart, *req.SaleEnd); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 			return
 		}
 	}
@@ -1702,7 +1711,7 @@ func (h *AdminHandlerExtended) UpdateTicketTier(c *gin.Context) {
 	tier.UpdatedAt = time.Now()
 
 	if err := h.ticketTierRepo.Update(ctx, tier); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update ticket tier", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update ticket tier", "message": "internal server error"})
 		return
 	}
 
@@ -1749,7 +1758,7 @@ func (h *AdminHandlerExtended) DeleteTicketTier(c *gin.Context) {
 	}
 
 	if err := h.ticketTierRepo.Delete(ctx, tierID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete ticket tier", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete ticket tier", "message": "internal server error"})
 		return
 	}
 
@@ -1797,7 +1806,7 @@ type updateTourRequest struct {
 func (h *AdminHandlerExtended) CreateTour(c *gin.Context) {
 	var req createTourRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": "bad request"})
 		return
 	}
 
@@ -1819,7 +1828,7 @@ func (h *AdminHandlerExtended) CreateTour(c *gin.Context) {
 			return
 		}
 		if err := tour.SetDates(sd, ed); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 			return
 		}
 	} else if req.StartDate != nil {
@@ -1832,7 +1841,7 @@ func (h *AdminHandlerExtended) CreateTour(c *gin.Context) {
 	}
 
 	if err := tour.Validate(); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
 
@@ -1841,7 +1850,7 @@ func (h *AdminHandlerExtended) CreateTour(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "A tour with this slug already exists for this organizer"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create tour", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create tour", "message": "internal server error"})
 		return
 	}
 
@@ -1877,7 +1886,7 @@ func (h *AdminHandlerExtended) ListTours(c *gin.Context) {
 
 	tours, pagination, err := h.tourRepo.List(c.Request.Context(), filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list tours", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list tours", "message": "internal server error"})
 		return
 	}
 
@@ -1904,7 +1913,7 @@ func (h *AdminHandlerExtended) GetTour(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Tour not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get tour", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get tour", "message": "internal server error"})
 		return
 	}
 
@@ -1921,7 +1930,7 @@ func (h *AdminHandlerExtended) UpdateTour(c *gin.Context) {
 
 	var req updateTourRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": "bad request"})
 		return
 	}
 
@@ -1931,7 +1940,7 @@ func (h *AdminHandlerExtended) UpdateTour(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Tour not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get tour", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get tour", "message": "internal server error"})
 		return
 	}
 
@@ -1987,7 +1996,7 @@ func (h *AdminHandlerExtended) UpdateTour(c *gin.Context) {
 	}
 
 	if err := tour.Validate(); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
 
@@ -2000,7 +2009,7 @@ func (h *AdminHandlerExtended) UpdateTour(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Tour not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update tour", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update tour", "message": "internal server error"})
 		return
 	}
 
@@ -2020,7 +2029,7 @@ func (h *AdminHandlerExtended) DeleteTour(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Tour not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete tour", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete tour", "message": "internal server error"})
 		return
 	}
 
@@ -2036,7 +2045,7 @@ func (h *AdminHandlerExtended) VerifyUserEmail(c *gin.Context) {
 		return
 	}
 	if err := h.userRepo.VerifyEmail(c.Request.Context(), userID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify email", "message": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to verify email", "message": "internal server error"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Email verified successfully"})

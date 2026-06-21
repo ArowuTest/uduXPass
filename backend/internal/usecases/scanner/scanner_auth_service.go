@@ -30,11 +30,10 @@ type ScannerAuthService struct {
 }
 
 // NewScannerAuthService creates a new scanner authentication service.
-// jwtSecret is used for scanner session JWTs only.
+// jwtService should be created with audience=uduxpass:scanner (Fix #6).
 // ticketVerifier holds the RSA public key for verifying ticket QR code JWTs.
 // The verifier cannot sign — it is safe to run in the scanner service.
-func NewScannerAuthService(repoManager repositories.RepositoryManager, jwtSecret string, ticketVerifier *ticketjwt.Verifier) *ScannerAuthService {
-	jwtService := pkgjwt.NewJWTService(jwtSecret, 15*time.Minute, 7*24*time.Hour, "uduxpass-scanner")
+func NewScannerAuthService(repoManager repositories.RepositoryManager, jwtService pkgjwt.Service, ticketVerifier *ticketjwt.Verifier) *ScannerAuthService {
 	return &ScannerAuthService{
 		repoManager:    repoManager,
 		jwtService:     jwtService,

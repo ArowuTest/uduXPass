@@ -186,7 +186,7 @@ func (s *AdminAuthService) Login(ctx context.Context, req *AdminLoginRequest) (*
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
 		Admin:        admin,
-		ExpiresIn:    3600, // 1 hour
+		ExpiresIn:    int64(s.jwtService.AccessTokenTTL().Seconds()), // actual JWT TTL
 		Permissions:  admin.GetPermissionStrings(),
 	}, nil
 }
@@ -313,7 +313,7 @@ func (s *AdminAuthService) RefreshToken(ctx context.Context, req *RefreshTokenRe
 		AccessToken:  accessToken,
 		RefreshToken: newRefreshToken,
 		Admin:        admin,
-		ExpiresIn:    3600, // 1 hour
+		ExpiresIn:    int64(s.jwtService.AccessTokenTTL().Seconds()), // actual JWT TTL
 		Permissions:  admin.GetPermissionStrings(),
 	}, nil
 }

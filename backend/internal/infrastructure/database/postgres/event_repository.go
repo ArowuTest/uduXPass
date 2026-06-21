@@ -214,12 +214,27 @@ func (r *eventRepository) List(ctx context.Context, filter repositories.EventFil
 
 	query, args := r.buildEventQuery(baseQuery, filter)
 
-	// Add ordering
-	if filter.SortBy != "" {
-		query += fmt.Sprintf(" ORDER BY e.%s %s", filter.SortBy, filter.SortOrder)
-	} else {
-		query += " ORDER BY e.event_date DESC"
+	// Add ordering — whitelist permitted columns to prevent SQL injection (Fix #2)
+	sortCol := "e.event_date"
+	switch filter.SortBy {
+	case "id":
+		sortCol = "e.id"
+	case "title", "name":
+		sortCol = "e.name"
+	case "event_date":
+		sortCol = "e.event_date"
+	case "created_at":
+		sortCol = "e.created_at"
+	case "updated_at":
+		sortCol = "e.updated_at"
+	case "status":
+		sortCol = "e.status"
 	}
+	sortDir := "DESC"
+	if strings.ToUpper(string(filter.SortOrder)) == "ASC" {
+		sortDir = "ASC"
+	}
+	query += " ORDER BY " + sortCol + " " + sortDir
 
 	// Count total records
 	countQuery := "SELECT COUNT(*) FROM events e"

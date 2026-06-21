@@ -273,15 +273,25 @@ func (r *inventoryHoldRepository) List(ctx context.Context, filter repositories.
 		return nil, nil, fmt.Errorf("failed to count inventory holds: %w", err)
 	}
 
-	// Build ORDER BY clause
-	orderBy := "ih.expires_at ASC"
-	if filter.SortBy != "" {
-		direction := "ASC"
-		if filter.SortOrder == "desc" {
-			direction = "DESC"
-		}
-		orderBy = fmt.Sprintf("ih.%s %s", filter.SortBy, direction)
+	// Sorting — whitelist permitted columns to prevent SQL injection (Fix #2)
+	sortCol := "ih.created_at"
+	switch filter.SortBy {
+	case "id":
+		sortCol = "ih.id"
+	case "quantity":
+		sortCol = "ih.quantity"
+	case "created_at":
+		sortCol = "ih.created_at"
+	case "expires_at":
+		sortCol = "ih.expires_at"
 	}
+	sortDir := "DESC"
+	if strings.ToUpper(string(filter.SortOrder)) == "ASC" {
+		sortDir = "ASC"
+	} else if strings.ToUpper(string(filter.SortOrder)) == "DESC" {
+		sortDir = "DESC"
+	}
+	orderBy := fmt.Sprintf("%s %s", sortCol, sortDir)
 
 	// Build main query with pagination
 	offset := (filter.Page - 1) * filter.Limit

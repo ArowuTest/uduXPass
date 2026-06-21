@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,6 +21,7 @@ type OrderService struct {
 	ticketTierRepo    repositories.TicketTierRepository
 	userRepo          repositories.UserRepository
 	unitOfWork        repositories.UnitOfWork
+	settingsRepo      repositories.SystemSettingsRepository // Fix #4: booking fee
 	holdDuration      time.Duration
 }
 
@@ -32,11 +34,13 @@ func NewOrderService(
 	ticketTierRepo repositories.TicketTierRepository,
 	userRepo repositories.UserRepository,
 	unitOfWork repositories.UnitOfWork,
+	settingsRepo repositories.SystemSettingsRepository, // Fix #4: booking fee
 ) *OrderService {
 	return &OrderService{
 		orderRepo:         orderRepo,
 		orderLineRepo:     orderLineRepo,
 		inventoryHoldRepo: inventoryHoldRepo,
+		settingsRepo:      settingsRepo,
 		eventRepo:         eventRepo,
 		ticketTierRepo:    ticketTierRepo,
 		userRepo:          userRepo,
@@ -263,8 +267,22 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		totalAmount += float64(lineItem.Quantity) * ticketTier.Price
 	}
 
-	// Update order total
-	order.TotalAmount = totalAmount
+	// Fix #4: apply booking_fee_percentage from system settings.
+	// Stored as a percentage string (e.g. "2.5" = 2.5%). Defaults to 0 if unset or unparseable.
+	bookingFeePercent := 0.0
+	if s.settingsRepo != nil {
+		if settings, settingsErr := s.settingsRepo.GetAll(tx.Context()); settingsErr == nil {
+			if feeStr, ok := settings["booking_fee_percentage"]; ok && feeStr != "" {
+				if parsed, parseErr := strconv.ParseFloat(feeStr, 64); parseErr == nil && parsed >= 0 {
+					bookingFeePercent = parsed
+				}
+			}
+		}
+	}
+	bookingFee := totalAmount * (bookingFeePercent / 100.0)
+	order.BookingFee = bookingFee
+	order.TotalAmount = totalAmount + bookingFee
+
 	if err := tx.Orders().Update(tx.Context(), order); err != nil {
 		return nil, fmt.Errorf("failed to update order total: %w", err)
 	}

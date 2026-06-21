@@ -206,14 +206,35 @@ export async function syncOfflineValidations(
   for (const validation of unsyncedValidations) {
     try {
       // Try to sync with server
-      await apiValidateFunction(validation.qr_code, validation.session_id);
-      
-      // Mark as synced
+      const result = await apiValidateFunction(validation.qr_code, validation.session_id);
+
+      // Fix #9: treat "already redeemed" as a successful sync, not a failure.
+      // This happens when the same ticket was scanned offline by two different scanners
+      // before connectivity was restored. The first sync wins; subsequent syncs for the
+      // same ticket must still be marked as synced so they are removed from the queue.
+      // The offline record already captured the local scan result faithfully, so the
+      // audit trail is preserved regardless of the server conflict response.
+      const isConflict =
+        result?.already_validated === true ||
+        result?.already_redeemed === true ||
+        (typeof result?.message === 'string' &&
+          /(already|redeemed|duplicate)/i.test(result.message));
+
+      if (isConflict) {
+        console.warn(
+          '[Offline] Conflict on sync (ticket already redeemed server-side) — marking as synced to clear queue:',
+          validation.id
+        );
+      }
+
+      // Mark as synced regardless of conflict — the local record is the source of truth
+      // for the offline audit log; the server conflict is expected and not an error.
       await markValidationSynced(validation.id);
       synced++;
-      
+
       console.log('[Offline] Synced validation:', validation.id);
     } catch (error) {
+      // Only count as failed for genuine network/server errors (5xx, timeouts, auth).
       failed++;
       const errorMsg = error instanceof Error ? error.message : 'Unknown error';
       errors.push(`${validation.qr_code}: ${errorMsg}`);

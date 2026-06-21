@@ -48,6 +48,7 @@ type Order struct {
 
 	Status           OrderStatus    `json:"status" db:"status"`
 	TotalAmount      float64        `json:"total_amount" db:"total_amount"`
+	BookingFee       float64        `json:"booking_fee" db:"booking_fee"`
 	Currency         string         `json:"currency" db:"currency"`
 	PaymentMethod    *PaymentMethod `json:"payment_method,omitempty" db:"payment_method"`
 	PaymentID        *string        `json:"payment_id,omitempty" db:"payment_id"`

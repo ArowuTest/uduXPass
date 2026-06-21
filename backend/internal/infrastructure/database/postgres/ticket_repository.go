@@ -626,14 +626,25 @@ func (r *ticketRepository) List(ctx context.Context, filter repositories.TicketF
 		return nil, nil, fmt.Errorf("failed to count tickets: %w", err)
 	}
 
-	orderBy := "t.created_at ASC"
-	if filter.SortBy != "" {
-		direction := "ASC"
-		if filter.SortOrder == "desc" {
-			direction = "DESC"
-		}
-		orderBy = fmt.Sprintf("t.%s %s", filter.SortBy, direction)
+	// Whitelist permitted sort columns to prevent SQL injection (Fix #2)
+	sortCol := "t.created_at"
+	switch filter.SortBy {
+	case "id":
+		sortCol = "t.id"
+	case "status":
+		sortCol = "t.status"
+	case "created_at":
+		sortCol = "t.created_at"
+	case "updated_at":
+		sortCol = "t.updated_at"
+	case "redeemed_at":
+		sortCol = "t.redeemed_at"
 	}
+	sortDir := "ASC"
+	if strings.ToUpper(string(filter.SortOrder)) == "DESC" {
+		sortDir = "DESC"
+	}
+	orderBy := sortCol + " " + sortDir
 
 	offset := (filter.Page - 1) * filter.Limit
 	query := fmt.Sprintf(`

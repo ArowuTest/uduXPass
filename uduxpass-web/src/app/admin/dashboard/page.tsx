@@ -67,7 +67,11 @@ export default function AdminDashboardPage() {
   useEffect(() => { fetchStats(); }, []);
 
   const handleLogout = () => {
-    localStorage.removeItem("admin_token");
+    // Fix #8: clear Zustand memory + cookie (no localStorage)
+    import("@/store/auth").then(({ useAuthStore }) => useAuthStore.getState().clearAdmin());
+    if (typeof document !== "undefined") {
+      document.cookie = "admin_access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict; Secure";
+    }
     router.push(ROUTES.ADMIN_LOGIN);
   };
 

@@ -351,7 +351,7 @@ export default function AdminScannersPage() {
           ))}
         </nav>
         <div className="p-3 border-t border-[var(--color-border)]">
-          <button onClick={() => { useAuthStore.getState().clearAdmin(); sessionStorage.removeItem("adminUser"); router.push(ROUTES.ADMIN_LOGIN); }}
+          <button onClick={() => { useAuthStore.getState().clearAdmin(); if (typeof document !== "undefined") { document.cookie = "admin_access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict; Secure"; } router.push(ROUTES.ADMIN_LOGIN); }}
             className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors">
             <LogOut className="w-4 h-4" /> Sign Out
           </button>

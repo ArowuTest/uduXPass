@@ -326,15 +326,29 @@ func (r *paymentRepository) List(ctx context.Context, filter repositories.Paymen
 		return nil, nil, fmt.Errorf("failed to count payments: %w", err)
 	}
 
-	// Build ORDER BY clause
-	orderBy := "p.created_at DESC"
-	if filter.SortBy != "" {
-		direction := "ASC"
-		if filter.SortOrder == "desc" {
-			direction = "DESC"
-		}
-		orderBy = fmt.Sprintf("p.%s %s", filter.SortBy, direction)
+	// Sorting — whitelist permitted columns to prevent SQL injection (Fix #2)
+	sortCol := "p.created_at"
+	switch filter.SortBy {
+	case "id":
+		sortCol = "p.id"
+	case "amount":
+		sortCol = "p.amount"
+	case "status":
+		sortCol = "p.status"
+	case "created_at":
+		sortCol = "p.created_at"
+	case "updated_at":
+		sortCol = "p.updated_at"
+	case "provider":
+		sortCol = "p.provider"
 	}
+	sortDir := "DESC"
+	if strings.ToUpper(string(filter.SortOrder)) == "ASC" {
+		sortDir = "ASC"
+	} else if strings.ToUpper(string(filter.SortOrder)) == "DESC" {
+		sortDir = "DESC"
+	}
+	orderBy := fmt.Sprintf("%s %s", sortCol, sortDir)
 
 	// Build main query with pagination
 	offset := (filter.Page - 1) * filter.Limit

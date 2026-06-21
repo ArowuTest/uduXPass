@@ -35,8 +35,7 @@ export default function AdminLoginPage() {
       // server-side. HttpOnly=false intentionally — middleware.ts (Edge runtime) needs to read it.
       const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
       document.cookie = `admin_access_token=${res.data.data.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
-      if (res.data.data.admin && typeof window !== "undefined")
-        sessionStorage.setItem("adminUser", JSON.stringify(res.data.data.admin));
+      // Fix #8: admin user info no longer stored in sessionStorage
       toast.success("Welcome, Admin!");
       router.push(ROUTES.ADMIN_DASHBOARD);
     } catch (err: any) {
@@ -61,8 +60,7 @@ export default function AdminLoginPage() {
       // server-side. HttpOnly=false intentionally — middleware.ts (Edge runtime) needs to read it.
       const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
       document.cookie = `admin_access_token=${res.data.data.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
-      if (res.data.data.admin && typeof window !== "undefined")
-        sessionStorage.setItem("adminUser", JSON.stringify(res.data.data.admin));
+      // Fix #8: admin user info no longer stored in sessionStorage
       toast.success("Welcome, Admin!");
       router.push(ROUTES.ADMIN_DASHBOARD);
     } catch (err: any) {
