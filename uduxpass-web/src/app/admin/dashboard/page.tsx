@@ -190,7 +190,6 @@ export default function AdminDashboardPage() {
                   {loading ? (
                     [1,2,3].map(i => <div key={i} className="h-10 rounded bg-[var(--color-border)] animate-pulse" />)
                   ) : stats?.top_events?.slice(0, 5).map(ev => {
-                    const capacity = ev.tickets_sold || 0;
                     return (
                       <div key={ev.id}>
                         <div className="flex justify-between text-xs mb-1.5">
