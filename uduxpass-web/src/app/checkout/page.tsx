@@ -78,6 +78,9 @@ function CheckoutPageInner() {
         }
         if (!cancelled) {
           setAccessToken(authPayload.access_token);
+          // Keep the access_token cookie in sync so Edge Middleware continues to allow access.
+          const maxAge = 24 * 60 * 60;
+          document.cookie = `access_token=${authPayload.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
           setAuthReady(true);
         }
       } catch {

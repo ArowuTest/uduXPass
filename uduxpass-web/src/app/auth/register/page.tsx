@@ -47,6 +47,10 @@ export default function RegisterPage() {
         throw new Error("Registration response did not include session tokens");
       }
       setTokens(access_token, refresh_token);
+      // GAP-4 (user): Write access_token cookie so Edge Middleware can protect
+      // /dashboard, /orders, /tickets, /checkout routes (mirrors admin login).
+      const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
+      document.cookie = `access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
       toast.success("Account created! Check your email to verify.");
       router.push(ROUTES.DASHBOARD);
     } catch (err: any) {

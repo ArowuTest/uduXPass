@@ -78,6 +78,9 @@ export default function DashboardPage() {
         if (!authPayload?.access_token) throw new Error("missing access token");
         if (!cancelled) {
           setAccessToken(authPayload.access_token);
+          // Keep the access_token cookie in sync so Edge Middleware continues to allow access.
+          const maxAge = 24 * 60 * 60;
+          document.cookie = `access_token=${authPayload.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
           setAuthReady(true);
         }
       } catch {
@@ -109,7 +112,12 @@ export default function DashboardPage() {
     load();
   }, [authReady]);
 
-  const handleLogout = () => { clearTokens(); router.push(ROUTES.HOME); };
+  const handleLogout = () => {
+    clearTokens();
+    // Clear the access_token cookie so the middleware stops granting access to protected routes.
+    document.cookie = "access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict; Secure";
+    router.push(ROUTES.HOME);
+  };
 
   const handleSaveProfile = async () => {
     setSaving(true);
