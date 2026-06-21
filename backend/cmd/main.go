@@ -222,6 +222,13 @@ func repairSchema(dsn string) error {
 			('Other','other','📅','#B8B8D1',6)
 		ON CONFLICT (slug) DO NOTHING`,
 
+		// otp_tokens.token is a legacy NOT NULL column not managed by the active OTP
+		// flow (which keys on `code`). Make it nullable + default so phone/email OTP
+		// inserts don't fail with "null value in column token". Safe: the active
+		// verification path never reads `token`.
+		`ALTER TABLE otp_tokens ALTER COLUMN token DROP NOT NULL`,
+		`ALTER TABLE otp_tokens ALTER COLUMN token SET DEFAULT ''`,
+
 		// system_settings table (required by SystemSettingsRepository)
 		`CREATE TABLE IF NOT EXISTS system_settings (
 			key         VARCHAR(255) PRIMARY KEY,
