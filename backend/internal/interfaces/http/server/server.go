@@ -57,6 +57,8 @@ type Server struct {
 
 	// Services
 	jwtService         jwt.Service
+	adminJWTService    jwt.Service // Fix: admin tokens carry audience=uduxpass:admin
+	scannerJWTService  jwt.Service // Fix: scanner tokens carry audience=uduxpass:scanner
 	passwordService    security.PasswordService
 	authService        *auth.AuthService
 	adminAuthService   *adminusecase.AdminAuthService
@@ -253,6 +255,8 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		router:             gin.New(),
 		dbManager:          dbManager,
 		jwtService:         jwtService,
+		adminJWTService:    adminJWTService,
+		scannerJWTService:  scannerJWTService,
 		passwordService:    passwordService,
 		authService:        authService,
 		adminAuthService:   adminAuthService,
@@ -779,7 +783,10 @@ func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 
 		token := parts[1]
 
-		claims, err := s.jwtService.ValidateAccessToken(token)
+		// Fix: validate with the admin JWT service so the audience claim
+		// (uduxpass:admin) matches. Using s.jwtService (user audience) here
+		// rejected every admin token with "token audience mismatch".
+		claims, err := s.adminJWTService.ValidateAccessToken(token)
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
 			c.Abort()
@@ -795,6 +802,23 @@ func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 		// ISSUE-008 fix: snake_case keys consistent with middleware package
 		c.Set("admin_id", claims.UserID)
 		c.Set("admin_role", claims.Role)
+
+		// Fix (RBAC): load the admin's permissions into context so the
+		// RequirePermission/RequireAnyPermission middlewares can enforce them.
+		// The base inline middleware previously set only admin_role, so every
+		// RBAC-gated route returned 401 (admin_permissions was never present).
+		if adminID, parseErr := uuid.Parse(claims.UserID); parseErr == nil {
+			if admin, getErr := s.dbManager.AdminUsers().GetByID(c.Request.Context(), adminID); getErr == nil {
+				perms := admin.Permissions
+				// Admins created without an explicit permission set (e.g. the seeded
+				// super_admin) fall back to their role's default permission set.
+				if len(perms) == 0 {
+					perms = entities.GetRolePermissions(admin.Role)
+				}
+				c.Set("admin_permissions", perms)
+				c.Set("admin", admin)
+			}
+		}
 
 		c.Next()
 	}
@@ -821,8 +845,10 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 
 		token := parts[1]
 
-		// Validate token
-		claims, err := s.jwtService.ValidateAccessToken(token)
+		// Validate token with the scanner JWT service so the audience claim
+		// (uduxpass:scanner) matches. Using s.jwtService (user audience) here
+		// rejected every scanner token with "token audience mismatch".
+		claims, err := s.scannerJWTService.ValidateAccessToken(token)
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
 			c.Abort()

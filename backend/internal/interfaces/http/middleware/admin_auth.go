@@ -131,9 +131,32 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 	}
 }
 
+// isSuperAdmin returns true when the authenticated admin holds the super_admin
+// role. super_admin bypasses granular permission checks by design (full access).
+// Handles admin_role stored as either entities.AdminRole or a plain string.
+func isSuperAdmin(c *gin.Context) bool {
+	role, exists := c.Get("admin_role")
+	if !exists {
+		return false
+	}
+	switch v := role.(type) {
+	case entities.AdminRole:
+		return v == entities.AdminRoleSuperAdmin
+	case string:
+		return v == string(entities.AdminRoleSuperAdmin)
+	default:
+		return false
+	}
+}
+
 // RequirePermission middleware that requires specific permission
 func (m *AdminAuthMiddleware) RequirePermission(permission entities.AdminPermission) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// super_admin has full access — skip granular permission checks.
+		if isSuperAdmin(c) {
+			c.Next()
+			return
+		}
 		// Check if admin is authenticated
 		permissions, exists := c.Get("admin_permissions")
 		if !exists {
@@ -245,6 +268,11 @@ func (m *AdminAuthMiddleware) RequireAnyRole(roles ...entities.AdminRole) gin.Ha
 // RequireAnyPermission middleware that requires any of the specified permissions
 func (m *AdminAuthMiddleware) RequireAnyPermission(requiredPermissions ...entities.AdminPermission) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// super_admin has full access — skip granular permission checks.
+		if isSuperAdmin(c) {
+			c.Next()
+			return
+		}
 		// Check if admin is authenticated
 		permissions, exists := c.Get("admin_permissions")
 		if !exists {
