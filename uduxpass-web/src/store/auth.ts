@@ -29,10 +29,27 @@ interface AuthState {
   clearTokens:    () => void;
 }
 
+/**
+ * Read a non-HttpOnly cookie value by name. The admin access token is mirrored into
+ * the admin_access_token cookie at login (intentionally readable) so it survives a
+ * full page load / hard refresh — the in-memory fields below are wiped on reload.
+ */
+function readCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const m = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]+)"));
+  return m?.[1] ?? null;
+}
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   accessToken:  null,
   user:         null,
-  adminToken:   null,
+  // Hydrate adminToken from its cookie at store creation so a full-page load of any
+  // /admin/* route has the token synchronously available to route guards and request
+  // headers — without this the empty store caused spurious redirects / 401 logouts on
+  // refresh. (accessToken is intentionally NOT hydrated here: the public Navbar renders
+  // from isAuthenticated(), and seeding it would cause an SSR/client hydration mismatch.
+  // The request interceptor falls back to the access_token cookie for user API calls.)
+  adminToken:   readCookie("admin_access_token"),
   scannerToken: null,
 
   setAccessToken:  (token) => set({ accessToken: token }),

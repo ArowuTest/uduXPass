@@ -151,7 +151,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               {adminName.charAt(0).toUpperCase()}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold truncate" style={{ color: "#f1f5f9" }}>{adminName}</p>
+              <p className="text-sm font-semibold truncate" style={{ color: "#f1f5f9" }} suppressHydrationWarning>{adminName}</p>
               <p className="text-xs" style={{ color: "#475569" }}>Admin</p>
             </div>
           </div>

@@ -40,17 +40,37 @@ export const api: AxiosInstance = axios.create({
 // Admin routes (/admin/*) use adminToken; all other routes use the user accessToken.
 // This prevents admin API calls from accidentally using the user token (which would
 // cause 401 → refresh loop → redirect to /auth/login?session=expired).
+/** Read a non-HttpOnly cookie value by name (client-only). */
+function cookieToken(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const m = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]+)"));
+  return m?.[1] ?? null;
+}
+
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const url = config.url ?? "";
   const isAdminRoute = url.startsWith("/admin/") || url === "/admin";
   if (isAdminRoute) {
-    // For admin routes, prefer adminToken; fall back to accessToken for login endpoint
-    const adminToken = useAuthStore.getState().adminToken;
+    // Prefer the in-memory token; on a full page load / hard refresh the store is
+    // empty, so fall back to the admin_access_token cookie (and backfill the store).
+    // Without this, admin API calls fired from page-mount effects go out unauthenticated,
+    // hit 401, and the response interceptor forces a spurious logout.
+    let adminToken = useAuthStore.getState().adminToken;
+    if (!adminToken) {
+      adminToken = cookieToken("admin_access_token");
+      if (adminToken) useAuthStore.getState().setAdminToken(adminToken);
+    }
     if (adminToken) {
       config.headers.Authorization = `Bearer ${adminToken}`;
     }
   } else {
-    const token = useAuthStore.getState().accessToken;
+    // Same fallback for user routes so a refreshed user page authenticates immediately
+    // instead of relying on a 401 → refresh round-trip.
+    let token = useAuthStore.getState().accessToken;
+    if (!token) {
+      token = cookieToken("access_token");
+      if (token) useAuthStore.getState().setAccessToken(token);
+    }
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
