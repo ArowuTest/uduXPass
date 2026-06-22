@@ -152,17 +152,25 @@ func (v *Verifier) Verify(tokenString string) (*Claims, error) {
 // PublicKeyPEM returns the PEM-encoded RSA public key from a Signer.
 // Use this to distribute the public key to scanner apps.
 func (s *Signer) PublicKeyPEM() (string, error) {
-	pubBytes, err := x509.MarshalPKIXPublicKey(&s.privateKey.PublicKey)
+	return marshalPublicKeyPEM(&s.privateKey.PublicKey)
+}
+
+// PublicKeyPEM returns the PEM-encoded RSA public key held by the Verifier.
+// Scanner apps fetch this to verify ticket QR JWT signatures offline. It is safe to
+// distribute — it is the public half and cannot sign tickets.
+func (v *Verifier) PublicKeyPEM() (string, error) {
+	if v == nil || v.publicKey == nil {
+		return "", errors.New("ticketjwt: verifier has no public key")
+	}
+	return marshalPublicKeyPEM(v.publicKey)
+}
+
+func marshalPublicKeyPEM(pub *rsa.PublicKey) (string, error) {
+	pubBytes, err := x509.MarshalPKIXPublicKey(pub)
 	if err != nil {
 		return "", fmt.Errorf("ticketjwt: failed to marshal public key: %w", err)
 	}
-
-	pemBlock := &pem.Block{
-		Type:  "PUBLIC KEY",
-		Bytes: pubBytes,
-	}
-
-	return string(pem.EncodeToMemory(pemBlock)), nil
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubBytes})), nil
 }
 
 // GenerateKeyPair generates a new RSA-2048 key pair and returns both as PEM strings.

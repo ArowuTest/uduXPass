@@ -414,6 +414,22 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 	return response, nil
 }
 
+// TicketPublicKeyPEM returns the PEM-encoded RSA public key used to verify ticket QR
+// JWTs, so scanner devices can verify signatures offline. Returns "" if unavailable.
+// This is the key actually in use (derived from the configured signer), which is more
+// reliable than reading TICKET_JWT_PUBLIC_KEY_PEM (often unset when the verifier is
+// derived from the private key).
+func (s *ScannerAuthService) TicketPublicKeyPEM() string {
+	if s.ticketVerifier == nil {
+		return ""
+	}
+	pem, err := s.ticketVerifier.PublicKeyPEM()
+	if err != nil {
+		return ""
+	}
+	return pem
+}
+
 // verifyTicketJWT parses and verifies the RS256 signature of a ticket QR code JWT.
 // Uses only the RSA public key — the scanner cannot forge tickets.
 func (s *ScannerAuthService) verifyTicketJWT(tokenString string) (*ticketJWTClaims, error) {

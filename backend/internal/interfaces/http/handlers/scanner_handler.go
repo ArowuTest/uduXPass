@@ -495,11 +495,18 @@ func (h *ScannerHandler) GetEventManifest(c *gin.Context) {
 		}
 	}
 
+	// Public key actually in use (derived from the configured signer); fall back to the
+	// env var for setups that provide the public key directly.
+	publicKey := h.scannerService.TicketPublicKeyPEM()
+	if publicKey == "" {
+		publicKey = os.Getenv("TICKET_JWT_PUBLIC_KEY_PEM")
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
 			"event_id":       eventID.String(),
-			"public_key_pem": os.Getenv("TICKET_JWT_PUBLIC_KEY_PEM"),
+			"public_key_pem": publicKey,
 			"tickets":        tickets,
 			"generated_at":   time.Now().UTC(),
 		},
