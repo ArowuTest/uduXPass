@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -140,16 +141,19 @@ func AuthRateLimit() gin.HandlerFunc {
 // extractClientIP returns the real client IP, respecting X-Forwarded-For
 // and X-Real-IP headers set by trusted proxies/load balancers.
 func extractClientIP(c *gin.Context) string {
-	// X-Forwarded-For can contain a chain: "clientIP, proxy1, proxy2"
+	// X-Forwarded-For is a chain "clientIP, proxy1, proxy2" — the LEFT-MOST entry is the
+	// original client. Previously we keyed on the whole header value, but proxy fleets
+	// (e.g. Render) append a per-request-varying hop, so the full string differed on every
+	// request and per-IP rate limiting never engaged. Key on the client IP only.
 	if xff := c.GetHeader("X-Forwarded-For"); xff != "" {
-		if ip, _, err := net.SplitHostPort(xff); err == nil {
-			return ip
+		first := strings.TrimSpace(strings.Split(xff, ",")[0])
+		if host, _, err := net.SplitHostPort(first); err == nil {
+			return host
 		}
-		// SplitHostPort fails when there's no port — just use the raw value
-		return xff
+		return first
 	}
 	if xri := c.GetHeader("X-Real-IP"); xri != "" {
-		return xri
+		return strings.TrimSpace(xri)
 	}
 	// Fall back to direct connection IP
 	ip, _, err := net.SplitHostPort(c.Request.RemoteAddr)
