@@ -214,7 +214,7 @@ export default async function HomePage() {
                   <div className="mt-4 flex items-center justify-between">
                     <span className="text-lg font-black text-[var(--color-brand-400)]">
                       from {events[0]
-                        ? formatCurrency(events[0].tiers?.[0]?.price ?? 0, events[0].currency)
+                        ? formatCurrency(events[0].min_price ?? events[0].tiers?.[0]?.price ?? 0, events[0].currency)
                         : ""}
                     </span>
                     {(events[0]?.tiers?.[0]?.available ?? 0) > 0 && (
@@ -250,7 +250,7 @@ export default async function HomePage() {
         <div className="space-y-3">
           {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
           {events.map((event: any, idx: number) => {
-            const minPrice = event.tiers?.[0]?.price ?? 0;
+            const minPrice = event.min_price ?? event.tiers?.[0]?.price ?? 0;
             const available = event.tiers?.[0]?.available ?? 0;
             const soldOut = available === 0;
             const slug = event.slug ?? event.id;

@@ -35,14 +35,17 @@ function looksLikeJWT(token: string): boolean {
 }
 
 export function middleware(request: NextRequest): NextResponse {
-  const { pathname } = request.nextUrl;
+  const { pathname, search } = request.nextUrl;
+  // Preserve the full destination (path + query) so e.g. a logged-out buyer who
+  // clicks "Continue to Checkout" returns to /checkout?event_id=…&items=… after login.
+  const fullPath = pathname + search;
 
   // ── Admin route guard ────────────────────────────────────────────────────
   if (ADMIN_ROUTES.test(pathname)) {
     const token = request.cookies.get(COOKIE_ADMIN)?.value ?? "";
     if (!token || !looksLikeJWT(token)) {
       const dest = new URL("/admin/login", request.url);
-      dest.searchParams.set("redirect", pathname);
+      dest.searchParams.set("redirect", fullPath);
       if (token && !looksLikeJWT(token)) {
         dest.searchParams.set("reason", "invalid_token");
       }
@@ -55,7 +58,7 @@ export function middleware(request: NextRequest): NextResponse {
     const token = request.cookies.get(COOKIE_USER)?.value ?? "";
     if (!token || !looksLikeJWT(token)) {
       const dest = new URL("/auth/login", request.url);
-      dest.searchParams.set("redirect", pathname);
+      dest.searchParams.set("redirect", fullPath);
       return addSecurityHeaders(NextResponse.redirect(dest));
     }
   }

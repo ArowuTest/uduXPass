@@ -22,6 +22,15 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  // Honor a ?redirect= target (e.g. the checkout the buyer came from). Only allow
+  // same-site relative paths to avoid open-redirects.
+  const postLoginTarget = (): string => {
+    if (typeof window === "undefined") return ROUTES.DASHBOARD;
+    const r = new URLSearchParams(window.location.search).get("redirect");
+    if (r && r.startsWith("/") && !r.startsWith("//")) return r;
+    return ROUTES.DASHBOARD;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -35,7 +44,7 @@ export default function LoginPage() {
       const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
       document.cookie = `access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
       toast.success("Welcome back!");
-      router.push(ROUTES.DASHBOARD);
+      router.push(postLoginTarget());
     } catch (err: any) {
       setError(err?.response?.data?.message ?? "Invalid email or password");
     } finally {

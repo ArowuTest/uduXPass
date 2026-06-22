@@ -78,7 +78,7 @@ export const ROUTES = {
   TICKET_VIEW:        "/tickets/[id]",
   ticketView:         (id: string) => `/tickets/${id}`,
   ADMIN_LOGIN:        "/admin/login",
-  ADMIN_DASHBOARD:    "/admin",
+  ADMIN_DASHBOARD:    "/admin/dashboard",
   ADMIN_EVENTS:       "/admin/events",
   ADMIN_USERS:        "/admin/users",
   ADMIN_ORDERS:       "/admin/orders",
