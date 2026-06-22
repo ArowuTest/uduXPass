@@ -241,10 +241,18 @@ func ensureSchema(dsn string) error {
 		//   First drop any btree index that would explode on large TEXT values
 		`DROP INDEX IF EXISTS idx_tickets_qr_image_url`,
 		`ALTER TABLE tickets ALTER COLUMN qr_code_image_url TYPE TEXT`,
-		// otp_tokens.token is a legacy NOT NULL column not managed by the active OTP
-		// flow (which keys on `code`). Make it nullable + default so phone/email OTP
-		// inserts don't fail with "null value in column token". Safe: the active
-		// verification path never reads `token`.
+		// otp_tokens: align with the OTPToken entity (migration 001 created an older
+		// shape missing code/status/attempt_count/etc.). See migration 038.
+		`ALTER TABLE otp_tokens ADD COLUMN IF NOT EXISTS code          VARCHAR(10)`,
+		`ALTER TABLE otp_tokens ADD COLUMN IF NOT EXISTS email         VARCHAR(255)`,
+		`ALTER TABLE otp_tokens ADD COLUMN IF NOT EXISTS status        VARCHAR(20) NOT NULL DEFAULT 'pending'`,
+		`ALTER TABLE otp_tokens ADD COLUMN IF NOT EXISTS attempt_count INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE otp_tokens ADD COLUMN IF NOT EXISTS max_attempts  INTEGER NOT NULL DEFAULT 5`,
+		`ALTER TABLE otp_tokens ADD COLUMN IF NOT EXISTS updated_at    TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()`,
+		`ALTER TABLE otp_tokens ADD COLUMN IF NOT EXISTS ip_address    VARCHAR(64)`,
+		`ALTER TABLE otp_tokens ADD COLUMN IF NOT EXISTS user_agent    TEXT`,
+		// token is a legacy NOT NULL column not managed by the active OTP flow
+		// (which keys on `code`). Make it nullable + default so inserts succeed.
 		`ALTER TABLE otp_tokens ALTER COLUMN token DROP NOT NULL`,
 		`ALTER TABLE otp_tokens ALTER COLUMN token SET DEFAULT ''`,
 

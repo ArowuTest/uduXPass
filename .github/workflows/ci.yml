@@ -232,11 +232,77 @@ jobs:
           VITE_API_BASE_URL: https://api.uduxpass.com
         run: npm run build
 
+  # ── Full-stack E2E — real backend + Postgres, incl. admin config ───────────
+  e2e:
+    name: E2E (full stack)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: uduxpass_e2e
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d uduxpass_e2e"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Generate test ticket signing key
+        run: |
+          {
+            echo 'TICKET_JWT_PRIVATE_KEY_PEM<<EOF'
+            openssl genrsa 2048
+            echo EOF
+          } >> "$GITHUB_ENV"
+
+      - name: Start backend (seeded)
+        env:
+          DATABASE_URL:        postgres://postgres:postgres@127.0.0.1:5432/uduxpass_e2e?sslmode=disable
+          ENV:                 test
+          HOST:                0.0.0.0
+          PORT:                "8080"
+          JWT_SECRET:          test-secret-do-not-use
+          SEED_DEMO_DATA:      "true"
+          UDUXPASS_E2E_SEED:   "YES"
+          ENABLE_SCHEMA_REPAIR: "true"
+        run: |
+          go run ./cmd/main.go > /tmp/e2e-backend.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://localhost:8080/health > /dev/null; then echo "backend ready"; break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:8080/health > /dev/null || { echo "backend failed"; cat /tmp/e2e-backend.log; exit 1; }
+
+      - name: Run E2E suite
+        env:
+          E2E_BASE: http://localhost:8080
+          E2E_LOG:  /tmp/e2e-backend.log
+        run: go test -tags e2e -v ./e2e/...
+
+      - name: Backend log on failure
+        if: failure()
+        run: cat /tmp/e2e-backend.log
+
   # ── Docker image — dry-run build (no push) ─────────────────────────────────
   docker:
     name: Docker build
     runs-on: ubuntu-latest
-    needs: [backend, frontend, scanner]
+    needs: [backend, frontend, scanner, e2e]
     # Only on pushes to main (not PRs) to keep PR checks fast
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 

@@ -309,7 +309,7 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	return &CreateOrderResponse{
 		Order:       order,
 		OrderLines:  orderLines,
-		TotalAmount: totalAmount,
+		TotalAmount: order.TotalAmount, // includes booking fee — the amount actually charged
 		ExpiresAt:   expiresAt,
 	}, nil
 }
