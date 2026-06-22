@@ -16,6 +16,7 @@ import { ArrowLeft, WifiOff, Keyboard, Camera, Loader2, AlertCircle, X } from 'l
 import { toast } from 'sonner';
 import { isOnline } from '@/lib/registerServiceWorker';
 import { validateTicketOffline, shouldUseOfflineValidation } from '@/lib/offlineValidation';
+import { syncOfflineQueue } from '@/lib/offlineSync';
 import { useValidationResult, writeValidationResult } from '@/contexts/ValidationResultContext';
 
 export default function Scanner() {
@@ -42,7 +43,14 @@ export default function Scanner() {
   const processingRef = useRef(false);
 
   useEffect(() => {
-    const on = () => { setOffline(false); toast.success('Back online — syncing data'); };
+    const on = () => {
+      setOffline(false);
+      toast.success('Back online — syncing data');
+      // Push any scans captured while offline to the server for reconciliation.
+      syncOfflineQueue().then((r) => {
+        if (r.synced > 0) toast.success(`Synced ${r.synced} offline scan${r.synced === 1 ? '' : 's'}`);
+      }).catch(() => undefined);
+    };
     const off = () => { setOffline(true); toast.warning('Offline mode — validations will sync when online'); };
     window.addEventListener('online', on);
     window.addEventListener('offline', off);
@@ -110,7 +118,7 @@ export default function Scanner() {
     try {
       let result: any;
       if (shouldUseOfflineValidation()) {
-        result = await validateTicketOffline(decodedText, session.id);
+        result = await validateTicketOffline(decodedText, session.event_id, session.id);
         if (result.offline) toast.info('Offline mode — validation will sync when online');
       } else {
         result = await scannerApi.validateTicket({

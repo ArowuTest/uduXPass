@@ -1,248 +1,178 @@
 /**
  * Offline Validation Service
- * Handles ticket validation when offline using cached data
+ *
+ * When the network is unavailable the scanner validates against the event manifest that was
+ * pre-downloaded (with the event's RSA public key) at session start:
+ *   1. Verify the QR code's JWT signature offline with the cached public key (jose/WebCrypto)
+ *      — a forged QR is rejected even offline. Manual serial codes are matched against the
+ *      cached manifest instead (they are not signed).
+ *   2. Check the ticket exists in the manifest, is for this event, and is still 'active'.
+ *   3. Provisionally mark it redeemed locally (so a second offline scan is caught) and queue
+ *      the raw code for server-side reconciliation when back online.
+ *
+ * The offline result is provisional; the server is the final arbiter on sync.
  */
 
+import { importSPKI, jwtVerify } from 'jose';
 import {
-  cacheTicket,
-  getCachedTicket,
+  getPublicKeyPem,
+  getCachedTicketById,
+  getCachedTicketBySerial,
+  markCachedTicketRedeemed,
   saveOfflineValidation,
-  addToSyncQueue,
-  type OfflineTicket,
+  enqueueSync,
   type OfflineValidation,
 } from './offlineDB';
 import { isOnline } from './registerServiceWorker';
 
+const SERIAL_RE = /^UDUX-[A-Z0-9]{6}-[A-Z0-9]{6}$/i;
+
 export interface ValidationResult {
   success: boolean;
-  message: string;
+  valid: boolean;
+  already_validated: boolean;
   offline: boolean;
-  ticket?: {
-    id: string;
-    qr_code: string;
-    status: string;
-    tier_name?: string;
-    customer_name?: string;
-  };
-  error?: string;
+  message: string;
+  serial_number?: string;
+  ticket_id?: string;
 }
 
-/**
- * Validate ticket offline using cached data
- */
-export async function validateTicketOffline(
-  qrCode: string,
-  sessionId: string
-): Promise<ValidationResult> {
+let cachedKey: CryptoKey | null = null;
+let cachedKeyPem: string | null = null;
+
+async function getVerificationKey(): Promise<CryptoKey | null> {
+  const pem = await getPublicKeyPem();
+  if (!pem) return null;
+  if (cachedKey && cachedKeyPem === pem) return cachedKey;
   try {
-    console.log('[Offline] Validating ticket offline:', qrCode);
-
-    // Get cached ticket
-    const cachedTicket = await getCachedTicket(qrCode);
-
-    if (!cachedTicket) {
-      // Ticket not in cache
-      const validation: OfflineValidation = {
-        id: `val_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-        qr_code: qrCode,
-        session_id: sessionId,
-        validated_at: Date.now(),
-        status: 'error',
-        message: 'Ticket not found in offline cache',
-        synced: false,
-      };
-
-      await saveOfflineValidation(validation);
-
-      return {
-        success: false,
-        offline: true,
-        message: 'Ticket not found in offline cache',
-        error: 'NOT_CACHED',
-      };
-    }
-
-    // Check ticket status
-    if (cachedTicket.status === 'used') {
-      // Ticket already used
-      const validation: OfflineValidation = {
-        id: `val_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-        qr_code: qrCode,
-        session_id: sessionId,
-        validated_at: Date.now(),
-        status: 'error',
-        message: 'Ticket already used (offline validation)',
-        synced: false,
-      };
-
-      await saveOfflineValidation(validation);
-
-      return {
-        success: false,
-        offline: true,
-        message: 'Ticket already used',
-        error: 'ALREADY_USED',
-        ticket: {
-          id: cachedTicket.ticket_id,
-          qr_code: cachedTicket.qr_code,
-          status: cachedTicket.status,
-          tier_name: cachedTicket.tier_name,
-          customer_name: cachedTicket.customer_name,
-        },
-      };
-    }
-
-    if (cachedTicket.status === 'invalid') {
-      // Invalid ticket
-      const validation: OfflineValidation = {
-        id: `val_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-        qr_code: qrCode,
-        session_id: sessionId,
-        validated_at: Date.now(),
-        status: 'error',
-        message: 'Invalid ticket (offline validation)',
-        synced: false,
-      };
-
-      await saveOfflineValidation(validation);
-
-      return {
-        success: false,
-        offline: true,
-        message: 'Invalid ticket',
-        error: 'INVALID',
-        ticket: {
-          id: cachedTicket.ticket_id,
-          qr_code: cachedTicket.qr_code,
-          status: cachedTicket.status,
-          tier_name: cachedTicket.tier_name,
-          customer_name: cachedTicket.customer_name,
-        },
-      };
-    }
-
-    // Ticket is valid - mark as used locally
-    cachedTicket.status = 'used';
-    await cacheTicket(cachedTicket);
-    
-    // Save validation
-    const validation: OfflineValidation = {
-      id: `val_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-      qr_code: qrCode,
-      session_id: sessionId,
-      validated_at: Date.now(),
-      status: 'success',
-      message: 'Ticket validated successfully (offline)',
-      synced: false,
-    };
-
-    await saveOfflineValidation(validation);
-
-    // Add to sync queue for later sync
-    await addToSyncQueue({
-      type: 'validation',
-      data: {
-        qr_code: qrCode,
-        session_id: sessionId,
-        validated_at: validation.validated_at,
-      },
-      created_at: Date.now(),
-      retry_count: 0,
-    });
-
-    console.log('[Offline] Ticket validated successfully offline');
-
-    return {
-      success: true,
-      offline: true,
-      message: 'Ticket validated successfully (offline mode)',
-      ticket: {
-        id: cachedTicket.ticket_id,
-        qr_code: cachedTicket.qr_code,
-        status: 'valid',
-        tier_name: cachedTicket.tier_name,
-        customer_name: cachedTicket.customer_name,
-      },
-    };
-  } catch (error) {
-    console.error('[Offline] Validation error:', error);
-    
-    return {
-      success: false,
-      offline: true,
-      message: 'Offline validation failed',
-      error: error instanceof Error ? error.message : 'Unknown error',
-    };
+    cachedKey = await importSPKI(pem, 'RS256');
+    cachedKeyPem = pem;
+    return cachedKey;
+  } catch (e) {
+    console.error('[Offline] Failed to import public key:', e);
+    return null;
   }
 }
 
-/**
- * Check if ticket should be validated offline
- */
+/** True when the device is offline and should validate from the local cache. */
 export function shouldUseOfflineValidation(): boolean {
   return !isOnline();
 }
 
+function newClientId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+  return `val_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 /**
- * Sync offline validations to server
+ * Validate a scanned code offline. Always records a local audit row and queues the raw code
+ * for server reconciliation; returns a provisional result for the gate operator.
  */
-export async function syncOfflineValidations(
-  apiValidateFunction: (qrCode: string, sessionId: string) => Promise<any>
-): Promise<{
-  synced: number;
-  failed: number;
-  errors: string[];
-}> {
-  const { getUnsyncedValidations, markValidationSynced } = await import('./offlineDB');
-  
-  const unsyncedValidations = await getUnsyncedValidations();
-  
-  console.log(`[Offline] Syncing ${unsyncedValidations.length} offline validations...`);
-  
-  let synced = 0;
-  let failed = 0;
-  const errors: string[] = [];
-  
-  for (const validation of unsyncedValidations) {
+export async function validateTicketOffline(
+  code: string,
+  eventId: string,
+  sessionId: string,
+): Promise<ValidationResult> {
+  const trimmed = code.trim();
+  const validatedAt = Date.now();
+  const clientId = newClientId();
+
+  // Resolve the ticket id + serial, verifying the signature for JWT codes.
+  let ticketId: string | undefined;
+  let serial: string | undefined;
+  let signatureFailed = false;
+
+  if (SERIAL_RE.test(trimmed)) {
+    // Manual serial entry — not signed; match against the cached manifest.
+    const cached = await getCachedTicketBySerial(trimmed);
+    if (cached) {
+      ticketId = cached.ticket_id;
+      serial = cached.serial_number;
+    }
+  } else {
+    const key = await getVerificationKey();
+    if (!key) {
+      // No cached key — cannot make a safe offline decision. Queue for server reconciliation
+      // and tell the operator to confirm once back online (fail closed against forgery).
+      await persist(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid',
+        'Cannot verify offline (no event key cached). Will confirm when back online.', trimmed);
+      return result(false, false, 'Cannot verify offline — reconnect to confirm this ticket.');
+    }
     try {
-      // Try to sync with server
-      const result = await apiValidateFunction(validation.qr_code, validation.session_id);
-
-      // Fix #9: treat "already redeemed" as a successful sync, not a failure.
-      // This happens when the same ticket was scanned offline by two different scanners
-      // before connectivity was restored. The first sync wins; subsequent syncs for the
-      // same ticket must still be marked as synced so they are removed from the queue.
-      // The offline record already captured the local scan result faithfully, so the
-      // audit trail is preserved regardless of the server conflict response.
-      const isConflict =
-        result?.already_validated === true ||
-        result?.already_redeemed === true ||
-        (typeof result?.message === 'string' &&
-          /(already|redeemed|duplicate)/i.test(result.message));
-
-      if (isConflict) {
-        console.warn(
-          '[Offline] Conflict on sync (ticket already redeemed server-side) — marking as synced to clear queue:',
-          validation.id
-        );
+      const { payload } = await jwtVerify(trimmed, key);
+      const eid = String(payload.eid ?? '');
+      ticketId = String(payload.tid ?? '');
+      serial = payload.sn ? String(payload.sn) : undefined;
+      if (eid && eid !== eventId) {
+        await persist(clientId, ticketId, serial, eventId, sessionId, validatedAt, 'invalid',
+          'Ticket is for a different event', trimmed);
+        return result(false, false, 'This ticket is for a different event.', serial, ticketId);
       }
-
-      // Mark as synced regardless of conflict — the local record is the source of truth
-      // for the offline audit log; the server conflict is expected and not an error.
-      await markValidationSynced(validation.id);
-      synced++;
-
-      console.log('[Offline] Synced validation:', validation.id);
-    } catch (error) {
-      // Only count as failed for genuine network/server errors (5xx, timeouts, auth).
-      failed++;
-      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
-      errors.push(`${validation.qr_code}: ${errorMsg}`);
-      console.error('[Offline] Failed to sync validation:', validation.id, error);
+    } catch {
+      signatureFailed = true;
     }
   }
-  
-  console.log(`[Offline] Sync complete: ${synced} synced, ${failed} failed`);
-  
-  return { synced, failed, errors };
+
+  if (signatureFailed) {
+    await persist(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid',
+      'Invalid ticket: signature verification failed', trimmed);
+    return result(false, false, 'Invalid ticket: signature check failed.');
+  }
+
+  if (!ticketId) {
+    await persist(clientId, undefined, serial, eventId, sessionId, validatedAt, 'invalid',
+      'Ticket not found in offline cache', trimmed);
+    return result(false, false, 'Ticket not found in offline data.');
+  }
+
+  const cached = await getCachedTicketById(ticketId);
+  if (!cached) {
+    await persist(clientId, ticketId, serial, eventId, sessionId, validatedAt, 'invalid',
+      'Ticket not found in offline cache', trimmed);
+    return result(false, false, 'Ticket not found in offline data.', serial, ticketId);
+  }
+  if (cached.status === 'redeemed') {
+    await persist(clientId, ticketId, serial, eventId, sessionId, validatedAt, 'already_validated',
+      'Ticket already redeemed', trimmed);
+    return { success: true, valid: false, already_validated: true, offline: true,
+      message: 'Ticket already redeemed.', serial_number: serial, ticket_id: ticketId };
+  }
+  if (cached.status !== 'active') {
+    await persist(clientId, ticketId, serial, eventId, sessionId, validatedAt, 'invalid',
+      `Ticket ${cached.status}`, trimmed);
+    return result(false, false, `Invalid ticket (${cached.status}).`, serial, ticketId);
+  }
+
+  // Valid — provisionally redeem locally so a duplicate offline scan is caught.
+  await markCachedTicketRedeemed(ticketId);
+  await persist(clientId, ticketId, serial, eventId, sessionId, validatedAt, 'valid',
+    'Ticket validated (offline)', trimmed);
+  return { success: true, valid: true, already_validated: false, offline: true,
+    message: 'Ticket validated (offline).', serial_number: serial, ticket_id: ticketId };
+}
+
+function result(valid: boolean, already: boolean, message: string, serial?: string, ticketId?: string): ValidationResult {
+  return { success: true, valid, already_validated: already, offline: true, message, serial_number: serial, ticket_id: ticketId };
+}
+
+async function persist(
+  id: string,
+  ticketId: string | undefined,
+  serial: string | undefined,
+  eventId: string,
+  sessionId: string,
+  validatedAt: number,
+  res: OfflineValidation['result'],
+  message: string,
+  rawCode: string,
+): Promise<void> {
+  await saveOfflineValidation({
+    id, ticket_id: ticketId, serial_number: serial, event_id: eventId,
+    session_id: sessionId, validated_at: validatedAt, result: res, message, synced: false,
+  });
+  // Queue the raw code so the server can authoritatively re-validate on sync (idempotent by id).
+  await enqueueSync({
+    id, ticket_code: rawCode, event_id: eventId, session_id: sessionId,
+    validated_at: validatedAt, retry_count: 0, created_at: Date.now(),
+  });
 }

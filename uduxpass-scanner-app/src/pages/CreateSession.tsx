@@ -9,6 +9,7 @@
 import { useState, useEffect } from 'react';
 import { useLocation } from 'wouter';
 import { scannerApi, Event } from '@/lib/api';
+import { cacheManifestForEvent } from '@/lib/offlineSync';
 import { ArrowLeft, Loader2, MapPin, Calendar, Scan, ChevronDown, AlertCircle, Clock } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -37,7 +38,10 @@ export default function CreateSession() {
         event_id: selectedEventId,
         ...(locationValue.trim() && { location: locationValue.trim() }),
       });
-      toast.success('Session started!');
+      // Pre-download the offline manifest (public key + tickets) so scanning keeps
+      // working if the network drops at the gate. Best-effort — never blocks the session.
+      const cached = await cacheManifestForEvent(selectedEventId);
+      toast.success(cached ? 'Session started — offline data ready' : 'Session started!');
       setLocation('/scan');
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to create session');

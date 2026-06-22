@@ -1,447 +1,226 @@
 /**
- * Offline Database Utility using IndexedDB
- * Stores tickets and validations for offline scanning
+ * Offline Database (IndexedDB) for the uduXPass Scanner PWA.
+ *
+ * Holds everything needed to validate tickets with no network:
+ *  - tickets:     the event manifest (one row per ticket, keyed by ticket_id) pre-downloaded
+ *                 when a session starts, so offline scans can be checked against real data.
+ *  - meta:        the event's RSA public key (to verify QR JWT signatures offline) + bookkeeping.
+ *  - validations: a local audit log of every offline scan result (for history + sync).
+ *  - sync_queue:  pending offline validations to push to the server when back online,
+ *                 keyed by a device-generated client_validation_id for idempotent sync.
  */
 
 const DB_NAME = 'uduxpass-scanner-offline';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // v2: tickets keyed by ticket_id + meta store (v1 was keyed by qr_code, never populated)
 
-// Store names
 const STORES = {
   TICKETS: 'tickets',
+  META: 'meta',
   VALIDATIONS: 'validations',
   SYNC_QUEUE: 'sync_queue',
 } as const;
 
+export type OfflineTicketStatus = 'active' | 'redeemed' | 'voided';
+
 export interface OfflineTicket {
-  qr_code: string;
   ticket_id: string;
+  serial_number: string;
   event_id: string;
-  tier_name: string;
-  customer_name: string;
-  status: 'valid' | 'used' | 'invalid';
+  status: OfflineTicketStatus;
   cached_at: number;
 }
 
 export interface OfflineValidation {
-  id: string;
-  qr_code: string;
+  id: string; // == client_validation_id
+  ticket_id?: string;
+  serial_number?: string;
+  event_id: string;
   session_id: string;
   validated_at: number;
-  status: 'success' | 'error';
+  result: 'valid' | 'already_validated' | 'invalid';
   message: string;
   synced: boolean;
 }
 
 export interface SyncQueueItem {
-  id: string;
-  type: 'validation';
-  data: any;
-  created_at: number;
+  id: string; // client_validation_id (idempotency key)
+  ticket_code: string;
+  event_id: string;
+  session_id: string;
+  validated_at: number;
   retry_count: number;
+  created_at: number;
 }
 
-/**
- * Initialize IndexedDB
- */
-export async function initOfflineDB(): Promise<IDBDatabase> {
+function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
-
-    request.onerror = () => {
-      console.error('[OfflineDB] Failed to open database:', request.error);
-      reject(request.error);
-    };
-
-    request.onsuccess = () => {
-      console.log('[OfflineDB] Database opened successfully');
-      resolve(request.result);
-    };
-
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
     request.onupgradeneeded = (event) => {
       const db = (event.target as IDBOpenDBRequest).result;
-      console.log('[OfflineDB] Upgrading database schema...');
 
-      // Tickets store - for offline validation
-      if (!db.objectStoreNames.contains(STORES.TICKETS)) {
-        const ticketStore = db.createObjectStore(STORES.TICKETS, { keyPath: 'qr_code' });
-        ticketStore.createIndex('event_id', 'event_id', { unique: false });
-        ticketStore.createIndex('status', 'status', { unique: false });
-        ticketStore.createIndex('cached_at', 'cached_at', { unique: false });
-        console.log('[OfflineDB] Created tickets store');
+      // v1 -> v2: the old tickets store was keyed by qr_code and was never populated.
+      // Drop and recreate keyed by ticket_id (the stable id extracted from the verified QR).
+      if (db.objectStoreNames.contains(STORES.TICKETS)) db.deleteObjectStore(STORES.TICKETS);
+      const tickets = db.createObjectStore(STORES.TICKETS, { keyPath: 'ticket_id' });
+      tickets.createIndex('serial_number', 'serial_number', { unique: false });
+      tickets.createIndex('event_id', 'event_id', { unique: false });
+      tickets.createIndex('status', 'status', { unique: false });
+
+      if (!db.objectStoreNames.contains(STORES.META)) {
+        db.createObjectStore(STORES.META, { keyPath: 'key' });
       }
 
-      // Validations store - for offline scan history
-      if (!db.objectStoreNames.contains(STORES.VALIDATIONS)) {
-        const validationStore = db.createObjectStore(STORES.VALIDATIONS, { keyPath: 'id' });
-        validationStore.createIndex('session_id', 'session_id', { unique: false });
-        validationStore.createIndex('synced', 'synced', { unique: false });
-        validationStore.createIndex('validated_at', 'validated_at', { unique: false });
-        console.log('[OfflineDB] Created validations store');
-      }
+      if (db.objectStoreNames.contains(STORES.VALIDATIONS)) db.deleteObjectStore(STORES.VALIDATIONS);
+      const validations = db.createObjectStore(STORES.VALIDATIONS, { keyPath: 'id' });
+      validations.createIndex('validated_at', 'validated_at', { unique: false });
+      validations.createIndex('event_id', 'event_id', { unique: false });
 
-      // Sync queue store - for pending syncs
       if (!db.objectStoreNames.contains(STORES.SYNC_QUEUE)) {
-        const syncStore = db.createObjectStore(STORES.SYNC_QUEUE, { keyPath: 'id' });
-        syncStore.createIndex('created_at', 'created_at', { unique: false });
-        syncStore.createIndex('retry_count', 'retry_count', { unique: false });
-        console.log('[OfflineDB] Created sync queue store');
+        const sync = db.createObjectStore(STORES.SYNC_QUEUE, { keyPath: 'id' });
+        sync.createIndex('created_at', 'created_at', { unique: false });
       }
     };
   });
 }
 
-/**
- * Cache ticket for offline validation
- */
-export async function cacheTicket(ticket: OfflineTicket): Promise<void> {
-  const db = await initOfflineDB();
-  
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([STORES.TICKETS], 'readwrite');
-    const store = transaction.objectStore(STORES.TICKETS);
-    
-    const request = store.put(ticket);
-    
-    request.onsuccess = () => {
-      console.log('[OfflineDB] Ticket cached:', ticket.qr_code);
-      resolve();
-    };
-    
-    request.onerror = () => {
-      console.error('[OfflineDB] Failed to cache ticket:', request.error);
-      reject(request.error);
-    };
-  });
+function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return openDB().then(
+    (db) =>
+      new Promise<T>((resolve, reject) => {
+        const t = db.transaction([store], mode);
+        const req = fn(t.objectStore(store));
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      }),
+  );
 }
 
-/**
- * Get cached ticket by QR code
- */
-export async function getCachedTicket(qrCode: string): Promise<OfflineTicket | null> {
-  const db = await initOfflineDB();
-  
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([STORES.TICKETS], 'readonly');
-    const store = transaction.objectStore(STORES.TICKETS);
-    
-    const request = store.get(qrCode);
-    
-    request.onsuccess = () => {
-      resolve(request.result || null);
-    };
-    
-    request.onerror = () => {
-      console.error('[OfflineDB] Failed to get ticket:', request.error);
-      reject(request.error);
-    };
-  });
-}
+// ── Manifest (tickets + public key) ────────────────────────────────────────────
 
 /**
- * Cache tickets for an event (bulk operation)
+ * Cache the offline manifest for an event: stores the RSA public key and replaces the
+ * cached ticket set for that event. Called when a session starts (while online).
  */
-export async function cacheEventTickets(tickets: OfflineTicket[]): Promise<void> {
-  const db = await initOfflineDB();
-  
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([STORES.TICKETS], 'readwrite');
-    const store = transaction.objectStore(STORES.TICKETS);
-    
-    let completed = 0;
-    const total = tickets.length;
-    
-    tickets.forEach((ticket) => {
-      const request = store.put(ticket);
-      
-      request.onsuccess = () => {
-        completed++;
-        if (completed === total) {
-          console.log(`[OfflineDB] Cached ${total} tickets`);
-          resolve();
-        }
-      };
-      
-      request.onerror = () => {
-        console.error('[OfflineDB] Failed to cache ticket:', request.error);
-        reject(request.error);
-      };
-    });
-    
-    if (total === 0) {
-      resolve();
-    }
-  });
-}
-
-/**
- * Save offline validation
- */
-export async function saveOfflineValidation(validation: OfflineValidation): Promise<void> {
-  const db = await initOfflineDB();
-  
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([STORES.VALIDATIONS], 'readwrite');
-    const store = transaction.objectStore(STORES.VALIDATIONS);
-    
-    const request = store.put(validation);
-    
-    request.onsuccess = () => {
-      console.log('[OfflineDB] Validation saved:', validation.id);
-      resolve();
-    };
-    
-    request.onerror = () => {
-      console.error('[OfflineDB] Failed to save validation:', request.error);
-      reject(request.error);
-    };
-  });
-}
-
-/**
- * Get unsynced validations
- */
-export async function getUnsyncedValidations(): Promise<OfflineValidation[]> {
-  const db = await initOfflineDB();
-  
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([STORES.VALIDATIONS], 'readonly');
-    const store = transaction.objectStore(STORES.VALIDATIONS);
-    const index = store.index('synced');
-    
-    const request = index.getAll(IDBKeyRange.only(false));
-    
-    request.onsuccess = () => {
-      resolve(request.result || []);
-    };
-    
-    request.onerror = () => {
-      console.error('[OfflineDB] Failed to get unsynced validations:', request.error);
-      reject(request.error);
-    };
-  });
-}
-
-/**
- * Mark validation as synced
- */
-export async function markValidationSynced(validationId: string): Promise<void> {
-  const db = await initOfflineDB();
-  
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([STORES.VALIDATIONS], 'readwrite');
-    const store = transaction.objectStore(STORES.VALIDATIONS);
-    
-    const getRequest = store.get(validationId);
-    
-    getRequest.onsuccess = () => {
-      const validation = getRequest.result;
-      if (validation) {
-        validation.synced = true;
-        const putRequest = store.put(validation);
-        
-        putRequest.onsuccess = () => {
-          console.log('[OfflineDB] Validation marked as synced:', validationId);
-          resolve();
-        };
-        
-        putRequest.onerror = () => {
-          reject(putRequest.error);
-        };
+export async function cacheEventManifest(
+  eventId: string,
+  publicKeyPem: string,
+  tickets: Array<{ ticket_id: string; serial_number: string; status: string }>,
+): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const t = db.transaction([STORES.TICKETS, STORES.META], 'readwrite');
+    const tStore = t.objectStore(STORES.TICKETS);
+    const mStore = t.objectStore(STORES.META);
+    const now = Date.now();
+    // Remove previously cached tickets for this event so stale rows don't linger,
+    // then insert the fresh manifest.
+    const cursorReq = tStore.index('event_id').openCursor(IDBKeyRange.only(eventId));
+    cursorReq.onsuccess = () => {
+      const cursor = cursorReq.result;
+      if (cursor) {
+        cursor.delete();
+        cursor.continue();
       } else {
-        resolve();
+        for (const tk of tickets) {
+          tStore.put({
+            ticket_id: tk.ticket_id,
+            serial_number: (tk.serial_number || '').toUpperCase(),
+            event_id: eventId,
+            status: (tk.status as OfflineTicketStatus) || 'active',
+            cached_at: now,
+          } as OfflineTicket);
+        }
       }
     };
-    
-    getRequest.onerror = () => {
-      reject(getRequest.error);
-    };
+    mStore.put({ key: 'public_key', value: publicKeyPem });
+    mStore.put({ key: 'manifest_event', value: eventId });
+    mStore.put({ key: 'manifest_cached_at', value: now });
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
   });
 }
 
-/**
- * Add item to sync queue
- */
-export async function addToSyncQueue(item: Omit<SyncQueueItem, 'id'>): Promise<void> {
-  const db = await initOfflineDB();
-  
-  const queueItem: SyncQueueItem = {
-    ...item,
-    id: `sync_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-  };
-  
+export async function getPublicKeyPem(): Promise<string | null> {
+  const row = await tx<{ key: string; value: string } | undefined>(STORES.META, 'readonly', (s) => s.get('public_key'));
+  return row?.value ?? null;
+}
+
+export async function getCachedTicketById(ticketId: string): Promise<OfflineTicket | null> {
+  const row = await tx<OfflineTicket | undefined>(STORES.TICKETS, 'readonly', (s) => s.get(ticketId));
+  return row ?? null;
+}
+
+export async function getCachedTicketBySerial(serial: string): Promise<OfflineTicket | null> {
+  const db = await openDB();
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction([STORES.SYNC_QUEUE], 'readwrite');
-    const store = transaction.objectStore(STORES.SYNC_QUEUE);
-    
-    const request = store.put(queueItem);
-    
-    request.onsuccess = () => {
-      console.log('[OfflineDB] Added to sync queue:', queueItem.id);
-      resolve();
-    };
-    
-    request.onerror = () => {
-      console.error('[OfflineDB] Failed to add to sync queue:', request.error);
-      reject(request.error);
-    };
+    const t = db.transaction([STORES.TICKETS], 'readonly');
+    const req = t.objectStore(STORES.TICKETS).index('serial_number').get(serial.toUpperCase());
+    req.onsuccess = () => resolve((req.result as OfflineTicket) ?? null);
+    req.onerror = () => reject(req.error);
   });
 }
 
-/**
- * Get all items from sync queue
- */
+/** Mark a cached ticket as locally redeemed so a second offline scan is caught as a duplicate. */
+export async function markCachedTicketRedeemed(ticketId: string): Promise<void> {
+  const existing = await getCachedTicketById(ticketId);
+  if (!existing) return;
+  existing.status = 'redeemed';
+  await tx(STORES.TICKETS, 'readwrite', (s) => s.put(existing));
+}
+
+// ── Local validation audit log ─────────────────────────────────────────────────
+
+export async function saveOfflineValidation(v: OfflineValidation): Promise<void> {
+  await tx(STORES.VALIDATIONS, 'readwrite', (s) => s.put(v));
+}
+
+export async function getUnsyncedValidations(): Promise<OfflineValidation[]> {
+  const all = await tx<OfflineValidation[]>(STORES.VALIDATIONS, 'readonly', (s) => s.getAll());
+  // IndexedDB cannot index booleans reliably across browsers; filter in memory.
+  return (all || []).filter((v) => !v.synced);
+}
+
+export async function markValidationSynced(id: string): Promise<void> {
+  const existing = await tx<OfflineValidation | undefined>(STORES.VALIDATIONS, 'readonly', (s) => s.get(id));
+  if (!existing) return;
+  existing.synced = true;
+  await tx(STORES.VALIDATIONS, 'readwrite', (s) => s.put(existing));
+}
+
+// ── Sync queue ──────────────────────────────────────────────────────────────────
+
+export async function enqueueSync(item: SyncQueueItem): Promise<void> {
+  await tx(STORES.SYNC_QUEUE, 'readwrite', (s) => s.put(item));
+}
+
 export async function getSyncQueue(): Promise<SyncQueueItem[]> {
-  const db = await initOfflineDB();
-  
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([STORES.SYNC_QUEUE], 'readonly');
-    const store = transaction.objectStore(STORES.SYNC_QUEUE);
-    
-    const request = store.getAll();
-    
-    request.onsuccess = () => {
-      resolve(request.result || []);
-    };
-    
-    request.onerror = () => {
-      console.error('[OfflineDB] Failed to get sync queue:', request.error);
-      reject(request.error);
-    };
-  });
+  const items = await tx<SyncQueueItem[]>(STORES.SYNC_QUEUE, 'readonly', (s) => s.getAll());
+  return items || [];
 }
 
-/**
- * Remove item from sync queue
- */
-export async function removeFromSyncQueue(itemId: string): Promise<void> {
-  const db = await initOfflineDB();
-  
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction([STORES.SYNC_QUEUE], 'readwrite');
-    const store = transaction.objectStore(STORES.SYNC_QUEUE);
-    
-    const request = store.delete(itemId);
-    
-    request.onsuccess = () => {
-      console.log('[OfflineDB] Removed from sync queue:', itemId);
-      resolve();
-    };
-    
-    request.onerror = () => {
-      console.error('[OfflineDB] Failed to remove from sync queue:', request.error);
-      reject(request.error);
-    };
-  });
+export async function removeFromSyncQueue(id: string): Promise<void> {
+  await tx(STORES.SYNC_QUEUE, 'readwrite', (s) => s.delete(id));
 }
 
-/**
- * Clear all offline data (for logout or reset)
- */
 export async function clearOfflineData(): Promise<void> {
-  const db = await initOfflineDB();
-  
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(
-      [STORES.TICKETS, STORES.VALIDATIONS, STORES.SYNC_QUEUE],
-      'readwrite'
-    );
-    
-    const promises: Promise<void>[] = [];
-    
-    [STORES.TICKETS, STORES.VALIDATIONS, STORES.SYNC_QUEUE].forEach((storeName) => {
-      const store = transaction.objectStore(storeName);
-      promises.push(
-        new Promise((res, rej) => {
-          const request = store.clear();
-          request.onsuccess = () => res();
-          request.onerror = () => rej(request.error);
-        })
-      );
-    });
-    
-    Promise.all(promises)
-      .then(() => {
-        console.log('[OfflineDB] All offline data cleared');
-        resolve();
-      })
-      .catch(reject);
-  });
+  const db = await openDB();
+  await Promise.all(
+    [STORES.TICKETS, STORES.META, STORES.VALIDATIONS, STORES.SYNC_QUEUE].map(
+      (name) =>
+        new Promise<void>((resolve, reject) => {
+          const t = db.transaction([name], 'readwrite');
+          const req = t.objectStore(name).clear();
+          req.onsuccess = () => resolve();
+          req.onerror = () => reject(req.error);
+        }),
+    ),
+  );
 }
 
-/**
- * Get database statistics
- */
-export async function getOfflineStats(): Promise<{
-  cachedTickets: number;
-  validations: number;
-  unsyncedValidations: number;
-  queueItems: number;
-}> {
-  const db = await initOfflineDB();
-  
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(
-      [STORES.TICKETS, STORES.VALIDATIONS, STORES.SYNC_QUEUE],
-      'readonly'
-    );
-    
-    const stats = {
-      cachedTickets: 0,
-      validations: 0,
-      unsyncedValidations: 0,
-      queueItems: 0,
-    };
-    
-    // Count tickets
-    const ticketsRequest = transaction.objectStore(STORES.TICKETS).count();
-    ticketsRequest.onsuccess = () => {
-      stats.cachedTickets = ticketsRequest.result;
-    };
-    
-    // Count validations
-    const validationsRequest = transaction.objectStore(STORES.VALIDATIONS).count();
-    validationsRequest.onsuccess = () => {
-      stats.validations = validationsRequest.result;
-    };
-    
-    // Count unsynced validations
-    const unsyncedRequest = transaction
-      .objectStore(STORES.VALIDATIONS)
-      .index('synced')
-      .count(IDBKeyRange.only(false));
-    unsyncedRequest.onsuccess = () => {
-      stats.unsyncedValidations = unsyncedRequest.result;
-    };
-    
-    // Count queue items
-    const queueRequest = transaction.objectStore(STORES.SYNC_QUEUE).count();
-    queueRequest.onsuccess = () => {
-      stats.queueItems = queueRequest.result;
-    };
-    
-    transaction.oncomplete = () => {
-      resolve(stats);
-    };
-    
-    transaction.onerror = () => {
-      reject(transaction.error);
-    };
-  });
+export async function getOfflineStats(): Promise<{ cachedTickets: number; queueItems: number }> {
+  const cachedTickets = await tx<number>(STORES.TICKETS, 'readonly', (s) => s.count());
+  const queueItems = await tx<number>(STORES.SYNC_QUEUE, 'readonly', (s) => s.count());
+  return { cachedTickets, queueItems };
 }
-
-// Export all functions as offlineDB object
-export const offlineDB = {
-  initOfflineDB,
-  cacheTicket,
-  getCachedTicket,
-  cacheEventTickets,
-  saveOfflineValidation,
-  getUnsyncedValidations,
-  markValidationSynced,
-  addToSyncQueue,
-  getSyncQueue,
-  removeFromSyncQueue,
-  clearOfflineData,
-  getOfflineStats,
-};

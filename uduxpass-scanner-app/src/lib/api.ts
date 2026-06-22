@@ -304,6 +304,27 @@ export const scannerApi = {
     });
     return response.data;
   },
+
+  // Offline support ──────────────────────────────────────────────────────────
+  // Pre-download the offline manifest for an event (public key + ticket list) so the
+  // device can validate tickets with no network. Called when a session starts.
+  getEventManifest: async (eventId: string): Promise<{
+    event_id: string;
+    public_key_pem: string;
+    tickets: Array<{ ticket_id: string; serial_number: string; status: string }>;
+  }> => {
+    const response = await api.get(`/v1/scanner/events/${eventId}/manifest`);
+    return response.data?.data;
+  },
+
+  // Push a batch of offline-captured validations for authoritative server reconciliation.
+  // Idempotent via client_validation_id, so re-sending the same items is safe.
+  syncOfflineBatch: async (
+    validations: Array<{ client_validation_id: string; ticket_code: string; event_id: string; validated_at: string; notes?: string }>,
+  ): Promise<Array<{ client_validation_id: string; valid: boolean; already_validated: boolean; message: string }>> => {
+    const response = await api.post('/v1/scanner/validate/batch', { validations });
+    return response.data?.data?.results || [];
+  },
 };
 
 export default api;
