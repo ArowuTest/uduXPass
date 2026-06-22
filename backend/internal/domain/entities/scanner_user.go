@@ -109,13 +109,17 @@ type ScannerLoginHistory struct {
 
 // TicketValidation represents a ticket validation attempt
 type TicketValidation struct {
-	ID                   uuid.UUID `json:"id" db:"id"`
+	ID                   uuid.UUID  `json:"id" db:"id"`
 	TicketID             *uuid.UUID `json:"ticket_id,omitempty" db:"ticket_id"`
-	ScannerID            uuid.UUID `json:"scanner_id" db:"scanner_id"`
-	SessionID            uuid.UUID `json:"session_id" db:"session_id"`
-	ValidationResult     string    `json:"validation_result" db:"validation_result"`
-	ValidationTimestamp  time.Time `json:"validation_timestamp" db:"validation_timestamp"`
-	Notes                *string   `json:"notes,omitempty" db:"notes"`
+	ScannerID            uuid.UUID  `json:"scanner_id" db:"scanner_id"`
+	SessionID            uuid.UUID  `json:"session_id" db:"session_id"`
+	ValidationResult     string     `json:"validation_result" db:"validation_result"`
+	ValidationTimestamp  time.Time  `json:"validation_timestamp" db:"validation_timestamp"`
+	Notes                *string    `json:"notes,omitempty" db:"notes"`
+	// IsOffline marks a validation that was captured offline and synced later.
+	IsOffline bool `json:"is_offline" db:"is_offline"`
+	// ClientValidationID is a device-generated id that makes offline sync idempotent.
+	ClientValidationID *string `json:"client_validation_id,omitempty" db:"client_validation_id"`
 }
 
 // HasPermission checks if the scanner user has a specific permission

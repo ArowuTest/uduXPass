@@ -230,8 +230,27 @@ func (s *ScannerAuthService) EndSession(ctx context.Context, sessionID uuid.UUID
 //  7. Record the validation event in ticket_validations
 //  8. Update session statistics
 func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sessionID, eventID uuid.UUID, ticketCode string, notes *string) (*entities.TicketValidationResponse, error) {
+	return s.ValidateTicketWithMeta(ctx, scannerID, sessionID, eventID, ticketCode, notes, time.Now(), false, nil)
+}
+
+// ValidateTicketWithMeta is the core validation routine. The online path calls it with
+// occurredAt=now, isOffline=false and clientValidationID=nil. The offline-sync path passes
+// the original on-device timestamp, isOffline=true, and a device-generated id that makes the
+// operation idempotent: the audit insert is de-duplicated at the DB layer (ON CONFLICT on
+// client_validation_id) and the redeem is itself idempotent (WHERE status='active'), so
+// re-syncing the same queued scan never double-counts or double-redeems.
+func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scannerID, sessionID, eventID uuid.UUID, ticketCode string, notes *string, occurredAt time.Time, isOffline bool, clientValidationID *string) (*entities.TicketValidationResponse, error) {
 	response := &entities.TicketValidationResponse{
-		ValidationTime: time.Now(),
+		ValidationTime: occurredAt,
+	}
+
+	// Local closures capture the validation metadata so every record call carries the
+	// correct timestamp/provenance without threading three args through each call site.
+	recInvalid := func(result string) {
+		s.recordValidationEvent(ctx, uuid.Nil, scannerID, sessionID, result, notes, occurredAt, isOffline, clientValidationID)
+	}
+	recEvent := func(ticketID uuid.UUID, result string) {
+		s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, result, notes, occurredAt, isOffline, clientValidationID)
 	}
 
 	// --- Step 1: Verify JWT signature (or fall back to serial number lookup) ---
@@ -247,7 +266,7 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 				response.Success = true
 				response.Valid = false
 				response.Message = "Ticket not found: serial number does not match any ticket"
-				s.recordInvalidScan(ctx, scannerID, sessionID, notes, "not_found")
+				recInvalid("not_found")
 				_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 				return response, nil
 			}
@@ -265,7 +284,7 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 			response.Valid = false
 			response.Message = "Invalid ticket: QR code signature verification failed"
 			response.AlreadyValidated = false
-			s.recordInvalidScan(ctx, scannerID, sessionID, notes, "invalid_signature")
+			recInvalid("invalid_signature")
 			_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 			return response, nil
 		}
@@ -277,7 +296,7 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 		response.Success = true
 		response.Valid = false
 		response.Message = "Invalid ticket: malformed ticket ID in QR code"
-		s.recordInvalidScan(ctx, scannerID, sessionID, notes, "malformed_claims")
+		recInvalid("malformed_claims")
 		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	}
@@ -287,7 +306,7 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 		response.Success = true
 		response.Valid = false
 		response.Message = "Invalid ticket: malformed event ID in QR code"
-		s.recordInvalidScan(ctx, scannerID, sessionID, notes, "malformed_claims")
+		recInvalid("malformed_claims")
 		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	}
@@ -297,7 +316,7 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 		response.Success = true
 		response.Valid = false
 		response.Message = "Invalid ticket: this ticket is for a different event"
-		s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, "wrong_event", notes)
+		recEvent(ticketID, "wrong_event")
 		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	}
@@ -308,7 +327,7 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 		response.Success = true
 		response.Valid = false
 		response.Message = "Invalid ticket: ticket not found in system"
-		s.recordInvalidScan(ctx, scannerID, sessionID, notes, "not_found")
+		recInvalid("not_found")
 		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	}
@@ -321,7 +340,7 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 		response.Valid = false
 		response.AlreadyValidated = true
 		response.Message = fmt.Sprintf("Ticket already redeemed at %s", ticket.RedeemedAt.Format("02 Jan 2006 15:04:05"))
-		s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, "already_redeemed", notes)
+		recEvent(ticketID, "already_redeemed")
 		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 
@@ -329,7 +348,7 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 		response.Success = true
 		response.Valid = false
 		response.Message = "Invalid ticket: this ticket has been voided"
-		s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, "voided", notes)
+		recEvent(ticketID, "voided")
 		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 
@@ -340,7 +359,7 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 		response.Success = true
 		response.Valid = false
 		response.Message = fmt.Sprintf("Invalid ticket: unexpected status '%s'", ticket.Status)
-		s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, "invalid_status", notes)
+		recEvent(ticketID, "invalid_status")
 		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	}
@@ -352,12 +371,13 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 	redeemedBy := scannerID.String()
 	if err := s.repoManager.Tickets().MarkRedeemed(ctx, ticketID, redeemedBy); err != nil {
 		if errors.Is(err, entities.ErrTicketNotFound) {
-			// Lost the race — ticket was redeemed by another scanner concurrently.
+			// Lost the race — ticket was redeemed by another scanner concurrently
+			// (or, for an offline re-sync, redeemed online in the meantime).
 			response.Success = true
 			response.Valid = false
 			response.AlreadyValidated = true
 			response.Message = "Ticket was just redeemed by another scanner (concurrent scan)"
-			s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, "already_redeemed", notes)
+			recEvent(ticketID, "already_redeemed")
 			_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 			return response, nil
 		}
@@ -365,10 +385,14 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 	}
 
 	// --- Step 7: Record the validation event ---
-	s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, "valid", notes)
+	recEvent(ticketID, "valid")
 
-	// --- Step 8: Update session statistics ---
-	_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 1, 0, 0)
+	// --- Step 8: Update session statistics (incl. revenue from the ticket's price) ---
+	var revenue float64
+	if line, lerr := s.repoManager.OrderLines().GetByID(ctx, ticket.OrderLineID); lerr == nil && line != nil {
+		revenue = line.UnitPrice
+	}
+	_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 1, 0, revenue)
 
 	// Log audit trail
 	ticketResourceType := "ticket"
@@ -376,6 +400,7 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 		"validation_result": "valid",
 		"serial_number":     claims.SerialNumber,
 		"event_id":          eventID,
+		"is_offline":        isOffline,
 	})
 
 	// Build success response
@@ -399,7 +424,11 @@ func (s *ScannerAuthService) verifyTicketJWT(tokenString string) (*ticketJWTClai
 }
 
 // recordValidationEvent records a ticket validation event in the ticket_validations table.
-func (s *ScannerAuthService) recordValidationEvent(ctx context.Context, ticketID uuid.UUID, scannerID, sessionID uuid.UUID, result string, notes *string) {
+// ticketID may be uuid.Nil for scans with no resolvable ticket (bad signature, not found,
+// malformed) — these are stored with a NULL ticket_id so the audit trail is complete.
+// occurredAt is the time the scan actually happened (now for online, the device time for
+// offline syncs); clientValidationID, when set, makes the insert idempotent.
+func (s *ScannerAuthService) recordValidationEvent(ctx context.Context, ticketID uuid.UUID, scannerID, sessionID uuid.UUID, result string, notes *string, occurredAt time.Time, isOffline bool, clientValidationID *string) {
 	var tid *uuid.UUID
 	if ticketID != uuid.Nil {
 		tid = &ticketID
@@ -410,18 +439,14 @@ func (s *ScannerAuthService) recordValidationEvent(ctx context.Context, ticketID
 		ScannerID:           scannerID,
 		SessionID:           sessionID,
 		ValidationResult:    result,
-		ValidationTimestamp: time.Now(),
+		ValidationTimestamp: occurredAt,
 		Notes:               notes,
+		IsOffline:           isOffline,
+		ClientValidationID:  clientValidationID,
 	}
 	if err := s.repoManager.ScannerUsers().ValidateTicket(ctx, validation); err != nil {
 		log.Printf("warn: failed to record validation event for ticket %v: %v\n", ticketID, err)
 	}
-}
-
-// recordInvalidScan records a validation event for a scan that failed before a ticket ID was known.
-// Uses NULL for the ticket ID since no valid ticket was identified.
-func (s *ScannerAuthService) recordInvalidScan(ctx context.Context, scannerID, sessionID uuid.UUID, notes *string, result string) {
-	s.recordValidationEvent(ctx, uuid.Nil, scannerID, sessionID, result, notes)
 }
 
 // Helper methods

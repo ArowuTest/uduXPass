@@ -751,13 +751,20 @@ func (r *scannerUserRepository) ValidateTicket(ctx context.Context, validation *
 		validation.ID = uuid.New()
 	}
 
-	validation.ValidationTimestamp = time.Now()
+	// Preserve a caller-provided timestamp (offline scans carry the time they actually
+	// happened on the device); only default to now() when unset.
+	if validation.ValidationTimestamp.IsZero() {
+		validation.ValidationTimestamp = time.Now()
+	}
 
+	// ON CONFLICT makes offline sync idempotent: re-syncing a queued scan with the same
+	// device-generated client_validation_id is a no-op rather than a duplicate audit row.
 	query := `
-		INSERT INTO ticket_validations (id, ticket_id, scanner_id, session_id, validation_result, 
-										validation_timestamp, notes)
-		VALUES (:id, :ticket_id, :scanner_id, :session_id, :validation_result, 
-				:validation_timestamp, :notes)`
+		INSERT INTO ticket_validations (id, ticket_id, scanner_id, session_id, validation_result,
+										validation_timestamp, notes, is_offline, client_validation_id)
+		VALUES (:id, :ticket_id, :scanner_id, :session_id, :validation_result,
+				:validation_timestamp, :notes, :is_offline, :client_validation_id)
+		ON CONFLICT (client_validation_id) WHERE client_validation_id IS NOT NULL DO NOTHING`
 
 	_, err := r.db.NamedExecContext(ctx, query, validation)
 	if err != nil {

@@ -2,8 +2,11 @@ package handlers
 
 import (
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
@@ -427,5 +430,147 @@ func (h *ScannerHandler) GetCurrentSession(c *gin.Context) {
 		"success": true,
 		"data":    session,
 	})
+}
+
+// GetEventManifest returns the offline-validation manifest for an assigned event:
+// the RSA public key (so the device can verify ticket QR JWT signatures offline) and a
+// lightweight list of the event's tickets with their current status. The scanner
+// pre-downloads this when a session starts so it can validate tickets if the network drops.
+func (h *ScannerHandler) GetEventManifest(c *gin.Context) {
+	scannerID, exists := c.Get("scanner_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Scanner not authenticated"})
+		return
+	}
+
+	eventID, err := uuid.Parse(c.Param("eventId"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid event ID format"})
+		return
+	}
+
+	// Authorization: the scanner must be assigned to this event.
+	assigned, err := h.repoManager.ScannerUsers().GetAssignedEvents(c.Request.Context(), scannerID.(uuid.UUID))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to check event assignment"})
+		return
+	}
+	isAssigned := false
+	for _, e := range assigned {
+		if e.EventID == eventID {
+			isAssigned = true
+			break
+		}
+	}
+	if !isAssigned {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Scanner is not assigned to this event"})
+		return
+	}
+
+	type manifestTicket struct {
+		TicketID     string `json:"ticket_id"`
+		SerialNumber string `json:"serial_number"`
+		Status       string `json:"status"`
+	}
+	tickets := make([]manifestTicket, 0)
+	const pageSize = 500
+	for page := 1; ; page++ {
+		filter := repositories.TicketFilter{}
+		filter.Page = page
+		filter.Limit = pageSize
+		list, _, ferr := h.repoManager.Tickets().GetByEvent(c.Request.Context(), eventID, filter)
+		if ferr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to load tickets"})
+			return
+		}
+		for _, t := range list {
+			tickets = append(tickets, manifestTicket{
+				TicketID:     t.ID.String(),
+				SerialNumber: t.SerialNumber,
+				Status:       string(t.Status),
+			})
+		}
+		if len(list) < pageSize {
+			break
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"event_id":       eventID.String(),
+			"public_key_pem": os.Getenv("TICKET_JWT_PUBLIC_KEY_PEM"),
+			"tickets":        tickets,
+			"generated_at":   time.Now().UTC(),
+		},
+	})
+}
+
+// ValidateBatch applies a set of offline-captured validations idempotently. Each item
+// carries a device-generated client_validation_id (dedup key) and the original on-device
+// timestamp. Results are returned per item so the client can clear its sync queue.
+func (h *ScannerHandler) ValidateBatch(c *gin.Context) {
+	scannerID, exists := c.Get("scanner_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Scanner not authenticated"})
+		return
+	}
+
+	var req struct {
+		Validations []struct {
+			ClientValidationID string    `json:"client_validation_id" binding:"required"`
+			TicketCode         string    `json:"ticket_code" binding:"required"`
+			EventID            string    `json:"event_id" binding:"required"`
+			ValidatedAt        time.Time `json:"validated_at"`
+			Notes              *string   `json:"notes"`
+		} `json:"validations" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request format", "error": err.Error()})
+		return
+	}
+
+	// Offline validations attach to the scanner's current session for the audit FK.
+	session, err := h.repoManager.ScannerUsers().GetActiveSession(c.Request.Context(), scannerID.(uuid.UUID))
+	if err != nil || session == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "No active scanning session. Start a session before syncing offline scans."})
+		return
+	}
+
+	type itemResult struct {
+		ClientValidationID string `json:"client_validation_id"`
+		Valid              bool   `json:"valid"`
+		AlreadyValidated   bool   `json:"already_validated"`
+		Message            string `json:"message"`
+	}
+	results := make([]itemResult, 0, len(req.Validations))
+	for _, item := range req.Validations {
+		eventID, perr := uuid.Parse(item.EventID)
+		if perr != nil {
+			results = append(results, itemResult{item.ClientValidationID, false, false, "invalid event id"})
+			continue
+		}
+		occurredAt := item.ValidatedAt
+		if occurredAt.IsZero() {
+			occurredAt = time.Now()
+		}
+		cid := item.ClientValidationID
+		resp, verr := h.scannerService.ValidateTicketWithMeta(
+			c.Request.Context(), scannerID.(uuid.UUID), session.ID, eventID,
+			item.TicketCode, item.Notes, occurredAt, true, &cid,
+		)
+		if verr != nil {
+			results = append(results, itemResult{item.ClientValidationID, false, false, "server error"})
+			continue
+		}
+		results = append(results, itemResult{
+			ClientValidationID: item.ClientValidationID,
+			Valid:              resp.Valid,
+			AlreadyValidated:   resp.AlreadyValidated,
+			Message:            resp.Message,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"results": results}})
 }
 

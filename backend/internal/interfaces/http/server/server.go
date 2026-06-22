@@ -539,10 +539,13 @@ func (s *Server) setupRoutes() {
 				scannerProtected.POST("/logout", s.scannerHandler.Logout)
 				scannerProtected.GET("/profile", s.scannerHandler.GetProfile)
 				scannerProtected.GET("/events", s.scannerHandler.GetAssignedEvents)
-				scannerProtected.POST("/session/start", s.scannerHandler.StartSession)
+				scannerProtected.POST("/session/start", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.StartSession)
 				scannerProtected.POST("/session/end", s.scannerHandler.EndSession)
 				scannerProtected.GET("/session/current", s.scannerHandler.GetCurrentSession)
-				scannerProtected.POST("/validate", s.scannerHandler.ValidateTicket)
+				scannerProtected.POST("/validate", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.ValidateTicket)
+				// Offline support: pre-download manifest + batch-sync queued offline scans.
+				scannerProtected.GET("/events/:eventId/manifest", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.GetEventManifest)
+				scannerProtected.POST("/validate/batch", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.ValidateBatch)
 				scannerProtected.GET("/stats", s.scannerHandler.GetStats)
 				scannerProtected.GET("/validation-history", s.scannerHandler.GetValidationHistory)
 			}
@@ -927,7 +930,48 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 		c.Set("scanner_id", scannerID)
 		c.Set("scanner_role", claims.Role)
 
+		// Derive role-based permissions so ScannerPermission gates can be enforced.
+		// Permissions aren't carried in the JWT, so we derive them from the role here
+		// (no per-request DB call). Unrecognised/legacy roles fall back to the base
+		// operator capability set so they are not locked out.
+		perms := entities.GetDefaultScannerPermissions(entities.ScannerRole(claims.Role))
+		if len(perms) == 0 {
+			perms = []entities.ScannerPermission{entities.ScannerPermissionScanTickets, entities.ScannerPermissionManualEntry}
+		}
+		permStrings := make([]string, 0, len(perms))
+		for _, p := range perms {
+			permStrings = append(permStrings, string(p))
+		}
+		c.Set("scanner_permissions", permStrings)
+
 		c.Next()
+	}
+}
+
+// requireScannerPermission enforces a scanner permission set in the auth middleware.
+// It makes the scanner role/permission model real: a scanner whose role lacks the
+// required capability is denied with 403 instead of the permission being cosmetic.
+func (s *Server) requireScannerPermission(permission entities.ScannerPermission) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		raw, exists := c.Get("scanner_permissions")
+		perms, _ := raw.([]string)
+		if !exists {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Scanner permissions not found"})
+			c.Abort()
+			return
+		}
+		for _, p := range perms {
+			if p == string(permission) {
+				c.Next()
+				return
+			}
+		}
+		c.JSON(http.StatusForbidden, gin.H{
+			"success":             false,
+			"message":             "Insufficient permissions",
+			"required_permission": string(permission),
+		})
+		c.Abort()
 	}
 }
 

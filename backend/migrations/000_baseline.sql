@@ -1417,17 +1417,23 @@ COMMENT ON COLUMN public.ticket_tiers.image_url IS 'Ticket tier artwork URL. Dis
 
 CREATE TABLE public.ticket_validations (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    ticket_id uuid NOT NULL,
+    ticket_id uuid,
     scanner_id uuid NOT NULL,
     session_id uuid NOT NULL,
     validation_result character varying(20) NOT NULL,
     validation_timestamp timestamp with time zone DEFAULT now() NOT NULL,
     notes text,
     device_info jsonb DEFAULT '{}'::jsonb,
+    is_offline boolean DEFAULT false NOT NULL,
+    client_validation_id character varying(64),
     created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT ticket_validations_validation_result_check CHECK (((validation_result)::text = ANY ((ARRAY['valid'::character varying, 'invalid'::character varying, 'duplicate'::character varying, 'emergency_override'::character varying, 'already_redeemed'::character varying, 'not_found'::character varying, 'invalid_signature'::character varying, 'malformed_claims'::character varying, 'wrong_event'::character varying, 'voided'::character varying, 'invalid_status'::character varying, 'expired'::character varying])::text[])))
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ticket_validations_client_id
+    ON public.ticket_validations (client_validation_id)
+    WHERE client_validation_id IS NOT NULL;
 
 
 --
