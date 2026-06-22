@@ -183,10 +183,10 @@ export default function AdminEventCreatePage() {
                   <select className={iC} style={iS} value={eventData.category}
                     onChange={e => setField("category", e.target.value)} required>
                     <option value="">Select category</option>
+                    {/* Categories come from the admin-managed categories table (GET /v1/categories).
+                        No hardcoded fallback — that produced duplicates and let admins pick
+                        categories that don't exist in the database. */}
                     {categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-                    {["Music", "Sports", "Comedy", "Arts & Culture", "Business", "Food & Drink", "Technology", "Fashion"].map(c => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
                   </select>
                 )}
               </div>

@@ -104,7 +104,12 @@ export default function AdminOrdersPage() {
     finally { setExporting(false); }
   };
 
-  const totalRevenue = orders.reduce((s, o) => s + (o.total_amount || 0), 0);
+  // Revenue counts only realised (paid/confirmed/completed) orders — not pending,
+  // expired, cancelled or refunded — so it matches the dashboard/payments figures.
+  const REVENUE_STATUSES = new Set(["paid", "confirmed", "completed"]);
+  const totalRevenue = orders
+    .filter(o => REVENUE_STATUSES.has(o.status))
+    .reduce((s, o) => s + (o.total_amount || 0), 0);
   const completed = orders.filter(o => o.status === "completed" || o.status === "paid").length;
   const pending = orders.filter(o => o.status === "pending").length;
 
