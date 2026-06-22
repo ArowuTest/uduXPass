@@ -17,6 +17,7 @@ import (
 
 	"github.com/joho/godotenv"
 	"github.com/lib/pq"
+	appconfig "github.com/uduxpass/backend/internal/config"
 	"github.com/uduxpass/backend/internal/infrastructure/database"
 	"github.com/uduxpass/backend/internal/interfaces/http/server"
 	"github.com/uduxpass/backend/internal/usecases/orders"
@@ -110,7 +111,7 @@ func main() {
 			dbManager.TicketTiers(),
 			dbManager.Users(),
 			dbManager.UnitOfWork(),
-			dbManager.SystemSettings(), // Fix #4: booking fee
+			appconfig.New(dbManager.SystemSettings(), 30*time.Second),
 		)
 		go runOrderExpiryJob(orderSvc)
 		log.Println("[startup] background initialization complete")

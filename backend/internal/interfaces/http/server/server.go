@@ -27,6 +27,7 @@ import (
 	"github.com/uduxpass/backend/internal/infrastructure/storage"
 	"github.com/uduxpass/backend/internal/interfaces/http/handlers"
 	"github.com/uduxpass/backend/internal/interfaces/http/middleware"
+	appconfig "github.com/uduxpass/backend/internal/config"
 	adminusecase "github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/internal/usecases/auth"
 	"github.com/uduxpass/backend/internal/usecases/comps"
@@ -68,6 +69,7 @@ type Server struct {
 	paymentService     *paymentservice.PaymentService
 	scannerAuthService *scanner.ScannerAuthService
 	compService        *comps.CompService
+	cfg                *appconfig.Service
 
 	// Middleware
 	rbacMiddleware *middleware.AdminAuthMiddleware
@@ -111,6 +113,11 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		Cost: 12, // ISSUE-024 fix: OWASP 2023 recommends min 12 (~250ms hash time)
 	})
 
+	// Admin-managed configuration (single source of truth over system_settings).
+	// All operational values (booking fee, hold time, OTP params, lockout, comp cap,
+	// etc.) are read from here — nothing operational is hardcoded.
+	cfg := appconfig.New(dbManager.SystemSettings(), 30*time.Second)
+
 	// Initialize use case services.
 	// smsSender is nil until an SMS provider (Termii/vas2nets) is wired; phone
 	// OTPs are written to the server log in the meantime (readable in Render logs).
@@ -120,6 +127,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		jwtService,
 		passwordService,
 		nil,
+		cfg,
 	)
 
 	totpIssuer := getEnv("TOTP_ISSUER", "uduXPass")
@@ -128,6 +136,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		adminJWTService, // Fix #6: admin tokens carry audience=uduxpass:admin
 		passwordService,
 		totpIssuer,
+		cfg,
 	)
 
 	eventService := events.NewEventService(
@@ -146,7 +155,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.TicketTiers(),
 		dbManager.Users(),
 		dbManager.UnitOfWork(),
-		dbManager.SystemSettings(), // Fix #4: booking fee
+		cfg,
 	)
 
 	// Initialize email service
@@ -282,6 +291,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		paymentService:     paymentService,
 		scannerAuthService: scannerAuthService,
 		compService:        compService,
+		cfg:                cfg,
 		rbacMiddleware:     middleware.NewAdminAuthMiddleware(adminJWTService, dbManager.AdminUsers()),
 		authHandler:        authHandler,
 		adminHandler:       adminHandler,
@@ -702,8 +712,8 @@ func (s *Server) setupRoutes() {
 					settingsGroup := adminProtected.Group("")
 					settingsGroup.Use(s.rbacMiddleware.RequirePermission(entities.PermissionSystemSettings))
 					{
-						settingsGroup.GET("/settings", s.adminHandler.GetSettings)
-						settingsGroup.PUT("/settings", s.adminHandler.UpdateSettings)
+						settingsGroup.GET("/settings", s.handleAdminGetSettings)
+						settingsGroup.PUT("/settings", s.handleAdminUpdateSettings)
 					}
 
 					// ── CSV Export routes ─────────────────────────────────────────────
@@ -1836,8 +1846,9 @@ func (s *Server) handleAdminAllocateFreeTickets(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "at least one phone number is required"})
 		return
 	}
-	if len(body.PhoneNumbers) > 10000 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "maximum 10,000 numbers per allocation"})
+	compCap := s.cfg.GetInt(c.Request.Context(), "comp_max_per_allocation")
+	if compCap > 0 && len(body.PhoneNumbers) > compCap {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("maximum %d numbers per allocation", compCap)})
 		return
 	}
 
@@ -1858,6 +1869,50 @@ func (s *Server) handleAdminAllocateFreeTickets(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
+}
+
+// handleAdminGetSettings returns the full settings registry (metadata + current
+// effective values) so the admin UI can render an editable, grouped form.
+func (s *Server) handleAdminGetSettings(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"registry": appconfig.Registry,
+			"values":   s.cfg.Snapshot(c.Request.Context()),
+		},
+	})
+}
+
+// handleAdminUpdateSettings validates each submitted setting against the registry
+// (type + bounds), persists the batch, and invalidates the config cache so new
+// values take effect immediately.
+func (s *Server) handleAdminUpdateSettings(c *gin.Context) {
+	var body map[string]string
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body — expected a JSON object of key/value strings"})
+		return
+	}
+	if len(body) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "no settings provided"})
+		return
+	}
+	// Validate everything before writing anything (all-or-nothing).
+	for k, v := range body {
+		if err := appconfig.Validate(k, v); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if err := s.dbManager.SystemSettings().SetBulk(c.Request.Context(), body); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save settings"})
+		return
+	}
+	s.cfg.Invalidate()
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "settings updated",
+		"data":    gin.H{"values": s.cfg.Snapshot(c.Request.Context())},
+	})
 }
 
 // handleAdminChangePassword lets an authenticated admin change their own password.

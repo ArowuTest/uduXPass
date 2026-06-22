@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/uduxpass/backend/internal/config"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/pkg/jwt"
@@ -31,17 +32,19 @@ type AuthService struct {
 	passwordSvc security.PasswordService
 	otpService  security.OTPService
 	smsSender   SMSSender
+	cfg         *config.Service // admin-managed OTP params
 }
 
 // NewAuthService creates a new auth service. smsSender may be nil, in which case
 // OTP codes are written to the server log (read them from Render logs) until a
-// real SMS provider is configured.
+// real SMS provider is configured. cfg supplies admin-managed OTP parameters.
 func NewAuthService(
 	userRepo repositories.UserRepository,
 	otpRepo repositories.OTPTokenRepository,
 	jwtService jwt.Service,
 	passwordSvc security.PasswordService,
 	smsSender SMSSender,
+	cfg *config.Service,
 ) *AuthService {
 	return &AuthService{
 		userRepo:    userRepo,
@@ -50,7 +53,20 @@ func NewAuthService(
 		passwordSvc: passwordSvc,
 		otpService:  security.NewOTPService(),
 		smsSender:   smsSender,
+		cfg:         cfg,
 	}
+}
+
+// otpParams returns admin-configured OTP parameters with safe fallbacks.
+func (s *AuthService) otpParams(ctx context.Context) (length int, expiry time.Duration, maxAttempts, reqPer10min int) {
+	length, expiry, maxAttempts, reqPer10min = 6, 10*time.Minute, 5, 5
+	if s.cfg != nil {
+		length = s.cfg.GetInt(ctx, "otp_length")
+		expiry = s.cfg.GetDuration(ctx, "otp_expiry_minutes")
+		maxAttempts = s.cfg.GetInt(ctx, "otp_max_attempts")
+		reqPer10min = s.cfg.GetInt(ctx, "otp_requests_per_10min")
+	}
+	return
 }
 
 // RegisterRequest represents a user registration request
@@ -413,13 +429,15 @@ func (s *AuthService) InitiatePhoneAuth(ctx context.Context, rawPhone string) er
 		return entities.NewValidationError("phone", "a valid mobile number is required")
 	}
 
-	// Basic abuse guard: cap OTP requests per number within a short window.
+	otpLength, otpExpiry, otpMaxAttempts, reqPer10min := s.otpParams(ctx)
+
+	// Abuse guard: cap OTP requests per number within a 10-minute window (admin-configured).
 	since := time.Now().Add(-10 * time.Minute)
-	if recent, err := s.otpRepo.CountTokensByPhoneAndTimeRange(ctx, phone, since, time.Now()); err == nil && recent >= 5 {
+	if recent, err := s.otpRepo.CountTokensByPhoneAndTimeRange(ctx, phone, since, time.Now()); err == nil && recent >= reqPer10min {
 		return entities.NewValidationError("phone", "too many code requests, please wait a few minutes and try again")
 	}
 
-	code, err := s.otpService.GenerateNumericOTP(6)
+	code, err := s.otpService.GenerateNumericOTP(otpLength)
 	if err != nil {
 		return fmt.Errorf("failed to generate OTP: %w", err)
 	}
@@ -430,17 +448,17 @@ func (s *AuthService) InitiatePhoneAuth(ctx context.Context, rawPhone string) er
 		Code:         code,
 		Purpose:      entities.OTPPurposeLogin,
 		Status:       entities.OTPStatusPending,
-		ExpiresAt:    time.Now().Add(10 * time.Minute),
+		ExpiresAt:    time.Now().Add(otpExpiry),
 		CreatedAt:    time.Now(),
 		UpdatedAt:    time.Now(),
 		AttemptCount: 0,
-		MaxAttempts:  5,
+		MaxAttempts:  otpMaxAttempts,
 	}
 	if err := s.otpRepo.Create(ctx, otpToken); err != nil {
 		return fmt.Errorf("failed to save OTP token: %w", err)
 	}
 
-	message := fmt.Sprintf("Your uduXPass verification code is %s. It expires in 10 minutes.", code)
+	message := fmt.Sprintf("Your uduXPass verification code is %s. It expires in %d minutes.", code, int(otpExpiry.Minutes()))
 	delivered := false
 	if s.smsSender != nil {
 		if sendErr := s.smsSender.Send(ctx, phone, message); sendErr != nil {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/uduxpass/backend/internal/config"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/pkg/jwt"
@@ -16,12 +17,11 @@ import (
 
 // AdminAuthService handles admin authentication operations
 type AdminAuthService struct {
-	adminRepo        repositories.AdminUserRepository
-	jwtService       jwt.Service
-	passwordSvc      security.PasswordService
-	totpService      *totp.Service
-	lockoutDuration  time.Duration
-	maxLoginAttempts int
+	adminRepo   repositories.AdminUserRepository
+	jwtService  jwt.Service
+	passwordSvc security.PasswordService
+	totpService *totp.Service
+	cfg         *config.Service // admin-managed lockout thresholds
 }
 
 // NewAdminAuthService creates a new admin authentication service
@@ -30,15 +30,31 @@ func NewAdminAuthService(
 	jwtService jwt.Service,
 	passwordSvc security.PasswordService,
 	totpIssuer string,
+	cfg *config.Service,
 ) *AdminAuthService {
 	return &AdminAuthService{
-		adminRepo:        adminRepo,
-		jwtService:       jwtService,
-		passwordSvc:      passwordSvc,
-		totpService:      totp.New(totpIssuer),
-		lockoutDuration:  30 * time.Minute,
-		maxLoginAttempts: 5,
+		adminRepo:   adminRepo,
+		jwtService:  jwtService,
+		passwordSvc: passwordSvc,
+		totpService: totp.New(totpIssuer),
+		cfg:         cfg,
 	}
+}
+
+// maxLoginAttemptsFor returns the admin-configured max failed logins (fallback 5).
+func (s *AdminAuthService) maxLoginAttemptsFor(ctx context.Context) int {
+	if s.cfg != nil {
+		return s.cfg.GetInt(ctx, "admin_max_login_attempts")
+	}
+	return 5
+}
+
+// lockoutDurationFor returns the admin-configured lockout window (fallback 30m).
+func (s *AdminAuthService) lockoutDurationFor(ctx context.Context) time.Duration {
+	if s.cfg != nil {
+		return s.cfg.GetDuration(ctx, "admin_lockout_minutes")
+	}
+	return 30 * time.Minute
 }
 
 // AdminLoginRequest represents an admin login request
@@ -138,8 +154,8 @@ func (s *AdminAuthService) Login(ctx context.Context, req *AdminLoginRequest) (*
 
 	if !valid {
 		admin.LoginAttempts++
-		if admin.LoginAttempts >= s.maxLoginAttempts {
-			lockoutUntil := time.Now().Add(s.lockoutDuration)
+		if admin.LoginAttempts >= s.maxLoginAttemptsFor(ctx) {
+			lockoutUntil := time.Now().Add(s.lockoutDurationFor(ctx))
 			admin.LockedUntil = &lockoutUntil
 		}
 		_ = s.adminRepo.Update(ctx, admin)

@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/uduxpass/backend/internal/config"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 )
@@ -21,8 +21,7 @@ type OrderService struct {
 	ticketTierRepo    repositories.TicketTierRepository
 	userRepo          repositories.UserRepository
 	unitOfWork        repositories.UnitOfWork
-	settingsRepo      repositories.SystemSettingsRepository // Fix #4: booking fee
-	holdDuration      time.Duration
+	cfg               *config.Service // admin-managed config: hold time, booking fee, max tickets/order
 }
 
 // NewOrderService creates a new order service
@@ -34,19 +33,26 @@ func NewOrderService(
 	ticketTierRepo repositories.TicketTierRepository,
 	userRepo repositories.UserRepository,
 	unitOfWork repositories.UnitOfWork,
-	settingsRepo repositories.SystemSettingsRepository, // Fix #4: booking fee
+	cfg *config.Service,
 ) *OrderService {
 	return &OrderService{
 		orderRepo:         orderRepo,
 		orderLineRepo:     orderLineRepo,
 		inventoryHoldRepo: inventoryHoldRepo,
-		settingsRepo:      settingsRepo,
 		eventRepo:         eventRepo,
 		ticketTierRepo:    ticketTierRepo,
 		userRepo:          userRepo,
 		unitOfWork:        unitOfWork,
-		holdDuration:      10 * time.Minute, // SRS §3.2: 10-minute hold window (was 15)
+		cfg:               cfg,
 	}
+}
+
+// holdDuration returns the admin-configured inventory hold window (fallback 10m).
+func (s *OrderService) holdDuration(ctx context.Context) time.Duration {
+	if s.cfg != nil {
+		return s.cfg.GetDuration(ctx, "order_hold_minutes")
+	}
+	return 10 * time.Minute
 }
 
 // CreateOrderRequest represents a create order request
@@ -113,6 +119,19 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	lines, err := normalizeOrderLines(req.GetOrderLines())
 	if err != nil {
 		return nil, err
+	}
+
+	// Enforce the admin-configured global cap on tickets per order.
+	maxPerOrder := 10
+	if s.cfg != nil {
+		maxPerOrder = s.cfg.GetInt(ctx, "max_tickets_per_order")
+	}
+	totalQty := 0
+	for _, l := range lines {
+		totalQty += l.Quantity
+	}
+	if maxPerOrder > 0 && totalQty > maxPerOrder {
+		return nil, entities.NewValidationError("quantity", fmt.Sprintf("a single order may contain at most %d ticket(s)", maxPerOrder))
 	}
 
 	// Validate user exists
@@ -185,7 +204,8 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	}
 
 	// Set order expiry (in UTC to match database storage)
-	expiresAt := time.Now().UTC().Add(s.holdDuration)
+	holdDuration := s.holdDuration(ctx)
+	expiresAt := time.Now().UTC().Add(holdDuration)
 	order.ExpiresAt = expiresAt
 
 	tx, err := s.unitOfWork.Begin(ctx)
@@ -243,7 +263,7 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 			order.ID,
 			lineItem.TicketTierID,
 			lineItem.Quantity,
-			s.holdDuration,
+			holdDuration,
 		)
 		inventoryHold.Status = entities.InventoryHoldStatusActive
 
@@ -267,17 +287,13 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		totalAmount += float64(lineItem.Quantity) * ticketTier.Price
 	}
 
-	// Fix #4: apply booking_fee_percentage from system settings.
-	// Stored as a percentage string (e.g. "2.5" = 2.5%). Defaults to 0 if unset or unparseable.
+	// Apply the admin-configured booking fee percentage (e.g. 2.5 = 2.5%).
 	bookingFeePercent := 0.0
-	if s.settingsRepo != nil {
-		if settings, settingsErr := s.settingsRepo.GetAll(tx.Context()); settingsErr == nil {
-			if feeStr, ok := settings["booking_fee_percentage"]; ok && feeStr != "" {
-				if parsed, parseErr := strconv.ParseFloat(feeStr, 64); parseErr == nil && parsed >= 0 {
-					bookingFeePercent = parsed
-				}
-			}
-		}
+	if s.cfg != nil {
+		bookingFeePercent = s.cfg.GetFloat(tx.Context(), "booking_fee_percentage")
+	}
+	if bookingFeePercent < 0 {
+		bookingFeePercent = 0
 	}
 	bookingFee := totalAmount * (bookingFeePercent / 100.0)
 	order.BookingFee = bookingFee
