@@ -42,8 +42,42 @@ jobs:
       - name: Install browser
         run: npx playwright install --with-deps chromium
 
-      - name: Wait for deployed frontend propagation
-        run: sleep 90
+      # The previous fixed `sleep 90` raced the deploy: a push triggers this
+      # workflow immediately, but Vercel (web) and Render (Go API rebuild + restart)
+      # take ~5-7 min to actually go live. Running during that window hit a
+      # restarting/cold backend, so the very first interaction (admin login) failed
+      # and the test stalled on /admin/login. Instead, poll the real services until
+      # the API health, the web app, AND the admin-login endpoint are all steadily
+      # green (3 consecutive passes), which also warms Render's cold start.
+      - name: Wait for deployed services to be ready
+        env:
+          E2E_API_URL: https://uduxpass-api.onrender.com
+          E2E_BASE_URL: https://uduxpass-web.vercel.app
+          E2E_ADMIN_EMAIL: tunde@uduxpass.com
+          E2E_ADMIN_PASSWORD: Admin@123
+        run: |
+          echo "Waiting for API + web + admin auth to be ready (max ~10 min)..."
+          green=0
+          for i in $(seq 1 60); do
+            api=$(curl -s -m 30 -o /dev/null -w "%{http_code}" "$E2E_API_URL/health" || echo 000)
+            web=$(curl -s -m 30 -o /dev/null -w "%{http_code}" "$E2E_BASE_URL/" || echo 000)
+            login=$(curl -s -m 30 -o /dev/null -w "%{http_code}" -X POST "$E2E_API_URL/v1/admin/auth/login" \
+              -H "Content-Type: application/json" \
+              -d "{\"email\":\"$E2E_ADMIN_EMAIL\",\"password\":\"$E2E_ADMIN_PASSWORD\"}" || echo 000)
+            echo "attempt $i: api=$api web=$web adminLogin=$login (green streak=$green)"
+            if [ "$api" = "200" ] && [ "$web" = "200" ] && [ "$login" = "200" ]; then
+              green=$((green+1))
+              [ "$green" -ge 3 ] && { echo "Services steadily ready."; break; }
+            else
+              green=0
+            fi
+            sleep 10
+          done
+          if [ "$green" -lt 3 ]; then
+            echo "::error::Deployed services did not become ready in time" >&2
+            exit 1
+          fi
+          sleep 5  # small settle buffer after readiness
 
       - name: Run deployed Paystack lifecycle gate
         env:
