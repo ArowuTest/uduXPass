@@ -433,6 +433,8 @@ func runMigrationsCtx(ctx context.Context, dsn string) error {
 
 	type mig struct{ version, path string }
 	var pending []mig
+	var allVersions []string
+	baselinePath := ""
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
 			continue
@@ -442,6 +444,10 @@ func runMigrationsCtx(ctx context.Context, dsn string) error {
 			continue
 		}
 		version := parts[0]
+		allVersions = append(allVersions, version)
+		if version == "000" {
+			baselinePath = filepath.Join(migrDir, e.Name())
+		}
 		if !applied[version] {
 			if isProductionLike() && isSeedMigration(e.Name()) {
 				log.Printf("[migrate] skipping seed/demo migration in production: %s", e.Name())
@@ -451,6 +457,40 @@ func runMigrationsCtx(ctx context.Context, dsn string) error {
 		}
 	}
 	sort.Slice(pending, func(i, j int) bool { return pending[i].version < pending[j].version })
+
+	// ── Baseline squash ──────────────────────────────────────────────────────
+	// On a FRESH database (nothing applied) with a 000_baseline present, apply ONLY
+	// the baseline — the full schema in one shot — and record every incremental
+	// migration as already-applied (they are folded into the baseline). This avoids
+	// replaying 001..N against an already-complete schema, which produces duplicate-
+	// error cascades. On an EXISTING database the baseline is skipped entirely and
+	// only genuine pending migrations run.
+	isFresh := len(applied) == 0
+	if isFresh && baselinePath != "" {
+		sqlBytes, err := os.ReadFile(baselinePath)
+		if err != nil {
+			return fmt.Errorf("read baseline %s: %w", baselinePath, err)
+		}
+		if _, err := db.ExecContext(ctx, string(sqlBytes)); err != nil && !isAlreadyAppliedDDLError(err) {
+			return fmt.Errorf("apply 000_baseline: %w", err)
+		}
+		for _, v := range allVersions { // record baseline + all incremental versions
+			if _, recErr := db.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", v); recErr != nil {
+				log.Printf("[migrate] WARN record %s: %v", v, recErr)
+			}
+		}
+		log.Printf("[migrate] ✓ 000_baseline applied; recorded %d migration(s) as baselined", len(allVersions))
+		return nil
+	}
+	// Existing DB: never replay the baseline over a populated schema.
+	filtered := pending[:0]
+	for _, m := range pending {
+		if m.version == "000" {
+			continue
+		}
+		filtered = append(filtered, m)
+	}
+	pending = filtered
 
 	if len(pending) == 0 {
 		log.Println("[migrate] all migrations already applied")
