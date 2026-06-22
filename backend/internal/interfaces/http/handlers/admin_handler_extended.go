@@ -1079,6 +1079,53 @@ func (h *AdminHandlerExtended) GetScannerUserEvents(c *gin.Context) {
 	})
 }
 
+// GetScannerUserValidations exposes a scanner's ticket-validation audit trail to admins,
+// so the scan records captured at the gate (including invalid/duplicate attempts) are
+// visible from the admin portal — not just the aggregate counts on the dashboard.
+func (h *AdminHandlerExtended) GetScannerUserValidations(c *gin.Context) {
+	scannerID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid scanner user ID"})
+		return
+	}
+
+	filter := &repositories.TicketValidationFilter{}
+	filter.Page = 1
+	filter.Limit = 100
+	if v := c.Query("page"); v != "" {
+		if n, perr := strconv.Atoi(v); perr == nil && n > 0 {
+			filter.Page = n
+		}
+	}
+	if v := c.Query("limit"); v != "" {
+		if n, perr := strconv.Atoi(v); perr == nil && n > 0 && n <= 500 {
+			filter.Limit = n
+		}
+	}
+	if v := c.Query("validation_result"); v != "" {
+		filter.ValidationResult = v
+	}
+	if v := c.Query("session_id"); v != "" {
+		if sid, perr := uuid.Parse(v); perr == nil {
+			filter.SessionID = &sid
+		}
+	}
+
+	validations, pagination, err := h.scannerUserRepo.GetValidationHistory(c.Request.Context(), scannerID, filter)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch validations"})
+		return
+	}
+	if validations == nil {
+		validations = []*entities.TicketValidation{}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success":    true,
+		"data":       validations,
+		"pagination": pagination,
+	})
+}
+
 // AssignScannerUserEvent assigns an event to a scanner user
 func (h *AdminHandlerExtended) AssignScannerUserEvent(c *gin.Context) {
 	scannerIDStr := c.Param("id")

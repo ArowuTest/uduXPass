@@ -3,10 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>uduXPass — Premium Event Ticketing</title>
-    <meta name="description" content="Discover and book tickets for the hottest events in Nigeria. Secure payments with MoMo and Paystack integration." />
+    <!-- viewport-fit=cover lets the full-screen camera extend under the notch on modern phones -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>uduXPass Scanner</title>
+    <meta name="description" content="Professional ticket scanning app for uduXPass events — validate tickets, online or offline." />
     <meta name="theme-color" content="#0f1729" />
+    <!-- PWA: link the manifest so event staff can install the scanner to their home screen -->
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="uduXPass Scanner" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <!-- Premium typography: Syne (display) + Inter (body) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

@@ -67,6 +67,10 @@ var Registry = []Setting{
 	{Key: "admin_max_login_attempts", Kind: KindInt, Default: "5", Group: "Security", Label: "Admin max login attempts", Help: "Failed admin logins before the account locks.", Min: f(1), Max: f(20)},
 	{Key: "admin_lockout_minutes", Kind: KindDuration, Default: "30", Group: "Security", Label: "Admin lockout (minutes)", Help: "How long an admin account stays locked after too many failures.", Min: f(1), Max: f(1440)},
 
+	// ── Scanner security ───────────────────────────────────────────────
+	{Key: "scanner_max_login_attempts", Kind: KindInt, Default: "5", Group: "Security", Label: "Scanner max login attempts", Help: "Failed scanner logins before the account locks.", Min: f(1), Max: f(20)},
+	{Key: "scanner_lockout_minutes", Kind: KindDuration, Default: "15", Group: "Security", Label: "Scanner lockout (minutes)", Help: "How long a scanner account stays locked after too many failed logins.", Min: f(1), Max: f(1440)},
+
 	// ── Complimentary tickets ──────────────────────────────────────────
 	{Key: "comp_max_per_allocation", Kind: KindInt, Default: "10000", Group: "Complimentary", Label: "Max MSISDNs per allocation", Help: "Maximum phone numbers in a single free-ticket allocation request.", Min: f(1), Max: f(100000)},
 

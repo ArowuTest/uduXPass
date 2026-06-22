@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/uduxpass/backend/internal/config"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	pkgjwt "github.com/uduxpass/backend/pkg/jwt"
@@ -27,18 +28,61 @@ type ScannerAuthService struct {
 	repoManager      repositories.RepositoryManager
 	jwtService       pkgjwt.Service
 	ticketVerifier   *ticketjwt.Verifier // RSA public key only — cannot forge tickets
+	cfg              *config.Service     // admin-managed lockout thresholds (nil-safe)
 }
 
 // NewScannerAuthService creates a new scanner authentication service.
 // jwtService should be created with audience=uduxpass:scanner (Fix #6).
 // ticketVerifier holds the RSA public key for verifying ticket QR code JWTs.
 // The verifier cannot sign — it is safe to run in the scanner service.
-func NewScannerAuthService(repoManager repositories.RepositoryManager, jwtService pkgjwt.Service, ticketVerifier *ticketjwt.Verifier) *ScannerAuthService {
+func NewScannerAuthService(repoManager repositories.RepositoryManager, jwtService pkgjwt.Service, ticketVerifier *ticketjwt.Verifier, cfg *config.Service) *ScannerAuthService {
 	return &ScannerAuthService{
 		repoManager:    repoManager,
 		jwtService:     jwtService,
 		ticketVerifier: ticketVerifier,
+		cfg:            cfg,
 	}
+}
+
+// maxLoginAttempts returns the admin-configured scanner lockout threshold (fallback 5).
+func (s *ScannerAuthService) maxLoginAttempts(ctx context.Context) int {
+	if s.cfg != nil {
+		if n := s.cfg.GetInt(ctx, "scanner_max_login_attempts"); n > 0 {
+			return n
+		}
+	}
+	return 5
+}
+
+// lockoutDuration returns the admin-configured scanner lockout window (fallback 15m).
+func (s *ScannerAuthService) lockoutDuration(ctx context.Context) time.Duration {
+	if s.cfg != nil {
+		if d := s.cfg.GetDuration(ctx, "scanner_lockout_minutes"); d > 0 {
+			return d
+		}
+	}
+	return 15 * time.Minute
+}
+
+// registerFailedLogin increments the failed-attempt counter and locks the account once
+// the configured threshold is reached. Best-effort — never blocks the auth response.
+func (s *ScannerAuthService) registerFailedLogin(ctx context.Context, sc *entities.ScannerUser) {
+	attempts := sc.LoginAttempts + 1
+	var lockedUntil *time.Time
+	if attempts >= s.maxLoginAttempts(ctx) {
+		t := time.Now().Add(s.lockoutDuration(ctx))
+		lockedUntil = &t
+		attempts = 0 // reset the counter; the lock window now governs access
+	}
+	_ = s.repoManager.ScannerUsers().UpdateLoginState(ctx, sc.ID, attempts, lockedUntil)
+}
+
+// resetFailedLogins clears lockout bookkeeping after a successful login.
+func (s *ScannerAuthService) resetFailedLogins(ctx context.Context, sc *entities.ScannerUser) {
+	if sc.LoginAttempts == 0 && sc.LockedUntil == nil {
+		return
+	}
+	_ = s.repoManager.ScannerUsers().UpdateLoginState(ctx, sc.ID, 0, nil)
 }
 
 // Login authenticates a scanner user and returns JWT tokens.
@@ -74,11 +118,15 @@ func (s *ScannerAuthService) Login(ctx context.Context, username, password, clie
 	// Verify password
 	if err := bcrypt.CompareHashAndPassword([]byte(scanner.PasswordHash), []byte(password)); err != nil {
 		s.recordLoginAttempt(ctx, &scanner.ID, clientIP, userAgent, false)
+		s.registerFailedLogin(ctx, scanner) // count toward lockout
 		return &entities.ScannerLoginResponse{
 			Success: false,
 			Message: "Invalid username or password",
 		}, nil
 	}
+
+	// Successful password — clear any prior failed-attempt / lockout bookkeeping.
+	s.resetFailedLogins(ctx, scanner)
 
 
 	// Generate JWT tokens

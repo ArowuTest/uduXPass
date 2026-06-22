@@ -225,6 +225,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager,
 		scannerJWTService, // Fix #6: scanner tokens carry audience=uduxpass:scanner
 		ticketVerifier,
+		cfg, // admin-managed scanner lockout thresholds
 	)
 
 	// Initialize handlers
@@ -527,6 +528,7 @@ func (s *Server) setupRoutes() {
 		{
 			// Scanner authentication routes (no auth required)
 			scannerAuth := scanner.Group("/auth")
+			scannerAuth.Use(middleware.AuthRateLimit()) // per-IP throttle: scanner login was previously unthrottled
 			{
 				scannerAuth.POST("/login", s.scannerHandler.Login)
 				scannerAuth.POST("/refresh", s.scannerHandler.RefreshToken)
@@ -690,6 +692,7 @@ func (s *Server) setupRoutes() {
 						scannerMgmt.POST("/scanner-users/:id/reset-password", s.adminHandler.ResetScannerUserPassword)
 						scannerMgmt.PUT("/scanner-users/:id/status", s.adminHandler.UpdateScannerUserStatus)
 						scannerMgmt.GET("/scanner-users/:id/events", s.adminHandler.GetScannerUserEvents)
+						scannerMgmt.GET("/scanner-users/:id/validations", s.adminHandler.GetScannerUserValidations)
 						scannerMgmt.POST("/scanner-users/:id/events", s.adminHandler.AssignScannerUserEvent)
 						scannerMgmt.DELETE("/scanner-users/:id/events/:eventId", s.adminHandler.UnassignScannerUserEvent)
 					}

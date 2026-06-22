@@ -218,6 +218,16 @@ func (r *scannerUserRepository) Update(ctx context.Context, scanner *entities.Sc
 	return nil
 }
 
+// UpdateLoginState persists only the brute-force bookkeeping columns.
+func (r *scannerUserRepository) UpdateLoginState(ctx context.Context, scannerID uuid.UUID, attempts int, lockedUntil *time.Time) error {
+	query := `UPDATE scanner_users SET login_attempts = $2, locked_until = $3, updated_at = now() WHERE id = $1`
+	_, err := r.db.ExecContext(ctx, query, scannerID, attempts, lockedUntil)
+	if err != nil {
+		return fmt.Errorf("failed to update scanner login state: %w", err)
+	}
+	return nil
+}
+
 func (r *scannerUserRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	// Soft delete by setting status to 'inactive'
 	query := `UPDATE scanner_users SET status = 'inactive', updated_at = NOW() WHERE id = $1`

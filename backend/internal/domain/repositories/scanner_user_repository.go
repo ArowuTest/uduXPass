@@ -18,6 +18,9 @@ type ScannerUserRepository interface {
 	// CRUD operations
 	Create(ctx context.Context, scanner *entities.ScannerUser) error
 	Update(ctx context.Context, scanner *entities.ScannerUser) error
+	// UpdateLoginState persists brute-force lockout bookkeeping (failed-attempt counter
+	// and lock expiry) without touching the rest of the record.
+	UpdateLoginState(ctx context.Context, scannerID uuid.UUID, attempts int, lockedUntil *time.Time) error
 	Delete(ctx context.Context, id uuid.UUID) error
 
 	// List and search
