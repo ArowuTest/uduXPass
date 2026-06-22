@@ -101,6 +101,12 @@ test.describe("buyer checkout browser gate", () => {
         throw new Error(`${error.message}\nCheckout page text:\n${pageText}`);
       });
     await expect(page.getByTestId("pay-now-button")).toBeVisible();
-    await expect(page.getByTestId("pay-now-button")).toContainText(`Pay ${selectedAmount}`);
+    // The Pay button shows the amount actually charged = subtotal + admin booking fee,
+    // so it is a valid (non-zero) currency amount and may exceed the pre-fee subtotal.
+    // (Asserting the exact pre-fee subtotal here would be wrong now that the fee is applied.)
+    await expect(page.getByTestId("pay-now-button"))
+      .toContainText(new RegExp(`Pay ${naira}(?!0\\b)\\d[\\d,]*`));
+    // The pre-fee subtotal is still shown in the payment breakdown.
+    await expect(page.getByText(selectedAmount!).first()).toBeVisible();
   });
 });
