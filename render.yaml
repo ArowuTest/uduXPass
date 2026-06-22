@@ -40,8 +40,16 @@ services:
         value: production
       - key: HOST
         value: "0.0.0.0"
+      # Schema safety-net (ALTER ... IF NOT EXISTS). Kept ON during testing; the
+      # migration baseline + reconciled ledger are the real source of truth, so this
+      # can be flipped to "false" once the baseline is trusted at go-live.
       - key: ENABLE_SCHEMA_REPAIR
-        value: "false"
+        value: "true"
+      # Seed reference data + bootstrap admin/scanner accounts. ON for testing.
+      # GO-LIVE: set to "false", then run one deploy with WIPE_DEMO_DATA=true to
+      # purge demo data, then remove WIPE_DEMO_DATA.
+      - key: SEED_DEMO_DATA
+        value: "true"
 
       # ── Database (auto-injected from uduxpass-db service) ──
       - key: DATABASE_URL

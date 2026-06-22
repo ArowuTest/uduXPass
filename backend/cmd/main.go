@@ -77,8 +77,34 @@ func main() {
 		}
 		log.Printf("WARNING: migrations failed: %v", migrErr)
 	}
-	if repErr := repairSchema(dsn); repErr != nil {
-		log.Printf("WARNING: schema repair failed: %v", repErr)
+	// One-shot maintenance: wipe demo/test data for go-live, then exit.
+	if isTrue(os.Getenv("WIPE_DEMO_DATA")) {
+		if err := wipeDemoData(dsn); err != nil {
+			log.Fatalf("FATAL: demo data wipe failed: %v", err)
+		}
+		log.Println("[wipe] done — exiting (unset WIPE_DEMO_DATA to start normally)")
+		return
+	}
+
+	// Schema safety-net — gated by ENABLE_SCHEMA_REPAIR (default true). The migration
+	// baseline + reconciled ledger are the real source of truth; flip this to false
+	// once the baseline is trusted to take repairSchema fully out of the boot path.
+	if envBoolDefault("ENABLE_SCHEMA_REPAIR", true) {
+		if repErr := ensureSchema(dsn); repErr != nil {
+			log.Printf("WARNING: schema check failed: %v", repErr)
+		}
+	} else {
+		log.Println("[ensure-schema] disabled (ENABLE_SCHEMA_REPAIR=false)")
+	}
+
+	// Seed reference data + bootstrap accounts — gated by SEED_DEMO_DATA (default
+	// true for testing). Set to false and run once with WIPE_DEMO_DATA=true to go live.
+	if envBoolDefault("SEED_DEMO_DATA", true) {
+		if seedErr := seedBaseData(dsn); seedErr != nil {
+			log.Printf("WARNING: base data seeding failed: %v", seedErr)
+		}
+	} else {
+		log.Println("[seed] disabled (SEED_DEMO_DATA=false)")
 	}
 
 	srv := server.NewServer(config, dbManager)
@@ -123,11 +149,13 @@ func main() {
 
 // ── Auto-migration ─────────────────────────────────────────────────────────
 
-// repairSchema ensures every column that the API's SQL queries reference actually
-// exists in the live database. Each ALTER TABLE is executed individually so that
-// a "duplicate column" error on one column never prevents the others from running.
-// This is idempotent and safe to call on every startup.
-func repairSchema(dsn string) error {
+// ensureSchema is a defensive safety-net that guarantees every column the API's
+// SQL references exists, applying idempotent ALTER ... IF NOT EXISTS statements.
+// It is SEPARATE from data seeding (see seedBaseData) and gated by
+// ENABLE_SCHEMA_REPAIR. With the migration baseline + reconciled ledger this is no
+// longer load-bearing; it can be disabled once the baseline is trusted.
+// Each statement runs individually so one failure never blocks the rest.
+func ensureSchema(dsn string) error {
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return fmt.Errorf("open: %w", err)
@@ -213,16 +241,6 @@ func repairSchema(dsn string) error {
 		//   First drop any btree index that would explode on large TEXT values
 		`DROP INDEX IF EXISTS idx_tickets_qr_image_url`,
 		`ALTER TABLE tickets ALTER COLUMN qr_code_image_url TYPE TEXT`,
-		// default categories
-		`INSERT INTO categories (name, slug, icon, color, display_order) VALUES
-			('Music','music','🎵','#FF6B6B',1),
-			('Sports','sports','⚽','#4ECDC4',2),
-			('Comedy','comedy','😂','#FFE66D',3),
-			('Festivals','festivals','🎉','#FFD3B6',4),
-			('Nightlife','nightlife','🌃','#FF8B94',5),
-			('Other','other','📅','#B8B8D1',6)
-		ON CONFLICT (slug) DO NOTHING`,
-
 		// otp_tokens.token is a legacy NOT NULL column not managed by the active OTP
 		// flow (which keys on `code`). Make it nullable + default so phone/email OTP
 		// inserts don't fail with "null value in column token". Safe: the active
@@ -237,6 +255,40 @@ func repairSchema(dsn string) error {
 			description TEXT,
 			updated_at  TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 		)`,
+	}
+
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			log.Printf("[ensure-schema] WARN %s: %v", stmt[:min(40, len(stmt))], err)
+		}
+	}
+	log.Println("[ensure-schema] schema check complete")
+	return nil
+}
+
+// seedBaseData inserts reference data (categories, default system settings) and
+// the bootstrap admin/scanner accounts. SEPARATE from schema management and gated
+// by SEED_DEMO_DATA so it can be turned off — and the data wiped — before go-live.
+// All inserts are idempotent (ON CONFLICT DO NOTHING): nothing is ever overwritten.
+func seedBaseData(dsn string) error {
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	stmts := []string{
+		// default categories
+		`INSERT INTO categories (name, slug, icon, color, display_order) VALUES
+			('Music','music','🎵','#FF6B6B',1),
+			('Sports','sports','⚽','#4ECDC4',2),
+			('Comedy','comedy','😂','#FFE66D',3),
+			('Festivals','festivals','🎉','#FFD3B6',4),
+			('Nightlife','nightlife','🌃','#FF8B94',5),
+			('Other','other','📅','#B8B8D1',6)
+		ON CONFLICT (slug) DO NOTHING`,
+
+		// default platform settings (admin can edit these later via the settings UI)
 		`INSERT INTO system_settings (key, value, description) VALUES
 			('maintenance_mode',       'false',                'Set to true to enable maintenance mode'),
 			('max_tickets_per_order',  '10',                   'Maximum tickets a single user can buy per order'),
@@ -247,10 +299,8 @@ func repairSchema(dsn string) error {
 			('momo_enabled',           'true',                 'Enable MoMo payment gateway')
 		ON CONFLICT (key) DO NOTHING`,
 
-		// ── Admin user: seed ONCE on first boot only (DO NOTHING on conflict) ──────
-		// Fix #1: DO UPDATE was silently resetting the password on every deploy.
-		// must_change_password=true forces the operator to set a real password
-		// before the account can be used in production.
+		// ── Bootstrap admin: tunde@uduxpass.com / Admin@123 (seed once; DO NOTHING) ──
+		// must_change_password=true forces a password change before production use.
 		// Hash: bcrypt cost 10 of "Admin@123" (CHANGE IMMEDIATELY AFTER FIRST LOGIN)
 		`INSERT INTO admin_users (id, email, password_hash, first_name, last_name, role,
 			is_active, must_change_password, login_attempts, created_at, updated_at)
@@ -260,9 +310,7 @@ func repairSchema(dsn string) error {
 			'Tunde','Adeyemi','super_admin',true,true,0,NOW(),NOW())
 		ON CONFLICT (email) DO NOTHING`,
 
-		// ── Scanner user: seed ONCE on first boot only (DO NOTHING on conflict) ────
-		// Fix #1: same as above — DO NOTHING prevents password reset on every deploy.
-		// Hash: bcrypt cost 10 of "Scanner@123" (CHANGE IMMEDIATELY AFTER FIRST LOGIN)
+		// ── Bootstrap scanner: bisi / Scanner@123 (seed once; DO NOTHING) ──────────
 		`INSERT INTO scanner_users (id, username, password_hash, name, email, role,
 			status, must_change_password, login_attempts, created_at, updated_at)
 		VALUES ('66666666-6666-6666-6666-666666666666','bisi',
@@ -273,10 +321,37 @@ func repairSchema(dsn string) error {
 
 	for _, stmt := range stmts {
 		if _, err := db.Exec(stmt); err != nil {
-			log.Printf("[repair] WARN %s: %v", stmt[:min(40, len(stmt))], err)
+			log.Printf("[seed] WARN %s: %v", stmt[:min(40, len(stmt))], err)
 		}
 	}
-	log.Println("[repair] schema repair complete")
+	log.Println("[seed] base data seeding complete")
+	return nil
+}
+
+// wipeDemoData removes seeded/test data so the platform can go live clean. It
+// deletes the bootstrap accounts and the demo organizer/events (and their
+// dependent rows) but LEAVES system_settings and categories intact (those are
+// real config/reference data). Triggered by running with WIPE_DEMO_DATA=true.
+func wipeDemoData(dsn string) error {
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	stmts := []string{
+		// Bootstrap accounts (well-known seed UUIDs).
+		`DELETE FROM admin_users   WHERE id = '55555555-5555-5555-5555-555555555555'`,
+		`DELETE FROM scanner_users WHERE id = '66666666-6666-6666-6666-666666666666'`,
+		// E2E/demo organizer and everything under it (FKs cascade where defined).
+		`DELETE FROM organizers WHERE id = '11111111-1111-1111-1111-111111111111'`,
+	}
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			log.Printf("[wipe] WARN %s: %v", stmt[:min(60, len(stmt))], err)
+		}
+	}
+	log.Println("[wipe] demo data wipe complete")
 	return nil
 }
 
@@ -467,8 +542,26 @@ func getEnv(key, defaultValue string) string {
 }
 
 func shouldSeedE2EData() bool {
-	value := strings.ToLower(strings.TrimSpace(os.Getenv("UDUXPASS_E2E_SEED")))
-	return value == "true" || value == "1" || value == "yes"
+	return isTrue(os.Getenv("UDUXPASS_E2E_SEED"))
+}
+
+// isTrue parses common truthy strings.
+func isTrue(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "true", "1", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// envBoolDefault reads a boolean env var, returning def when unset.
+func envBoolDefault(key string, def bool) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	return isTrue(v)
 }
 
 func seedE2EData(dsn string) error {
