@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import { useAuthStore } from "@/store/auth";
@@ -27,41 +27,49 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const router = useRouter();
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  // FE: derive adminName at mount via lazy initializer — avoids synchronous setState in effect
-  // Fix #8: adminName derived from JWT cookie payload (no sessionStorage)
-  const [adminName] = useState<string>(() => {
-    if (typeof document === "undefined") return "Admin";
-    try {
-      const match = document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/);
-      if (match?.[1]) {
-        // Decode JWT payload (middle segment) — no verification needed here (cosmetic only)
-        const payload = JSON.parse(atob(match[1].split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-        return payload.email || payload.sub || "Admin";
-      }
-    } catch {}
-    return "Admin";
-  });
-  // Rehydrate adminToken from cookie synchronously before first render.
-  // This runs on the client only (window check) and populates the Zustand store
-  // from the admin_access_token cookie set by the login page, so that direct
-  // navigation and page refreshes don't trigger a spurious redirect to /admin/login.
-  const [adminToken] = useState<string | null>(() => {
-    // Server-side: can't read document.cookie — return store value (null on SSR)
-    if (typeof document === "undefined") return useAuthStore.getState().adminToken;
-    const storeToken = useAuthStore.getState().adminToken;
-    if (storeToken) return storeToken;
-    // Try to restore from cookie
-    const match = document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/);
-    const cookieToken = match?.[1] ?? null;
-    if (cookieToken) {
-      // Sync the store immediately so API interceptors have the token
-      useAuthStore.getState().setAdminToken(cookieToken);
-    }
-    return cookieToken;
-  });
+  // Reactively track the admin token from the store. The admin layout is SHARED
+  // between /admin/login and the authenticated pages, so it does NOT remount on a
+  // client-side navigation. Reading the token via a Zustand selector (instead of a
+  // one-time useState initializer) means the token the login page sets via
+  // setAdminToken() right before router.push("/admin/dashboard") is reflected here
+  // immediately — without this, the guard below saw a stale `null` after login and
+  // bounced straight back to /admin/login.
+  const adminToken = useAuthStore((s) => s.adminToken);
 
+  // Rehydrate the store from the admin_access_token cookie on direct navigation or
+  // a hard refresh, where the in-memory store starts empty but the cookie is present.
   useEffect(() => {
-    if (!adminToken && pathname !== "/admin/login") {
+    if (adminToken || typeof document === "undefined") return;
+    const match = document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/);
+    if (match?.[1]) useAuthStore.getState().setAdminToken(match[1]);
+  }, [adminToken]);
+
+  // Fix #8: adminName derived from the JWT payload (store token or cookie) — cosmetic.
+  const adminName = useMemo<string>(() => {
+    const token =
+      adminToken ??
+      (typeof document !== "undefined"
+        ? document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/)?.[1]
+        : undefined);
+    if (!token) return "Admin";
+    try {
+      const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+      return payload.email || payload.sub || "Admin";
+    } catch {
+      return "Admin";
+    }
+  }, [adminToken]);
+
+  // Guard: redirect to login only when there is genuinely no session — neither the
+  // reactive store token NOR the cookie (the cookie check covers the brief window on
+  // a fresh load before the rehydration effect above populates the store).
+  useEffect(() => {
+    if (pathname === "/admin/login") return;
+    const cookieToken =
+      typeof document !== "undefined"
+        ? document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/)?.[1]
+        : undefined;
+    if (!adminToken && !cookieToken) {
       router.push("/admin/login");
     }
   }, [pathname, adminToken, router]);
