@@ -74,6 +74,12 @@ var Registry = []Setting{
 	// ── Complimentary tickets ──────────────────────────────────────────
 	{Key: "comp_max_per_allocation", Kind: KindInt, Default: "10000", Group: "Complimentary", Label: "Max MSISDNs per allocation", Help: "Maximum phone numbers in a single free-ticket allocation request.", Min: f(1), Max: f(100000)},
 
+	// ── Waiting room (high-demand on-sales) ────────────────────────────
+	{Key: "waiting_room_enabled", Kind: KindBool, Default: "false", Group: "Waiting Room", Label: "Waiting room enabled", Help: "Master switch. When on, purchases for the listed events are gated by a fair admission queue."},
+	{Key: "waiting_room_event_ids", Kind: KindString, Default: "", Group: "Waiting Room", Label: "High-demand event IDs", Help: "Comma-separated event IDs the waiting room applies to. Empty = none. Other events are never gated."},
+	{Key: "waiting_room_admission_rate_per_sec", Kind: KindInt, Default: "50", Group: "Waiting Room", Label: "Admission rate (per second)", Help: "How many queued buyers to admit each second. Set to the load-tested capacity of the backend.", Min: f(1), Max: f(10000)},
+	{Key: "waiting_room_token_ttl_minutes", Kind: KindDuration, Default: "10", Group: "Waiting Room", Label: "Entry token TTL (minutes)", Help: "How long an admitted buyer has to complete checkout before their queue pass expires.", Min: f(1), Max: f(120)},
+
 	// ── Platform ───────────────────────────────────────────────────────
 	{Key: "support_email", Kind: KindString, Default: "support@uduxpass.com", Group: "Platform", Label: "Support email", Help: "Customer support contact address."},
 	{Key: "maintenance_mode", Kind: KindBool, Default: "false", Group: "Platform", Label: "Maintenance mode", Help: "When on, the storefront can show a maintenance notice."},

@@ -35,6 +35,7 @@ import (
 	"github.com/uduxpass/backend/internal/usecases/orders"
 	paymentservice "github.com/uduxpass/backend/internal/usecases/payments"
 	"github.com/uduxpass/backend/internal/usecases/scanner"
+	"github.com/uduxpass/backend/internal/usecases/waitingroom"
 	"github.com/uduxpass/backend/pkg/jwt"
 	"github.com/uduxpass/backend/pkg/redisclient"
 	"github.com/uduxpass/backend/pkg/security"
@@ -70,6 +71,7 @@ type Server struct {
 	scannerAuthService *scanner.ScannerAuthService
 	compService        *comps.CompService
 	cfg                *appconfig.Service
+	waitingRoom        *waitingroom.Service
 
 	// Middleware
 	rbacMiddleware *middleware.AdminAuthMiddleware
@@ -277,6 +279,12 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		panic(fmt.Sprintf("failed to initialize storage: %v", storeErr))
 	}
 
+	// Waiting room (admission control for high-demand on-sales). Uses Redis when present
+	// for multi-instance correctness; in-memory otherwise. Entry tokens are signed with the
+	// JWT secret so they validate across instances.
+	waitingRoomSvc := waitingroom.New(redisClient, cfg, config.JWTSecret)
+	waitingRoomSvc.StartWorker(context.Background())
+
 	server := &Server{
 		config:             config,
 		router:             gin.New(),
@@ -293,6 +301,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		scannerAuthService: scannerAuthService,
 		compService:        compService,
 		cfg:                cfg,
+		waitingRoom:        waitingRoomSvc,
 		rbacMiddleware:     middleware.NewAdminAuthMiddleware(adminJWTService, dbManager.AdminUsers()),
 		authHandler:        authHandler,
 		adminHandler:       adminHandler,
@@ -506,6 +515,14 @@ func (s *Server) setupRoutes() {
 			orders.GET("/:id", s.handleGetOrder)
 			orders.POST("/:id/cancel", s.handleCancelOrder)
 			orders.GET("/:id/tickets", s.handleGetOrderTickets)
+		}
+
+		// Waiting room (admission control for high-demand on-sales)
+		queue := v1.Group("/queue")
+		queue.Use(s.authMiddleware())
+		{
+			queue.GET("/:eventId/status", s.handleQueueStatus)
+			queue.POST("/:eventId/join", s.handleQueueJoin)
 		}
 
 		// Payment routes
@@ -1629,7 +1646,57 @@ func (s *Server) getUserID(c *gin.Context) (uuid.UUID, bool) {
 }
 
 func (s *Server) handleCreateOrder(c *gin.Context) {
+	// Waiting-room admission gate. For events flagged high-demand by an admin, a buyer must
+	// hold a valid entry token (issued when the queue admits them) to create an order. We
+	// peek the request body for the event id, then restore it so the real handler can re-read.
+	if body, err := io.ReadAll(c.Request.Body); err == nil {
+		c.Request.Body = io.NopCloser(strings.NewReader(string(body)))
+		var peek struct {
+			EventID string `json:"event_id"`
+		}
+		_ = json.Unmarshal(body, &peek)
+		if peek.EventID != "" && s.waitingRoom.Enabled(c.Request.Context(), peek.EventID) {
+			uidVal, _ := c.Get("user_id")
+			uid, _ := uidVal.(string)
+			if !s.waitingRoom.ValidateToken(c.GetHeader("X-Queue-Token"), peek.EventID, uid) {
+				c.JSON(http.StatusForbidden, gin.H{
+					"success": false,
+					"code":    "QUEUE_REQUIRED",
+					"message": "This event is in high demand. Please join the waiting room to continue.",
+				})
+				return
+			}
+		}
+	}
 	s.orderHandler.CreateOrder(c)
+}
+
+// handleQueueJoin places the authenticated user in an event's waiting room.
+func (s *Server) handleQueueJoin(c *gin.Context) {
+	uid, ok := s.getUserID(c)
+	if !ok {
+		return
+	}
+	st, err := s.waitingRoom.Join(c.Request.Context(), c.Param("eventId"), uid.String())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "waiting room unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": st})
+}
+
+// handleQueueStatus returns the user's current waiting-room status (auto-joins on first poll).
+func (s *Server) handleQueueStatus(c *gin.Context) {
+	uid, ok := s.getUserID(c)
+	if !ok {
+		return
+	}
+	st, err := s.waitingRoom.Status(c.Request.Context(), c.Param("eventId"), uid.String())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "waiting room unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": st})
 }
 
 func (s *Server) handleGetOrder(c *gin.Context) {

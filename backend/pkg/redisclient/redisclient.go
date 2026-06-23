@@ -67,3 +67,9 @@ func (c *Client) Del(ctx context.Context, key string) error {
 func (c *Client) Close() error {
 	return c.rdb.Close()
 }
+
+// Raw returns the underlying go-redis client for callers that need operations beyond
+// this wrapper's small surface (e.g. the waiting room's sorted-set queue).
+func (c *Client) Raw() *redis.Client {
+	return c.rdb
+}
