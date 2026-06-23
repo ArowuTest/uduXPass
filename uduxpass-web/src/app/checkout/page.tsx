@@ -157,7 +157,15 @@ function CheckoutPageInner() {
       }
       setStep("payment");
     } catch (err: unknown) {
-      setError((err as {response?: {data?: {message?: string}}})?.response?.data?.message ?? "Failed to create order");
+      const resp = (err as { response?: { status?: number; data?: { code?: string; message?: string } } })?.response;
+      // High-demand event: backend requires a waiting-room pass. Send the buyer to the
+      // queue, returning them to this exact checkout once admitted.
+      if (resp?.status === 403 && resp?.data?.code === "QUEUE_REQUIRED") {
+        const back = typeof window !== "undefined" ? window.location.pathname + window.location.search : "/checkout";
+        router.push(`/queue/${eventId}?redirect=${encodeURIComponent(back)}`);
+        return;
+      }
+      setError(resp?.data?.message ?? "Failed to create order");
     } finally {
       setLoading(false);
     }

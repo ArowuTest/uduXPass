@@ -190,6 +190,34 @@ export const paymentsApi = {
     api.get(`/payments/${reference}/verify`),
 };
 
+/* ── Waiting room (high-demand on-sales) ──────────────────────────────────── */
+// The entry token (issued when the queue admits a buyer) is kept per-event in
+// sessionStorage and attached to the order-create call so the backend gate accepts it.
+export function getQueueToken(eventId: string): string | null {
+  if (typeof window === "undefined") return null;
+  return sessionStorage.getItem(`queue_token:${eventId}`);
+}
+export function setQueueToken(eventId: string, token: string): void {
+  if (typeof window !== "undefined") sessionStorage.setItem(`queue_token:${eventId}`, token);
+}
+
+export interface QueueStatus {
+  enabled: boolean;
+  admitted: boolean;
+  position: number;
+  ahead: number;
+  total: number;
+  eta_seconds: number;
+  token?: string;
+}
+
+export const queueApi = {
+  status: (eventId: string) =>
+    api.get<{ data: QueueStatus }>(`/queue/${eventId}/status`),
+  join: (eventId: string) =>
+    api.post<{ data: QueueStatus }>(`/queue/${eventId}/join`),
+};
+
 export const ordersApi = {
   // accepts either old { lines } format OR new { items: {tier_id, quantity}[] } format from checkout
   create: (data: {
@@ -198,7 +226,10 @@ export const ordersApi = {
     lines?: { ticket_tier_id: string; quantity: number }[];
   }) => {
     const order_lines = data.lines ?? (data.items ?? []).map(i => ({ ticket_tier_id: i.tier_id, quantity: i.quantity }));
-    return api.post("/orders", { event_id: data.event_id, order_lines });
+    // Attach the waiting-room entry token if we hold one for this event (no-op otherwise).
+    const queueToken = getQueueToken(data.event_id);
+    const headers = queueToken ? { "X-Queue-Token": queueToken } : undefined;
+    return api.post("/orders", { event_id: data.event_id, order_lines }, { headers });
   },
   get:       (orderId: string) =>
     api.get(`/orders/${orderId}`),
