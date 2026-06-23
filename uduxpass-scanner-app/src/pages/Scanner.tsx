@@ -12,11 +12,13 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useLocation } from 'wouter';
 import { Html5Qrcode } from 'html5-qrcode';
 import { scannerApi, ScanningSession } from '@/lib/api';
-import { ArrowLeft, WifiOff, Keyboard, Camera, Loader2, AlertCircle, X } from 'lucide-react';
+import { ArrowLeft, WifiOff, Keyboard, Camera, Loader2, AlertCircle, X, Flashlight, RefreshCw, CloudUpload } from 'lucide-react';
 import { toast } from 'sonner';
 import { isOnline } from '@/lib/registerServiceWorker';
 import { validateTicketOffline, shouldUseOfflineValidation } from '@/lib/offlineValidation';
-import { syncOfflineQueue } from '@/lib/offlineSync';
+import { syncOfflineQueue, cacheManifestForEvent } from '@/lib/offlineSync';
+import { getOfflineStats } from '@/lib/offlineDB';
+import { feedbackValid, feedbackDuplicate, feedbackInvalid, primeAudio } from '@/lib/feedback';
 import { useValidationResult, writeValidationResult } from '@/contexts/ValidationResultContext';
 
 export default function Scanner() {
@@ -38,9 +40,56 @@ export default function Scanner() {
   const [showManual, setShowManual] = useState(false);
   const [manualCode, setManualCode] = useState('');
   const [isSubmittingManual, setIsSubmittingManual] = useState(false);
+  const [pendingSync, setPendingSync] = useState(0);
+  const [torchOn, setTorchOn] = useState(false);
+  const [torchAvailable, setTorchAvailable] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const html5QrCodeRef = useRef<Html5Qrcode | null>(null);
   const scannerDivId = 'qr-reader-canvas';
   const processingRef = useRef(false);
+
+  // Prime the audio context on the first user interaction so result beeps can play
+  // (browsers block audio that isn't tied to a gesture).
+  useEffect(() => {
+    const prime = () => primeAudio();
+    window.addEventListener('pointerdown', prime, { once: true });
+    return () => window.removeEventListener('pointerdown', prime);
+  }, []);
+
+  // Poll the offline queue depth so staff can see scans waiting to sync.
+  const refreshPending = useCallback(async () => {
+    try { setPendingSync((await getOfflineStats()).queueItems); } catch { /* ignore */ }
+  }, []);
+  useEffect(() => {
+    refreshPending();
+    const t = setInterval(refreshPending, 5000);
+    return () => clearInterval(t);
+  }, [refreshPending]);
+
+  // Periodically refresh the offline manifest while online so the cached ticket statuses
+  // stay current — this shrinks the window in which an offline scan could admit a ticket
+  // that was already redeemed elsewhere after the session started.
+  useEffect(() => {
+    const t = setInterval(() => {
+      const s = activeSessionRef.current;
+      if (s && isOnline()) void cacheManifestForEvent(s.event_id);
+    }, 180000); // every 3 minutes
+    return () => clearInterval(t);
+  }, []);
+
+  const handleManualSync = useCallback(async () => {
+    if (isSyncing) return;
+    setIsSyncing(true);
+    try {
+      const r = await syncOfflineQueue();
+      if (r.synced > 0) toast.success(`Synced ${r.synced} offline scan${r.synced === 1 ? '' : 's'}`);
+      else if (r.failed > 0) toast.error('Sync failed — will retry automatically');
+      else toast.info('Nothing to sync');
+      await refreshPending();
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [isSyncing, refreshPending]);
 
   useEffect(() => {
     const on = () => {
@@ -95,8 +144,37 @@ export default function Scanner() {
       );
       setIsScanning(true);
       setCameraError(null);
+      detectTorch();
     } catch (err: any) {
       setCameraError(err?.message || 'Failed to access camera');
+    }
+  };
+
+  /** Returns the live camera MediaStreamTrack started by html5-qrcode, if any. */
+  const getVideoTrack = (): MediaStreamTrack | null => {
+    const video = document.getElementById(scannerDivId)?.querySelector('video');
+    const stream = (video as HTMLVideoElement | null)?.srcObject as MediaStream | null;
+    return stream?.getVideoTracks?.()[0] ?? null;
+  };
+
+  const detectTorch = () => {
+    try {
+      const track = getVideoTrack();
+      const caps = track?.getCapabilities?.() as (MediaTrackCapabilities & { torch?: boolean }) | undefined;
+      setTorchAvailable(Boolean(caps && 'torch' in caps && caps.torch));
+    } catch { setTorchAvailable(false); }
+  };
+
+  const toggleTorch = async () => {
+    const track = getVideoTrack();
+    if (!track) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next }] } as MediaTrackConstraints);
+      setTorchOn(next);
+    } catch {
+      toast.error('Torch not available on this device');
+      setTorchAvailable(false);
     }
   };
 
@@ -106,6 +184,8 @@ export default function Scanner() {
       html5QrCodeRef.current = null;
     }
     setIsScanning(false);
+    setTorchOn(false);
+    setTorchAvailable(false);
   };
 
   const processValidation = useCallback(async (decodedText: string) => {
@@ -113,7 +193,6 @@ export default function Scanner() {
     if (!session || processingRef.current) return;
     processingRef.current = true;
     setIsProcessing(true);
-    if ('vibrate' in navigator) navigator.vibrate(100);
 
     try {
       let result: any;
@@ -128,6 +207,7 @@ export default function Scanner() {
       }
 
       if (result.success && result.valid) {
+        feedbackValid(); // bright beep + buzz
         const successData = {
           success: true,
           valid: true,
@@ -143,6 +223,7 @@ export default function Scanner() {
         setResultRef.current(successData);
         setLocationRef.current('/validation-success');
       } else {
+        if (result.already_validated) feedbackDuplicate(); else feedbackInvalid();
         const errorData = {
           success: false,
           valid: false,
@@ -157,6 +238,7 @@ export default function Scanner() {
         setLocationRef.current('/validation-error');
       }
     } catch (err: any) {
+      feedbackInvalid();
       const msg = err?.response?.data?.error || err?.message || 'Failed to validate ticket';
       const sysErrorData = {
         success: false,
@@ -240,19 +322,56 @@ export default function Scanner() {
           )}
         </div>
 
+        <div className="flex items-center gap-2">
+          {torchAvailable && (
+            <button
+              onClick={toggleTorch}
+              aria-label="Toggle flashlight"
+              className="w-10 h-10 rounded-2xl flex items-center justify-center"
+              style={{
+                background: torchOn ? 'rgba(245,158,11,0.3)' : 'rgba(255,255,255,0.12)',
+                backdropFilter: 'blur(8px)',
+                border: `1px solid ${torchOn ? 'rgba(245,158,11,0.5)' : 'rgba(255,255,255,0.15)'}`,
+                color: torchOn ? '#F59E0B' : 'white',
+              }}
+            >
+              <Flashlight size={17} />
+            </button>
+          )}
+          <button
+            onClick={() => setShowManual(!showManual)}
+            aria-label="Manual entry"
+            className="w-10 h-10 rounded-2xl flex items-center justify-center"
+            style={{
+              background: showManual ? 'rgba(245,158,11,0.3)' : 'rgba(255,255,255,0.12)',
+              backdropFilter: 'blur(8px)',
+              border: `1px solid ${showManual ? 'rgba(245,158,11,0.5)' : 'rgba(255,255,255,0.15)'}`,
+              color: showManual ? '#F59E0B' : 'white',
+            }}
+          >
+            <Keyboard size={17} />
+          </button>
+        </div>
+      </header>
+
+      {/* Pending offline-sync pill — shows scans queued for the server with a manual sync */}
+      {pendingSync > 0 && (
         <button
-          onClick={() => setShowManual(!showManual)}
-          className="w-10 h-10 rounded-2xl flex items-center justify-center"
+          onClick={handleManualSync}
+          className="absolute top-20 right-4 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-full"
           style={{
-            background: showManual ? 'rgba(245,158,11,0.3)' : 'rgba(255,255,255,0.12)',
+            background: 'rgba(245,158,11,0.2)',
+            border: '1px solid rgba(245,158,11,0.45)',
             backdropFilter: 'blur(8px)',
-            border: `1px solid ${showManual ? 'rgba(245,158,11,0.5)' : 'rgba(255,255,255,0.15)'}`,
-            color: showManual ? '#F59E0B' : 'white',
+            color: '#F59E0B',
+            fontSize: '11px',
+            fontWeight: 700,
           }}
         >
-          <Keyboard size={17} />
+          {isSyncing ? <RefreshCw size={12} className="animate-spin" /> : <CloudUpload size={12} />}
+          {pendingSync} to sync
         </button>
-      </header>
+      )}
 
       {/* Camera / QR Reader */}
       <div className="flex-1 relative">

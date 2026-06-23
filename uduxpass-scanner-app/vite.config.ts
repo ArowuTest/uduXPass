@@ -11,8 +11,18 @@ import { defineConfig } from "vite";
  *   dist/public/service-worker.js — compiled service worker (must be at root)
  *   dist/index.js         — Express server bundle (esbuild, via npm run build)
  */
+// A fresh build id on every `vite build` invocation. Injected into the service worker's
+// cache name so each deploy produces a byte-different SW → the browser detects the update,
+// activates the new worker, and clears the old caches. Without this, an installed PWA would
+// keep serving the first cached shell forever and never receive new builds.
+const BUILD_ID = process.env.SOURCE_VERSION /* Render */ || process.env.VERCEL_GIT_COMMIT_SHA || String(Date.now());
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+
+  define: {
+    __SW_BUILD_ID__: JSON.stringify(BUILD_ID),
+  },
 
   resolve: {
     alias: {

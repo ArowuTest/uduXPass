@@ -9,8 +9,14 @@
 
 declare const self: ServiceWorkerGlobalScope;
 
-const CACHE_NAME = 'uduxpass-scanner-v1';
-const RUNTIME_CACHE = 'uduxpass-scanner-runtime-v1';
+// __SW_BUILD_ID__ is replaced at build time (vite define) with a per-deploy id, so the
+// cache names change every release. This makes the SW file byte-different each deploy →
+// the browser detects the update, the new worker activates, and old caches are purged.
+// Without a changing id, an installed PWA would serve the first cached shell forever.
+declare const __SW_BUILD_ID__: string;
+const BUILD_ID = typeof __SW_BUILD_ID__ !== 'undefined' ? __SW_BUILD_ID__ : 'dev';
+const CACHE_NAME = `uduxpass-scanner-${BUILD_ID}`;
+const RUNTIME_CACHE = `uduxpass-scanner-runtime-${BUILD_ID}`;
 
 // Assets to cache on install
 const STATIC_ASSETS: string[] = [
@@ -88,48 +94,12 @@ self.addEventListener('fetch', (event: FetchEvent) => {
     return;
   }
 
-  // API requests - Network first, cache fallback
+  // API requests - network-only, never cached.
+  // Authed API responses must not be stored in the Cache API (stale data + leakage risk);
+  // the app's genuine offline capability comes from IndexedDB (the event manifest + queue),
+  // not from cached HTTP responses. Let these requests hit the network and surface their
+  // own errors, which the app handles (and falls back to offline validation for).
   if (url.pathname.startsWith('/v1/')) {
-    event.respondWith(
-      fetch(request)
-        .then((response: Response) => {
-          // Clone response before caching
-          const responseClone = response.clone();
-          
-          // Cache successful responses
-          if (response.ok) {
-            caches.open(RUNTIME_CACHE).then((cache: Cache) => {
-              cache.put(request, responseClone);
-            });
-          }
-          
-          return response;
-        })
-        .catch(() => {
-          // Network failed, try cache
-          return caches.match(request)
-            .then((cachedResponse: Response | undefined) => {
-              if (cachedResponse) {
-                console.log('[Service Worker] Serving API from cache:', url.pathname);
-                return cachedResponse;
-              }
-              
-              // Return offline response
-              return new Response(
-                JSON.stringify({
-                  success: false,
-                  error: 'Offline - No cached data available',
-                  offline: true
-                }),
-                {
-                  status: 503,
-                  statusText: 'Service Unavailable',
-                  headers: { 'Content-Type': 'application/json' }
-                }
-              );
-            });
-        })
-    );
     return;
   }
 
@@ -173,37 +143,11 @@ self.addEventListener('fetch', (event: FetchEvent) => {
   );
 });
 
-/**
- * Background Sync - for offline ticket validations
- */
-interface SyncEvent extends ExtendableEvent {
-  tag: string;
-}
-
-self.addEventListener('sync', (event: Event) => {
-  const syncEvent = event as SyncEvent;
-  console.log('[Service Worker] Background sync:', syncEvent.tag);
-  
-  if (syncEvent.tag === 'sync-validations') {
-    syncEvent.waitUntil(syncOfflineValidations());
-  }
-});
-
-/**
- * Sync offline validations when back online
- */
-async function syncOfflineValidations(): Promise<void> {
-  try {
-    console.log('[Service Worker] Syncing offline validations...');
-    
-    // Get offline validations from IndexedDB (will be implemented in Phase 2)
-    // For now, just log
-    console.log('[Service Worker] Sync complete');
-  } catch (error) {
-    console.error('[Service Worker] Sync failed:', error);
-    throw error; // Retry sync
-  }
-}
+// NOTE: Offline-validation sync is handled in the app (src/lib/offlineSync.ts), NOT here.
+// A service worker cannot read the scanner's sessionStorage auth token, so it cannot make
+// authenticated calls to the batch endpoint. The app drains the IndexedDB queue on
+// reconnect, on app load, and on a timer while scanning. (The previous SW `sync` handler
+// was a non-functional stub and has been removed to avoid implying it does anything.)
 
 /**
  * Message handler - for communication with main app

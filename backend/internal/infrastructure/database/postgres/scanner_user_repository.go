@@ -647,30 +647,6 @@ func (r *scannerUserRepository) GetLoginHistory(ctx context.Context, scannerID u
 	return history, nil
 }
 
-func (r *scannerUserRepository) GetStats(ctx context.Context) (*repositories.ScannerStats, error) {
-	query := `
-		SELECT 
-			COUNT(*) as total,
-			COUNT(CASE WHEN status = 'active' THEN 1 END) as active,
-			COUNT(CASE WHEN status = 'inactive' THEN 1 END) as inactive,
-			COUNT(CASE WHEN status = 'locked' THEN 1 END) as locked
-		FROM scanner_users`
-
-	var stats struct {
-		Total    int `db:"total"`
-		Active   int `db:"active"`
-		Inactive int `db:"inactive"`
-		Locked   int `db:"locked"`
-	}
-	err := r.db.GetContext(ctx, &stats, query)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get scanner stats: %w", err)
-	}
-
-	// GetStats is a helper method not in the interface; just return nil
-	return nil, nil
-}
-
 func (r *scannerUserRepository) UpdateLoginAttempts(ctx context.Context, id uuid.UUID, attempts int, lockedUntil *time.Time) error {
 	query := `UPDATE scanner_users SET login_attempts = $2, locked_until = $3, updated_at = NOW() WHERE id = $1`
 	_, err := r.db.ExecContext(ctx, query, id, attempts, lockedUntil)
@@ -818,7 +794,7 @@ func (r *scannerUserRepository) GetValidationHistory(ctx context.Context, scanne
 
 	query := fmt.Sprintf(`
 		SELECT id, ticket_id, scanner_id, session_id, validation_result,
-			   validation_timestamp, notes
+			   validation_timestamp, notes, is_offline, client_validation_id
 		FROM ticket_validations %s
 		ORDER BY validation_timestamp DESC`, whereClause)
 
