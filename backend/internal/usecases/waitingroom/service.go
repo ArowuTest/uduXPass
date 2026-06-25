@@ -175,7 +175,9 @@ func (s *Service) ValidateToken(token, eventID, userKey string) bool {
 		return false
 	}
 	var exp int64
-	fmt.Sscanf(fields[2], "%d", &exp)
+	if _, err := fmt.Sscanf(fields[2], "%d", &exp); err != nil {
+		return false
+	}
 	if fields[0] != eventID || fields[1] != userKey || time.Now().Unix() > exp {
 		return false
 	}

@@ -30,7 +30,7 @@ func TestMemoryStore_FIFOAdmission(t *testing.T) {
 		t.Fatalf("advance: %v", err)
 	}
 	snap, _ := s.Snapshot(ctx, "evt", "a")
-	if !(snap.Rank >= 0 && snap.Rank < snap.Admitted) {
+	if snap.Rank < 0 || snap.Rank >= snap.Admitted {
 		t.Fatalf("a should be admitted: rank=%d admitted=%d", snap.Rank, snap.Admitted)
 	}
 	snapC, _ := s.Snapshot(ctx, "evt", "c")

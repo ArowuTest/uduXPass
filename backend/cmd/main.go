@@ -433,7 +433,6 @@ func runMigrationsCtx(ctx context.Context, dsn string) error {
 
 	type mig struct{ version, path string }
 	var pending []mig
-	var allVersions []string
 	baselinePath := ""
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
@@ -444,7 +443,6 @@ func runMigrationsCtx(ctx context.Context, dsn string) error {
 			continue
 		}
 		version := parts[0]
-		allVersions = append(allVersions, version)
 		if version == "000" {
 			baselinePath = filepath.Join(migrDir, e.Name())
 		}
@@ -459,12 +457,16 @@ func runMigrationsCtx(ctx context.Context, dsn string) error {
 	sort.Slice(pending, func(i, j int) bool { return pending[i].version < pending[j].version })
 
 	// ── Baseline squash ──────────────────────────────────────────────────────
-	// On a FRESH database (nothing applied) with a 000_baseline present, apply ONLY
-	// the baseline — the full schema in one shot — and record every incremental
-	// migration as already-applied (they are folded into the baseline). This avoids
-	// replaying 001..N against an already-complete schema, which produces duplicate-
-	// error cascades. On an EXISTING database the baseline is skipped entirely and
-	// only genuine pending migrations run.
+	// On a FRESH database (nothing applied) with a 000_baseline present, apply the
+	// baseline — the full schema in one shot — and record it as applied. We do NOT
+	// blanket-mark every other migration version as applied here: any migration file
+	// added after the baseline snapshot was taken (e.g. a later feature migration)
+	// would never have its SQL executed otherwise, silently leaving its columns
+	// missing on every fresh database (CI, local resets) while existing/incremental
+	// databases apply it correctly. Instead we fall through into the normal pending-
+	// migration loop below: migrations the baseline already subsumes hit a duplicate-
+	// object error there (tolerated, marked applied without re-running), while
+	// genuinely new migrations execute for real.
 	isFresh := len(applied) == 0
 	if isFresh && baselinePath != "" {
 		sqlBytes, err := os.ReadFile(baselinePath)
@@ -474,15 +476,13 @@ func runMigrationsCtx(ctx context.Context, dsn string) error {
 		if _, err := db.ExecContext(ctx, string(sqlBytes)); err != nil && !isAlreadyAppliedDDLError(err) {
 			return fmt.Errorf("apply 000_baseline: %w", err)
 		}
-		for _, v := range allVersions { // record baseline + all incremental versions
-			if _, recErr := db.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", v); recErr != nil {
-				log.Printf("[migrate] WARN record %s: %v", v, recErr)
-			}
+		if _, recErr := db.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", "000"); recErr != nil {
+			log.Printf("[migrate] WARN record 000: %v", recErr)
 		}
-		log.Printf("[migrate] ✓ 000_baseline applied; recorded %d migration(s) as baselined", len(allVersions))
-		return nil
+		log.Println("[migrate] ✓ 000_baseline applied")
 	}
-	// Existing DB: never replay the baseline over a populated schema.
+	// Never replay the baseline file itself through the per-migration loop below
+	// (already applied above, or it's an existing DB that predates this code path).
 	filtered := pending[:0]
 	for _, m := range pending {
 		if m.version == "000" {
@@ -514,6 +514,9 @@ func runMigrationsCtx(ctx context.Context, dsn string) error {
 			// migration as applied and continue rather than crash-looping in prod.
 			if isAlreadyAppliedDDLError(err) {
 				log.Printf("[migrate] ~ %s already satisfied (idempotent), marking applied: %v", filepath.Base(m.path), err)
+				if _, rollbackErr := db.Exec("ROLLBACK"); rollbackErr != nil {
+					log.Printf("[migrate] WARN rollback after %s: %v", filepath.Base(m.path), rollbackErr)
+				}
 				if _, recErr := db.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", m.version); recErr != nil {
 					log.Printf("[migrate] WARN record %s: %v", m.version, recErr)
 				}
