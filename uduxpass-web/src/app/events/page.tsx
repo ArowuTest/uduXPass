@@ -158,7 +158,7 @@ export default async function EventsPage({
                           <span className="absolute inset-0 rounded-full bg-white animate-ping opacity-75" />
                           <span className="relative w-1.5 h-1.5 rounded-full bg-white" />
                         </span>
-                        Livestream
+                        Livestream Available
                       </span>
                     )}
                     {/* Status badges */}

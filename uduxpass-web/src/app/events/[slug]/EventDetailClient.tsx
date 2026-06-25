@@ -6,6 +6,7 @@ import Image from "next/image";
 import { motion } from "framer-motion";
 import { Calendar, MapPin, Clock, Minus, Plus, ShoppingCart, AlertCircle, Navigation, ExternalLink } from "lucide-react";
 import { Button, Badge, Card, Spinner } from "@/components/ui";
+import Navbar from "@/components/layout/Navbar";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { eventsApi } from "@/api";
@@ -240,9 +241,12 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Spinner className="w-10 h-10" />
-      </div>
+      <>
+        <Navbar />
+        <div className="min-h-screen flex items-center justify-center">
+          <Spinner className="w-10 h-10" />
+        </div>
+      </>
     );
   }
 
@@ -257,6 +261,8 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
       initial="hidden"
       animate="visible"
     >
+      <Navbar />
+
       {/* Hero Banner */}
       <motion.div variants={staggerItem} className="relative h-72 sm:h-96 w-full overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-br from-[var(--color-primary)]/30 via-[var(--color-bg-deep)]/60 to-[var(--color-bg-deep)]" />
