@@ -41,6 +41,8 @@ interface Event {
   banner_url: string;
   status: string;
   tiers: TicketTier[];
+  has_livestream?: boolean;
+  livestream_url?: string;
 }
 
 // ── Mock ─────────────────────────────────────────────────────────────────────
@@ -306,6 +308,33 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                 </div>
               </Card>
             </motion.div>
+
+            {/* Livestream CTA — deep-links to uduxConcerts.com for remote viewers */}
+            {event.has_livestream && event.livestream_url && (
+              <motion.div variants={staggerItem}>
+                <Card className="border-[var(--color-primary)]/40 bg-[var(--color-primary)]/5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <h2 className="font-bold text-lg mb-1">Can&apos;t Make It In Person?</h2>
+                      <p className="text-sm text-[var(--color-text-muted)]">
+                        Stream this event live on uduXConcerts and get a front-row view from anywhere.
+                      </p>
+                    </div>
+                    <a
+                      href={event.livestream_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex"
+                    >
+                      <Button variant="primary" className="whitespace-nowrap">
+                        Get Livestream Access
+                        <ExternalLink className="w-4 h-4 ml-1.5" />
+                      </Button>
+                    </a>
+                  </div>
+                </Card>
+              </motion.div>
+            )}
 
             {/* Ticket Tiers — FE-011 badges wired to real available/capacity */}
             <motion.div variants={staggerItem}>

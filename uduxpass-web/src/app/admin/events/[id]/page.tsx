@@ -49,6 +49,8 @@ export default function AdminEventDetailPage() {
   const [publishing, setPublishing] = useState(false);
   const [tab, setTab] = useState("overview");
   const [paySettings, setPaySettings] = useState({ cardPayments: true, bankTransfer: false, mobileMoney: true, paystackEnabled: true });
+  const [livestream, setLivestream] = useState({ hasLivestream: false, livestreamUrl: "" });
+  const [savingLivestream, setSavingLivestream] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -74,6 +76,7 @@ export default function AdminEventDetailPage() {
               name: t.name, price: t.price, quantity: t.quota || t.available || 0, sold: t.sold || 0,
             })),
           });
+          setLivestream({ hasLivestream: !!raw.has_livestream, livestreamUrl: raw.livestream_url || "" });
         }
       }).catch(console.error).finally(() => setLoading(false));
   }, [id]);
@@ -103,6 +106,23 @@ export default function AdminEventDetailPage() {
       toast.success("Payment settings saved!");
     } catch { toast.error("Failed to save"); }
     finally { setSaving(false); }
+  };
+
+  const handleSaveLivestream = async () => {
+    if (!event) return;
+    setSavingLivestream(true);
+    try {
+      await adminFetch(`/api/v1/admin/events/${event.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          has_livestream: livestream.hasLivestream,
+          livestream_url: livestream.hasLivestream ? livestream.livestreamUrl : "",
+        }),
+      });
+      toast.success("Livestream settings saved!");
+    } catch { toast.error("Failed to save"); }
+    finally { setSavingLivestream(false); }
   };
 
   const fmt = (n: number) => new Intl.NumberFormat().format(n || 0);
@@ -243,11 +263,35 @@ export default function AdminEventDetailPage() {
       )}
 
       {tab === "settings" && (
-        <div style={card}>
-          <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Event Settings</h3>
-          <Toggle label="Allow Refunds" desc="Enable ticket refunds for this event" checked={true} onChange={() => {}} />
-          <Toggle label="Show Remaining Tickets" desc="Display availability to customers" checked={true} onChange={() => {}} />
-          <Toggle label="Require Approval" desc="Manually approve ticket purchases" checked={false} onChange={() => {}} />
+        <div className="space-y-4">
+          <div style={card}>
+            <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Event Settings</h3>
+            <Toggle label="Allow Refunds" desc="Enable ticket refunds for this event" checked={true} onChange={() => {}} />
+            <Toggle label="Show Remaining Tickets" desc="Display availability to customers" checked={true} onChange={() => {}} />
+            <Toggle label="Require Approval" desc="Manually approve ticket purchases" checked={false} onChange={() => {}} />
+          </div>
+          <div style={card}>
+            <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Livestream</h3>
+            <Toggle label="Has Livestream" desc="Show a livestream badge + watch-online CTA pointing to uduXConcerts"
+              checked={livestream.hasLivestream} onChange={v => setLivestream(p => ({ ...p, hasLivestream: v }))} />
+            {livestream.hasLivestream && (
+              <div className="pt-3">
+                <label className="block text-sm font-medium mb-1.5" style={{ color: "#cbd5e1" }}>Livestream URL (uduXConcerts.com)</label>
+                <input type="url" placeholder="https://uduxconcerts.com/watch/your-event"
+                  value={livestream.livestreamUrl}
+                  onChange={e => setLivestream(p => ({ ...p, livestreamUrl: e.target.value }))}
+                  className="w-full rounded-xl px-3 py-2.5 text-sm border focus:outline-none"
+                  style={{ background: "#0f1729", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9" }} />
+              </div>
+            )}
+            <div className="flex justify-end mt-4">
+              <button onClick={handleSaveLivestream} disabled={savingLivestream}
+                className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
+                style={{ background: "#F59E0B", color: "#0f1729" }}>
+                <Save size={14} />{savingLivestream ? "Saving..." : "Save Livestream Settings"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

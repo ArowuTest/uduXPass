@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Metadata } from "next";
 import Link from "next/link";
-import { MapPin, Clock, ChevronRight, Search } from "lucide-react";
+import { MapPin, Clock, ChevronRight, Search, Radio } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import { formatCurrency, formatDate, ROUTES, tierStatus } from "@/lib/utils";
 import { apiV1 } from "@/lib/apiBase";
@@ -41,6 +41,8 @@ function normalizeEvent(event: any) {
     banner_url: event.banner_url ?? event.event_image_url ?? "",
     min_price: parseMoney(event.min_price ?? event.minPrice),
     max_price: parseMoney(event.max_price ?? event.maxPrice),
+    has_livestream: Boolean(event.has_livestream),
+    livestream_url: event.livestream_url ?? undefined,
     tiers: tiers.map(normalizeTier),
   };
 }
@@ -72,7 +74,7 @@ function lowestDisplayPrice(event: any): number | undefined {
 }
 
 const MOCK_EVENTS = [
-  { id:"e1", name:"Afrobeats Night — Lagos",         slug:"afrobeats-night-lagos",   city:"Lagos",         venue:"Eko Convention Centre",          starts_at:"2026-06-14T20:00:00Z", currency:"NGN", status:"on_sale",   tiers:[{available:312,  price:15000, sold_count:2688, capacity:3000}] },
+  { id:"e1", name:"Afrobeats Night — Lagos",         slug:"afrobeats-night-lagos",   city:"Lagos",         venue:"Eko Convention Centre",          starts_at:"2026-06-14T20:00:00Z", currency:"NGN", status:"on_sale",   has_livestream:true, tiers:[{available:312,  price:15000, sold_count:2688, capacity:3000}] },
   { id:"e2", name:"Gospel Praise Festival — Abuja",   slug:"gospel-praise-abuja",     city:"Abuja",         venue:"National Stadium",               starts_at:"2026-06-21T17:00:00Z", currency:"NGN", status:"on_sale",   tiers:[{available:1200, price:5000,  sold_count:800,  capacity:2000}] },
   { id:"e3", name:"Comedy Night — Port Harcourt",     slug:"comedy-night-ph",         city:"Port Harcourt", venue:"Carnival Arena",                 starts_at:"2026-07-04T19:30:00Z", currency:"NGN", status:"on_sale",   tiers:[{available:320,  price:10000, sold_count:680,  capacity:1000}] },
   { id:"e4", name:"Accra Music Festival 2026",         slug:"accra-music-fest-2026",   city:"Accra, Ghana",  venue:"Accra Sports Stadium",           starts_at:"2026-07-12T16:00:00Z", currency:"USD", status:"on_sale",   tiers:[{available:3000, price:40,    sold_count:0,    capacity:6000}] },
@@ -147,17 +149,25 @@ export default async function EventsPage({
                     <span className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[var(--color-bg-primary)]/60 border border-[var(--color-border-primary)] flex items-center justify-center text-xs font-black text-[var(--color-brand-400)]">
                       {String(idx + 1).padStart(2, "0")}
                     </span>
-                    {/* Status badge */}
-                    {status === "sold_out" && (
-                      <span className="absolute top-4 left-4 px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--color-error-bg)] text-[var(--color-error-fg)] border border-[var(--color-error-fg)]/20">
-                        Sold Out
-                      </span>
-                    )}
-                    {status === "low_stock" && (
-                      <span className="absolute top-4 left-4 px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--color-warning-bg)] text-[var(--color-warning-fg)] border border-[var(--color-warning-fg)]/20">
-                        Almost Gone
-                      </span>
-                    )}
+                    {/* Status + livestream badges */}
+                    <div className="absolute top-4 left-4 flex flex-col items-start gap-1.5">
+                      {status === "sold_out" && (
+                        <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--color-error-bg)] text-[var(--color-error-fg)] border border-[var(--color-error-fg)]/20">
+                          Sold Out
+                        </span>
+                      )}
+                      {status === "low_stock" && (
+                        <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--color-warning-bg)] text-[var(--color-warning-fg)] border border-[var(--color-warning-fg)]/20">
+                          Almost Gone
+                        </span>
+                      )}
+                      {event.has_livestream && (
+                        <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--color-brand-600)] text-[var(--color-bg-primary)]">
+                          <Radio className="w-3 h-3" />
+                          Livestream
+                        </span>
+                      )}
+                    </div>
                     <h2 className="relative text-lg font-black leading-tight">{event.name}</h2>
                   </div>
 

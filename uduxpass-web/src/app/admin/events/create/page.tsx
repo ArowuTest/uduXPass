@@ -5,7 +5,7 @@
  */
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Trash2, ArrowLeft, Calendar, MapPin, Ticket, CreditCard, Image as ImageIcon } from "lucide-react";
+import { Plus, Trash2, ArrowLeft, Calendar, MapPin, Ticket, CreditCard, Image as ImageIcon, Radio } from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
 
 interface Category { id: string; name: string; slug: string }
@@ -49,6 +49,7 @@ export default function AdminEventCreatePage() {
     eventImageUrl: "", galleryImages: [] as string[], promoVideoUrl: "",
     ticketTiers: [{ name: "", description: "", price: "", quantity: "", maxPerOrder: 10, imageUrl: "" }] as TicketTier[],
     enableMomo: true, enablePaystack: true,
+    hasLivestream: false, livestreamUrl: "",
   });
 
   useEffect(() => {
@@ -123,10 +124,12 @@ export default function AdminEventCreatePage() {
         })),
         enable_momo: eventData.enableMomo,
         enable_paystack: eventData.enablePaystack,
+        has_livestream: eventData.hasLivestream,
       };
       if (eventData.eventImageUrl) body.event_image_url = eventData.eventImageUrl;
       if (eventData.promoVideoUrl) body.promo_video_url = eventData.promoVideoUrl;
       if (eventData.galleryImages.length) body.gallery_images = eventData.galleryImages;
+      if (eventData.hasLivestream && eventData.livestreamUrl) body.livestream_url = eventData.livestreamUrl;
 
       const res = await adminFetch("/api/v1/admin/events", {
         method: "POST",
@@ -385,6 +388,38 @@ export default function AdminEventCreatePage() {
                 </div>
               );
             })}
+          </div>
+        </div>
+
+        {/* Livestream */}
+        <div style={surfaceBorder}>
+          <div className="flex items-center gap-2 mb-5">
+            <Radio size={18} style={{ color: amberAccent }} />
+            <h2 className="text-base font-semibold" style={{ color: "#f1f5f9" }}>Livestream</h2>
+          </div>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between p-4 rounded-xl border"
+              style={{ borderColor: eventData.hasLivestream ? "rgba(245,158,11,0.3)" : "rgba(255,255,255,0.07)", background: eventData.hasLivestream ? "rgba(245,158,11,0.05)" : "rgba(255,255,255,0.02)" }}>
+              <div>
+                <p className="text-sm font-medium" style={{ color: "#f1f5f9" }}>This event has a livestream</p>
+                <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>Show a &quot;Livestream&quot; badge on the event card and a watch-online CTA on uduXConcerts</p>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" className="sr-only" checked={eventData.hasLivestream} onChange={e => setField("hasLivestream", e.target.checked)} />
+                <div className="w-11 h-6 rounded-full relative transition-colors"
+                  style={{ background: eventData.hasLivestream ? amberAccent : "rgba(255,255,255,0.1)" }}>
+                  <div className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform"
+                    style={{ background: "#fff", transform: eventData.hasLivestream ? "translateX(20px)" : "translateX(0)" }} />
+                </div>
+              </label>
+            </div>
+            {eventData.hasLivestream && (
+              <div>
+                <label className={lC}>Livestream URL (uduXConcerts.com)</label>
+                <input type="url" className={iC} style={iS} placeholder="https://uduxconcerts.com/watch/your-event"
+                  value={eventData.livestreamUrl} onChange={e => setField("livestreamUrl", e.target.value)} />
+              </div>
+            )}
           </div>
         </div>
 
