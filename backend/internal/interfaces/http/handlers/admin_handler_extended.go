@@ -309,6 +309,8 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 		Status         *string `json:"status,omitempty"`
 		EnableMomo     *bool   `json:"enable_momo,omitempty"`
 		EnablePaystack *bool   `json:"enable_paystack,omitempty"`
+		HasLivestream  *bool   `json:"has_livestream,omitempty"`
+		LivestreamURL  *string `json:"livestream_url,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
@@ -349,6 +351,12 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 	}
 	if req.EnablePaystack != nil {
 		event.EnablePaystack = *req.EnablePaystack
+	}
+	if req.HasLivestream != nil {
+		event.HasLivestream = *req.HasLivestream
+	}
+	if req.LivestreamURL != nil {
+		event.LivestreamURL = req.LivestreamURL
 	}
 	event.UpdatedAt = time.Now()
 	if err := h.eventRepo.Update(ctx, event); err != nil {

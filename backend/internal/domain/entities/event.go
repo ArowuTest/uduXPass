@@ -44,6 +44,8 @@ type Event struct {
 	Settings       JSONB       `json:"settings" db:"settings"`
 	EnableMomo     bool        `json:"enable_momo" db:"enable_momo"`
 	EnablePaystack bool        `json:"enable_paystack" db:"enable_paystack"`
+	HasLivestream  bool        `json:"has_livestream" db:"has_livestream"`
+	LivestreamURL  *string     `json:"livestream_url,omitempty" db:"livestream_url"`
 	CreatedAt      time.Time   `json:"created_at" db:"created_at"`
 	UpdatedAt      time.Time   `json:"updated_at" db:"updated_at"`
 	IsActive       bool        `json:"is_active" db:"is_active"`
@@ -74,8 +76,9 @@ func NewEvent(organizerID uuid.UUID, name, slug string, eventDate time.Time, ven
 		VenueCountry:   &vcountry,
 		Status:         EventStatusDraft,
 		Settings:       make(map[string]interface{}),
-		EnableMomo:     true, // Enable MoMo by default
-		EnablePaystack: true, // Enable Paystack by default
+		EnableMomo:     true,  // Enable MoMo by default
+		EnablePaystack: true,  // Enable Paystack by default
+		HasLivestream:  false, // No livestream by default
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
 		IsActive:       true,

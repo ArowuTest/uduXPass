@@ -89,6 +89,8 @@ type CreateEventRequest struct {
 	TicketTiers    []TicketTierRequest  `json:"ticket_tiers,omitempty"`
 	EnableMomo     *bool                `json:"enable_momo,omitempty"`
 	EnablePaystack *bool                `json:"enable_paystack,omitempty"`
+	HasLivestream  *bool                `json:"has_livestream,omitempty"`
+	LivestreamURL  *string              `json:"livestream_url,omitempty"`
 }
 
 // CreateEventResponse represents the response from event creation
@@ -188,6 +190,12 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	}
 	if req.EnablePaystack != nil {
 		event.EnablePaystack = *req.EnablePaystack
+	}
+	if req.HasLivestream != nil {
+		event.HasLivestream = *req.HasLivestream
+	}
+	if req.LivestreamURL != nil {
+		event.LivestreamURL = req.LivestreamURL
 	}
 
 	// Apply requested status (override default "draft" if caller specifies published/on_sale)
@@ -469,6 +477,8 @@ type EventInfo struct {
 	Currency       *string              `json:"currency,omitempty"`
 	EnableMomo     bool                 `json:"enable_momo"`
 	EnablePaystack bool                 `json:"enable_paystack"`
+	HasLivestream  bool                 `json:"has_livestream"`
+	LivestreamURL  *string              `json:"livestream_url,omitempty"`
 	CreatedAt      time.Time            `json:"created_at"`
 	UpdatedAt      time.Time            `json:"updated_at"`
 	IsActive       bool                 `json:"is_active"`
@@ -492,6 +502,8 @@ type PublicEventInfo struct {
 	MinPrice      *float64             `json:"min_price,omitempty"`
 	MaxPrice      *float64             `json:"max_price,omitempty"`
 	Currency      string               `json:"currency"`
+	HasLivestream bool                 `json:"has_livestream"`
+	LivestreamURL *string              `json:"livestream_url,omitempty"`
 	TourInfo      *TourInfo            `json:"tour_info,omitempty"`
 }
 
@@ -538,6 +550,8 @@ func mapEventToEventInfo(event *entities.Event) *EventInfo {
 		Currency:       func() *string { s := "NGN"; return &s }(), // Hardcoded to NGN for now
 		EnableMomo:     event.EnableMomo,
 		EnablePaystack: event.EnablePaystack,
+		HasLivestream:  event.HasLivestream,
+		LivestreamURL:  event.LivestreamURL,
 		CreatedAt:      event.CreatedAt,
 		UpdatedAt:      event.UpdatedAt,
 		IsActive:       event.IsActive,
@@ -563,6 +577,8 @@ func mapEventToPublicEventInfo(event *entities.Event) *PublicEventInfo {
 		MinPrice:      event.MinPrice,
 		MaxPrice:      event.MaxPrice,
 		Currency:      "NGN",
+		HasLivestream: event.HasLivestream,
+		LivestreamURL: event.LivestreamURL,
 	}
 }
 

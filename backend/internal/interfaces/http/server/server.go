@@ -1267,6 +1267,8 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 		"sale_start":      dbEvent.SaleStart,
 		"sale_end":        dbEvent.SaleEnd,
 		"currency":        "NGN",
+		"has_livestream":  dbEvent.HasLivestream,
+		"livestream_url":  dbEvent.LivestreamURL,
 		"category_id":     dbEvent.CategoryID,
 		"settings":        dbEvent.Settings,
 		"is_active":       dbEvent.IsActive,
