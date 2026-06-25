@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Metadata } from "next";
 import Link from "next/link";
-import { MapPin, Clock, ChevronRight, Search, Radio } from "lucide-react";
+import { MapPin, Clock, ChevronRight, Search } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import { formatCurrency, formatDate, ROUTES, tierStatus } from "@/lib/utils";
 import { apiV1 } from "@/lib/apiBase";
@@ -145,11 +145,23 @@ export default async function EventsPage({
                     <div className="absolute inset-0 opacity-20"
                       style={{ backgroundImage: "linear-gradient(45deg, oklch(0.66 0.22 65), oklch(0.38 0.12 58))" }}
                     />
-                    {/* Event number */}
-                    <span className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[var(--color-bg-primary)]/60 border border-[var(--color-border-primary)] flex items-center justify-center text-xs font-black text-[var(--color-brand-400)]">
-                      {String(idx + 1).padStart(2, "0")}
-                    </span>
-                    {/* Status + livestream badges */}
+                    {/* Event number (hidden when the livestream badge takes the corner) */}
+                    {!event.has_livestream && (
+                      <span className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[var(--color-bg-primary)]/60 border border-[var(--color-border-primary)] flex items-center justify-center text-xs font-black text-[var(--color-brand-400)]">
+                        {String(idx + 1).padStart(2, "0")}
+                      </span>
+                    )}
+                    {/* Livestream badge */}
+                    {event.has_livestream && (
+                      <span className="absolute top-4 right-4 flex items-center gap-1.5 pl-2 pr-2.5 py-1 rounded-full text-xs font-semibold text-white bg-[var(--color-brand-600)] border border-white/15 shadow-md">
+                        <span className="relative flex w-1.5 h-1.5">
+                          <span className="absolute inset-0 rounded-full bg-white animate-ping opacity-75" />
+                          <span className="relative w-1.5 h-1.5 rounded-full bg-white" />
+                        </span>
+                        Livestream
+                      </span>
+                    )}
+                    {/* Status badges */}
                     <div className="absolute top-4 left-4 flex flex-col items-start gap-1.5">
                       {status === "sold_out" && (
                         <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--color-error-bg)] text-[var(--color-error-fg)] border border-[var(--color-error-fg)]/20">
@@ -159,12 +171,6 @@ export default async function EventsPage({
                       {status === "low_stock" && (
                         <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--color-warning-bg)] text-[var(--color-warning-fg)] border border-[var(--color-warning-fg)]/20">
                           Almost Gone
-                        </span>
-                      )}
-                      {event.has_livestream && (
-                        <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--color-brand-600)] text-[var(--color-bg-primary)]">
-                          <Radio className="w-3 h-3" />
-                          Livestream
                         </span>
                       )}
                     </div>
