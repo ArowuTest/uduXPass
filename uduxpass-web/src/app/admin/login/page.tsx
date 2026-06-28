@@ -1,7 +1,7 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Ticket, Mail, Lock, Shield, Eye, EyeOff, ArrowLeft } from "lucide-react";
@@ -24,6 +24,23 @@ export default function AdminLoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  // Surface a clear message when adminFetch bounced us here on an expired session.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (new URLSearchParams(window.location.search).get("expired") === "1") {
+      toast.info("Your session expired — please sign in again.");
+    }
+  }, []);
+
+  // After login, return to the page the admin was on (if any), else dashboard.
+  // Only same-origin /admin paths are honoured (never /admin/login) to avoid open redirects.
+  const postLoginDest = (): string => {
+    if (typeof window === "undefined") return ROUTES.ADMIN_DASHBOARD;
+    const r = new URLSearchParams(window.location.search).get("redirect");
+    if (r && r.startsWith("/admin/") && !r.startsWith("/admin/login")) return r;
+    return ROUTES.ADMIN_DASHBOARD;
+  };
+
   const handleCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -43,7 +60,7 @@ export default function AdminLoginPage() {
       document.cookie = `admin_name=${encodeURIComponent(displayName)}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
       // Fix #8: admin user info no longer stored in sessionStorage
       toast.success("Welcome, Admin!");
-      router.push(ROUTES.ADMIN_DASHBOARD);
+      router.push(postLoginDest());
     } catch (err: any) {
       if (err?.response?.data?.code === "TOTP_REQUIRED") {
         setStep("totp");
@@ -74,7 +91,7 @@ export default function AdminLoginPage() {
       document.cookie = `admin_name=${encodeURIComponent(displayName)}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
       // Fix #8: admin user info no longer stored in sessionStorage
       toast.success("Welcome, Admin!");
-      router.push(ROUTES.ADMIN_DASHBOARD);
+      router.push(postLoginDest());
     } catch (err: any) {
       setError(err?.response?.data?.code === "INVALID_TOTP"
         ? "Incorrect code. Check your authenticator app."

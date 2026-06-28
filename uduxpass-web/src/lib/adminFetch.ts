@@ -42,6 +42,25 @@ function getAdminToken(): string | null {
   return null;
 }
 
+/**
+ * Centralised handling for an expired/invalid admin session. The admin access
+ * token is short-lived (15 min); when it lapses, every admin API call returns
+ * 401. Without this, pages surfaced a raw "API error 401" plus a misleading
+ * empty state. Instead: clear the session and bounce to the login page with an
+ * ?expired=1 flag so the user gets a clear "session expired, sign in again"
+ * message. Guards against redirect loops (no-op if already on /admin/login).
+ */
+function handleAdminUnauthorized() {
+  if (typeof window === "undefined") return;
+  useAuthStore.getState().clearAdmin();
+  document.cookie = "admin_access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict";
+  document.cookie = "admin_name=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict";
+  if (!window.location.pathname.startsWith("/admin/login")) {
+    const back = encodeURIComponent(window.location.pathname + window.location.search);
+    window.location.href = `/admin/login?expired=1&redirect=${back}`;
+  }
+}
+
 export async function adminFetch(
   url: string,
   init: RequestInit = {},
@@ -61,5 +80,12 @@ export async function adminFetch(
     headers["Content-Type"] = "application/json";
   }
 
-  return fetch(normalizeApiUrl(url), { ...init, headers });
+  const res = await fetch(normalizeApiUrl(url), { ...init, headers });
+
+  // Expired/invalid admin session → clean redirect to login instead of a raw 401.
+  if (res.status === 401) {
+    handleAdminUnauthorized();
+  }
+
+  return res;
 }
