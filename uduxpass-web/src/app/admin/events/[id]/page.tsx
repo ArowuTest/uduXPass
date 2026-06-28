@@ -265,12 +265,6 @@ export default function AdminEventDetailPage() {
       {tab === "settings" && (
         <div className="space-y-4">
           <div style={card}>
-            <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Event Settings</h3>
-            <Toggle label="Allow Refunds" desc="Enable ticket refunds for this event" checked={true} onChange={() => {}} />
-            <Toggle label="Show Remaining Tickets" desc="Display availability to customers" checked={true} onChange={() => {}} />
-            <Toggle label="Require Approval" desc="Manually approve ticket purchases" checked={false} onChange={() => {}} />
-          </div>
-          <div style={card}>
             <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Livestream</h3>
             <Toggle label="Has Livestream" desc="Show a livestream badge + watch-online CTA pointing to uduXConcerts"
               checked={livestream.hasLivestream} onChange={v => setLivestream(p => ({ ...p, hasLivestream: v }))} />

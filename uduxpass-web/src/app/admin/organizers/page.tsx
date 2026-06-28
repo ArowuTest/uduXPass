@@ -116,7 +116,6 @@ export default function AdminOrganizersPage() {
                     </div>
                   </div>
                 </div>
-                <p className="text-xs font-mono" style={{ color: "#334155" }}>{org.id.substring(0, 8)}…</p>
               </div>
             ))}
           </div>

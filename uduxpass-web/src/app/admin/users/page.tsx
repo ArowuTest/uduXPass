@@ -310,7 +310,7 @@ export default function AdminUsersPage() {
                 ["Phone", selected.phone || "Not provided"],
                 ["Created", fmtDate(selected.created_at)],
                 ["Last Login", fmtDate(selected.last_login)],
-                ["User ID", selected.id.substring(0, 12) + "…"],
+                ["Email", selected.email],
               ].map(([k, v]) => (
                 <div key={k}>
                   <p className="text-xs" style={{ color: "#64748b" }}>{k}</p>
