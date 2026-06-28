@@ -72,12 +72,14 @@ export default function AdminEventsPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 12;
 
   const fetchEvents = async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await adminFetch("/api/v1/admin/events");
+      const res = await adminFetch("/api/v1/admin/events?limit=100");
       if (res.ok) {
         const result = await res.json();
         setEvents(result.data?.events || result.data || []);
@@ -100,6 +102,13 @@ export default function AdminEventsPage() {
     const matchStatus = statusFilter === "all" || ev.status === statusFilter;
     return matchSearch && matchStatus;
   });
+
+  // Reset to page 1 whenever the filters change.
+  useEffect(() => { setPage(1); }, [search, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pageClamped = Math.min(page, totalPages);
+  const paged = filtered.slice((pageClamped - 1) * PAGE_SIZE, pageClamped * PAGE_SIZE);
 
   return (
     <div className="space-y-6">
@@ -191,7 +200,7 @@ export default function AdminEventsPage() {
         </div>
       ) : (
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {filtered.map(ev => (
+          {paged.map(ev => (
             <div key={ev.id} style={card} className="hover:border-[rgba(245,158,11,0.3)] transition-colors">
               <div className="flex items-start justify-between mb-3">
                 <div className="flex-1 min-w-0 mr-2">
@@ -241,6 +250,23 @@ export default function AdminEventsPage() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Pagination — appears when more than one page of results */}
+      {!loading && totalPages > 1 && (
+        <div className="flex items-center justify-center gap-3 pt-2">
+          <button disabled={pageClamped <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}
+            className="px-3 py-2 rounded-xl text-sm border disabled:opacity-40 disabled:cursor-not-allowed"
+            style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
+            Previous
+          </button>
+          <span className="text-xs" style={{ color: "#64748b" }}>Page {pageClamped} of {totalPages}</span>
+          <button disabled={pageClamped >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+            className="px-3 py-2 rounded-xl text-sm border disabled:opacity-40 disabled:cursor-not-allowed"
+            style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
+            Next
+          </button>
         </div>
       )}
     </div>

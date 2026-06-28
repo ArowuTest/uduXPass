@@ -18,7 +18,7 @@ export const dynamic = "force-dynamic";
 async function getEvents() {
   try {
     const res = await fetch(
-      apiV1("/events?status=on_sale,published&limit=24"),
+      apiV1("/events?status=on_sale,published&limit=100"),
       { cache: "no-store" }
     );
     if (!res.ok) throw new Error("fetch failed");
@@ -85,17 +85,25 @@ const MOCK_EVENTS = [
 
 const CITIES = ["All", "Lagos", "Abuja", "Port Harcourt", "Kano", "Ibadan", "Accra"];
 
+const PAGE_SIZE = 12;
+
 export default async function EventsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ city?: string }>;
+  searchParams: Promise<{ city?: string; page?: string }>;
 }) {
   const params = await searchParams;
   const events = await getEvents();
   const activeCity = params.city ?? "All";
-  const filtered = activeCity === "All"
+  const matching = activeCity === "All"
     ? events
     : events.filter((e: any) => e.city?.toLowerCase().includes(activeCity.toLowerCase()));
+
+  // Pagination (12/page). Clamp the requested page into range.
+  const totalPages = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
+  const page = Math.min(Math.max(1, parseInt(params.page ?? "1", 10) || 1), totalPages);
+  const filtered = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const cityQS = activeCity === "All" ? "" : `city=${encodeURIComponent(activeCity)}&`;
 
   return (
     <main className="min-h-screen bg-[var(--color-bg-primary)]">
@@ -221,13 +229,36 @@ export default async function EventsPage({
             })}
           </div>
 
-          {filtered.length === 0 && (
+          {matching.length === 0 && (
             <div className="text-center py-20">
               <Search className="w-12 h-12 mx-auto text-[var(--color-text-tertiary)]/30 mb-4" />
               <p className="text-[var(--color-text-secondary)]">No events found for this city</p>
               <Link href="/events" className="mt-4 inline-block text-sm text-[var(--color-brand-600)] hover:text-[var(--color-brand-300)]">
                 View all events
               </Link>
+            </div>
+          )}
+
+          {/* Pagination — only shows when there is more than one page */}
+          {totalPages > 1 && (
+            <div className="mt-10 flex items-center justify-center gap-3">
+              {page > 1 ? (
+                <Link href={`/events?${cityQS}page=${page - 1}`}
+                  className="px-4 py-2 rounded-xl text-sm font-medium bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-primary)] transition-colors">
+                  ← Previous
+                </Link>
+              ) : (
+                <span className="px-4 py-2 rounded-xl text-sm font-medium border border-[var(--color-border-secondary)] text-[var(--color-text-tertiary)] opacity-50 cursor-not-allowed">← Previous</span>
+              )}
+              <span className="text-sm text-[var(--color-text-secondary)]">Page {page} of {totalPages}</span>
+              {page < totalPages ? (
+                <Link href={`/events?${cityQS}page=${page + 1}`}
+                  className="px-4 py-2 rounded-xl text-sm font-medium bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-primary)] transition-colors">
+                  Next →
+                </Link>
+              ) : (
+                <span className="px-4 py-2 rounded-xl text-sm font-medium border border-[var(--color-border-secondary)] text-[var(--color-text-tertiary)] opacity-50 cursor-not-allowed">Next →</span>
+              )}
             </div>
           )}
         </div>
