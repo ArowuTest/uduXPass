@@ -309,6 +309,15 @@ export default async function HomePage() {
                         Low Stock
                       </span>
                     )}
+                    {event.has_livestream && (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--color-accent-500)]/12 text-[var(--color-accent-700)] border border-[var(--color-accent-500)]/25">
+                        <span className="relative flex w-1.5 h-1.5">
+                          <span className="absolute inset-0 rounded-full bg-[var(--color-accent-500)] animate-ping opacity-75" />
+                          <span className="relative w-1.5 h-1.5 rounded-full bg-[var(--color-accent-500)]" />
+                        </span>
+                        Livestream Available
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-3 mt-1 text-sm text-[var(--color-text-tertiary)]">
                     {venue && (
