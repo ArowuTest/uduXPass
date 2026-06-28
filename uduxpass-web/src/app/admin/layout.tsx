@@ -44,8 +44,16 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     if (match?.[1]) useAuthStore.getState().setAdminToken(match[1]);
   }, [adminToken]);
 
-  // Fix #8: adminName derived from the JWT payload (store token or cookie) — cosmetic.
+  // Admin display name. Prefer the friendly name persisted at login (the JWT carries no
+  // name/email claim, so decoding it would surface the UUID `sub`). Fall back to the JWT
+  // email if present, then "Admin" — never the raw UUID.
   const adminName = useMemo<string>(() => {
+    if (typeof document !== "undefined") {
+      const named = document.cookie.match(/(?:^|;\s*)admin_name=([^;]+)/)?.[1];
+      if (named) {
+        try { return decodeURIComponent(named); } catch { return named; }
+      }
+    }
     const token =
       adminToken ??
       (typeof document !== "undefined"
@@ -54,7 +62,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     if (!token) return "Admin";
     try {
       const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-      return payload.email || payload.sub || "Admin";
+      // email only — never payload.sub (that's the UUID)
+      return payload.email || "Admin";
     } catch {
       return "Admin";
     }

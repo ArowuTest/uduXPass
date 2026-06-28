@@ -34,7 +34,13 @@ export default function AdminLoginPage() {
       // GAP-4: Write admin_access_token cookie so Edge Middleware can protect /admin/* routes
       // server-side. HttpOnly=false intentionally — middleware.ts (Edge runtime) needs to read it.
       const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
-      document.cookie = `admin_access_token=${res.data.data.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
+      const secure = location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `admin_access_token=${res.data.data.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
+      // Persist a human-friendly display name (the JWT carries no name/email claim, so the
+      // sidebar would otherwise fall back to the UUID). Display-only, non-sensitive.
+      const a = res.data.data.admin;
+      const displayName = [a?.first_name, a?.last_name].filter(Boolean).join(" ").trim() || a?.email || "Admin";
+      document.cookie = `admin_name=${encodeURIComponent(displayName)}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
       // Fix #8: admin user info no longer stored in sessionStorage
       toast.success("Welcome, Admin!");
       router.push(ROUTES.ADMIN_DASHBOARD);
@@ -59,7 +65,13 @@ export default function AdminLoginPage() {
       // GAP-4: Write admin_access_token cookie so Edge Middleware can protect /admin/* routes
       // server-side. HttpOnly=false intentionally — middleware.ts (Edge runtime) needs to read it.
       const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
-      document.cookie = `admin_access_token=${res.data.data.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
+      const secure = location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `admin_access_token=${res.data.data.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
+      // Persist a human-friendly display name (the JWT carries no name/email claim, so the
+      // sidebar would otherwise fall back to the UUID). Display-only, non-sensitive.
+      const a = res.data.data.admin;
+      const displayName = [a?.first_name, a?.last_name].filter(Boolean).join(" ").trim() || a?.email || "Admin";
+      document.cookie = `admin_name=${encodeURIComponent(displayName)}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
       // Fix #8: admin user info no longer stored in sessionStorage
       toast.success("Welcome, Admin!");
       router.push(ROUTES.ADMIN_DASHBOARD);

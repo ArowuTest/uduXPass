@@ -206,8 +206,9 @@ export default function AdminUsersPage() {
                             {(u.first_name || u.email).charAt(0).toUpperCase()}
                           </div>
                           <div>
-                            <p className="text-xs font-semibold" style={{ color: "#f1f5f9" }}>{u.first_name} {u.last_name}</p>
-                            <p className="text-xs" style={{ color: "#475569" }}>ID: {u.id.substring(0, 8)}…</p>
+                            <p className="text-xs font-semibold" style={{ color: "#f1f5f9" }}>
+                              {[u.first_name, u.last_name].filter(Boolean).join(" ") || u.email}
+                            </p>
                           </div>
                         </div>
                       </td>
