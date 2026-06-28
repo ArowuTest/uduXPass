@@ -73,7 +73,12 @@ function VerifyOTPPageInner() {
       const maxAge = 24 * 60 * 60;
       document.cookie = `access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
       toast.success("Verified!");
-      router.push(ROUTES.DASHBOARD);
+      // Return the buyer to where they came from (e.g. checkout), else the dashboard.
+      // Only same-site relative paths are honoured to avoid open redirects.
+      const r = typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("redirect")
+        : null;
+      router.push(r && r.startsWith("/") && !r.startsWith("//") ? r : ROUTES.DASHBOARD);
     } catch (err: any) {
       setError(err?.response?.data?.message ?? "Invalid or expired OTP");
       setOtp("");

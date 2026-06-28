@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Ticket, User, LogOut, ChevronRight, CheckCircle2, Clock, XCircle, CalendarDays } from "lucide-react";
+import { Ticket, User, LogOut, ChevronRight, CheckCircle2, Clock, XCircle, CalendarDays, MapPin, ArrowRight, Sparkles } from "lucide-react";
 import { Button, Card, Badge, Spinner } from "@/components/ui";
+import Navbar from "@/components/layout/Navbar";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { authApi, ordersApi, ticketsApi, userApi } from "@/api";
@@ -133,38 +134,86 @@ export default function DashboardPage() {
   const activeTickets = tickets.filter(t => t.status === "active");
   const paidOrders    = orders.filter(o => o.status === "paid");
   const totalSpent    = paidOrders.reduce((s, o) => s + o.total_amount, 0);
+  // The soonest upcoming active ticket — highlighted at the top so the dashboard feels personal.
+  const nextTicket = activeTickets
+    .filter(t => t.event_date && new Date(t.event_date).getTime() >= Date.now() - 12 * 3600 * 1000)
+    .sort((a, b) => new Date(a.event_date!).getTime() - new Date(b.event_date!).getTime())[0];
+  const firstName = profile?.first_name?.trim() || "there";
 
   if (loading) return <div className="min-h-screen flex items-center justify-center"><Spinner className="w-10 h-10" /></div>;
 
   return (
-    <div className="min-h-screen pb-20">
-      {/* Sticky header */}
-      <div className="sticky top-0 z-30 bg-[var(--color-background)]/95 backdrop-blur-sm border-b border-[var(--color-border)] px-4 py-3">
-        <div className="max-w-2xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-full bg-[var(--color-primary)]/20 border border-[var(--color-primary)]/30 flex items-center justify-center">
-              <span className="text-sm font-bold text-[var(--color-primary)]">{profile?.first_name?.[0] ?? "U"}</span>
+    <main className="min-h-screen bg-[var(--color-bg-primary)] pb-20">
+      <Navbar />
+
+      {/* Personal welcome hero */}
+      <section className="relative overflow-hidden border-b border-[var(--color-border-secondary)] pt-16">
+        <div className="absolute inset-0 bg-hero-gradient opacity-70 pointer-events-none" aria-hidden />
+        <div className="relative max-w-3xl mx-auto px-4 py-8 sm:py-10">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-[image:var(--gradient-brand)] flex items-center justify-center text-lg font-black text-[var(--color-bg-primary)] shadow-[var(--shadow-brand)]">
+              {(profile?.first_name?.[0] ?? "U").toUpperCase()}
             </div>
-            <div>
-              <div className="text-sm font-semibold">{profile?.first_name} {profile?.last_name}</div>
-              <div className="text-xs text-[var(--color-text-muted)]">{profile?.email}</div>
+            <div className="min-w-0">
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight truncate">Welcome back, {firstName} 👋</h1>
+              <p className="text-sm text-[var(--color-text-secondary)] truncate">{profile?.email || profile?.phone}</p>
             </div>
           </div>
-          <button onClick={handleLogout} className="p-2 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
 
-      <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="max-w-2xl mx-auto px-4 py-6">
-        {/* Stats — now use real ticket counts */}
+          <div className="mt-5 flex flex-wrap gap-3">
+            <Link href={ROUTES.EVENTS}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--color-brand-500)] hover:bg-[var(--color-brand-600)] text-[var(--color-text-on-brand)] font-bold text-sm transition-colors shadow-[var(--shadow-brand)]">
+              <Sparkles className="w-4 h-4" /> Discover events
+            </Link>
+            {nextTicket && (
+              <Link href={`/tickets/${nextTicket.id}`}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-[var(--color-border-primary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-brand)] font-medium text-sm transition-colors">
+                <Ticket className="w-4 h-4" /> View next ticket
+              </Link>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="max-w-3xl mx-auto px-4 py-6">
+        {/* Next event highlight */}
+        {nextTicket && (
+          <motion.div variants={staggerItem} className="mb-6">
+            <Link href={`/tickets/${nextTicket.id}`}
+              className="block rounded-2xl overflow-hidden border border-[var(--color-border-brand)] bg-[image:var(--gradient-surface)] card-glow-hover">
+              <div className="relative p-5">
+                <div className="absolute -right-8 -top-8 w-32 h-32 rounded-full bg-[var(--color-brand-500)]/15 blur-3xl pointer-events-none" />
+                <div className="relative flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold uppercase tracking-widest text-[var(--color-brand-700)] mb-1">Your next event</p>
+                    <h2 className="text-lg font-black leading-tight truncate">{nextTicket.event_name}</h2>
+                    <p className="text-sm text-[var(--color-text-secondary)] mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      {nextTicket.event_date && <span className="inline-flex items-center gap-1"><CalendarDays className="w-3.5 h-3.5" />{formatDate(nextTicket.event_date)}</span>}
+                      {nextTicket.venue_name && <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{nextTicket.venue_name}{nextTicket.venue_city ? `, ${nextTicket.venue_city}` : ""}</span>}
+                    </p>
+                    <div className="mt-2 flex items-center gap-2">
+                      {nextTicket.tier_name && <span className="text-xs font-semibold text-[var(--color-brand-700)]">{nextTicket.tier_name}</span>}
+                      <span className="font-mono text-xs text-[var(--color-text-tertiary)]">{nextTicket.serial_number}</span>
+                    </div>
+                  </div>
+                  <div className="shrink-0 flex flex-col items-center gap-1 text-[var(--color-brand-600)]">
+                    <Ticket className="w-7 h-7" />
+                    <span className="text-[11px] font-semibold">Show QR</span>
+                  </div>
+                </div>
+              </div>
+            </Link>
+          </motion.div>
+        )}
+
+        {/* Stats */}
         <motion.div variants={staggerItem} className="grid grid-cols-3 gap-3 mb-6">
           {[
             { label: "My Tickets", value: tickets.length },
             { label: "Spent",      value: formatCurrency(totalSpent) },
             { label: "Events",     value: paidOrders.length },
           ].map(s => (
-            <Card key={s.label} className="p-3 text-center">
+            <Card key={s.label} elevated className="p-3 text-center">
               <div className="text-xl font-black">{s.value}</div>
               <div className="text-xs text-[var(--color-text-muted)] mt-0.5">{s.label}</div>
             </Card>
@@ -185,11 +234,16 @@ export default function DashboardPage() {
         {tab === "tickets" && (
           <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="space-y-3">
             {tickets.length === 0 ? (
-              <div className="py-12 text-center">
-                <Ticket className="w-12 h-12 text-[var(--color-border)] mx-auto mb-3" />
-                <p className="text-[var(--color-text-muted)]">No tickets yet</p>
-                <Button variant="primary" className="mt-4" onClick={() => router.push(ROUTES.EVENTS)}>Browse Events</Button>
-              </div>
+              <Card elevated className="py-12 text-center">
+                <div className="w-14 h-14 rounded-2xl bg-[var(--color-brand-50)] border border-[var(--color-brand-200)] flex items-center justify-center mx-auto mb-4">
+                  <Ticket className="w-7 h-7 text-[var(--color-brand-600)]" />
+                </div>
+                <p className="font-bold">No tickets yet</p>
+                <p className="text-sm text-[var(--color-text-muted)] mt-1 mb-5">Find your next concert, festival or show and grab your tickets in seconds.</p>
+                <Button variant="primary" onClick={() => router.push(ROUTES.EVENTS)}>
+                  Browse Events <ArrowRight className="w-4 h-4 ml-1.5" />
+                </Button>
+              </Card>
             ) : tickets.map(ticket => {
               const cfg = ticketStatusMap[ticket.status] ?? ticketStatusMap.active;
               return (
@@ -298,6 +352,6 @@ export default function DashboardPage() {
           </motion.div>
         )}
       </motion.div>
-    </div>
+    </main>
   );
 }

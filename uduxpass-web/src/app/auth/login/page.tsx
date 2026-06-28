@@ -120,7 +120,14 @@ export default function LoginPage() {
             <Button
               variant="outline"
               className="w-full mt-4"
-              onClick={() => router.push(ROUTES.VERIFY_OTP)}
+              onClick={() => {
+                // Carry the ?redirect= target through the phone-OTP path so the buyer
+                // returns to checkout after verifying, instead of dropping to the dashboard.
+                const r = typeof window !== "undefined"
+                  ? new URLSearchParams(window.location.search).get("redirect")
+                  : null;
+                router.push(r ? `${ROUTES.VERIFY_OTP}?redirect=${encodeURIComponent(r)}` : ROUTES.VERIFY_OTP);
+              }}
             >
               📱 Phone Number & OTP
             </Button>

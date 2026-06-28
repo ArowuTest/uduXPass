@@ -150,22 +150,11 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 		return nil, entities.NewBusinessRuleError("payment_method_disabled", "mobile money payments are not enabled for this event", nil)
 	}
 
-	if req.PaymentMethod == entities.PaymentMethodPaystack {
-		userID := req.UserID
-		if userID == (uuid.UUID{}) && order.UserID != nil {
-			userID = *order.UserID
-		}
-		if userID != (uuid.UUID{}) {
-			user, userErr := s.userRepo.GetByID(ctx, userID)
-			if userErr == nil && !user.EmailVerified {
-				return nil, entities.NewBusinessRuleError(
-					"email_not_verified",
-					"your email address must be verified before paying with card. check your inbox for the verification link.",
-					nil,
-				)
-			}
-		}
-	}
+	// NOTE: the previous email-verification gate before Paystack was removed. It blocked
+	// phone-OTP customers (a primary onboarding path) from paying by card — they have no
+	// email to verify — which broke the purchase flow. Paystack collects and validates the
+	// payer's email on its own checkout page, so the gate added no value and only caused
+	// failed payment initiations for phone users.
 
 	// Start transaction
 	tx, err := s.unitOfWork.Begin(ctx)
@@ -277,11 +266,29 @@ func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entit
 
 // initiatePaystackPayment initiates Paystack payment
 func (s *PaymentService) initiatePaystackPayment(ctx context.Context, payment *entities.Payment, order *entities.Order, customerInfo PaymentCustomerInfo, callbackURL string) (*InitiatePaymentResponse, error) {
+	// Paystack requires a valid email. Phone-OTP customers may not have one, so fall
+	// back to a deterministic placeholder derived from their phone (or the order code).
+	// The ticket is delivered in-app regardless; this only satisfies Paystack's API.
+	payerEmail := strings.TrimSpace(customerInfo.Email)
+	if payerEmail == "" {
+		digits := strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, customerInfo.Phone)
+		if digits != "" {
+			payerEmail = digits + "@momo.uduxpass.com"
+		} else {
+			payerEmail = "order-" + strings.ToLower(order.Code) + "@guest.uduxpass.com"
+		}
+	}
+
 	// Convert to infrastructure type
 	paystackReq := payments.PaystackPaymentRequest{
 		Amount:      payment.Amount,
 		Currency:    payment.Currency,
-		Email:       customerInfo.Email,
+		Email:       payerEmail,
 		Reference:   payment.ID.String(),
 		CallbackURL: callbackURL,
 		Metadata: map[string]string{

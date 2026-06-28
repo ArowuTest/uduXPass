@@ -1759,6 +1759,10 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 			statusCode = http.StatusNotFound
 		} else if isValidationError(err) {
 			statusCode = http.StatusBadRequest
+		} else if entities.IsBusinessRuleError(err) {
+			// e.g. payment-method disabled, order not payable, payment already in progress —
+			// client-actionable, not a server fault. Return 409 instead of a misleading 500.
+			statusCode = http.StatusConflict
 		}
 		c.JSON(statusCode, gin.H{"error": err.Error()})
 		return
