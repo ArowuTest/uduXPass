@@ -104,7 +104,7 @@ export default async function EventsPage({
       <div className="pt-16">
         {/* Page header */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
-          <p className="text-xs font-semibold text-[var(--color-brand-400)] uppercase tracking-widest mb-2">Live &amp; On Sale</p>
+          <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-2">Live &amp; On Sale</p>
           <h1 className="text-4xl sm:text-5xl font-black tracking-tight mb-8">All Events</h1>
 
           {/* City filter — client-side navigation */}
@@ -115,7 +115,7 @@ export default async function EventsPage({
                 href={city === "All" ? "/events" : `/events?city=${city}`}
                 className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
                   activeCity === city
-                    ? "bg-[var(--color-brand-600)] text-[var(--color-bg-primary)]"
+                    ? "bg-[var(--color-brand-500)] text-[var(--color-text-on-brand)]"
                     : "bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-primary)]"
                 }`}
               >
@@ -180,7 +180,7 @@ export default async function EventsPage({
                         </span>
                       )}
                     </div>
-                    <h2 className="relative text-lg font-black leading-tight drop-shadow-lg">{event.name}</h2>
+                    <h2 className="relative text-lg font-black leading-tight text-white drop-shadow-lg">{event.name}</h2>
                   </div>
 
                   <div className="p-5 space-y-3">
@@ -200,7 +200,7 @@ export default async function EventsPage({
                     <div className="flex items-center justify-between pt-2 border-t border-[var(--color-border-secondary)]">
                       <div>
                         <div className="text-xs text-[var(--color-text-tertiary)]">From</div>
-                        <div className="font-black text-[var(--color-brand-400)]">
+                        <div className="font-black text-[var(--color-brand-600)]">
                           {displayPrice === undefined ? "Price TBA" : formatCurrency(displayPrice, event.currency)}
                         </div>
                       </div>
@@ -225,7 +225,7 @@ export default async function EventsPage({
             <div className="text-center py-20">
               <Search className="w-12 h-12 mx-auto text-[var(--color-text-tertiary)]/30 mb-4" />
               <p className="text-[var(--color-text-secondary)]">No events found for this city</p>
-              <Link href="/events" className="mt-4 inline-block text-sm text-[var(--color-brand-400)] hover:text-[var(--color-brand-300)]">
+              <Link href="/events" className="mt-4 inline-block text-sm text-[var(--color-brand-600)] hover:text-[var(--color-brand-300)]">
                 View all events
               </Link>
             </div>

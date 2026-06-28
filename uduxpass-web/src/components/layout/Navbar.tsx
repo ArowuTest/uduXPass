@@ -28,8 +28,11 @@ export default function Navbar() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  const isActive = (href: string) =>
-    href === ROUTES.HOME ? pathname === href : pathname?.startsWith(href.split("#")[0]) && href !== "/";
+  const isActive = (href: string) => {
+    // Hash anchors (e.g. "/#tour") are in-page jumps, not route-active states
+    if (href.includes("#")) return false;
+    return href === ROUTES.HOME ? pathname === href : !!pathname?.startsWith(href);
+  };
 
   const handleLogout = async () => {
     try { await authApi.logout(); } catch {}
@@ -39,12 +42,12 @@ export default function Navbar() {
 
   return (
     <header className="fixed top-0 inset-x-0 z-50 h-16">
-      {/* Backdrop — transparent over hero, solidifies on scroll */}
+      {/* Backdrop — always solid (light theme), shadow deepens on scroll */}
       <div
-        className={`absolute inset-0 transition-all duration-300 ${
+        className={`absolute inset-0 bg-[var(--color-bg-primary)]/90 backdrop-blur-xl border-b transition-all duration-300 ${
           scrolled
-            ? "bg-[var(--color-bg-primary)]/85 backdrop-blur-xl border-b border-[var(--color-border-secondary)] shadow-[var(--shadow-sm)]"
-            : "bg-transparent border-b border-transparent"
+            ? "border-[var(--color-border-secondary)] shadow-[var(--shadow-sm)]"
+            : "border-[var(--color-border-secondary)]/60"
         }`}
       />
 

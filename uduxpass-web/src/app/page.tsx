@@ -150,7 +150,7 @@ export default async function HomePage() {
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 py-24 grid lg:grid-cols-2 gap-16 items-center">
           {/* Left — copy */}
           <div className="animate-slide-up">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--color-brand-700)] bg-[var(--color-brand-950)]/60 text-[var(--color-brand-400)] text-xs font-semibold uppercase tracking-widest mb-6">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--color-brand-200)] bg-[var(--color-brand-50)] text-[var(--color-brand-700)] text-xs font-semibold uppercase tracking-widest mb-6">
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-brand-500)] animate-pulse" />
               Africa&apos;s Premier Ticketing Platform
             </div>
@@ -169,7 +169,7 @@ export default async function HomePage() {
             <div className="flex flex-wrap gap-3">
               <Link
                 href={ROUTES.EVENTS}
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-[image:var(--gradient-brand)] hover:opacity-90 text-[var(--color-bg-primary)] font-bold text-base transition-opacity shadow-[var(--shadow-brand)]"
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-[var(--color-brand-500)] hover:bg-[var(--color-brand-600)] text-[var(--color-text-on-brand)] font-bold text-base transition-colors shadow-[var(--shadow-brand)]"
               >
                 Browse Events <ChevronRight className="w-4 h-4" />
               </Link>
@@ -195,8 +195,8 @@ export default async function HomePage() {
           {/* Right — live event card */}
           <div className="relative hidden lg:block">
             <div className="relative w-full aspect-[4/5] max-w-sm ml-auto">
-              <div className="absolute inset-0 translate-x-4 translate-y-4 rounded-3xl bg-[var(--color-accent-900)]/40 border border-[var(--color-accent-800)]/30" />
-              <div className="absolute inset-0 translate-x-2 translate-y-2 rounded-3xl bg-[var(--color-brand-900)]/60 border border-[var(--color-brand-800)]/50" />
+              <div className="absolute inset-0 translate-x-4 translate-y-4 rounded-3xl bg-[var(--color-accent-200)]/50 border border-[var(--color-accent-300)]/40" />
+              <div className="absolute inset-0 translate-x-2 translate-y-2 rounded-3xl bg-[var(--color-brand-200)]/60 border border-[var(--color-brand-300)]/50" />
               <div className="relative rounded-3xl bg-[var(--color-bg-secondary)] border border-[var(--color-border-primary)] overflow-hidden h-full">
                 {(events[0]?.event_image_url ?? events[0]?.banner_url ?? events[0]?.thumbnail_url) ? (
                   <Image
@@ -216,23 +216,23 @@ export default async function HomePage() {
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-brand-400)] animate-pulse" />
                     On Sale Now
                   </div>
-                  <h3 className="text-xl font-black leading-tight mb-1">{events[0]?.name}</h3>
-                  <p className="text-sm text-[var(--color-text-secondary)] flex items-center gap-1.5">
+                  <h3 className="text-xl font-black leading-tight mb-1 text-white">{events[0]?.name}</h3>
+                  <p className="text-sm text-white/80 flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5" />
                     {events[0]?.venue ?? events[0]?.venue_name ?? ""}
                   </p>
-                  <p className="text-sm text-[var(--color-text-tertiary)] flex items-center gap-1.5 mt-1">
+                  <p className="text-sm text-white/65 flex items-center gap-1.5 mt-1">
                     <Clock className="w-3.5 h-3.5" />
                     {events[0] ? formatDate(events[0].starts_at ?? events[0].event_date) : ""}
                   </p>
                   <div className="mt-4 flex items-center justify-between">
-                    <span className="text-lg font-black text-[var(--color-brand-400)]">
+                    <span className="text-lg font-black text-[var(--color-brand-300)]">
                       from {events[0]
                         ? formatCurrency(events[0].min_price ?? events[0].tiers?.[0]?.price ?? 0, events[0].currency)
                         : ""}
                     </span>
                     {(events[0]?.tiers?.[0]?.available ?? 0) > 0 && (
-                      <span className="text-xs text-[var(--color-success-fg)] font-medium">
+                      <span className="text-xs text-emerald-300 font-medium">
                         {events[0].tiers[0].available.toLocaleString()} left
                       </span>
                     )}
@@ -248,14 +248,14 @@ export default async function HomePage() {
       <section id="events" className="max-w-7xl mx-auto px-4 sm:px-6 py-24">
         <div className="flex items-end justify-between mb-10">
           <div>
-            <p className="text-xs font-semibold text-[var(--color-brand-400)] uppercase tracking-widest mb-2">
+            <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-2">
               Live &amp; On Sale
             </p>
             <h2 className="text-3xl sm:text-4xl font-black tracking-tight">Upcoming Events</h2>
           </div>
           <Link
             href={ROUTES.EVENTS}
-            className="text-sm font-medium text-[var(--color-brand-400)] hover:text-[var(--color-brand-300)] flex items-center gap-1 transition-colors"
+            className="text-sm font-medium text-[var(--color-brand-600)] hover:text-[var(--color-brand-300)] flex items-center gap-1 transition-colors"
           >
             All events <ChevronRight className="w-4 h-4" />
           </Link>
@@ -290,7 +290,7 @@ export default async function HomePage() {
                       className="object-cover transition-transform duration-300 group-hover:scale-110"
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center text-sm font-black text-[var(--color-brand-400)]">
+                    <div className="flex h-full w-full items-center justify-center text-sm font-black text-[var(--color-brand-600)]">
                       {String(idx + 1).padStart(2, "0")}
                     </div>
                   )}
@@ -326,7 +326,7 @@ export default async function HomePage() {
 
                 <div className="flex-shrink-0 flex items-center gap-4">
                   <div className="hidden sm:block text-right">
-                    <div className="text-sm font-bold text-[var(--color-brand-400)]">
+                    <div className="text-sm font-bold text-[var(--color-brand-600)]">
                       from {formatCurrency(minPrice, event.currency)}
                     </div>
                     {!soldOut && available > 0 && (
@@ -335,7 +335,7 @@ export default async function HomePage() {
                       </div>
                     )}
                   </div>
-                  <ChevronRight className="w-5 h-5 text-[var(--color-text-tertiary)] group-hover:text-[var(--color-brand-400)] group-hover:translate-x-0.5 transition-all" />
+                  <ChevronRight className="w-5 h-5 text-[var(--color-text-tertiary)] group-hover:text-[var(--color-brand-600)] group-hover:translate-x-0.5 transition-all" />
                 </div>
               </Link>
             );
@@ -349,7 +349,7 @@ export default async function HomePage() {
         className="max-w-7xl mx-auto px-4 sm:px-6 py-24 border-t border-[var(--color-border-secondary)]"
       >
         <div className="text-center mb-14">
-          <p className="text-xs font-semibold text-[var(--color-brand-400)] uppercase tracking-widest mb-3">
+          <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-3">
             Simple &amp; Fast
           </p>
           <h2 className="text-3xl sm:text-4xl font-black tracking-tight">How It Works</h2>
@@ -376,7 +376,7 @@ export default async function HomePage() {
       {/* ── WHY uduXPASS ─────────────────────────────────────────────────── */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 py-24 border-t border-[var(--color-border-secondary)]">
         <div className="text-center mb-14">
-          <p className="text-xs font-semibold text-[var(--color-brand-400)] uppercase tracking-widest mb-3">
+          <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-3">
             Why uduXPass
           </p>
           <h2 className="text-3xl sm:text-4xl font-black tracking-tight">
@@ -407,20 +407,20 @@ export default async function HomePage() {
 
       {/* ── CTA ──────────────────────────────────────────────────────────── */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 pb-24">
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[var(--color-brand-900)] via-[var(--color-bg-tertiary)] to-[var(--color-accent-900)] border border-[var(--color-border-brand)] p-10 sm:p-16 text-center">
+        <div className="relative overflow-hidden rounded-3xl bg-[var(--color-brand-50)] border border-[var(--color-brand-200)] p-10 sm:p-16 text-center">
           <div className="absolute inset-0 bg-hero-gradient pointer-events-none" aria-hidden />
-          <p className="text-xs font-semibold text-[var(--color-brand-400)] uppercase tracking-widest mb-4">
+          <p className="relative text-xs font-semibold text-[var(--color-brand-700)] uppercase tracking-widest mb-4">
             Don&apos;t miss out
           </p>
-          <h2 className="text-3xl sm:text-5xl font-black tracking-tight mb-5">
+          <h2 className="relative text-3xl sm:text-5xl font-black tracking-tight mb-5">
             Your next live experience<br />is one tap away
           </h2>
-          <p className="text-[var(--color-text-secondary)] mb-8 max-w-sm mx-auto">
+          <p className="relative text-[var(--color-text-secondary)] mb-8 max-w-sm mx-auto">
             Tickets sell fast. Browse events now and secure yours — QR code delivered instantly.
           </p>
           <Link
             href={ROUTES.EVENTS}
-            className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl bg-[image:var(--gradient-brand)] hover:opacity-90 text-[var(--color-bg-primary)] font-bold text-base transition-opacity shadow-[var(--shadow-brand)]"
+            className="relative inline-flex items-center gap-2 px-8 py-4 rounded-2xl bg-[var(--color-brand-500)] hover:bg-[var(--color-brand-600)] text-[var(--color-text-on-brand)] font-bold text-base transition-colors shadow-[var(--shadow-brand)]"
           >
             Browse All Events <ChevronRight className="w-5 h-5" />
           </Link>
