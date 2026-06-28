@@ -44,14 +44,16 @@ const LINKS = {
 
 export default function Footer() {
   return (
-    <footer className="border-t border-[var(--color-border)] bg-[var(--color-surface-1)] mt-20">
+    <footer className="relative border-t border-[var(--color-border)] bg-[var(--color-surface-1)] mt-20">
+      {/* Gradient top hairline */}
+      <div className="absolute inset-x-0 top-0 h-px bg-[image:var(--gradient-brand)] opacity-60" />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="grid grid-cols-2 md:grid-cols-5 gap-8">
           {/* Brand */}
           <div className="col-span-2">
             <Link href={ROUTES.HOME} className="flex items-center gap-2.5 mb-4">
-              <div className="w-9 h-9 rounded-xl bg-[var(--color-primary)] flex items-center justify-center">
-                <Ticket className="w-5 h-5 text-[var(--color-primary-fg)]" />
+              <div className="w-9 h-9 rounded-xl bg-[image:var(--gradient-brand)] flex items-center justify-center shadow-[var(--shadow-brand)]">
+                <Ticket className="w-5 h-5 text-[var(--color-bg-primary)]" />
               </div>
               <span className="font-black text-lg">
                 uduX<span className="text-[var(--color-primary)]">Pass</span>

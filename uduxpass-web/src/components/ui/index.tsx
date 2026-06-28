@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 
 // ─── Button ──────────────────────────────────────────────────────────────────
 
-type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "destructive";
+type ButtonVariant = "primary" | "accent" | "secondary" | "outline" | "ghost" | "destructive";
 type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -25,6 +25,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const variants: Record<ButtonVariant, string> = {
       primary:
         "bg-[var(--color-primary)] text-[var(--color-primary-fg)] hover:opacity-90 shadow-lg shadow-[var(--color-primary)]/25",
+      accent:
+        "bg-[var(--color-accent-500)] text-[var(--color-accent-fg)] hover:bg-[var(--color-accent-600)] shadow-lg shadow-[var(--color-accent-500)]/30",
       secondary:
         "bg-[var(--color-surface-2)] text-[var(--color-text)] hover:bg-[var(--color-surface-3)] border border-[var(--color-border)]",
       outline:
@@ -118,13 +120,17 @@ Input.displayName = "Input";
 
 interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
   glow?: boolean;
+  elevated?: boolean;
 }
 
-export function Card({ className, glow, children, ...props }: CardProps) {
+export function Card({ className, glow, elevated, children, ...props }: CardProps) {
   return (
     <div
       className={cn(
-        "rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-1)] p-6",
+        "rounded-2xl border border-[var(--color-border)] p-6",
+        elevated
+          ? "bg-[image:var(--gradient-surface)] shadow-[var(--shadow-md)]"
+          : "bg-[var(--color-surface-1)]",
         glow && "shadow-lg shadow-[var(--color-primary)]/10",
         className
       )}
@@ -137,7 +143,7 @@ export function Card({ className, glow, children, ...props }: CardProps) {
 
 // ─── Badge ───────────────────────────────────────────────────────────────────
 
-type BadgeVariant = "default" | "success" | "warning" | "error" | "info";
+type BadgeVariant = "default" | "success" | "warning" | "error" | "info" | "accent" | "glass";
 
 interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   variant?: BadgeVariant;
@@ -150,6 +156,8 @@ export function Badge({ className, variant = "default", children, ...props }: Ba
     warning: "bg-amber-500/15 text-amber-400 border border-amber-500/25",
     error: "bg-[var(--color-destructive)]/15 text-[var(--color-destructive)] border border-[var(--color-destructive)]/25",
     info: "bg-sky-500/15 text-sky-400 border border-sky-500/25",
+    accent: "bg-[var(--color-accent-500)]/15 text-[var(--color-accent-300)] border border-[var(--color-accent-500)]/30",
+    glass: "bg-black/45 text-white backdrop-blur-md border border-white/15",
   };
   return (
     <span

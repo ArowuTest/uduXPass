@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Metadata } from "next";
 import Link from "next/link";
+import Image from "next/image";
 import { MapPin, Clock, ChevronRight, Search } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import { formatCurrency, formatDate, ROUTES, tierStatus } from "@/lib/utils";
@@ -127,7 +128,7 @@ export default async function EventsPage({
         {/* Events grid */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-24">
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filtered.map((event: any, idx: number) => {
+            {filtered.map((event: any) => {
               const minTier = event.tiers
                 ?.filter((tier: any) => typeof tier.price === "number")
                 ?.sort((a: any, b: any) => a.price - b.price)[0];
@@ -138,25 +139,30 @@ export default async function EventsPage({
                 <Link
                   key={event.id}
                   href={ROUTES.eventDetail(event.slug)}
-                  className="group block bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] hover:border-[var(--color-border-brand)] rounded-2xl overflow-hidden transition-all duration-200 hover:shadow-brand"
+                  className="group block bg-[image:var(--gradient-surface)] border border-[var(--color-border-secondary)] hover:border-[var(--color-border-brand)] rounded-2xl overflow-hidden card-glow-hover"
                 >
-                  {/* Gradient banner */}
-                  <div className="relative h-40 bg-gradient-to-br from-[var(--color-brand-900)] to-[var(--color-bg-tertiary)] flex items-end p-5">
-                    <div className="absolute inset-0 opacity-20"
-                      style={{ backgroundImage: "linear-gradient(45deg, oklch(0.66 0.22 65), oklch(0.38 0.12 58))" }}
-                    />
-                    {/* Event number (hidden when the livestream badge takes the corner) */}
-                    {!event.has_livestream && (
-                      <span className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[var(--color-bg-primary)]/60 border border-[var(--color-border-primary)] flex items-center justify-center text-xs font-black text-[var(--color-brand-400)]">
-                        {String(idx + 1).padStart(2, "0")}
-                      </span>
+                  {/* Image banner */}
+                  <div className="relative h-44 flex items-end p-5 overflow-hidden">
+                    {(event.banner_url || event.thumbnail_url) ? (
+                      <Image
+                        src={event.banner_url || event.thumbnail_url}
+                        alt={event.name}
+                        fill
+                        sizes="(min-width: 1024px) 384px, (min-width: 640px) 50vw, 100vw"
+                        className="object-cover transition-transform duration-500 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="absolute inset-0 bg-gradient-to-br from-[var(--color-brand-800)] via-[var(--color-bg-tertiary)] to-[var(--color-accent-900)]" />
                     )}
+                    {/* Scrim for legible title + badges */}
+                    <div className="absolute inset-0 img-overlay" />
+
                     {/* Livestream badge */}
                     {event.has_livestream && (
-                      <span className="absolute top-4 right-4 flex items-center gap-1.5 pl-2 pr-2.5 py-1 rounded-full text-xs font-semibold text-white bg-[var(--color-brand-600)] border border-white/15 shadow-md">
+                      <span className="absolute top-4 right-4 flex items-center gap-1.5 pl-2 pr-2.5 py-1 rounded-full text-xs font-semibold text-white bg-black/45 backdrop-blur-md border border-white/15 shadow-md">
                         <span className="relative flex w-1.5 h-1.5">
-                          <span className="absolute inset-0 rounded-full bg-white animate-ping opacity-75" />
-                          <span className="relative w-1.5 h-1.5 rounded-full bg-white" />
+                          <span className="absolute inset-0 rounded-full bg-[var(--color-accent-400)] animate-ping opacity-75" />
+                          <span className="relative w-1.5 h-1.5 rounded-full bg-[var(--color-accent-400)]" />
                         </span>
                         Livestream Available
                       </span>
@@ -164,17 +170,17 @@ export default async function EventsPage({
                     {/* Status badges */}
                     <div className="absolute top-4 left-4 flex flex-col items-start gap-1.5">
                       {status === "sold_out" && (
-                        <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--color-error-bg)] text-[var(--color-error-fg)] border border-[var(--color-error-fg)]/20">
+                        <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-black/45 backdrop-blur-md text-[var(--color-error-fg)] border border-[var(--color-error-fg)]/30">
                           Sold Out
                         </span>
                       )}
                       {status === "low_stock" && (
-                        <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--color-warning-bg)] text-[var(--color-warning-fg)] border border-[var(--color-warning-fg)]/20">
+                        <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-black/45 backdrop-blur-md text-[var(--color-warning-fg)] border border-[var(--color-warning-fg)]/30">
                           Almost Gone
                         </span>
                       )}
                     </div>
-                    <h2 className="relative text-lg font-black leading-tight">{event.name}</h2>
+                    <h2 className="relative text-lg font-black leading-tight drop-shadow-lg">{event.name}</h2>
                   </div>
 
                   <div className="p-5 space-y-3">

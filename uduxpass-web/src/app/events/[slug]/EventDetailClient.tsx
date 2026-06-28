@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { Calendar, MapPin, Clock, Minus, Plus, ShoppingCart, AlertCircle, Navigation, ExternalLink } from "lucide-react";
-import { Button, Badge, Card, Spinner } from "@/components/ui";
+import { Calendar, MapPin, Clock, Minus, Plus, ShoppingCart, AlertCircle, Navigation, ExternalLink, Radio } from "lucide-react";
+import { Button, Card, Spinner } from "@/components/ui";
 import Navbar from "@/components/layout/Navbar";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
@@ -264,17 +264,20 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
       <Navbar />
 
       {/* Hero Banner */}
-      <motion.div variants={staggerItem} className="relative h-72 sm:h-96 w-full overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-br from-[var(--color-primary)]/30 via-[var(--color-bg-deep)]/60 to-[var(--color-bg-deep)]" />
+      <motion.div variants={staggerItem} className="relative h-80 sm:h-[28rem] w-full overflow-hidden">
         {event.banner_url ? (
-          <Image src={event.banner_url} alt={event.name} fill className="object-cover -z-10" />
+          <Image src={event.banner_url} alt={event.name} fill priority className="object-cover -z-10" />
         ) : (
-          <div className="absolute inset-0 -z-10 bg-gradient-to-br from-amber-900/30 via-neutral-900 to-[var(--color-bg-deep)]" />
+          <div className="absolute inset-0 -z-10 bg-gradient-to-br from-[var(--color-brand-800)] via-[var(--color-bg-tertiary)] to-[var(--color-accent-900)]" />
         )}
-        <div className="absolute inset-0 flex flex-col justify-end p-6 sm:p-10 max-w-7xl mx-auto">
-          <Badge variant="success" className="mb-3 self-start uppercase tracking-wider text-[10px]">
-            🎫 On Sale Now
-          </Badge>
+        {/* Ambient mesh + bottom scrim for legibility */}
+        <div className="absolute inset-0 bg-hero-gradient opacity-70" />
+        <div className="absolute inset-0 img-overlay" />
+        <div className="relative h-full flex flex-col justify-end p-6 sm:p-10 max-w-7xl mx-auto">
+          <span className="mb-3 self-start inline-flex items-center gap-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/15 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-brand-300)]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-brand-400)] animate-pulse" />
+            On Sale Now
+          </span>
           <h1 className="text-3xl sm:text-5xl font-black leading-tight mb-2 text-white max-w-2xl">
             {event.name}
           </h1>
@@ -318,13 +321,19 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
             {/* Livestream CTA — deep-links to uduxConcerts.com for remote viewers */}
             {event.has_livestream && event.livestream_url && (
               <motion.div variants={staggerItem}>
-                <Card className="border-[var(--color-primary)]/40 bg-[var(--color-primary)]/5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <h2 className="font-bold text-lg mb-1">Can&apos;t Make It In Person?</h2>
-                      <p className="text-sm text-[var(--color-text-muted)]">
-                        Stream this event live on uduXConcerts and get a front-row view from anywhere.
-                      </p>
+                <Card className="relative overflow-hidden border-[var(--color-accent-500)]/40 bg-[var(--color-accent-950)]/40">
+                  <div className="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-[var(--color-accent-500)]/20 blur-3xl pointer-events-none" />
+                  <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <div className="flex-shrink-0 w-10 h-10 rounded-xl bg-[var(--color-accent-500)]/15 border border-[var(--color-accent-500)]/30 flex items-center justify-center">
+                        <Radio className="w-5 h-5 text-[var(--color-accent-300)]" />
+                      </div>
+                      <div>
+                        <h2 className="font-bold text-lg mb-1">Can&apos;t Make It In Person?</h2>
+                        <p className="text-sm text-[var(--color-text-muted)]">
+                          Stream this event live on uduXConcerts and get a front-row view from anywhere.
+                        </p>
+                      </div>
                     </div>
                     <a
                       href={event.livestream_url}
@@ -332,7 +341,7 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                       rel="noopener noreferrer"
                       className="inline-flex"
                     >
-                      <Button variant="primary" className="whitespace-nowrap">
+                      <Button variant="accent" className="whitespace-nowrap">
                         Get Livestream Access
                         <ExternalLink className="w-4 h-4 ml-1.5" />
                       </Button>

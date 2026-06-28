@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { usePathname } from "next/navigation";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Ticket, Menu, X, User, LogOut } from "lucide-react";
 import { ROUTES } from "@/lib/utils";
@@ -16,7 +17,19 @@ const NAV_LINKS = [
 
 export default function Navbar() {
   const [open, setOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const pathname = usePathname();
   const { isAuthenticated, user, clear } = useAuthStore();
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 12);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  const isActive = (href: string) =>
+    href === ROUTES.HOME ? pathname === href : pathname?.startsWith(href.split("#")[0]) && href !== "/";
 
   const handleLogout = async () => {
     try { await authApi.logout(); } catch {}
@@ -26,13 +39,19 @@ export default function Navbar() {
 
   return (
     <header className="fixed top-0 inset-x-0 z-50 h-16">
-      {/* Backdrop */}
-      <div className="absolute inset-0 bg-[var(--color-bg-primary)]/90 backdrop-blur-xl border-b border-[var(--color-border-secondary)]" />
+      {/* Backdrop — transparent over hero, solidifies on scroll */}
+      <div
+        className={`absolute inset-0 transition-all duration-300 ${
+          scrolled
+            ? "bg-[var(--color-bg-primary)]/85 backdrop-blur-xl border-b border-[var(--color-border-secondary)] shadow-[var(--shadow-sm)]"
+            : "bg-transparent border-b border-transparent"
+        }`}
+      />
 
       <nav className="relative max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between">
         {/* Logo */}
         <Link href={ROUTES.HOME} className="flex items-center gap-2.5 group">
-          <div className="w-8 h-8 rounded-xl bg-[var(--color-brand-600)] flex items-center justify-center shadow-brand group-hover:scale-105 transition-transform duration-150">
+          <div className="w-8 h-8 rounded-xl bg-[image:var(--gradient-brand)] flex items-center justify-center shadow-[var(--shadow-brand)] group-hover:scale-105 transition-transform duration-150">
             <Ticket className="w-4 h-4 text-[var(--color-bg-primary)]" />
           </div>
           <span className="font-black text-lg tracking-tight">
@@ -42,15 +61,25 @@ export default function Navbar() {
 
         {/* Desktop nav */}
         <div className="hidden md:flex items-center gap-1">
-          {NAV_LINKS.map((link) => (
-            <Link
-              key={link.href}
-              href={link.href}
-              className="px-4 py-2 rounded-lg text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] transition-colors"
-            >
-              {link.label}
-            </Link>
-          ))}
+          {NAV_LINKS.map((link) => {
+            const active = isActive(link.href);
+            return (
+              <Link
+                key={link.href}
+                href={link.href}
+                className={`relative px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  active
+                    ? "text-[var(--color-text-primary)]"
+                    : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)]"
+                }`}
+              >
+                {link.label}
+                {active && (
+                  <span className="absolute left-4 right-4 -bottom-0.5 h-0.5 rounded-full bg-[image:var(--gradient-brand)]" />
+                )}
+              </Link>
+            );
+          })}
         </div>
 
         {/* Desktop actions */}
@@ -78,7 +107,7 @@ export default function Navbar() {
               </Link>
               <Link
                 href={ROUTES.REGISTER}
-                className="px-5 py-2 rounded-xl text-sm font-semibold bg-[var(--color-brand-600)] text-[var(--color-bg-primary)] hover:bg-[var(--color-brand-500)] transition-colors shadow-brand"
+                className="px-5 py-2 rounded-xl text-sm font-semibold bg-[image:var(--gradient-brand)] text-[var(--color-bg-primary)] hover:opacity-90 transition-opacity shadow-[var(--shadow-brand)]"
               >
                 Get Tickets
               </Link>

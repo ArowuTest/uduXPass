@@ -22,12 +22,29 @@
     --color-brand-900: oklch(0.38 0.12 58);
     --color-brand-950: oklch(0.26 0.08 55);
 
-    /* ── Surface palette (near-black base) ───────────────────────── */
-    --color-bg-primary:       oklch(0.07 0.012 260);  /* page bg */
-    --color-bg-secondary:     oklch(0.10 0.014 260);  /* card bg */
-    --color-bg-tertiary:      oklch(0.13 0.016 260);  /* elevated card */
-    --color-bg-overlay:       oklch(0.16 0.018 260);  /* modal/sheet */
+    /* ── Accent colours (Electric Magenta → Violet) ──────────────── */
+    --color-accent-50:  oklch(0.95 0.04 340);
+    --color-accent-100: oklch(0.90 0.08 338);
+    --color-accent-200: oklch(0.83 0.14 335);
+    --color-accent-300: oklch(0.76 0.19 333);
+    --color-accent-400: oklch(0.70 0.24 330);
+    --color-accent-500: oklch(0.64 0.27 328);   /* Primary accent */
+    --color-accent-600: oklch(0.58 0.27 322);   /* Hover */
+    --color-accent-700: oklch(0.50 0.24 315);   /* Active / violet shift */
+    --color-accent-800: oklch(0.40 0.19 308);
+    --color-accent-900: oklch(0.30 0.14 302);
+    --color-accent-950: oklch(0.22 0.10 300);
+    --color-accent-fg:  oklch(0.98 0.01 330);
+
+    /* ── Surface palette (near-black, faint warm tint) ───────────── */
+    --color-bg-primary:       oklch(0.07 0.014 285);  /* page bg */
+    --color-bg-secondary:     oklch(0.11 0.016 285);  /* card bg */
+    --color-bg-tertiary:      oklch(0.14 0.018 288);  /* elevated card */
+    --color-bg-overlay:       oklch(0.17 0.020 290);  /* modal/sheet */
     --color-bg-inverted:      oklch(0.97 0.005 260);  /* white elements */
+    /* Layered gradient for elevated surfaces */
+    --gradient-surface: linear-gradient(160deg, oklch(0.15 0.020 290) 0%, oklch(0.10 0.015 285) 100%);
+    --gradient-brand:   linear-gradient(135deg, var(--color-brand-500), var(--color-accent-500));
 
     /* ── Border ──────────────────────────────────────────────────── */
     --color-border-primary:   oklch(0.22 0.020 260);
@@ -72,6 +89,7 @@
     --shadow-lg:  0 8px 32px oklch(0 0 0 / 0.50);
     --shadow-xl:  0 16px 48px oklch(0 0 0 / 0.60);
     --shadow-brand: 0 4px 24px oklch(0.66 0.22 65 / 0.35);
+    --shadow-accent: 0 4px 28px oklch(0.64 0.27 328 / 0.40);
 
     /* ── Radius ──────────────────────────────────────────────────── */
     --radius-sm:  6px;
@@ -129,12 +147,41 @@
 }
 
 @layer utilities {
-  /* Gradient text */
+  /* Gradient text — amber → magenta */
   .text-gradient {
-    background: linear-gradient(135deg, var(--color-brand-400), var(--color-brand-600));
+    background: linear-gradient(120deg, var(--color-brand-300) 0%, var(--color-brand-500) 40%, var(--color-accent-400) 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
+  }
+
+  /* Hero / section ambient mesh — amber + magenta radial glows on dark.
+     Previously referenced in markup but never defined (silent no-op). */
+  .bg-hero-gradient {
+    background-image:
+      radial-gradient(60% 55% at 15% 10%, oklch(0.66 0.22 65 / 0.22) 0%, transparent 60%),
+      radial-gradient(55% 50% at 90% 25%, oklch(0.60 0.27 322 / 0.20) 0%, transparent 60%),
+      radial-gradient(70% 60% at 60% 100%, oklch(0.50 0.24 315 / 0.14) 0%, transparent 65%);
+  }
+
+  /* Bottom-up scrim for text-over-image cards (keeps contrast ≥ 4.5:1) */
+  .img-overlay {
+    background: linear-gradient(
+      to top,
+      oklch(0.06 0.012 285 / 0.96) 0%,
+      oklch(0.07 0.014 285 / 0.78) 28%,
+      oklch(0.07 0.014 285 / 0.25) 60%,
+      transparent 100%
+    );
+  }
+
+  /* Card hover lift + brand glow */
+  .card-glow-hover {
+    transition: transform var(--transition-base), box-shadow var(--transition-base), border-color var(--transition-base);
+  }
+  .card-glow-hover:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-lg), 0 0 0 1px var(--color-border-brand);
   }
 
   /* Glass card */

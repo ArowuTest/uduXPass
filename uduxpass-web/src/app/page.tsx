@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import Image from "next/image";
 import {
   MapPin, Clock, ChevronRight,
   Zap, Shield, Ticket, Smartphone,
@@ -168,7 +169,7 @@ export default async function HomePage() {
             <div className="flex flex-wrap gap-3">
               <Link
                 href={ROUTES.EVENTS}
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-[var(--color-brand-600)] hover:bg-[var(--color-brand-500)] text-[var(--color-bg-primary)] font-bold text-base transition-colors shadow-brand"
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-[image:var(--gradient-brand)] hover:opacity-90 text-[var(--color-bg-primary)] font-bold text-base transition-opacity shadow-[var(--shadow-brand)]"
               >
                 Browse Events <ChevronRight className="w-4 h-4" />
               </Link>
@@ -194,12 +195,25 @@ export default async function HomePage() {
           {/* Right — live event card */}
           <div className="relative hidden lg:block">
             <div className="relative w-full aspect-[4/5] max-w-sm ml-auto">
-              <div className="absolute inset-0 translate-x-4 translate-y-4 rounded-3xl bg-[var(--color-brand-900)]/40 border border-[var(--color-brand-800)]/30" />
+              <div className="absolute inset-0 translate-x-4 translate-y-4 rounded-3xl bg-[var(--color-accent-900)]/40 border border-[var(--color-accent-800)]/30" />
               <div className="absolute inset-0 translate-x-2 translate-y-2 rounded-3xl bg-[var(--color-brand-900)]/60 border border-[var(--color-brand-800)]/50" />
               <div className="relative rounded-3xl bg-[var(--color-bg-secondary)] border border-[var(--color-border-primary)] overflow-hidden h-full">
-                <div className="absolute inset-0 bg-gradient-to-b from-[var(--color-brand-900)]/30 via-transparent to-[var(--color-bg-secondary)]" />
+                {(events[0]?.event_image_url ?? events[0]?.banner_url ?? events[0]?.thumbnail_url) ? (
+                  <Image
+                    src={events[0].event_image_url ?? events[0].banner_url ?? events[0].thumbnail_url}
+                    alt={events[0]?.name ?? "Featured event"}
+                    fill
+                    sizes="(min-width: 1024px) 24rem, 0px"
+                    className="object-cover"
+                    priority
+                  />
+                ) : (
+                  <div className="absolute inset-0 bg-gradient-to-br from-[var(--color-brand-800)] via-[var(--color-bg-tertiary)] to-[var(--color-accent-900)]" />
+                )}
+                <div className="absolute inset-0 img-overlay" />
                 <div className="absolute bottom-0 inset-x-0 p-6">
-                  <div className="text-xs font-semibold text-[var(--color-brand-400)] uppercase tracking-widest mb-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-brand-300)] uppercase tracking-widest mb-2">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-brand-400)] animate-pulse" />
                     On Sale Now
                   </div>
                   <h3 className="text-xl font-black leading-tight mb-1">{events[0]?.name}</h3>
@@ -257,16 +271,29 @@ export default async function HomePage() {
             const city = event.city ?? event.venue_city ?? "";
             const venue = event.venue ?? event.venue_name ?? "";
             const date = event.starts_at ?? event.event_date ?? "";
+            const img = event.thumbnail_url ?? event.event_image_url ?? event.banner_url ?? "";
 
             return (
               <Link
                 key={event.id}
                 href={ROUTES.eventDetail(slug)}
-                className="group flex items-center gap-4 sm:gap-6 p-4 sm:p-5 rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] hover:border-[var(--color-border-brand)] transition-all duration-200 hover:bg-[var(--color-bg-tertiary)]"
+                className="group flex items-center gap-4 sm:gap-6 p-3 sm:p-4 rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] hover:border-[var(--color-border-brand)] transition-all duration-200 hover:bg-[var(--color-bg-tertiary)]"
               >
-                {/* Index number */}
-                <div className="flex-shrink-0 w-10 h-10 rounded-xl bg-[var(--color-bg-tertiary)] border border-[var(--color-border-primary)] flex items-center justify-center text-sm font-black text-[var(--color-brand-400)]">
-                  {String(idx + 1).padStart(2, "0")}
+                {/* Event thumbnail */}
+                <div className="relative flex-shrink-0 w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-[var(--color-bg-tertiary)] border border-[var(--color-border-primary)]">
+                  {img ? (
+                    <Image
+                      src={img}
+                      alt={event.name}
+                      fill
+                      sizes="80px"
+                      className="object-cover transition-transform duration-300 group-hover:scale-110"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-sm font-black text-[var(--color-brand-400)]">
+                      {String(idx + 1).padStart(2, "0")}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex-1 min-w-0">
@@ -332,9 +359,9 @@ export default async function HomePage() {
           {HOW_IT_WORKS.map((step) => (
             <div
               key={step.step}
-              className="p-6 rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] hover:border-[var(--color-border-brand)] transition-colors"
+              className="p-6 rounded-2xl bg-[image:var(--gradient-surface)] border border-[var(--color-border-secondary)] card-glow-hover"
             >
-              <div className="text-4xl font-black text-[var(--color-brand-800)] mb-4 leading-none">
+              <div className="text-4xl font-black text-gradient mb-4 leading-none">
                 {step.step}
               </div>
               <h3 className="font-bold mb-2">{step.title}</h3>
@@ -364,10 +391,10 @@ export default async function HomePage() {
           {FEATURES.map((feat) => (
             <div
               key={feat.title}
-              className="p-6 rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] hover:border-[var(--color-border-brand)] transition-colors group"
+              className="p-6 rounded-2xl bg-[image:var(--gradient-surface)] border border-[var(--color-border-secondary)] card-glow-hover group"
             >
-              <div className="w-11 h-11 rounded-xl bg-[var(--color-brand-950)] border border-[var(--color-brand-800)]/50 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-200">
-                <feat.icon className="w-5 h-5 text-[var(--color-brand-400)]" />
+              <div className="w-11 h-11 rounded-xl bg-[image:var(--gradient-brand)] flex items-center justify-center mb-4 shadow-[var(--shadow-brand)] group-hover:scale-110 transition-transform duration-200">
+                <feat.icon className="w-5 h-5 text-[var(--color-bg-primary)]" />
               </div>
               <h3 className="font-bold mb-2">{feat.title}</h3>
               <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed">
@@ -380,8 +407,8 @@ export default async function HomePage() {
 
       {/* ── CTA ──────────────────────────────────────────────────────────── */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 pb-24">
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[var(--color-brand-900)] via-[var(--color-bg-tertiary)] to-[var(--color-bg-secondary)] border border-[var(--color-border-brand)] p-10 sm:p-16 text-center">
-          <div className="absolute inset-0 bg-hero-gradient opacity-50 pointer-events-none" aria-hidden />
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[var(--color-brand-900)] via-[var(--color-bg-tertiary)] to-[var(--color-accent-900)] border border-[var(--color-border-brand)] p-10 sm:p-16 text-center">
+          <div className="absolute inset-0 bg-hero-gradient pointer-events-none" aria-hidden />
           <p className="text-xs font-semibold text-[var(--color-brand-400)] uppercase tracking-widest mb-4">
             Don&apos;t miss out
           </p>
@@ -393,7 +420,7 @@ export default async function HomePage() {
           </p>
           <Link
             href={ROUTES.EVENTS}
-            className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl bg-[var(--color-brand-600)] hover:bg-[var(--color-brand-500)] text-[var(--color-bg-primary)] font-bold text-base transition-colors shadow-brand"
+            className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl bg-[image:var(--gradient-brand)] hover:opacity-90 text-[var(--color-bg-primary)] font-bold text-base transition-opacity shadow-[var(--shadow-brand)]"
           >
             Browse All Events <ChevronRight className="w-5 h-5" />
           </Link>
