@@ -75,5 +75,14 @@ Browser automation disconnected mid-session, so the remaining admin/buyer flows 
 - Replace baseline legal copy (Terms/Privacy/Refunds/Cookies) with counsel-reviewed text.
 - Set PAYSTACK_SECRET_KEY (live) and flip PAYSTACK_MODE=live when ready.
 
+## Admin UI walkthrough (resumed after browser reconnect)
+- ✅ Sidebar shows "Tunde Adeyemi" (name fix verified live).
+- 🔧 Session-expiry UX: expired 15-min token showed raw "API error 401" + misleading empty state. Fixed (de8f9ba) — adminFetch redirects to login with an expiry toast and returns to the page after re-login.
+- ✅ Events list, create-event form (all sections incl. Livestream), edit-event tabs, Orders (ORD- codes), Settings (booking fee 2.5%), Free Tickets, Scanner Users (17), Organizers (4).
+- 🔧 Removed 3 inert placeholder toggles in edit→Settings (did nothing); removed remaining raw-UUID displays on organizer cards + user-detail modal (330cb84).
+
+## Only remaining untested UI
+- Buyer purchase completion (checkout → Paystack → ticket QR): needs a buyer account + Paystack test card (no account creation / no real money in this pass). Gate, cart-preservation, order-summary math already verified.
+
 ## Summary
-No go-live-blocking defects found. Fixed during this pass: broken nav anchors, 9 dead footer links (added 7 pages), admin sidebar UUID, admin-users UUID line. Core money/event flows (create→publish→purchase-gate→delete, booking fee, friendly refs) verified working.
+No go-live-blocking defects found. Fixed this pass: broken nav anchors, 9 dead footer links (added 7 pages), admin sidebar + 3 more UUID displays, admin session-expiry UX (raw 401), 3 inert/misleading admin toggles. Core money/event flows (create→publish→purchase-gate→delete, booking fee 2.5%, friendly ORD-/UDUX- refs) verified. Admin portal stays dark by design; public site is the new light theme.
