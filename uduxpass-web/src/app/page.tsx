@@ -355,7 +355,7 @@ export default async function HomePage() {
       {/* ── HOW IT WORKS ─────────────────────────────────────────────────── */}
       <section
         id="how-it-works"
-        className="max-w-7xl mx-auto px-4 sm:px-6 py-24 border-t border-[var(--color-border-secondary)]"
+        className="max-w-7xl mx-auto px-4 sm:px-6 py-24 border-t border-[var(--color-border-secondary)] scroll-mt-20"
       >
         <div className="text-center mb-14">
           <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-3">
@@ -383,7 +383,7 @@ export default async function HomePage() {
       </section>
 
       {/* ── WHY uduXPASS ─────────────────────────────────────────────────── */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 py-24 border-t border-[var(--color-border-secondary)]">
+      <section id="why" className="max-w-7xl mx-auto px-4 sm:px-6 py-24 border-t border-[var(--color-border-secondary)] scroll-mt-20">
         <div className="text-center mb-14">
           <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-3">
             Why uduXPass

@@ -10,9 +10,9 @@ import { useAuthStore } from "@/store/auth";
 import { authApi } from "@/api";
 
 const NAV_LINKS = [
-  { href: ROUTES.EVENTS, label: "Events" },
-  { href: "/#tour",      label: "Tour Dates" },
-  { href: "/#how",       label: "How It Works" },
+  { href: ROUTES.EVENTS,        label: "Events" },
+  { href: "/#how-it-works",     label: "How It Works" },
+  { href: "/#why",              label: "Why uduXPass" },
 ];
 
 export default function Navbar() {

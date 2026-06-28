@@ -27,8 +27,7 @@ import { ROUTES } from "@/lib/utils";
 const LINKS = {
   Company: [
     { label: "About", href: "/about" },
-    { label: "Careers", href: "/careers" },
-    { label: "Press", href: "/press" },
+    { label: "Browse Events", href: "/events" },
   ],
   Support: [
     { label: "Help Center", href: "/help" },
