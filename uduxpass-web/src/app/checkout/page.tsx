@@ -104,31 +104,34 @@ function CheckoutPageInner() {
   // Create the order (and the inventory hold) as soon as the buyer reaches checkout.
   // This starts the hold countdown honestly at reservation time — it cannot be stalled
   // by sitting on the page — and collapses the old two-step "continue then pay" into one.
-  useEffect(() => {
-    if (!authReady || !eventId || items.length === 0 || orderId || creatingRef.current) return;
+  const reserveTickets = async () => {
+    if (!eventId || items.length === 0 || creatingRef.current) return;
     creatingRef.current = true;
-    (async () => {
-      setError("");
-      try {
-        const res = await ordersApi.create({ event_id: eventId, items });
-        const o = res.data.data;
-        setOrderId(o.id);
-        const srvTotal = o.total_amount ?? o.order?.total_amount ?? null;
-        const srvFee = o.order?.booking_fee ?? o.booking_fee ?? (srvTotal != null ? srvTotal - totalAmount : 0);
-        if (srvTotal != null) setOrderTotal(srvTotal);
-        if (srvFee != null) setOrderFee(srvFee);
-        setOrderExpiresAt(o.expires_at ? new Date(o.expires_at).getTime() : Date.now() + 600_000);
-      } catch (err: any) {
-        const resp = err?.response;
-        if (resp?.status === 403 && resp?.data?.code === "QUEUE_REQUIRED") {
-          const back = typeof window !== "undefined" ? window.location.pathname + window.location.search : "/checkout";
-          router.push(`/queue/${eventId}?redirect=${encodeURIComponent(back)}`);
-          return;
-        }
-        setError(resp?.data?.message ?? "Failed to reserve tickets. Please go back and try again.");
-        creatingRef.current = false; // allow retry
+    setError("");
+    try {
+      const res = await ordersApi.create({ event_id: eventId, items });
+      const o = res.data.data;
+      setOrderId(o.id);
+      const srvTotal = o.total_amount ?? o.order?.total_amount ?? null;
+      const srvFee = o.order?.booking_fee ?? o.booking_fee ?? (srvTotal != null ? srvTotal - totalAmount : 0);
+      if (srvTotal != null) setOrderTotal(srvTotal);
+      if (srvFee != null) setOrderFee(srvFee);
+      setOrderExpiresAt(o.expires_at ? new Date(o.expires_at).getTime() : Date.now() + 600_000);
+    } catch (err: any) {
+      const resp = err?.response;
+      if (resp?.status === 403 && resp?.data?.code === "QUEUE_REQUIRED") {
+        const back = typeof window !== "undefined" ? window.location.pathname + window.location.search : "/checkout";
+        router.push(`/queue/${eventId}?redirect=${encodeURIComponent(back)}`);
+        return;
       }
-    })();
+      setError(resp?.data?.error ?? resp?.data?.message ?? "We couldn't reserve your tickets. Please try again.");
+      creatingRef.current = false; // allow retry
+    }
+  };
+
+  useEffect(() => {
+    if (!authReady || orderId) return;
+    void reserveTickets();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, eventId, itemsParam, orderId]);
 
@@ -278,7 +281,17 @@ function CheckoutPageInner() {
 
             {error && <ErrorMessage message={error} />}
 
-            {!noMethods && (
+            {/* Reservation failed before an order exists → let the buyer retry or go back. */}
+            {!orderId && error ? (
+              <div className="flex gap-2 mt-1">
+                <Button variant="outline" className="flex-1" onClick={() => router.push(eventId ? ROUTES.eventDetail(eventData?.slug ?? eventId) : ROUTES.EVENTS)}>
+                  Back to event
+                </Button>
+                <Button variant="primary" className="flex-1" onClick={() => { creatingRef.current = false; void reserveTickets(); }}>
+                  Try again
+                </Button>
+              </div>
+            ) : !noMethods && (
               <Button variant="primary" className="w-full mt-1" loading={paying || !orderId} disabled={!orderId || paying}
                 data-testid="pay-now-button" onClick={handlePay}>
                 {orderId ? `Pay ${formatCurrency(amountDue)}` : "Reserving tickets…"}
