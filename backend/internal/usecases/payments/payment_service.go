@@ -573,7 +573,7 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 		for i := 0; i < line.Quantity; i++ {
 			ticketID := uuid.New()
 
-			// Human-readable serial: UDUX-{EVENTCODE}-{RANDOM6}
+			// Human-readable serial: TIX-{EVENTCODE}-{RANDOM6}
 			serialNumber := generateTicketSerialNumber(eventCode, ticketID)
 
 			// QR code data is a signed JWT — scanner verifies signature before any DB lookup
@@ -671,12 +671,12 @@ func (s *PaymentService) signTicketJWT(ticketID, eventID uuid.UUID, serialNumber
 }
 
 // generateTicketSerialNumber generates a human-readable serial number.
-// Format: UDUX-{EVENTCODE}-{TICKETID_SHORT}
-// Example: UDUX-DAVI-A3F2B1
+// Format: TIX-{EVENTCODE}-{TICKETID_SHORT}
+// Example: TIX-A1B2C3-A3F2B1
 func generateTicketSerialNumber(eventCode string, ticketID uuid.UUID) string {
 	// Use the first 6 hex chars of the ticket UUID as the unique suffix
 	shortID := strings.ToUpper(ticketID.String()[:6])
-	return fmt.Sprintf("UDUX-%s-%s", eventCode, shortID)
+	return fmt.Sprintf("TIX-%s-%s", eventCode, shortID)
 }
 
 // deriveEventCode returns a deterministic, human-friendly 6-char event code.

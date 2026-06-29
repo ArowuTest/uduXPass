@@ -3,6 +3,7 @@ package entities
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -96,11 +97,13 @@ func NewOrder(eventID string, email string) *Order {
 	}
 }
 
-// generateOrderCode generates a unique order code
+// generateOrderCode generates a unique, human-friendly order reference.
+// Format: UDX-XXXXXXXX (uppercase hex). Shown to buyers and admins as the order ref;
+// the UUID remains the internal primary key.
 func generateOrderCode() string {
 	bytes := make([]byte, 4)
 	_, _ = rand.Read(bytes)
-	return "ORD-" + hex.EncodeToString(bytes)
+	return "UDX-" + strings.ToUpper(hex.EncodeToString(bytes))
 }
 
 // generateSecret generates a secret for order verification

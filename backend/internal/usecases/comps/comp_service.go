@@ -212,7 +212,7 @@ func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, ti
 
 	// Sign and persist the ticket (same RS256 QR as paid tickets).
 	ticketID := uuid.New()
-	serial := fmt.Sprintf("UDUX-%s-%s", eventCode, strings.ToUpper(ticketID.String()[:6]))
+	serial := fmt.Sprintf("TIX-%s-%s", eventCode, strings.ToUpper(ticketID.String()[:6]))
 	qrData, err := s.signer.Sign(ticketID, event.ID, serial, orderLine.ID)
 	if err != nil {
 		return "failed", "could not sign ticket"
