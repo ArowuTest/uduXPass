@@ -138,7 +138,7 @@ export default function DashboardPage() {
   const nextTicket = activeTickets
     .filter(t => t.event_date && new Date(t.event_date).getTime() >= Date.now() - 12 * 3600 * 1000)
     .sort((a, b) => new Date(a.event_date!).getTime() - new Date(b.event_date!).getTime())[0];
-  const firstName = profile?.first_name?.trim() || "there";
+  const firstName = profile?.first_name?.trim() ?? "";
 
   if (loading) return <div className="min-h-screen flex items-center justify-center"><Spinner className="w-10 h-10" /></div>;
 
@@ -155,7 +155,7 @@ export default function DashboardPage() {
               {(profile?.first_name?.[0] ?? "U").toUpperCase()}
             </div>
             <div className="min-w-0">
-              <h1 className="text-2xl sm:text-3xl font-black tracking-tight truncate">Welcome back, {firstName} 👋</h1>
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight truncate">Welcome back{firstName ? `, ${firstName}` : ""} 👋</h1>
               <p className="text-sm text-[var(--color-text-secondary)] truncate">{profile?.email || profile?.phone}</p>
             </div>
           </div>

@@ -30,7 +30,12 @@ function useCountdown(expiresAt: number | null) {
 
   const mm = String(Math.floor(remaining / 60)).padStart(2, "0");
   const ss = String(remaining % 60).padStart(2, "0");
-  return { remaining, formatted: `${mm}:${ss}`, expired: expiresAt != null && remaining === 0 };
+  // Derive "expired" straight from the timestamp, not from `remaining`. When a fresh
+  // hold sets `expiresAt` to a future time, `remaining` is still its stale 0 for one
+  // render before the effect recomputes it — keying off it would briefly (and wrongly)
+  // report the brand-new hold as expired and bounce the buyer out.
+  const expired = expiresAt != null && expiresAt - Date.now() <= 0;
+  return { remaining, formatted: `${mm}:${ss}`, expired };
 }
 
 function CheckoutPageInner() {
