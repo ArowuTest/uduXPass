@@ -44,48 +44,13 @@ async function getFeaturedEvents() {
     const json = await res.json();
     // Accept both array and paginated response shapes
     const items = Array.isArray(json.data) ? json.data : json.data?.events ?? json.data?.items ?? [];
-    return items.length ? items : PLACEHOLDER_EVENTS;
+    // Return real events only. Never fall back to fake placeholders — their slugs
+    // don't exist and would 404. An empty list renders a proper empty state instead.
+    return items;
   } catch {
-    return PLACEHOLDER_EVENTS;
+    return [];
   }
 }
-
-/* ── Placeholder events shown when the API is empty / unreachable ──────────
-   These are realistic generic examples — NOT tied to any specific artist.   */
-const PLACEHOLDER_EVENTS = [
-  {
-    id: "p1", name: "Afrobeats Night Lagos",
-    slug: "afrobeats-night-lagos",
-    city: "Lagos", venue: "Eko Convention Centre",
-    starts_at: "2026-06-14T20:00:00Z", currency: "NGN",
-    status: "on_sale",
-    tiers: [{ available: 450, price: 15000 }],
-  },
-  {
-    id: "p2", name: "Gospel Praise Festival — Abuja",
-    slug: "gospel-praise-abuja",
-    city: "Abuja", venue: "National Stadium",
-    starts_at: "2026-06-21T17:00:00Z", currency: "NGN",
-    status: "on_sale",
-    tiers: [{ available: 1200, price: 5000 }],
-  },
-  {
-    id: "p3", name: "Comedy Nite with the Stars",
-    slug: "comedy-nite-ph",
-    city: "Port Harcourt", venue: "Carnival Arena",
-    starts_at: "2026-07-04T19:30:00Z", currency: "NGN",
-    status: "on_sale",
-    tiers: [{ available: 320, price: 10000 }],
-  },
-  {
-    id: "p4", name: "Accra Music Festival 2026",
-    slug: "accra-music-festival-2026",
-    city: "Accra", venue: "Accra Sports Stadium",
-    starts_at: "2026-07-12T16:00:00Z", currency: "USD",
-    status: "on_sale",
-    tiers: [{ available: 3000, price: 40 }],
-  },
-];
 
 /* ── Static content ───────────────────────────────────────────────────────── */
 const FEATURES = [
@@ -192,7 +157,8 @@ export default async function HomePage() {
             </div>
           </div>
 
-          {/* Right — live event card */}
+          {/* Right — live event card (only when there's a real event to feature) */}
+          {events.length > 0 && (
           <div className="relative hidden lg:block">
             <div className="relative w-full aspect-[4/5] max-w-sm ml-auto">
               <div className="absolute inset-0 translate-x-4 translate-y-4 rounded-3xl bg-[var(--color-accent-200)]/50 border border-[var(--color-accent-300)]/40" />
@@ -241,6 +207,7 @@ export default async function HomePage() {
               </div>
             </div>
           </div>
+          )}
         </div>
       </section>
 
@@ -349,6 +316,29 @@ export default async function HomePage() {
               </Link>
             );
           })}
+
+          {/* Empty state — no live events right now (e.g. just after launch) */}
+          {events.length === 0 && (
+            <div className="rounded-2xl border border-[var(--color-border-secondary)] bg-[image:var(--gradient-surface)] px-6 py-16 text-center">
+              <div className="w-14 h-14 rounded-2xl bg-[var(--color-brand-50)] border border-[var(--color-brand-200)] flex items-center justify-center mx-auto mb-4">
+                <Ticket className="w-7 h-7 text-[var(--color-brand-600)]" />
+              </div>
+              <h3 className="text-lg font-black">No live events right now</h3>
+              <p className="text-sm text-[var(--color-text-secondary)] mt-1 max-w-md mx-auto">
+                Fresh concerts, festivals and shows are dropping soon. Check back shortly — or follow us to hear first.
+              </p>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                <Link href={ROUTES.EVENTS}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--color-brand-500)] hover:bg-[var(--color-brand-600)] text-[var(--color-text-on-brand)] font-bold text-sm transition-colors shadow-[var(--shadow-brand)]">
+                  View all events <ChevronRight className="w-4 h-4" />
+                </Link>
+                <a href="https://instagram.com/uduxpass" target="_blank" rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-[var(--color-border-primary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-brand)] font-medium text-sm transition-colors">
+                  Follow for updates
+                </a>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 

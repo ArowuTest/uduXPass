@@ -290,47 +290,56 @@ func (s *SMTPEmailService) getDefaultTemplate(templateName string, data interfac
 }
 
 func (s *SMTPEmailService) renderTicketTemplate(data interface{}) (string, error) {
+	// Email-safe, on-brand template (inline styles + table layout — many clients strip
+	// <style> and flex/grid). uduXPass amber brand; the ticket serial is shown large as a
+	// fallback when the client blocks the QR image.
 	tmpl := `
 <!DOCTYPE html>
 <html>
-<head>
-    <meta charset="UTF-8">
-    <style>
-        body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
-        .container { max-width: 600px; margin: 0 auto; padding: 20px; }
-        .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 30px; text-align: center; }
-        .ticket { border: 2px solid #667eea; border-radius: 8px; padding: 20px; margin: 20px 0; }
-        .qr-code { text-align: center; margin: 20px 0; }
-        .footer { text-align: center; color: #666; font-size: 12px; margin-top: 30px; }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="header">
-            <h1>🎟️ Your Tickets are Ready!</h1>
-        </div>
-        <div style="padding: 20px;">
-            <p>Hi {{.CustomerName}},</p>
-            <p>Your tickets for order <strong>{{.OrderCode}}</strong> are ready!</p>
-            
-            {{range .Tickets}}
-            <div class="ticket">
-                <h3>{{.TierName}}</h3>
-                <p><strong>Ticket Code:</strong> {{.Code}}</p>
-                <div class="qr-code">
-                    <img src="{{.QRCodeURL}}" alt="QR Code" style="max-width: 200px;">
-                </div>
-                <p style="font-size: 12px; color: #666;">Present this QR code at the venue for entry</p>
-            </div>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+<body style="margin:0; padding:0; background-color:#f4f4f7; font-family:Helvetica,Arial,sans-serif; color:#1c1c28;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f7; padding:24px 12px;">
+    <tr><td align="center">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px; width:100%; background:#ffffff; border-radius:16px; overflow:hidden; box-shadow:0 2px 8px rgba(0,0,0,0.06);">
+        <!-- Header -->
+        <tr><td style="background:linear-gradient(135deg,#F59E0B 0%,#DB2777 100%); padding:32px 28px; text-align:center;">
+          <div style="font-size:24px; font-weight:800; color:#1c1c28; letter-spacing:-0.5px;">udu<span style="color:#ffffff;">X</span>Pass</div>
+          <div style="font-size:15px; color:#1c1c28; margin-top:6px; font-weight:600;">🎟️ Your tickets are confirmed</div>
+        </td></tr>
+        <!-- Body -->
+        <tr><td style="padding:28px;">
+          <p style="margin:0 0 4px; font-size:15px;">Hi {{.CustomerName}},</p>
+          <p style="margin:0 0 20px; font-size:15px; color:#54546b;">Your order <strong style="color:#1c1c28;">{{.OrderCode}}</strong> is confirmed. Your ticket{{if gt (len .Tickets) 1}}s are{{else}} is{{end}} below — present the QR (or the code) at the gate.</p>
+
+          {{range .Tickets}}
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #ececf1; border-radius:12px; margin:0 0 16px;">
+            <tr><td style="padding:18px 18px 8px;">
+              <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:1px; color:#B45309;">{{.TierName}}</div>
+              <div style="font-family:'Courier New',monospace; font-size:20px; font-weight:700; color:#1c1c28; margin-top:4px;">{{.Code}}</div>
+            </td></tr>
+            {{if .QRCodeURL}}
+            <tr><td align="center" style="padding:8px 18px 18px;">
+              <img src="{{.QRCodeURL}}" alt="Ticket QR code" width="180" style="display:block; width:180px; max-width:180px; border-radius:8px;">
+            </td></tr>
             {{end}}
-            
-            <p><strong>Total Paid:</strong> ₦{{.Total}}</p>
-            <p>See you at the event! 🎉</p>
-        </div>
-        <div class="footer">
-            <p>&copy; {{.Year}} uduXPass. All rights reserved.</p>
-        </div>
-    </div>
+          </table>
+          {{end}}
+
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 0;">
+            <tr><td style="font-size:15px; color:#54546b;">Total paid</td>
+                <td align="right" style="font-size:18px; font-weight:800; color:#B45309;">&#8358;{{.Total}}</td></tr>
+          </table>
+
+          <p style="margin:24px 0 0; font-size:14px; color:#54546b;">Keep this email safe — each QR admits one entry and scans once. See you there! 🎉</p>
+        </td></tr>
+        <!-- Footer -->
+        <tr><td style="padding:20px 28px; background:#fafafb; border-top:1px solid #ececf1; text-align:center;">
+          <p style="margin:0 0 4px; font-size:12px; color:#8a8a9e;">Need help? <a href="mailto:support@uduxpass.com" style="color:#B45309; text-decoration:none;">support@uduxpass.com</a></p>
+          <p style="margin:0; font-size:12px; color:#a8a8b8;">&copy; {{.Year}} uduXPass · Africa&apos;s premier event ticketing</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
 </body>
 </html>
 `

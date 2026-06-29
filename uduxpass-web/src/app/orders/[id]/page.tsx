@@ -5,8 +5,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { CheckCircle2, Download, Share2, Ticket, ChevronRight, QrCode } from "lucide-react";
+import { CheckCircle2, Download, Share2, Ticket, ChevronRight, QrCode, Sparkles } from "lucide-react";
 import { Button, Card, Spinner } from "@/components/ui";
+import Navbar from "@/components/layout/Navbar";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { authApi, ordersApi, paymentsApi } from "@/api";
@@ -98,8 +99,9 @@ function OrderConfirmationInner() {
   );
 
   return (
-    <div className="min-h-screen py-12 px-4">
-      <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="max-w-lg mx-auto">
+    <main className="min-h-screen bg-[var(--color-bg-primary)] pt-16 pb-12 px-4">
+      <Navbar />
+      <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="max-w-lg mx-auto pt-6">
         {/* Success banner */}
         <motion.div variants={staggerItem} className="text-center mb-10">
           <motion.div
@@ -158,9 +160,13 @@ function OrderConfirmationInner() {
             <Button variant="outline" onClick={handleShare}><Share2 className="w-4 h-4 mr-2" />Share</Button>
             <Button variant="outline" onClick={() => window.print()}><Download className="w-4 h-4 mr-2" />PDF</Button>
           </div>
+          <Link href={ROUTES.EVENTS}
+            className="flex items-center justify-center gap-1.5 text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-brand-700)] pt-1 transition-colors">
+            <Sparkles className="w-4 h-4" /> Browse more events
+          </Link>
         </motion.div>
       </motion.div>
-    </div>
+    </main>
   );
 }
 
