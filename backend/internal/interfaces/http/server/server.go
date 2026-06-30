@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -1086,16 +1087,28 @@ func (s *Server) handleGetEventTiers(c *gin.Context) {
 // GAP-1 fix: user-facing /auth/logout was missing — only admin and scanner had logout routes.
 // GAP-2 fix: clears the refresh_token cookie so the browser cannot reuse it.
 func (s *Server) handleUserLogout(c *gin.Context) {
-	// Expire the refresh-token cookie immediately
-	isProd := s.config.Environment == "production"
+	// Expire the refresh-token cookie immediately. The deletion cookie MUST carry the
+	// same Secure/SameSite attributes the cookie was SET with (see setRefreshTokenCookie
+	// in auth_handler.go) — otherwise, in the cross-site Vercel→Render context the browser
+	// rejects the Set-Cookie and the cookie survives, so refresh keeps working and the
+	// user can't actually log out.
+	isHTTPS := c.GetHeader("X-Forwarded-Proto") == "https" || c.Request.TLS != nil
+	sameSite := http.SameSiteStrictMode
+	if isHTTPS {
+		if origin := c.GetHeader("Origin"); origin != "" {
+			if u, err := url.Parse(origin); err == nil && !strings.EqualFold(u.Host, c.Request.Host) {
+				sameSite = http.SameSiteNoneMode
+			}
+		}
+	}
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     "refresh_token",
 		Value:    "",
 		Path:     "/v1/auth",
 		MaxAge:   -1, // expire immediately
 		HttpOnly: true,
-		Secure:   isProd,
-		SameSite: http.SameSiteStrictMode,
+		Secure:   isHTTPS,
+		SameSite: sameSite,
 	})
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "logged out"})
 }

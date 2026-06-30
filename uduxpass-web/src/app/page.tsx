@@ -232,8 +232,12 @@ export default async function HomePage() {
           {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
           {events.map((event: any, idx: number) => {
             const minPrice = event.min_price ?? event.tiers?.[0]?.price ?? 0;
-            const available = event.tiers?.[0]?.available ?? 0;
-            const soldOut = available === 0;
+            // The events LIST endpoint does not carry per-tier availability, so we must NOT
+            // infer "Sold Out" from a missing/zero `available` (that wrongly marked every
+            // card sold out). Trust the event's own status; the detail page is the source of
+            // truth for real per-tier availability at purchase time.
+            const available = event.tiers?.[0]?.available;
+            const soldOut = event.status === "sold_out";
             const slug = event.slug ?? event.id;
             const city = event.city ?? event.venue_city ?? "";
             const venue = event.venue ?? event.venue_name ?? "";
@@ -271,7 +275,7 @@ export default async function HomePage() {
                         Sold Out
                       </span>
                     )}
-                    {!soldOut && available < 200 && available > 0 && (
+                    {!soldOut && typeof available === "number" && available < 200 && available > 0 && (
                       <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--color-warning-bg)] text-[var(--color-warning-fg)]">
                         Low Stock
                       </span>

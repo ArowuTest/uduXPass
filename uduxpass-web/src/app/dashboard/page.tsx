@@ -81,7 +81,7 @@ export default function DashboardPage() {
           setAccessToken(authPayload.access_token);
           // Keep the access_token cookie in sync so Edge Middleware continues to allow access.
           const maxAge = 24 * 60 * 60;
-          document.cookie = `access_token=${authPayload.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
+          document.cookie = `access_token=${authPayload.access_token}; path=/; max-age=${maxAge}; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
           setAuthReady(true);
         }
       } catch {
@@ -113,11 +113,16 @@ export default function DashboardPage() {
     load();
   }, [authReady]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    // Revoke server-side FIRST so the HttpOnly refresh cookie is cleared before anything can
+    // silently re-refresh the session (previously this only cleared the local cookie, so the
+    // refresh token survived and the user couldn't actually log out).
+    try { await authApi.logout(); } catch {}
     clearTokens();
     // Clear the access_token cookie so the middleware stops granting access to protected routes.
-    document.cookie = "access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict; Secure";
-    router.push(ROUTES.HOME);
+    document.cookie = "access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax; Secure";
+    // Hard navigation to fully reset in-memory state (no lingering effect can re-refresh).
+    window.location.assign(ROUTES.HOME);
   };
 
   const handleSaveProfile = async () => {

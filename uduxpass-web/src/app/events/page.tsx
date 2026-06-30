@@ -141,7 +141,15 @@ export default async function EventsPage({
                 ?.filter((tier: any) => typeof tier.price === "number")
                 ?.sort((a: any, b: any) => a.price - b.price)[0];
               const displayPrice = lowestDisplayPrice(event);
-              const status = minTier ? tierStatus(minTier.sold_count, minTier.capacity) : "available";
+              // Prefer the event's authoritative status; only fall back to tier math when the
+              // tier counts are actually present (the list endpoint usually omits them, so
+              // inferring sold-out from missing data would wrongly mark every card sold out).
+              const status: "available" | "low_stock" | "sold_out" =
+                event.status === "sold_out"
+                  ? "sold_out"
+                  : (minTier && typeof minTier.sold_count === "number" && typeof minTier.capacity === "number")
+                    ? tierStatus(minTier.sold_count, minTier.capacity)
+                    : "available";
 
               return (
                 <Link

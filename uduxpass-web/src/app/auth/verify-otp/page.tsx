@@ -71,7 +71,7 @@ function VerifyOTPPageInner() {
       // Write access_token cookie so Edge Middleware can protect /dashboard etc.
       // (mirrors email/admin login — phone login previously skipped this).
       const maxAge = 24 * 60 * 60;
-      document.cookie = `access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
+      document.cookie = `access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
       toast.success("Verified!");
       // Return the buyer to where they came from (e.g. checkout), else the dashboard.
       // Only same-site relative paths are honoured to avoid open redirects.

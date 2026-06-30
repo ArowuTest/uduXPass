@@ -42,7 +42,9 @@ export default function LoginPage() {
       // GAP-4 (user): Write access_token cookie so Edge Middleware can protect
       // /dashboard, /orders, /tickets, /checkout routes (mirrors admin login).
       const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
-      document.cookie = `access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
+      // SameSite=Lax (not Strict) so the cookie is sent on the top-level navigation back
+      // from external payment (Paystack) — Strict drops it and bounces the buyer to login.
+      document.cookie = `access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
       toast.success("Welcome back!");
       router.push(postLoginTarget());
     } catch (err: any) {
