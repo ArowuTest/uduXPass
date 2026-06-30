@@ -67,7 +67,7 @@ const FEATURES = [
   {
     icon: Smartphone,
     title: "MoMo & Card",
-    desc: "Pay with MTN MoMo, Airtel Money, Paystack, or any major debit/credit card.",
+    desc: "Pay with MTN MoMo, airtime billing, Paystack, or any major debit/credit card.",
   },
   {
     icon: Ticket,

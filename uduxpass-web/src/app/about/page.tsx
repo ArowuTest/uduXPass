@@ -17,7 +17,7 @@ export default function AboutPage() {
       <h2>What we do</h2>
       <ul>
         <li>Instant QR ticket delivery the moment payment is confirmed.</li>
-        <li>Flexible payments — MTN MoMo, Airtel Money, Paystack, and major cards.</li>
+        <li>Flexible payments — MTN MoMo, airtime billing, Paystack, and major cards.</li>
         <li>Organiser-defined tiers: GA, VIP, VVIP and table packages.</li>
         <li>Livestream access for select events via uduXConcerts.</li>
       </ul>

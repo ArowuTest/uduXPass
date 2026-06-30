@@ -16,7 +16,7 @@ export default function HelpPage() {
         your spam folder, then contact support.
       </p>
       <h2>What payment methods can I use?</h2>
-      <p>MTN MoMo, Airtel Money, Paystack, and major debit/credit cards.</p>
+      <p>MTN MoMo, airtime billing, Paystack, and major debit/credit cards.</p>
       <h2>My payment was deducted but I didn&apos;t get a ticket</h2>
       <p>
         Payments are verified automatically. If a charge succeeded but no ticket arrived within a
