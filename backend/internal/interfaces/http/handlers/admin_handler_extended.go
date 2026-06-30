@@ -1770,6 +1770,18 @@ func (h *AdminHandlerExtended) UpdateTicketTier(c *gin.Context) {
 		return
 	}
 
+	// If admin added capacity (quota change) to an event that was marked SOLD OUT, bring it
+	// back ON SALE automatically so the new inventory is actually purchasable.
+	if req.Quota != nil {
+		if eventID, perr := uuid.Parse(c.Param("id")); perr == nil {
+			if ev, gerr := h.eventRepo.GetByID(ctx, eventID); gerr == nil && ev != nil && ev.Status == entities.EventStatusSoldOut {
+				ev.Status = entities.EventStatusOnSale
+				ev.UpdatedAt = time.Now()
+				_ = h.eventRepo.Update(ctx, ev) // best-effort; the tier update already succeeded
+			}
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "Ticket tier updated successfully",

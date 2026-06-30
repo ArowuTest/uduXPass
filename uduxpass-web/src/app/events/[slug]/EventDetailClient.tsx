@@ -193,7 +193,7 @@ function VenueMap({ event }: { event: Event }) {
 // ── Component ────────────────────────────────────────────────────────────────
 export default function EventDetailClient({ slug, initialEvent }: { slug: string; initialEvent: Event | null }) {
   const router = useRouter();
-  const { isAuthenticated } = useAuthStore();
+  const accessToken = useAuthStore((s) => s.accessToken);
   const [event, setEvent] = useState<Event | null>(initialEvent ?? MOCK_EVENT);
   const [loading, setLoading] = useState(false);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
@@ -227,16 +227,24 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
   const totalPrice = event?.tiers.reduce((sum, t) => sum + (quantities[t.id] ?? 0) * t.price, 0) ?? 0;
 
   const handleCheckout = () => {
-    if (!isAuthenticated) {
-      toast.info("Please sign in to purchase tickets");
-      router.push(`${ROUTES.LOGIN}?redirect=${encodeURIComponent(ROUTES.eventDetail(slug))}`);
-      return;
-    }
     const cartItems = event!.tiers
       .filter(t => (quantities[t.id] ?? 0) > 0)
       .map(t => `${t.id}:${quantities[t.id]}`)
       .join(",");
-    router.push(`${ROUTES.CHECKOUT}?event_id=${event!.id}&items=${cartItems}`);
+    if (!cartItems) return;
+    const checkoutUrl = `${ROUTES.CHECKOUT}?event_id=${event!.id}&items=${cartItems}`;
+    // Gate auth BEFORE checkout/payment. accessToken is memory-only (cleared on full
+    // reload), so also accept the access_token cookie as proof of a live session. If not
+    // signed in, send to login with the CHECKOUT url as the redirect target — after login
+    // the buyer lands back on checkout with their selection and pays (no detour to Paystack
+    // while logged out, and no lost session on the way back).
+    const hasCookie = typeof document !== "undefined" && /(?:^|;\s*)access_token=/.test(document.cookie);
+    if (!accessToken && !hasCookie) {
+      toast.info("Please sign in to continue");
+      router.push(`${ROUTES.LOGIN}?redirect=${encodeURIComponent(checkoutUrl)}`);
+      return;
+    }
+    router.push(checkoutUrl);
   };
 
   if (loading) {

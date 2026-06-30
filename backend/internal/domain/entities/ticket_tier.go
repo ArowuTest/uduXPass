@@ -81,6 +81,11 @@ func (tt *TicketTier) SetQuota(quota int) error {
 	if quota <= 0 {
 		return NewValidationError("quota", "quota must be positive")
 	}
+	// Never let quota drop below tickets already sold — that would make availability
+	// (quota - sold) negative and break oversell protection.
+	if quota < tt.Sold {
+		return NewValidationError("quota", "quota cannot be below the number of tickets already sold")
+	}
 	tt.Quota = quota
 	tt.UpdatedAt = time.Now()
 	return nil

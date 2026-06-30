@@ -81,31 +81,33 @@ test.describe("buyer checkout browser gate", () => {
     expect(styles.width).toBeGreaterThan(220);
     expect(styles.height).toBeGreaterThan(44);
 
+    // Single-step "Review & Pay" checkout: clicking the CTA navigates to /checkout, which
+    // reserves the order (and inventory hold) on mount — there is no separate "Continue to
+    // Payment" step anymore. Arm the /orders watcher before navigating so we catch the POST.
+    const orderResponsePromise = page
+      .waitForResponse(
+        (response) => response.url().includes("/orders") && response.request().method() === "POST",
+        { timeout: 30_000 },
+      )
+      .catch(() => null);
     await checkoutCta.click();
     await expect(page).toHaveURL(/\/checkout\?event_id=.*items=/, { timeout: 30_000 });
-    await expect(page.getByRole("heading", { name: "Order Summary" })).toBeVisible();
-    await expect(page.getByText(selectedAmount!).first()).toBeVisible();
-
-    const orderResponsePromise = page
-      .waitForResponse((response) => response.url().includes("/orders"), { timeout: 30_000 })
-      .catch(() => null);
-    await page.getByRole("button", { name: "Continue to Payment" }).click();
-    const orderResponse = await orderResponsePromise;
-    if (orderResponse && !orderResponse.ok()) {
-      throw new Error(`Order API failed with ${orderResponse.status()}: ${await orderResponse.text()}`);
-    }
-    await expect(page.getByRole("heading", { name: "Payment Method" }))
+    await expect(page.getByRole("heading", { name: /Review & Pay/i }))
       .toBeVisible({ timeout: 30_000 })
       .catch(async (error) => {
         const pageText = await page.locator("body").innerText();
         throw new Error(`${error.message}\nCheckout page text:\n${pageText}`);
       });
-    await expect(page.getByTestId("pay-now-button")).toBeVisible();
+    const orderResponse = await orderResponsePromise;
+    if (orderResponse && !orderResponse.ok()) {
+      throw new Error(`Order API failed with ${orderResponse.status()}: ${await orderResponse.text()}`);
+    }
+    await expect(page.getByTestId("pay-now-button")).toBeVisible({ timeout: 30_000 });
     // The Pay button shows the amount actually charged = subtotal + admin booking fee,
     // so it is a valid (non-zero) currency amount and may exceed the pre-fee subtotal.
     // (Asserting the exact pre-fee subtotal here would be wrong now that the fee is applied.)
     await expect(page.getByTestId("pay-now-button"))
-      .toContainText(new RegExp(`Pay ${naira}(?!0\\b)\\d[\\d,]*`));
+      .toContainText(new RegExp(`Pay ${naira}(?!0\\b)\\d[\\d,]*`), { timeout: 30_000 });
     // The pre-fee subtotal is still shown in the payment breakdown.
     await expect(page.getByText(selectedAmount!).first()).toBeVisible();
   });

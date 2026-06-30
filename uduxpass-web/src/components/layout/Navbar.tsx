@@ -37,6 +37,9 @@ export default function Navbar() {
   const handleLogout = async () => {
     try { await authApi.logout(); } catch {}
     clear();
+    // Also drop the non-HttpOnly access_token cookie so no phantom session lingers (the
+    // checkout gate and request interceptor both fall back to this cookie).
+    document.cookie = "access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax; Secure";
     setOpen(false);
   };
 
