@@ -46,6 +46,7 @@ func (s *SMTPEmailService) SendTicketEmail(ctx context.Context, order *entities.
 	type TicketData struct {
 		Code      string
 		TierName  string
+		SeatLabel string // assigned-seating only; empty for general admission
 		QRCodeURL string
 		EventName string
 		EventDate time.Time
@@ -59,11 +60,19 @@ func (s *SMTPEmailService) SendTicketEmail(ctx context.Context, order *entities.
 		if ticket.QRCodeImageURL != nil {
 			qrURL = *ticket.QRCodeImageURL
 		}
+		tierName := "Ticket"
+		if ticket.TierName != nil && *ticket.TierName != "" {
+			tierName = *ticket.TierName
+		}
+		seatLabel := ""
+		if ticket.SeatLabel != nil {
+			seatLabel = *ticket.SeatLabel
+		}
 		ticketDataList[i] = TicketData{
 			Code:      ticket.SerialNumber,
-			TierName:  "Ticket", // Will be populated from order line
+			TierName:  tierName,
+			SeatLabel: seatLabel,
 			QRCodeURL: qrURL,
-			// Event details would come from joined data
 		}
 	}
 
@@ -369,6 +378,7 @@ func (s *SMTPEmailService) renderTicketTemplate(data interface{}) (string, error
             <tr><td style="padding:18px 18px 8px;">
               <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:1px; color:#B45309;">{{.TierName}}</div>
               <div style="font-family:'Courier New',monospace; font-size:20px; font-weight:700; color:#1c1c28; margin-top:4px;">{{.Code}}</div>
+              {{if .SeatLabel}}<div style="font-size:13px; font-weight:700; color:#1c1c28; margin-top:4px;">Seat {{.SeatLabel}}</div>{{end}}
             </td></tr>
             {{if .QRCodeURL}}
             <tr><td align="center" style="padding:8px 18px 18px;">
