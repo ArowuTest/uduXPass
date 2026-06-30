@@ -85,11 +85,11 @@ const ticketJoinClause = `
 func (r *ticketRepository) Create(ctx context.Context, ticket *entities.Ticket) error {
 	query := `
 		INSERT INTO tickets (
-			id, order_line_id, serial_number, qr_code_data, qr_code_image_url,
-			status, redeemed_at, redeemed_by, created_at, updated_at
+			id, order_line_id, order_id, serial_number, qr_code_data, qr_code_image_url,
+			status, redeemed_at, redeemed_by, seat_id, seat_label, created_at, updated_at
 		) VALUES (
-			:id, :order_line_id, :serial_number, :qr_code_data, :qr_code_image_url,
-			:status, :redeemed_at, :redeemed_by, :created_at, :updated_at
+			:id, :order_line_id, :order_id, :serial_number, :qr_code_data, :qr_code_image_url,
+			:status, :redeemed_at, :redeemed_by, :seat_id, :seat_label, :created_at, :updated_at
 		)`
 
 	_, err := r.db.NamedExecContext(ctx, query, ticket)
