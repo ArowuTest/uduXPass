@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	appconfig "github.com/uduxpass/backend/internal/config"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/infrastructure/database"
@@ -28,7 +29,6 @@ import (
 	"github.com/uduxpass/backend/internal/infrastructure/storage"
 	"github.com/uduxpass/backend/internal/interfaces/http/handlers"
 	"github.com/uduxpass/backend/internal/interfaces/http/middleware"
-	appconfig "github.com/uduxpass/backend/internal/config"
 	adminusecase "github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/internal/usecases/auth"
 	"github.com/uduxpass/backend/internal/usecases/comps"
@@ -604,184 +604,184 @@ func (s *Server) setupRoutes() {
 				adminAuthProtected.POST("/totp/disable", s.handleAdminTOTPDisable)
 			}
 
-				// Protected admin routes — all require authentication
-				// Sub-groups add RBAC permission checks on top of the auth gate (Fix #3)
-				adminProtected := admin.Group("")
-				adminProtected.Use(s.adminAuthMiddleware())
+			// Protected admin routes — all require authentication
+			// Sub-groups add RBAC permission checks on top of the auth gate (Fix #3)
+			adminProtected := admin.Group("")
+			adminProtected.Use(s.adminAuthMiddleware())
+			{
+				// ── Event management ──────────────────────────────────────────────
+				eventsView := adminProtected.Group("")
+				eventsView.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionEventCreate, entities.PermissionEventEdit,
+					entities.PermissionEventDelete, entities.PermissionEventPublish,
+					entities.PermissionAnalyticsView,
+				))
 				{
-					// ── Event management ──────────────────────────────────────────────
-					eventsView := adminProtected.Group("")
-					eventsView.Use(s.rbacMiddleware.RequireAnyPermission(
-						entities.PermissionEventCreate, entities.PermissionEventEdit,
-						entities.PermissionEventDelete, entities.PermissionEventPublish,
-						entities.PermissionAnalyticsView,
-					))
-					{
-						eventsView.GET("/events", s.adminHandler.GetEvents)
-						eventsView.GET("/events/:id", s.adminHandler.GetEvent)
-						eventsView.GET("/events/:id/analytics", s.adminHandler.GetEventAnalytics)
-						eventsView.GET("/events/:id/ticket-tiers", s.adminHandler.ListTicketTiers)
-					}
-
-					eventsWrite := adminProtected.Group("")
-					eventsWrite.Use(s.rbacMiddleware.RequireAnyPermission(
-						entities.PermissionEventCreate, entities.PermissionEventEdit,
-					))
-					{
-						eventsWrite.POST("/events", s.adminHandler.CreateEvent)
-						eventsWrite.PUT("/events/:id", s.adminHandler.UpdateEvent)
-						// Bulk-allocate complimentary tickets to a list of MSISDNs (partner events).
-						eventsWrite.POST("/events/:id/comp-tickets", s.handleAdminAllocateFreeTickets)
-						eventsWrite.POST("/events/:id/ticket-tiers", s.adminHandler.CreateTicketTier)
-						eventsWrite.PATCH("/events/:id/ticket-tiers/:tier_id", s.adminHandler.UpdateTicketTier)
-					}
-
-					eventsDelete := adminProtected.Group("")
-					eventsDelete.Use(s.rbacMiddleware.RequirePermission(entities.PermissionEventDelete))
-					{
-						eventsDelete.DELETE("/events/:id", s.adminHandler.DeleteEvent)
-						eventsDelete.DELETE("/events/:id/ticket-tiers/:tier_id", s.adminHandler.DeleteTicketTier)
-					}
-
-					eventsPublish := adminProtected.Group("")
-					eventsPublish.Use(s.rbacMiddleware.RequirePermission(entities.PermissionEventPublish))
-					{
-						eventsPublish.POST("/events/:id/publish", s.adminHandler.PublishEvent)
-					}
-
-					// ── User management ───────────────────────────────────────────────
-					usersGroup := adminProtected.Group("")
-					usersGroup.Use(s.rbacMiddleware.RequireAnyPermission(
-						entities.PermissionUserManagement, entities.PermissionCustomerView,
-						entities.PermissionCustomerEdit,
-					))
-					{
-						usersGroup.GET("/users", s.adminHandler.GetUsers)
-						usersGroup.POST("/users", s.adminHandler.CreateUser)
-						usersGroup.GET("/users/:id", s.adminHandler.GetUser)
-						usersGroup.PUT("/users/:id", s.adminHandler.UpdateUser)
-						usersGroup.DELETE("/users/:id", s.adminHandler.DeleteUser)
-						usersGroup.POST("/users/:id/verify-email", s.adminHandler.VerifyUserEmail)
-					}
-
-					// ── Order management ──────────────────────────────────────────────
-					ordersGroup := adminProtected.Group("")
-					ordersGroup.Use(s.rbacMiddleware.RequireAnyPermission(
-						entities.PermissionOrderView, entities.PermissionOrderEdit,
-						entities.PermissionOrderRefund, entities.PermissionOrderCancel,
-					))
-					{
-						ordersGroup.GET("/orders", s.adminHandler.GetOrders)
-						ordersGroup.GET("/orders/:id", s.adminHandler.GetOrder)
-						ordersGroup.PUT("/orders/:id", s.adminHandler.UpdateOrder)
-						ordersGroup.DELETE("/orders/:id", s.adminHandler.DeleteOrder)
-						ordersGroup.POST("/orders/:id/confirm-payment", s.handleAdminConfirmPayment)
-					}
-
-					// ── Ticket management ─────────────────────────────────────────────
-					ticketsGroup := adminProtected.Group("")
-					ticketsGroup.Use(s.rbacMiddleware.RequireAnyPermission(
-						entities.PermissionOrderView, entities.PermissionOrderEdit,
-					))
-					{
-						ticketsGroup.GET("/tickets", s.adminHandler.GetTickets)
-						ticketsGroup.GET("/tickets/:id", s.adminHandler.GetTicket)
-						ticketsGroup.PUT("/tickets/:id", s.adminHandler.UpdateTicket)
-						ticketsGroup.POST("/tickets/:id/validate", s.adminHandler.ValidateTicket)
-					}
-
-					// ── Analytics and reports ─────────────────────────────────────────
-					analyticsGroup := adminProtected.Group("")
-					analyticsGroup.Use(s.rbacMiddleware.RequireAnyPermission(
-						entities.PermissionAnalyticsView, entities.PermissionReportsGenerate,
-					))
-					{
-						analyticsGroup.GET("/analytics/dashboard", s.adminHandler.GetDashboard)
-						analyticsGroup.GET("/analytics/events", s.adminHandler.GetEventAnalytics)
-						analyticsGroup.GET("/analytics/sales", s.adminHandler.GetSalesAnalytics)
-						analyticsGroup.GET("/analytics/users", s.adminHandler.GetUserAnalytics)
-					}
-
-					// ── Scanner user management ───────────────────────────────────────
-					scannerMgmt := adminProtected.Group("")
-					scannerMgmt.Use(s.rbacMiddleware.RequireAnyPermission(
-						entities.PermissionEventCreate, entities.PermissionEventEdit,
-						entities.PermissionAdminManagement,
-					))
-					{
-						scannerMgmt.GET("/scanner-users", s.adminHandler.GetScannerUsers)
-						scannerMgmt.POST("/scanner-users", s.adminHandler.CreateScannerUser)
-						scannerMgmt.GET("/scanner-users/:id", s.adminHandler.GetScannerUser)
-						scannerMgmt.PUT("/scanner-users/:id", s.adminHandler.UpdateScannerUser)
-						scannerMgmt.DELETE("/scanner-users/:id", s.adminHandler.DeleteScannerUser)
-						scannerMgmt.POST("/scanner-users/:id/reset-password", s.adminHandler.ResetScannerUserPassword)
-						scannerMgmt.PUT("/scanner-users/:id/status", s.adminHandler.UpdateScannerUserStatus)
-						scannerMgmt.GET("/scanner-users/:id/events", s.adminHandler.GetScannerUserEvents)
-						scannerMgmt.GET("/scanner-users/:id/validations", s.adminHandler.GetScannerUserValidations)
-						scannerMgmt.POST("/scanner-users/:id/events", s.adminHandler.AssignScannerUserEvent)
-						scannerMgmt.DELETE("/scanner-users/:id/events/:eventId", s.adminHandler.UnassignScannerUserEvent)
-					}
-
-					// ── Admin user management ─────────────────────────────────────────
-					adminMgmt := adminProtected.Group("")
-					adminMgmt.Use(s.rbacMiddleware.RequirePermission(entities.PermissionAdminManagement))
-					{
-						adminMgmt.GET("/admin-users", s.adminHandler.GetAdminUsers)
-					}
-
-					// ── Organizer management ──────────────────────────────────────────
-					orgGroup := adminProtected.Group("")
-					orgGroup.Use(s.rbacMiddleware.RequireAnyPermission(
-						entities.PermissionOrganizerCreate, entities.PermissionOrganizerEdit,
-						entities.PermissionOrganizerApprove,
-					))
-					{
-						orgGroup.GET("/organizers", s.adminHandler.GetOrganizers)
-					}
-
-					// ── Settings ──────────────────────────────────────────────────────
-					settingsGroup := adminProtected.Group("")
-					settingsGroup.Use(s.rbacMiddleware.RequirePermission(entities.PermissionSystemSettings))
-					{
-						settingsGroup.GET("/settings", s.handleAdminGetSettings)
-						settingsGroup.PUT("/settings", s.handleAdminUpdateSettings)
-					}
-
-					// ── CSV Export routes ─────────────────────────────────────────────
-					exportGroup := adminProtected.Group("")
-					exportGroup.Use(s.rbacMiddleware.RequireAnyPermission(
-						entities.PermissionReportsExport, entities.PermissionReportsGenerate,
-					))
-					{
-						exportGroup.GET("/export/users", s.adminHandler.ExportUsers)
-						exportGroup.GET("/export/orders", s.adminHandler.ExportOrders)
-						exportGroup.GET("/export/events", s.adminHandler.ExportEvents)
-						exportGroup.GET("/export/tickets", s.adminHandler.ExportTickets)
-					}
-
-					// ── Tour management ───────────────────────────────────────────────
-					toursGroup := adminProtected.Group("")
-					toursGroup.Use(s.rbacMiddleware.RequireAnyPermission(
-						entities.PermissionEventCreate, entities.PermissionEventEdit,
-					))
-					{
-						toursGroup.POST("/tours", s.adminHandler.CreateTour)
-						toursGroup.GET("/tours", s.adminHandler.ListTours)
-						toursGroup.GET("/tours/:id", s.adminHandler.GetTour)
-						toursGroup.PUT("/tours/:id", s.adminHandler.UpdateTour)
-						toursGroup.DELETE("/tours/:id", s.adminHandler.DeleteTour)
-					}
-
-					// ── Media upload ──────────────────────────────────────────────────
-					uploadGroup := adminProtected.Group("")
-					uploadGroup.Use(s.rbacMiddleware.RequireAnyPermission(
-						entities.PermissionEventCreate, entities.PermissionEventEdit,
-					))
-					{
-						uploadGroup.POST("/upload", s.uploadHandler.UploadMedia)
-						uploadGroup.DELETE("/upload", s.uploadHandler.DeleteMedia)
-					}
+					eventsView.GET("/events", s.adminHandler.GetEvents)
+					eventsView.GET("/events/:id", s.adminHandler.GetEvent)
+					eventsView.GET("/events/:id/analytics", s.adminHandler.GetEventAnalytics)
+					eventsView.GET("/events/:id/ticket-tiers", s.adminHandler.ListTicketTiers)
 				}
+
+				eventsWrite := adminProtected.Group("")
+				eventsWrite.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionEventCreate, entities.PermissionEventEdit,
+				))
+				{
+					eventsWrite.POST("/events", s.adminHandler.CreateEvent)
+					eventsWrite.PUT("/events/:id", s.adminHandler.UpdateEvent)
+					// Bulk-allocate complimentary tickets to a list of MSISDNs (partner events).
+					eventsWrite.POST("/events/:id/comp-tickets", s.handleAdminAllocateFreeTickets)
+					eventsWrite.POST("/events/:id/ticket-tiers", s.adminHandler.CreateTicketTier)
+					eventsWrite.PATCH("/events/:id/ticket-tiers/:tier_id", s.adminHandler.UpdateTicketTier)
+				}
+
+				eventsDelete := adminProtected.Group("")
+				eventsDelete.Use(s.rbacMiddleware.RequirePermission(entities.PermissionEventDelete))
+				{
+					eventsDelete.DELETE("/events/:id", s.adminHandler.DeleteEvent)
+					eventsDelete.DELETE("/events/:id/ticket-tiers/:tier_id", s.adminHandler.DeleteTicketTier)
+				}
+
+				eventsPublish := adminProtected.Group("")
+				eventsPublish.Use(s.rbacMiddleware.RequirePermission(entities.PermissionEventPublish))
+				{
+					eventsPublish.POST("/events/:id/publish", s.adminHandler.PublishEvent)
+				}
+
+				// ── User management ───────────────────────────────────────────────
+				usersGroup := adminProtected.Group("")
+				usersGroup.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionUserManagement, entities.PermissionCustomerView,
+					entities.PermissionCustomerEdit,
+				))
+				{
+					usersGroup.GET("/users", s.adminHandler.GetUsers)
+					usersGroup.POST("/users", s.adminHandler.CreateUser)
+					usersGroup.GET("/users/:id", s.adminHandler.GetUser)
+					usersGroup.PUT("/users/:id", s.adminHandler.UpdateUser)
+					usersGroup.DELETE("/users/:id", s.adminHandler.DeleteUser)
+					usersGroup.POST("/users/:id/verify-email", s.adminHandler.VerifyUserEmail)
+				}
+
+				// ── Order management ──────────────────────────────────────────────
+				ordersGroup := adminProtected.Group("")
+				ordersGroup.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionOrderView, entities.PermissionOrderEdit,
+					entities.PermissionOrderRefund, entities.PermissionOrderCancel,
+				))
+				{
+					ordersGroup.GET("/orders", s.adminHandler.GetOrders)
+					ordersGroup.GET("/orders/:id", s.adminHandler.GetOrder)
+					ordersGroup.PUT("/orders/:id", s.adminHandler.UpdateOrder)
+					ordersGroup.DELETE("/orders/:id", s.adminHandler.DeleteOrder)
+					ordersGroup.POST("/orders/:id/confirm-payment", s.handleAdminConfirmPayment)
+				}
+
+				// ── Ticket management ─────────────────────────────────────────────
+				ticketsGroup := adminProtected.Group("")
+				ticketsGroup.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionOrderView, entities.PermissionOrderEdit,
+				))
+				{
+					ticketsGroup.GET("/tickets", s.adminHandler.GetTickets)
+					ticketsGroup.GET("/tickets/:id", s.adminHandler.GetTicket)
+					ticketsGroup.PUT("/tickets/:id", s.adminHandler.UpdateTicket)
+					ticketsGroup.POST("/tickets/:id/validate", s.adminHandler.ValidateTicket)
+				}
+
+				// ── Analytics and reports ─────────────────────────────────────────
+				analyticsGroup := adminProtected.Group("")
+				analyticsGroup.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionAnalyticsView, entities.PermissionReportsGenerate,
+				))
+				{
+					analyticsGroup.GET("/analytics/dashboard", s.adminHandler.GetDashboard)
+					analyticsGroup.GET("/analytics/events", s.adminHandler.GetEventAnalytics)
+					analyticsGroup.GET("/analytics/sales", s.adminHandler.GetSalesAnalytics)
+					analyticsGroup.GET("/analytics/users", s.adminHandler.GetUserAnalytics)
+				}
+
+				// ── Scanner user management ───────────────────────────────────────
+				scannerMgmt := adminProtected.Group("")
+				scannerMgmt.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionEventCreate, entities.PermissionEventEdit,
+					entities.PermissionAdminManagement,
+				))
+				{
+					scannerMgmt.GET("/scanner-users", s.adminHandler.GetScannerUsers)
+					scannerMgmt.POST("/scanner-users", s.adminHandler.CreateScannerUser)
+					scannerMgmt.GET("/scanner-users/:id", s.adminHandler.GetScannerUser)
+					scannerMgmt.PUT("/scanner-users/:id", s.adminHandler.UpdateScannerUser)
+					scannerMgmt.DELETE("/scanner-users/:id", s.adminHandler.DeleteScannerUser)
+					scannerMgmt.POST("/scanner-users/:id/reset-password", s.adminHandler.ResetScannerUserPassword)
+					scannerMgmt.PUT("/scanner-users/:id/status", s.adminHandler.UpdateScannerUserStatus)
+					scannerMgmt.GET("/scanner-users/:id/events", s.adminHandler.GetScannerUserEvents)
+					scannerMgmt.GET("/scanner-users/:id/validations", s.adminHandler.GetScannerUserValidations)
+					scannerMgmt.POST("/scanner-users/:id/events", s.adminHandler.AssignScannerUserEvent)
+					scannerMgmt.DELETE("/scanner-users/:id/events/:eventId", s.adminHandler.UnassignScannerUserEvent)
+				}
+
+				// ── Admin user management ─────────────────────────────────────────
+				adminMgmt := adminProtected.Group("")
+				adminMgmt.Use(s.rbacMiddleware.RequirePermission(entities.PermissionAdminManagement))
+				{
+					adminMgmt.GET("/admin-users", s.adminHandler.GetAdminUsers)
+				}
+
+				// ── Organizer management ──────────────────────────────────────────
+				orgGroup := adminProtected.Group("")
+				orgGroup.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionOrganizerCreate, entities.PermissionOrganizerEdit,
+					entities.PermissionOrganizerApprove,
+				))
+				{
+					orgGroup.GET("/organizers", s.adminHandler.GetOrganizers)
+				}
+
+				// ── Settings ──────────────────────────────────────────────────────
+				settingsGroup := adminProtected.Group("")
+				settingsGroup.Use(s.rbacMiddleware.RequirePermission(entities.PermissionSystemSettings))
+				{
+					settingsGroup.GET("/settings", s.handleAdminGetSettings)
+					settingsGroup.PUT("/settings", s.handleAdminUpdateSettings)
+				}
+
+				// ── CSV Export routes ─────────────────────────────────────────────
+				exportGroup := adminProtected.Group("")
+				exportGroup.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionReportsExport, entities.PermissionReportsGenerate,
+				))
+				{
+					exportGroup.GET("/export/users", s.adminHandler.ExportUsers)
+					exportGroup.GET("/export/orders", s.adminHandler.ExportOrders)
+					exportGroup.GET("/export/events", s.adminHandler.ExportEvents)
+					exportGroup.GET("/export/tickets", s.adminHandler.ExportTickets)
+				}
+
+				// ── Tour management ───────────────────────────────────────────────
+				toursGroup := adminProtected.Group("")
+				toursGroup.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionEventCreate, entities.PermissionEventEdit,
+				))
+				{
+					toursGroup.POST("/tours", s.adminHandler.CreateTour)
+					toursGroup.GET("/tours", s.adminHandler.ListTours)
+					toursGroup.GET("/tours/:id", s.adminHandler.GetTour)
+					toursGroup.PUT("/tours/:id", s.adminHandler.UpdateTour)
+					toursGroup.DELETE("/tours/:id", s.adminHandler.DeleteTour)
+				}
+
+				// ── Media upload ──────────────────────────────────────────────────
+				uploadGroup := adminProtected.Group("")
+				uploadGroup.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionEventCreate, entities.PermissionEventEdit,
+				))
+				{
+					uploadGroup.POST("/upload", s.uploadHandler.UploadMedia)
+					uploadGroup.DELETE("/upload", s.uploadHandler.DeleteMedia)
+				}
+			}
 		}
 	}
 
@@ -1237,12 +1237,17 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 		SaleEnd     *time.Time `json:"sale_end,omitempty"`
 		IsActive    bool       `json:"is_active"`
 		SortOrder   int        `json:"sort_order"`
+		SeatingType string     `json:"seating_type"`
 	}
 	tierList := make([]tierResponse, len(tiers))
 	for i, t := range tiers {
 		available := t.Quota - t.Sold
 		if available < 0 {
 			available = 0
+		}
+		seatingType := t.SeatingType
+		if seatingType == "" {
+			seatingType = entities.SeatingTypeGeneralAdmission
 		}
 		tierList[i] = tierResponse{
 			ID:          t.ID.String(),
@@ -1258,6 +1263,7 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 			SaleEnd:     t.SaleEnd,
 			IsActive:    t.IsActive,
 			SortOrder:   t.Position,
+			SeatingType: seatingType,
 		}
 	}
 
@@ -1266,36 +1272,37 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 	// both work. The canonical field is 'ticket_tiers'; 'tiers' is an alias for clients
 	// that use the EventDetailClient interface shape.
 	response := gin.H{
-		"id":              dbEvent.ID,
-		"name":            dbEvent.Name,
-		"slug":            dbEvent.Slug,
-		"description":     dbEvent.Description,
-		"event_date":      dbEvent.EventDate,
-		"starts_at":       dbEvent.EventDate, // EventDetailClient uses starts_at
-		"doors_open":      dbEvent.DoorsOpen,
-		"venue_name":      dbEvent.VenueName,
-		"venue_address":   dbEvent.VenueAddress,
-		"venue_city":      dbEvent.VenueCity,
-		"city":            dbEvent.VenueCity, // EventDetailClient uses city
-		"venue_state":     dbEvent.VenueState,
-		"venue_country":   dbEvent.VenueCountry,
-		"country":         dbEvent.VenueCountry, // EventDetailClient uses country
-		"venue_capacity":  dbEvent.VenueCapacity,
-		"event_image_url": dbEvent.EventImageURL,
-		"banner_url":      dbEvent.EventImageURL, // EventDetailClient uses banner_url
-		"status":          dbEvent.Status,
-		"sale_start":      dbEvent.SaleStart,
-		"sale_end":        dbEvent.SaleEnd,
-		"currency":        "NGN",
-		"has_livestream":  dbEvent.HasLivestream,
-		"livestream_url":  dbEvent.LivestreamURL,
-		"category_id":     dbEvent.CategoryID,
-		"settings":        dbEvent.Settings,
-		"is_active":       dbEvent.IsActive,
-		"created_at":      dbEvent.CreatedAt,
-		"updated_at":      dbEvent.UpdatedAt,
-		"ticket_tiers":    tierList, // canonical field
-		"tiers":           tierList, // alias for EventDetailClient
+		"id":                dbEvent.ID,
+		"name":              dbEvent.Name,
+		"slug":              dbEvent.Slug,
+		"description":       dbEvent.Description,
+		"event_date":        dbEvent.EventDate,
+		"starts_at":         dbEvent.EventDate, // EventDetailClient uses starts_at
+		"doors_open":        dbEvent.DoorsOpen,
+		"venue_name":        dbEvent.VenueName,
+		"venue_address":     dbEvent.VenueAddress,
+		"venue_city":        dbEvent.VenueCity,
+		"city":              dbEvent.VenueCity, // EventDetailClient uses city
+		"venue_state":       dbEvent.VenueState,
+		"venue_country":     dbEvent.VenueCountry,
+		"country":           dbEvent.VenueCountry, // EventDetailClient uses country
+		"venue_capacity":    dbEvent.VenueCapacity,
+		"event_image_url":   dbEvent.EventImageURL,
+		"banner_url":        dbEvent.EventImageURL, // EventDetailClient uses banner_url
+		"status":            dbEvent.Status,
+		"sale_start":        dbEvent.SaleStart,
+		"sale_end":          dbEvent.SaleEnd,
+		"currency":          "NGN",
+		"has_livestream":    dbEvent.HasLivestream,
+		"livestream_url":    dbEvent.LivestreamURL,
+		"seating_chart_url": dbEvent.SeatingChartURL,
+		"category_id":       dbEvent.CategoryID,
+		"settings":          dbEvent.Settings,
+		"is_active":         dbEvent.IsActive,
+		"created_at":        dbEvent.CreatedAt,
+		"updated_at":        dbEvent.UpdatedAt,
+		"ticket_tiers":      tierList, // canonical field
+		"tiers":             tierList, // alias for EventDetailClient
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -1620,6 +1627,7 @@ func (s *Server) handleGetUserTickets(c *gin.Context) {
 		VenueCity    *string    `json:"venue_city,omitempty"`
 		TierName     *string    `json:"tier_name,omitempty"`
 		TierPrice    *float64   `json:"tier_price,omitempty"`
+		SeatLabel    *string    `json:"seat_label,omitempty"`
 		RedeemedAt   *time.Time `json:"redeemed_at,omitempty"`
 	}
 	items := make([]ticketSummary, len(tickets))
@@ -1634,6 +1642,7 @@ func (s *Server) handleGetUserTickets(c *gin.Context) {
 			VenueCity:    t.VenueCity,
 			TierName:     t.TierName,
 			TierPrice:    t.TierPrice,
+			SeatLabel:    t.SeatLabel,
 			RedeemedAt:   t.RedeemedAt,
 		}
 	}
@@ -1680,6 +1689,7 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 		EventName    string  `json:"event_name"`
 		EventDate    string  `json:"event_date"`
 		EventVenue   string  `json:"event_venue"`
+		SeatLabel    *string `json:"seat_label,omitempty"`
 		HolderName   string  `json:"holder_name,omitempty"`
 		RedeemedAt   *string `json:"redeemed_at,omitempty"`
 	}
@@ -1720,6 +1730,7 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 		QRToken:      ticket.QRCodeData,
 		QRCodeData:   ticket.QRCodeData,
 		Status:       string(ticket.Status),
+		SeatLabel:    ticket.SeatLabel,
 		TierName:     tierName,
 		Price:        price,
 		EventName: func() string {

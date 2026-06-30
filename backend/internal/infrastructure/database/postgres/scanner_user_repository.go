@@ -37,7 +37,8 @@ func NewScannerUserRepositoryWithTx(tx *sqlx.Tx) repositories.ScannerUserReposit
 
 // scanScannerUser scans a row into a ScannerUser struct using the actual DB columns
 // DB columns: id, username, email, password_hash, name, role, status, last_login,
-//             login_attempts, locked_until, must_change_password, created_by, created_at, updated_at
+//
+//	login_attempts, locked_until, must_change_password, created_by, created_at, updated_at
 func scanScannerUser(row interface{ Scan(...interface{}) error }) (*entities.ScannerUser, error) {
 	var scanner entities.ScannerUser
 	var name sql.NullString
@@ -296,20 +297,20 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 
 	// Use SelectContext with manual scanning since the struct tags differ from column names
 	type scannerRow struct {
-		ID                 uuid.UUID     `db:"id"`
-		Username           string        `db:"username"`
-		Email              string        `db:"email"`
-		PasswordHash       string        `db:"password_hash"`
-		Name               sql.NullString `db:"name"`
+		ID                 uuid.UUID              `db:"id"`
+		Username           string                 `db:"username"`
+		Email              string                 `db:"email"`
+		PasswordHash       string                 `db:"password_hash"`
+		Name               sql.NullString         `db:"name"`
 		Role               entities.ScannerRole   `db:"role"`
 		Status             entities.ScannerStatus `db:"status"`
-		LastLogin          sql.NullTime  `db:"last_login"`
-		LoginAttempts      int           `db:"login_attempts"`
-		LockedUntil        sql.NullTime  `db:"locked_until"`
-		MustChangePassword bool          `db:"must_change_password"`
-		CreatedBy          sql.NullString `db:"created_by"`
-		CreatedAt          time.Time     `db:"created_at"`
-		UpdatedAt          time.Time     `db:"updated_at"`
+		LastLogin          sql.NullTime           `db:"last_login"`
+		LoginAttempts      int                    `db:"login_attempts"`
+		LockedUntil        sql.NullTime           `db:"locked_until"`
+		MustChangePassword bool                   `db:"must_change_password"`
+		CreatedBy          sql.NullString         `db:"created_by"`
+		CreatedAt          time.Time              `db:"created_at"`
+		UpdatedAt          time.Time              `db:"updated_at"`
 	}
 
 	var scannerRows []scannerRow
@@ -447,20 +448,20 @@ func (r *scannerUserRepository) GetEventScanners(ctx context.Context, eventID uu
 		ORDER BY su.username ASC`
 
 	type scannerRow struct {
-		ID                 uuid.UUID      `db:"id"`
-		Username           string         `db:"username"`
-		Email              string         `db:"email"`
-		PasswordHash       string         `db:"password_hash"`
-		Name               sql.NullString `db:"name"`
+		ID                 uuid.UUID              `db:"id"`
+		Username           string                 `db:"username"`
+		Email              string                 `db:"email"`
+		PasswordHash       string                 `db:"password_hash"`
+		Name               sql.NullString         `db:"name"`
 		Role               entities.ScannerRole   `db:"role"`
 		Status             entities.ScannerStatus `db:"status"`
-		LastLogin          sql.NullTime   `db:"last_login"`
-		LoginAttempts      int            `db:"login_attempts"`
-		LockedUntil        sql.NullTime   `db:"locked_until"`
-		MustChangePassword bool           `db:"must_change_password"`
-		CreatedBy          sql.NullString `db:"created_by"`
-		CreatedAt          time.Time      `db:"created_at"`
-		UpdatedAt          time.Time      `db:"updated_at"`
+		LastLogin          sql.NullTime           `db:"last_login"`
+		LoginAttempts      int                    `db:"login_attempts"`
+		LockedUntil        sql.NullTime           `db:"locked_until"`
+		MustChangePassword bool                   `db:"must_change_password"`
+		CreatedBy          sql.NullString         `db:"created_by"`
+		CreatedAt          time.Time              `db:"created_at"`
+		UpdatedAt          time.Time              `db:"updated_at"`
 	}
 
 	var scannerRows []scannerRow

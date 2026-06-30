@@ -38,14 +38,14 @@ func (r *eventRepository) Create(ctx context.Context, event *entities.Event) err
 				event_date, doors_open, venue_name, venue_address, 
 				venue_city, venue_state, venue_country, venue_capacity, 
 				event_image_url, thumbnail_url, promo_video_url, gallery_images, status, sale_start, sale_end,
-				enable_momo, enable_paystack, livestream_url,
+				enable_momo, enable_paystack, livestream_url, seating_chart_url,
 				settings, is_active, created_at, updated_at
 			) VALUES (
 				:id, :organizer_id, :category_id, :name, :slug, :description,
 				:event_date, :doors_open, :venue_name, :venue_address,
 				:venue_city, :venue_state, :venue_country, :venue_capacity,
 				:event_image_url, :thumbnail_url, :promo_video_url, :gallery_images, :status, :sale_start, :sale_end,
-				:enable_momo, :enable_paystack, :livestream_url,
+				:enable_momo, :enable_paystack, :livestream_url, :seating_chart_url,
 				:settings, :is_active, :created_at, :updated_at
 			)`
 
@@ -81,7 +81,7 @@ func (r *eventRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address, 
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end,
-			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.settings, e.created_at, e.updated_at, e.is_active
+			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.id = $1 AND e.is_active = true`
 
@@ -103,7 +103,7 @@ func (r *eventRepository) GetBySlug(ctx context.Context, organizerID uuid.UUID, 
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end,
-			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.settings, e.created_at, e.updated_at, e.is_active
+			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.organizer_id = $1 AND e.slug = $2 AND e.is_active = true`
 
@@ -128,7 +128,7 @@ func (r *eventRepository) GetBySlugAny(ctx context.Context, slug string) (*entit
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images,
 			   e.status, e.sale_start, e.sale_end,
-			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.settings, e.created_at, e.updated_at, e.is_active
+			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.slug = $1 AND e.is_active = true
 		ORDER BY e.created_at DESC
@@ -209,7 +209,7 @@ func (r *eventRepository) List(ctx context.Context, filter repositories.EventFil
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address, 
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end,
-			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.settings, e.created_at, e.updated_at, e.is_active
+			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e`
 
 	query, args := r.buildEventQuery(baseQuery, filter)
@@ -275,7 +275,7 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address, 
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end,
-			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.settings, e.created_at, e.updated_at, e.is_active,
+			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active,
 			   (
 				   SELECT MIN(tt.price)
 				   FROM ticket_tiers tt
@@ -417,6 +417,7 @@ func (r *eventRepository) Update(ctx context.Context, event *entities.Event) err
 			enable_momo = :enable_momo,
 			enable_paystack = :enable_paystack,
 			livestream_url = :livestream_url,
+			seating_chart_url = :seating_chart_url,
 			settings = :settings,
 			updated_at = :updated_at
 		WHERE id = :id AND is_active = true`

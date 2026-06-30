@@ -17,6 +17,7 @@ interface TicketDetail {
   status: "active" | "redeemed" | "cancelled" | "void";
   tier_name: string; price: number;
   event_name: string; event_date: string; event_venue: string;
+  seat_label?: string;
   holder_name?: string; redeemed_at?: string;
 }
 
@@ -102,6 +103,7 @@ export default function TicketViewPage() {
               <div className="grid grid-cols-2 gap-3 text-sm relative">
                 <div><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Date</div><div className="font-medium text-xs">{formatDate(ticket.event_date)}</div></div>
                 <div><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Venue</div><div className="font-medium text-xs">{ticket.event_venue}</div></div>
+                {ticket.seat_label && <div className="col-span-2"><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Seat</div><div className="font-bold text-sm text-[var(--color-primary)]">{ticket.seat_label}</div></div>}
                 {ticket.holder_name && <div className="col-span-2"><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Holder</div><div className="font-medium text-xs">{ticket.holder_name}</div></div>}
               </div>
             </div>

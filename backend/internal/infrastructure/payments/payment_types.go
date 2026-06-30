@@ -40,26 +40,26 @@ type PaymentProvider interface {
 
 // InitializePaymentRequest represents a payment initialization request
 type InitializePaymentRequest struct {
-	OrderID       uuid.UUID `json:"order_id"`
-	CustomerID    uuid.UUID `json:"customer_id"`
-	EventID       uuid.UUID `json:"event_id"`
-	Amount        float64   `json:"amount"`
-	Currency      string    `json:"currency"`
-	CustomerEmail string    `json:"customer_email"`
-	CustomerPhone string    `json:"customer_phone"`
-	Reference     string    `json:"reference"`
-	CallbackURL   string    `json:"callback_url"`
-	Description   string    `json:"description"`
+	OrderID       uuid.UUID              `json:"order_id"`
+	CustomerID    uuid.UUID              `json:"customer_id"`
+	EventID       uuid.UUID              `json:"event_id"`
+	Amount        float64                `json:"amount"`
+	Currency      string                 `json:"currency"`
+	CustomerEmail string                 `json:"customer_email"`
+	CustomerPhone string                 `json:"customer_phone"`
+	Reference     string                 `json:"reference"`
+	CallbackURL   string                 `json:"callback_url"`
+	Description   string                 `json:"description"`
 	Metadata      map[string]interface{} `json:"metadata,omitempty"`
 }
 
 // InitializePaymentResponse represents a payment initialization response
 type InitializePaymentResponse struct {
-	PaymentID        string    `json:"payment_id"`
-	PaymentReference string    `json:"payment_reference"`
-	PaymentURL       string    `json:"payment_url"`
-	AccessCode       string    `json:"access_code,omitempty"`
-	ExpiresAt        time.Time `json:"expires_at"`
+	PaymentID        string                 `json:"payment_id"`
+	PaymentReference string                 `json:"payment_reference"`
+	PaymentURL       string                 `json:"payment_url"`
+	AccessCode       string                 `json:"access_code,omitempty"`
+	ExpiresAt        time.Time              `json:"expires_at"`
 	Metadata         map[string]interface{} `json:"metadata,omitempty"`
 }
 
@@ -84,20 +84,20 @@ type VerifyPaymentResponse struct {
 
 // RefundPaymentRequest represents a payment refund request
 type RefundPaymentRequest struct {
-	PaymentReference string  `json:"payment_reference"`
-	Amount           float64 `json:"amount"`
-	Reason           string  `json:"reason,omitempty"`
+	PaymentReference string                 `json:"payment_reference"`
+	Amount           float64                `json:"amount"`
+	Reason           string                 `json:"reason,omitempty"`
 	Metadata         map[string]interface{} `json:"metadata,omitempty"`
 }
 
 // RefundPaymentResponse represents a payment refund response
 type RefundPaymentResponse struct {
-	RefundID         string        `json:"refund_id"`
-	PaymentReference string        `json:"payment_reference"`
-	Status           RefundStatus  `json:"status"`
-	Amount           float64       `json:"amount"`
-	Currency         string        `json:"currency"`
-	ProcessedAt      *time.Time    `json:"processed_at"`
+	RefundID         string                 `json:"refund_id"`
+	PaymentReference string                 `json:"payment_reference"`
+	Status           RefundStatus           `json:"status"`
+	Amount           float64                `json:"amount"`
+	Currency         string                 `json:"currency"`
+	ProcessedAt      *time.Time             `json:"processed_at"`
 	Metadata         map[string]interface{} `json:"metadata,omitempty"`
 }
 
@@ -134,44 +134,44 @@ type PaymentConfig struct {
 
 // PaymentFee represents payment processing fees
 type PaymentFee struct {
-	Provider     string  `json:"provider"`
-	PaymentMethod string `json:"payment_method"`
-	FixedFee     float64 `json:"fixed_fee"`
+	Provider      string  `json:"provider"`
+	PaymentMethod string  `json:"payment_method"`
+	FixedFee      float64 `json:"fixed_fee"`
 	PercentageFee float64 `json:"percentage_fee"`
-	Currency     string  `json:"currency"`
+	Currency      string  `json:"currency"`
 }
 
 // PaymentAnalytics represents payment analytics data
 type PaymentAnalytics struct {
-	TotalPayments    int64   `json:"total_payments"`
-	SuccessfulPayments int64 `json:"successful_payments"`
-	FailedPayments   int64   `json:"failed_payments"`
-	TotalAmount      float64 `json:"total_amount"`
-	AverageAmount    float64 `json:"average_amount"`
-	Currency         string  `json:"currency"`
-	Period           string  `json:"period"`
-	ByProvider       map[string]PaymentProviderStats `json:"by_provider"`
-	ByMethod         map[string]PaymentMethodStats   `json:"by_method"`
+	TotalPayments      int64                           `json:"total_payments"`
+	SuccessfulPayments int64                           `json:"successful_payments"`
+	FailedPayments     int64                           `json:"failed_payments"`
+	TotalAmount        float64                         `json:"total_amount"`
+	AverageAmount      float64                         `json:"average_amount"`
+	Currency           string                          `json:"currency"`
+	Period             string                          `json:"period"`
+	ByProvider         map[string]PaymentProviderStats `json:"by_provider"`
+	ByMethod           map[string]PaymentMethodStats   `json:"by_method"`
 }
 
 // PaymentProviderStats represents payment statistics by provider
 type PaymentProviderStats struct {
-	Provider         string  `json:"provider"`
-	TotalPayments    int64   `json:"total_payments"`
-	SuccessfulPayments int64 `json:"successful_payments"`
-	FailedPayments   int64   `json:"failed_payments"`
-	TotalAmount      float64 `json:"total_amount"`
-	SuccessRate      float64 `json:"success_rate"`
+	Provider           string  `json:"provider"`
+	TotalPayments      int64   `json:"total_payments"`
+	SuccessfulPayments int64   `json:"successful_payments"`
+	FailedPayments     int64   `json:"failed_payments"`
+	TotalAmount        float64 `json:"total_amount"`
+	SuccessRate        float64 `json:"success_rate"`
 }
 
 // PaymentMethodStats represents payment statistics by method
 type PaymentMethodStats struct {
-	Method           string  `json:"method"`
-	TotalPayments    int64   `json:"total_payments"`
-	SuccessfulPayments int64 `json:"successful_payments"`
-	FailedPayments   int64   `json:"failed_payments"`
-	TotalAmount      float64 `json:"total_amount"`
-	SuccessRate      float64 `json:"success_rate"`
+	Method             string  `json:"method"`
+	TotalPayments      int64   `json:"total_payments"`
+	SuccessfulPayments int64   `json:"successful_payments"`
+	FailedPayments     int64   `json:"failed_payments"`
+	TotalAmount        float64 `json:"total_amount"`
+	SuccessRate        float64 `json:"success_rate"`
 }
 
 // PaymentError represents a payment error
@@ -211,4 +211,3 @@ const (
 	ErrCodeRefundFailed         = "REFUND_FAILED"
 	ErrCodeRefundNotSupported   = "REFUND_NOT_SUPPORTED"
 )
-

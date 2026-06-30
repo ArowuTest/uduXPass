@@ -13,21 +13,22 @@ import (
 type postgresTransaction struct {
 	tx  *sqlx.Tx
 	ctx context.Context
-	
+
 	// Repository instances
-	organizers      repositories.OrganizerRepository
-	tours           repositories.TourRepository
-	events          repositories.EventRepository
-	ticketTiers     repositories.TicketTierRepository
-	users           repositories.UserRepository
-	orders          repositories.OrderRepository
-	orderLines      repositories.OrderLineRepository
-	tickets         repositories.TicketRepository
-	payments        repositories.PaymentRepository
-	inventoryHolds  repositories.InventoryHoldRepository
-	adminUsers      repositories.AdminUserRepository
-	scannerUsers    repositories.ScannerUserRepository
-	otpTokens       repositories.OTPTokenRepository
+	organizers     repositories.OrganizerRepository
+	tours          repositories.TourRepository
+	events         repositories.EventRepository
+	ticketTiers    repositories.TicketTierRepository
+	users          repositories.UserRepository
+	orders         repositories.OrderRepository
+	orderLines     repositories.OrderLineRepository
+	tickets        repositories.TicketRepository
+	payments       repositories.PaymentRepository
+	inventoryHolds repositories.InventoryHoldRepository
+	adminUsers     repositories.AdminUserRepository
+	scannerUsers   repositories.ScannerUserRepository
+	otpTokens      repositories.OTPTokenRepository
+	seats          repositories.SeatRepository
 }
 
 // Commit commits the transaction
@@ -155,6 +156,14 @@ func (t *postgresTransaction) OTPTokens() repositories.OTPTokenRepository {
 	return t.otpTokens
 }
 
+// Seats returns the seat repository within this transaction
+func (t *postgresTransaction) Seats() repositories.SeatRepository {
+	if t.seats == nil {
+		t.seats = &seatRepository{db: t.tx}
+	}
+	return t.seats
+}
+
 // postgresUnitOfWork implements the UnitOfWork interface
 type postgresUnitOfWork struct {
 	db *sqlx.DB
@@ -173,7 +182,7 @@ func (uow *postgresUnitOfWork) Begin(ctx context.Context) (repositories.Transact
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
-	
+
 	return &postgresTransaction{
 		tx:  tx,
 		ctx: ctx,

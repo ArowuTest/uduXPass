@@ -25,10 +25,10 @@ type ticketJWTClaims = ticketjwt.Claims
 
 // ScannerAuthService handles scanner authentication, session management, and ticket validation.
 type ScannerAuthService struct {
-	repoManager      repositories.RepositoryManager
-	jwtService       pkgjwt.Service
-	ticketVerifier   *ticketjwt.Verifier // RSA public key only — cannot forge tickets
-	cfg              *config.Service     // admin-managed lockout thresholds (nil-safe)
+	repoManager    repositories.RepositoryManager
+	jwtService     pkgjwt.Service
+	ticketVerifier *ticketjwt.Verifier // RSA public key only — cannot forge tickets
+	cfg            *config.Service     // admin-managed lockout thresholds (nil-safe)
 }
 
 // NewScannerAuthService creates a new scanner authentication service.
@@ -96,7 +96,6 @@ func (s *ScannerAuthService) Login(ctx context.Context, username, password, clie
 		}, nil
 	}
 
-
 	// Check if account is locked
 	if scanner.IsLocked() {
 		s.recordLoginAttempt(ctx, &scanner.ID, clientIP, userAgent, false)
@@ -127,7 +126,6 @@ func (s *ScannerAuthService) Login(ctx context.Context, username, password, clie
 
 	// Successful password — clear any prior failed-attempt / lockout bookkeeping.
 	s.resetFailedLogins(ctx, scanner)
-
 
 	// Generate JWT tokens
 	accessToken, refreshToken, expiresIn, err := s.generateTokens(scanner)
@@ -460,6 +458,10 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 	response.Message = "Ticket validated successfully"
 	serialNumber := claims.SerialNumber
 	response.SerialNumber = &serialNumber
+	// Surface the seat label so the usher can direct the patron (assigned seating only).
+	if ticket.SeatLabel != nil && *ticket.SeatLabel != "" {
+		response.SeatLabel = ticket.SeatLabel
+	}
 
 	return response, nil
 }

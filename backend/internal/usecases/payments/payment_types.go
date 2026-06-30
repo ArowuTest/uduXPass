@@ -12,12 +12,12 @@ type MoMoPaymentRequest struct {
 
 // PaystackPaymentRequest represents a Paystack payment request
 type PaystackPaymentRequest struct {
-	Amount     float64           `json:"amount"`
-	Currency   string            `json:"currency"`
-	Email      string            `json:"email"`
-	Reference  string            `json:"reference"`
-	CallbackURL string           `json:"callback_url"`
-	Metadata   map[string]string `json:"metadata"`
+	Amount      float64           `json:"amount"`
+	Currency    string            `json:"currency"`
+	Email       string            `json:"email"`
+	Reference   string            `json:"reference"`
+	CallbackURL string            `json:"callback_url"`
+	Metadata    map[string]string `json:"metadata"`
 }
 
 // PaymentCustomerInfo represents customer information for payments
@@ -27,4 +27,3 @@ type PaymentCustomerInfo struct {
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 }
-

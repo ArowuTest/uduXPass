@@ -32,17 +32,20 @@ func NewTicketTierRepositoryWithTx(tx *sqlx.Tx) repositories.TicketTierRepositor
 }
 
 func (r *ticketTierRepository) Create(ctx context.Context, tier *entities.TicketTier) error {
+	if tier.SeatingType == "" {
+		tier.SeatingType = entities.SeatingTypeGeneralAdmission
+	}
 	query := `
 		INSERT INTO ticket_tiers (
 			id, event_id, name, description, price, currency,
 			quota, sold, min_per_order, max_per_order,
 			sale_start, sale_end,
-			is_active, position, created_at, updated_at
+			is_active, position, seating_type, created_at, updated_at
 		) VALUES (
 			:id, :event_id, :name, :description, :price, :currency,
 			:quota, :sold, :min_per_order, :max_per_order,
 			:sale_start, :sale_end,
-			:is_active, :position, :created_at, :updated_at
+			:is_active, :position, :seating_type, :created_at, :updated_at
 		)`
 
 	_, err := r.db.NamedExecContext(ctx, query, tier)
@@ -67,7 +70,7 @@ func (r *ticketTierRepository) GetByID(ctx context.Context, id uuid.UUID) (*enti
 			SELECT tt.id, tt.event_id, tt.name, tt.description, tt.price, tt.currency,
 				   tt.quota, tt.sold,
 				   tt.min_per_order, tt.max_per_order, tt.sale_start, tt.sale_end,
-			   tt.is_active, tt.created_at, tt.updated_at
+			   tt.is_active, tt.seating_type, tt.created_at, tt.updated_at
 		FROM ticket_tiers tt
 		WHERE tt.id = $1 AND tt.is_active = true`
 
@@ -102,10 +105,10 @@ func (r *ticketTierRepository) GetActiveByEvent(ctx context.Context, eventID uui
 		SELECT tt.id, tt.event_id, tt.name, tt.description, tt.price, tt.currency,
 			   tt.quota, tt.sold,
 			   tt.min_per_order, tt.max_per_order,
-			   tt.sale_start, tt.sale_end, tt.is_active, tt.position,
+			   tt.sale_start, tt.sale_end, tt.is_active, tt.position, tt.seating_type,
 			   tt.created_at, tt.updated_at
 		FROM ticket_tiers tt
-		WHERE tt.event_id = $1 
+		WHERE tt.event_id = $1
 		AND tt.is_active = true
 		AND (tt.sale_start IS NULL OR tt.sale_start <= NOW())
 		AND (tt.sale_end IS NULL OR tt.sale_end >= NOW())
@@ -135,6 +138,7 @@ func (r *ticketTierRepository) Update(ctx context.Context, tier *entities.Ticket
 			sale_end = :sale_end,
 			is_active = :is_active,
 			position = :position,
+			seating_type = :seating_type,
 			meta_info = :meta_info,
 			updated_at = :updated_at
 		WHERE id = :id AND is_active = true`
@@ -316,7 +320,7 @@ func (r *ticketTierRepository) List(ctx context.Context, filter repositories.Tic
 	query := fmt.Sprintf(`
 		SELECT tt.id, tt.event_id, tt.name, tt.description, tt.price, tt.currency,
 			   tt.quota, tt.sold, tt.min_per_order, tt.max_per_order, tt.sale_start, tt.sale_end,
-			   tt.image_url, tt.meta_info, tt.is_active, tt.position, tt.created_at, tt.updated_at
+			   tt.image_url, tt.meta_info, tt.is_active, tt.position, tt.seating_type, tt.created_at, tt.updated_at
 		FROM ticket_tiers tt
 		LEFT JOIN events e ON tt.event_id = e.id
 		WHERE %s 

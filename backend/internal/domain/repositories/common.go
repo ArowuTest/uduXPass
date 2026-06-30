@@ -21,7 +21,7 @@ func NewPaginationResult(page, limit, total int) *PaginationResult {
 	if totalPages == 0 {
 		totalPages = 1
 	}
-	
+
 	return &PaginationResult{
 		Page:       page,
 		Limit:      limit,
@@ -42,88 +42,91 @@ type UnitOfWork interface {
 type Transaction interface {
 	// Commit commits the transaction
 	Commit() error
-	
+
 	// Rollback rolls back the transaction
 	Rollback() error
-	
+
 	// Context returns the transaction context
 	Context() context.Context
-	
+
 	// Organizers returns the organizer repository within this transaction
 	Organizers() OrganizerRepository
-	
+
 	// Tours returns the tour repository within this transaction
 	Tours() TourRepository
-	
+
 	// Events returns the event repository within this transaction
 	Events() EventRepository
-	
+
 	// TicketTiers returns the ticket tier repository within this transaction
 	TicketTiers() TicketTierRepository
-	
+
 	// Users returns the user repository within this transaction
 	Users() UserRepository
-	
+
 	// Orders returns the order repository within this transaction
 	Orders() OrderRepository
-	
+
 	// OrderLines returns the order line repository within this transaction
 	OrderLines() OrderLineRepository
-	
+
 	// Tickets returns the ticket repository within this transaction
 	Tickets() TicketRepository
-	
+
 	// Payments returns the payment repository within this transaction
 	Payments() PaymentRepository
-	
+
 	// InventoryHolds returns the inventory hold repository within this transaction
 	InventoryHolds() InventoryHoldRepository
-	
+
 	// OTPTokens returns the OTP token repository within this transaction
 	OTPTokens() OTPTokenRepository
+
+	// Seats returns the seat repository within this transaction (assigned seating)
+	Seats() SeatRepository
 }
 
 // RepositoryManager defines the interface for accessing all repositories
 type RepositoryManager interface {
 	// UnitOfWork returns the unit of work for transaction management
 	UnitOfWork() UnitOfWork
-	
+
 	// Organizers returns the organizer repository
 	Organizers() OrganizerRepository
-	
+
 	// Tours returns the tour repository
 	Tours() TourRepository
-	
+
 	// Events returns the event repository
 	Events() EventRepository
-	
+
 	// TicketTiers returns the ticket tier repository
 	TicketTiers() TicketTierRepository
-	
+
 	// Users returns the user repository
 	Users() UserRepository
-	
+
 	// Orders returns the order repository
 	Orders() OrderRepository
-	
+
 	// OrderLines returns the order line repository
 	OrderLines() OrderLineRepository
-	
+
 	// Tickets returns the ticket repository
 	Tickets() TicketRepository
-	
+
 	// Payments returns the payment repository
 	Payments() PaymentRepository
-	
+
 	// InventoryHolds returns the inventory hold repository
 	InventoryHolds() InventoryHoldRepository
-	
+
 	// OTPTokens returns the OTP token repository
 	OTPTokens() OTPTokenRepository
-	
+
 	// ScannerUsers returns the scanner user repository
 	ScannerUsers() ScannerUserRepository
-	
+
 	// Close closes all repository connections
 	Close() error
 }
@@ -183,4 +186,3 @@ func (bf *BaseFilter) Validate() error {
 func (bf *BaseFilter) GetOffset() int {
 	return (bf.Page - 1) * bf.Limit
 }
-

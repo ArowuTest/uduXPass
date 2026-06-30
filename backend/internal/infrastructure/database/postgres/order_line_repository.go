@@ -39,7 +39,7 @@ func (r *orderLineRepository) Create(ctx context.Context, orderLine *entities.Or
 			:id, :order_id, :ticket_tier_id, :quantity, :unit_price,
 			:subtotal, :total_price, :fees, :taxes, :discount_amount, :created_at, :updated_at
 		)`
-	
+
 	_, err := r.db.NamedExecContext(ctx, query, orderLine)
 	if err != nil {
 		if pqErr, ok := err.(*pq.Error); ok {
@@ -57,7 +57,7 @@ func (r *orderLineRepository) Create(ctx context.Context, orderLine *entities.Or
 		}
 		return fmt.Errorf("failed to create order line: %w", err)
 	}
-	
+
 	return nil
 }
 
@@ -72,7 +72,7 @@ func (r *orderLineRepository) GetByID(ctx context.Context, id uuid.UUID) (*entit
 		JOIN ticket_tiers tt ON ol.ticket_tier_id = tt.id
 		JOIN events e ON tt.event_id = e.id
 		WHERE ol.id = $1 AND tt.is_active = true AND e.is_active = true`
-	
+
 	err := r.db.GetContext(ctx, &orderLine, query, id)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -80,7 +80,7 @@ func (r *orderLineRepository) GetByID(ctx context.Context, id uuid.UUID) (*entit
 		}
 		return nil, fmt.Errorf("failed to get order line by ID: %w", err)
 	}
-	
+
 	return &orderLine, nil
 }
 
@@ -96,12 +96,12 @@ func (r *orderLineRepository) GetByOrder(ctx context.Context, orderID uuid.UUID)
 		JOIN events e ON tt.event_id = e.id
 		WHERE ol.order_id = $1 AND tt.is_active = true AND e.is_active = true
 		ORDER BY ol.created_at ASC`
-	
+
 	err := r.db.SelectContext(ctx, &orderLines, query, orderID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get order lines by order: %w", err)
 	}
-	
+
 	return orderLines, nil
 }
 
@@ -112,12 +112,12 @@ func (r *orderLineRepository) GetOrderTotal(ctx context.Context, orderID uuid.UU
 		SELECT COALESCE(SUM(subtotal), 0) 
 		FROM order_lines 
 		WHERE order_id = $1`
-	
+
 	err := r.db.GetContext(ctx, &total, query, orderID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get order total: %w", err)
 	}
-	
+
 	return total, nil
 }
 
@@ -128,24 +128,24 @@ func (r *orderLineRepository) GetOrderQuantity(ctx context.Context, orderID uuid
 		SELECT COALESCE(SUM(quantity), 0) 
 		FROM order_lines 
 		WHERE order_id = $1`
-	
+
 	err := r.db.GetContext(ctx, &quantity, query, orderID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get order quantity: %w", err)
 	}
-	
+
 	return quantity, nil
 }
 
 // DeleteByOrder deletes all order lines for an order
 func (r *orderLineRepository) DeleteByOrder(ctx context.Context, orderID uuid.UUID) error {
 	query := `DELETE FROM order_lines WHERE order_id = $1`
-	
+
 	_, err := r.db.ExecContext(ctx, query, orderID)
 	if err != nil {
 		return fmt.Errorf("failed to delete order lines by order: %w", err)
 	}
-	
+
 	return nil
 }
 
@@ -189,7 +189,7 @@ func (r *orderLineRepository) Update(ctx context.Context, orderLine *entities.Or
 				discount_amount = :discount_amount,
 				updated_at = :updated_at
 			WHERE id = :id`
-	
+
 	result, err := r.db.NamedExecContext(ctx, query, orderLine)
 	if err != nil {
 		if pqErr, ok := err.(*pq.Error); ok {
@@ -207,104 +207,104 @@ func (r *orderLineRepository) Update(ctx context.Context, orderLine *entities.Or
 		}
 		return fmt.Errorf("failed to update order line: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrNotFoundError
 	}
-	
+
 	return nil
 }
 
 func (r *orderLineRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	query := `DELETE FROM order_lines WHERE id = $1`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to delete order line: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrNotFoundError
 	}
-	
+
 	return nil
 }
 
 func (r *orderLineRepository) List(ctx context.Context, filter repositories.OrderLineFilter) ([]*entities.OrderLine, *repositories.PaginationResult, error) {
 	var orderLines []*entities.OrderLine
 	var totalCount int
-	
+
 	// Build WHERE clause
 	whereConditions := []string{"tt.is_active = true", "e.is_active = true"}
 	args := []interface{}{}
 	argIndex := 1
-	
+
 	if filter.OrderID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ol.order_id = $%d", argIndex))
 		args = append(args, *filter.OrderID)
 		argIndex++
 	}
-	
+
 	if filter.TicketTierID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ol.ticket_tier_id = $%d", argIndex))
 		args = append(args, *filter.TicketTierID)
 		argIndex++
 	}
-	
+
 	if filter.EventID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("tt.event_id = $%d", argIndex))
 		args = append(args, *filter.EventID)
 		argIndex++
 	}
-	
+
 	if filter.MinQuantity != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ol.quantity >= $%d", argIndex))
 		args = append(args, *filter.MinQuantity)
 		argIndex++
 	}
-	
+
 	if filter.MaxQuantity != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ol.quantity <= $%d", argIndex))
 		args = append(args, *filter.MaxQuantity)
 		argIndex++
 	}
-	
+
 	if filter.MinPrice != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ol.subtotal >= $%d", argIndex))
 		args = append(args, *filter.MinPrice)
 		argIndex++
 	}
-	
+
 	if filter.MaxPrice != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ol.subtotal <= $%d", argIndex))
 		args = append(args, *filter.MaxPrice)
 		argIndex++
 	}
-	
+
 	if filter.CreatedFrom != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ol.created_at >= $%d", argIndex))
 		args = append(args, *filter.CreatedFrom)
 		argIndex++
 	}
-	
+
 	if filter.CreatedTo != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ol.created_at <= $%d", argIndex))
 		args = append(args, *filter.CreatedTo)
 		argIndex++
 	}
-	
+
 	whereClause := strings.Join(whereConditions, " AND ")
-	
+
 	// Count total records
 	countQuery := fmt.Sprintf(`
 		SELECT COUNT(*) 
@@ -312,12 +312,12 @@ func (r *orderLineRepository) List(ctx context.Context, filter repositories.Orde
 		JOIN ticket_tiers tt ON ol.ticket_tier_id = tt.id
 		JOIN events e ON tt.event_id = e.id
 		WHERE %s`, whereClause)
-	
+
 	err := r.db.GetContext(ctx, &totalCount, countQuery, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to count order lines: %w", err)
 	}
-	
+
 	// Sorting — whitelist permitted columns to prevent SQL injection (Fix #2)
 	sortCol := "ol.created_at"
 	switch filter.SortBy {
@@ -337,7 +337,7 @@ func (r *orderLineRepository) List(ctx context.Context, filter repositories.Orde
 		sortDir = "DESC"
 	}
 	orderBy := fmt.Sprintf("%s %s", sortCol, sortDir)
-	
+
 	// Build main query with pagination
 	offset := (filter.Page - 1) * filter.Limit
 	query := fmt.Sprintf(`
@@ -351,14 +351,14 @@ func (r *orderLineRepository) List(ctx context.Context, filter repositories.Orde
 		WHERE %s 
 		ORDER BY %s 
 		LIMIT $%d OFFSET $%d`, whereClause, orderBy, argIndex, argIndex+1)
-	
+
 	args = append(args, filter.Limit, offset)
-	
+
 	err = r.db.SelectContext(ctx, &orderLines, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list order lines: %w", err)
 	}
-	
+
 	// Calculate pagination
 	totalPages := (totalCount + filter.Limit - 1) / filter.Limit
 	pagination := &repositories.PaginationResult{
@@ -367,19 +367,19 @@ func (r *orderLineRepository) List(ctx context.Context, filter repositories.Orde
 		Total:      totalCount,
 		TotalPages: totalPages,
 	}
-	
+
 	return orderLines, pagination, nil
 }
 
 func (r *orderLineRepository) Exists(ctx context.Context, id uuid.UUID) (bool, error) {
 	var exists bool
 	query := `SELECT EXISTS(SELECT 1 FROM order_lines WHERE id = $1)`
-	
+
 	err := r.db.GetContext(ctx, &exists, query, id)
 	if err != nil {
 		return false, fmt.Errorf("failed to check order line existence: %w", err)
 	}
-	
+
 	return exists, nil
 }
 
@@ -392,12 +392,12 @@ func (r *orderLineRepository) GetTotalQuantityByTicketTier(ctx context.Context, 
 		WHERE ol.ticket_tier_id = $1 
 		AND o.status IN ('paid', 'pending') 
 		AND o.is_active = true`
-	
+
 	err := r.db.GetContext(ctx, &totalQuantity, query, ticketTierID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get total quantity by ticket tier: %w", err)
 	}
-	
+
 	return totalQuantity, nil
 }
 
@@ -410,12 +410,12 @@ func (r *orderLineRepository) GetTotalRevenueByTicketTier(ctx context.Context, t
 		WHERE ol.ticket_tier_id = $1 
 		AND o.status = 'paid' 
 		AND o.is_active = true`
-	
+
 	err := r.db.GetContext(ctx, &totalRevenue, query, ticketTierID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get total revenue by ticket tier: %w", err)
 	}
-	
+
 	return totalRevenue, nil
 }
 
@@ -430,12 +430,12 @@ func (r *orderLineRepository) GetTotalQuantityByEvent(ctx context.Context, event
 		AND o.status IN ('paid', 'pending') 
 		AND o.is_active = true
 		AND tt.is_active = true`
-	
+
 	err := r.db.GetContext(ctx, &totalQuantity, query, eventID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get total quantity by event: %w", err)
 	}
-	
+
 	return totalQuantity, nil
 }
 
@@ -450,42 +450,42 @@ func (r *orderLineRepository) GetTotalRevenueByEvent(ctx context.Context, eventI
 		AND o.status = 'paid' 
 		AND o.is_active = true
 		AND tt.is_active = true`
-	
+
 	err := r.db.GetContext(ctx, &totalRevenue, query, eventID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get total revenue by event: %w", err)
 	}
-	
+
 	return totalRevenue, nil
 }
 
 func (r *orderLineRepository) GetStats(ctx context.Context, filter repositories.OrderLineFilter) (*repositories.OrderLineStats, error) {
 	var stats repositories.OrderLineStats
-	
+
 	// Build WHERE clause for stats
 	whereConditions := []string{"tt.is_active = true", "e.is_active = true", "o.is_active = true"}
 	args := []interface{}{}
 	argIndex := 1
-	
+
 	if filter.OrderID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ol.order_id = $%d", argIndex))
 		args = append(args, *filter.OrderID)
 		argIndex++
 	}
-	
+
 	if filter.TicketTierID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ol.ticket_tier_id = $%d", argIndex))
 		args = append(args, *filter.TicketTierID)
 		argIndex++
 	}
-	
+
 	if filter.EventID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("tt.event_id = $%d", argIndex))
 		args = append(args, *filter.EventID)
 	}
-	
+
 	whereClause := strings.Join(whereConditions, " AND ")
-	
+
 	query := fmt.Sprintf(`
 		SELECT 
 			COALESCE(COUNT(*), 0) as total_lines,
@@ -503,22 +503,21 @@ func (r *orderLineRepository) GetStats(ctx context.Context, filter repositories.
 		JOIN ticket_tiers tt ON ol.ticket_tier_id = tt.id
 		JOIN events e ON tt.event_id = e.id
 		WHERE %s`, whereClause)
-	
+
 	err := r.db.GetContext(ctx, &stats, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get order line stats: %w", err)
 	}
-	
+
 	return &stats, nil
 }
-
 
 // CreateBatch creates multiple order lines in a single transaction
 func (r *orderLineRepository) CreateBatch(ctx context.Context, orderLines []*entities.OrderLine) error {
 	if len(orderLines) == 0 {
 		return nil
 	}
-	
+
 	query := `
 		INSERT INTO order_lines (
 			id, order_id, ticket_tier_id, quantity, unit_price, subtotal,
@@ -527,12 +526,12 @@ func (r *orderLineRepository) CreateBatch(ctx context.Context, orderLines []*ent
 			:id, :order_id, :ticket_tier_id, :quantity, :unit_price, :subtotal,
 			:fees, :taxes, :discount_amount, :created_at, :updated_at
 		)`
-	
+
 	_, err := r.db.NamedExecContext(ctx, query, orderLines)
 	if err != nil {
 		return fmt.Errorf("failed to create order lines batch: %w", err)
 	}
-	
+
 	return nil
 }
 
@@ -541,7 +540,7 @@ func (r *orderLineRepository) UpdateBatch(ctx context.Context, orderLines []*ent
 	if len(orderLines) == 0 {
 		return nil
 	}
-	
+
 	query := `
 		UPDATE order_lines SET
 			quantity = :quantity,
@@ -552,18 +551,16 @@ func (r *orderLineRepository) UpdateBatch(ctx context.Context, orderLines []*ent
 			discount_amount = :discount_amount,
 			updated_at = :updated_at
 		WHERE id = :id`
-	
+
 	_, err := r.db.NamedExecContext(ctx, query, orderLines)
 	if err != nil {
 		return fmt.Errorf("failed to update order lines batch: %w", err)
 	}
-	
+
 	return nil
 }
-
 
 // GetByOrderID retrieves order lines by order ID (alias for GetByOrder)
 func (r *orderLineRepository) GetByOrderID(ctx context.Context, orderID uuid.UUID) ([]*entities.OrderLine, error) {
 	return r.GetByOrder(ctx, orderID)
 }
-

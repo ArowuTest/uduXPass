@@ -2,7 +2,7 @@ package payments
 
 import (
 	"time"
-	
+
 	"github.com/uduxpass/backend/internal/domain/entities"
 )
 
@@ -18,19 +18,19 @@ type PaystackVerifyResponse struct {
 	Status  bool   `json:"status"`
 	Message string `json:"message"`
 	Data    struct {
-		ID              int64     `json:"id"`
-		Domain          string    `json:"domain"`
-		Status          string    `json:"status"`
-		Reference       string    `json:"reference"`
-		Amount          int64     `json:"amount"`
-		Message         *string   `json:"message"`
-		GatewayResponse string    `json:"gateway_response"`
-		PaidAt          *string   `json:"paid_at"`
-		CreatedAt       string    `json:"created_at"`
-		Channel         string    `json:"channel"`
-		Currency        string    `json:"currency"`
-		Fees            int64     `json:"fees"`
-		Customer  struct {
+		ID              int64   `json:"id"`
+		Domain          string  `json:"domain"`
+		Status          string  `json:"status"`
+		Reference       string  `json:"reference"`
+		Amount          int64   `json:"amount"`
+		Message         *string `json:"message"`
+		GatewayResponse string  `json:"gateway_response"`
+		PaidAt          *string `json:"paid_at"`
+		CreatedAt       string  `json:"created_at"`
+		Channel         string  `json:"channel"`
+		Currency        string  `json:"currency"`
+		Fees            int64   `json:"fees"`
+		Customer        struct {
 			ID           int64  `json:"id"`
 			FirstName    string `json:"first_name"`
 			LastName     string `json:"last_name"`

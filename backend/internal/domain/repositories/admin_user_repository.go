@@ -16,7 +16,7 @@ type AdminUserRepository interface {
 	GetByEmail(ctx context.Context, email string) (*entities.AdminUser, error)
 	Update(ctx context.Context, adminUser *entities.AdminUser) error
 	Delete(ctx context.Context, id uuid.UUID) error
-	
+
 	// List and search operations
 	List(ctx context.Context, limit, offset int) ([]*entities.AdminUser, error)
 	ListWithFilter(ctx context.Context, filter AdminUserFilter) ([]*entities.AdminUser, error)
@@ -27,7 +27,7 @@ type AdminUserRepository interface {
 	CountWithFilter(ctx context.Context, filter AdminUserFilter) (int64, error)
 	CountByRole(ctx context.Context, role entities.AdminRole) (int64, error)
 	CountByStatus(ctx context.Context, status entities.AdminStatus) (int64, error)
-	
+
 	// Authentication operations
 	UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error
 	UpdateLastLogin(ctx context.Context, id uuid.UUID) error
@@ -35,29 +35,29 @@ type AdminUserRepository interface {
 	ResetFailedAttempts(ctx context.Context, id uuid.UUID) error
 	LockAccount(ctx context.Context, id uuid.UUID, lockUntil *time.Time) error
 	UnlockAccount(ctx context.Context, id uuid.UUID) error
-	
+
 	// Permission operations
 	UpdatePermissions(ctx context.Context, id uuid.UUID, permissions []entities.AdminPermission) error
 	HasPermission(ctx context.Context, id uuid.UUID, permission entities.AdminPermission) (bool, error)
-	
+
 	// Status operations
 	Activate(ctx context.Context, id uuid.UUID) error
 	Deactivate(ctx context.Context, id uuid.UUID) error
 	UpdateStatus(ctx context.Context, id uuid.UUID, status entities.AdminStatus) error
-	
+
 	// Two-factor authentication
 	EnableTwoFactor(ctx context.Context, id uuid.UUID, secret string) error
 	DisableTwoFactor(ctx context.Context, id uuid.UUID) error
 	UpdateTwoFactorSecret(ctx context.Context, id uuid.UUID, secret string) error
-	
+
 	// Audit operations
 	GetLoginHistory(ctx context.Context, id uuid.UUID, limit, offset int) ([]*entities.AdminLoginHistory, error)
 	LogLogin(ctx context.Context, adminID uuid.UUID, ipAddress, userAgent string, success bool) error
-	
+
 	// Bulk operations
 	BulkUpdateStatus(ctx context.Context, ids []uuid.UUID, status entities.AdminStatus) error
 	BulkDelete(ctx context.Context, ids []uuid.UUID) error
-	
+
 	// Analytics
 	GetActiveAdminsCount(ctx context.Context) (int64, error)
 	GetAdminsByCreatedDate(ctx context.Context, startDate, endDate time.Time) ([]*entities.AdminUser, error)

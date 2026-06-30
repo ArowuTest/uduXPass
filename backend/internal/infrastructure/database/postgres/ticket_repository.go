@@ -59,6 +59,8 @@ const ticketSelectColumns = `
 	t.status,
 	t.redeemed_at,
 	t.redeemed_by,
+	t.seat_id,
+	t.seat_label,
 	t.created_at,
 	t.updated_at,
 	e.name AS event_name,
@@ -123,10 +125,10 @@ func (r *ticketRepository) CreateBatch(ctx context.Context, tickets []*entities.
 	query := `
 		INSERT INTO tickets (
 			id, order_line_id, order_id, serial_number, qr_code_data, qr_code_image_url,
-			status, redeemed_at, redeemed_by, created_at, updated_at
+			status, redeemed_at, redeemed_by, seat_id, seat_label, created_at, updated_at
 		) VALUES (
 			:id, :order_line_id, :order_id, :serial_number, :qr_code_data, :qr_code_image_url,
-			:status, :redeemed_at, :redeemed_by, :created_at, :updated_at
+			:status, :redeemed_at, :redeemed_by, :seat_id, :seat_label, :created_at, :updated_at
 		)`
 
 	_, err := r.db.NamedExecContext(ctx, query, tickets)

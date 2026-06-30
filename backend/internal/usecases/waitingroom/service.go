@@ -17,20 +17,20 @@ import (
 
 // Config keys (all admin-managed via the settings registry — nothing hardcoded).
 const (
-	cfgEnabled   = "waiting_room_enabled"
-	cfgEventIDs  = "waiting_room_event_ids"
-	cfgRate      = "waiting_room_admission_rate_per_sec"
-	cfgTokenTTL  = "waiting_room_token_ttl_minutes"
+	cfgEnabled  = "waiting_room_enabled"
+	cfgEventIDs = "waiting_room_event_ids"
+	cfgRate     = "waiting_room_admission_rate_per_sec"
+	cfgTokenTTL = "waiting_room_token_ttl_minutes"
 )
 
 // Status is what the frontend polls to render the waiting room.
 type Status struct {
 	Enabled    bool   `json:"enabled"`
 	Admitted   bool   `json:"admitted"`
-	Position   int64  `json:"position"`     // 1-based place in line (0 once admitted)
-	Ahead      int64  `json:"ahead"`        // people still ahead of you
-	Total      int64  `json:"total"`        // total waiting
-	ETASeconds int64  `json:"eta_seconds"`  // rough wait estimate
+	Position   int64  `json:"position"`        // 1-based place in line (0 once admitted)
+	Ahead      int64  `json:"ahead"`           // people still ahead of you
+	Total      int64  `json:"total"`           // total waiting
+	ETASeconds int64  `json:"eta_seconds"`     // rough wait estimate
 	Token      string `json:"token,omitempty"` // entry token, present once admitted
 }
 

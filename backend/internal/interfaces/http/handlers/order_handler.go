@@ -151,6 +151,7 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 		ID           string  `json:"id"`
 		SerialNumber string  `json:"serial_number"`
 		TierName     string  `json:"tier_name"`
+		SeatLabel    *string `json:"seat_label,omitempty"`
 		Price        float64 `json:"price"`
 	}
 	ticketItems := make([]ticketItem, len(tickets))
@@ -167,6 +168,7 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 			ID:           ticket.ID.String(),
 			SerialNumber: ticket.SerialNumber,
 			TierName:     tierName,
+			SeatLabel:    ticket.SeatLabel,
 			Price:        price,
 		}
 	}

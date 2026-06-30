@@ -375,4 +375,3 @@ func HasPermission(c *gin.Context, permission entities.AdminPermission) bool {
 	middleware := &AuthMiddleware{}
 	return middleware.hasPermission(role, permission)
 }
-

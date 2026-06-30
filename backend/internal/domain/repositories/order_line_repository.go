@@ -11,30 +11,30 @@ import (
 // OrderLineFilter represents filtering options for order lines
 type OrderLineFilter struct {
 	BaseFilter
-	OrderID       *uuid.UUID `json:"order_id,omitempty"`
-	TicketTierID  *uuid.UUID `json:"ticket_tier_id,omitempty"`
-	EventID       *uuid.UUID `json:"event_id,omitempty"`
-	MinQuantity   *int       `json:"min_quantity,omitempty"`
-	MaxQuantity   *int       `json:"max_quantity,omitempty"`
-	MinPrice      *float64   `json:"min_price,omitempty"`
-	MaxPrice      *float64   `json:"max_price,omitempty"`
-	CreatedFrom   *time.Time `json:"created_from,omitempty"`
-	CreatedTo     *time.Time `json:"created_to,omitempty"`
+	OrderID      *uuid.UUID `json:"order_id,omitempty"`
+	TicketTierID *uuid.UUID `json:"ticket_tier_id,omitempty"`
+	EventID      *uuid.UUID `json:"event_id,omitempty"`
+	MinQuantity  *int       `json:"min_quantity,omitempty"`
+	MaxQuantity  *int       `json:"max_quantity,omitempty"`
+	MinPrice     *float64   `json:"min_price,omitempty"`
+	MaxPrice     *float64   `json:"max_price,omitempty"`
+	CreatedFrom  *time.Time `json:"created_from,omitempty"`
+	CreatedTo    *time.Time `json:"created_to,omitempty"`
 }
 
 // OrderLineStats represents statistics for order lines
 type OrderLineStats struct {
-	TotalLines         int     `json:"total_lines" db:"total_lines"`
-	TotalQuantity      int     `json:"total_quantity" db:"total_quantity"`
-	TotalAmount        float64 `json:"total_amount" db:"total_amount"`
-	AvgQuantityPerLine float64 `json:"avg_quantity_per_line" db:"avg_quantity_per_line"`
-	AvgPricePerLine    float64 `json:"avg_price_per_line" db:"avg_price_per_line"`
-	MinQuantity        int     `json:"min_quantity" db:"min_quantity"`
-	MaxQuantity        int     `json:"max_quantity" db:"max_quantity"`
-	MinPrice           float64 `json:"min_price" db:"min_price"`
-	MaxPrice           float64 `json:"max_price" db:"max_price"`
-	UniqueTicketTiers  int     `json:"unique_ticket_tiers" db:"unique_ticket_tiers"`
-	UniqueOrders       int     `json:"unique_orders" db:"unique_orders"`
+	TotalLines         int        `json:"total_lines" db:"total_lines"`
+	TotalQuantity      int        `json:"total_quantity" db:"total_quantity"`
+	TotalAmount        float64    `json:"total_amount" db:"total_amount"`
+	AvgQuantityPerLine float64    `json:"avg_quantity_per_line" db:"avg_quantity_per_line"`
+	AvgPricePerLine    float64    `json:"avg_price_per_line" db:"avg_price_per_line"`
+	MinQuantity        int        `json:"min_quantity" db:"min_quantity"`
+	MaxQuantity        int        `json:"max_quantity" db:"max_quantity"`
+	MinPrice           float64    `json:"min_price" db:"min_price"`
+	MaxPrice           float64    `json:"max_price" db:"max_price"`
+	UniqueTicketTiers  int        `json:"unique_ticket_tiers" db:"unique_ticket_tiers"`
+	UniqueOrders       int        `json:"unique_orders" db:"unique_orders"`
 	FirstLineCreatedAt *time.Time `json:"first_line_created_at" db:"first_line_created_at"`
 	LastLineCreatedAt  *time.Time `json:"last_line_created_at" db:"last_line_created_at"`
 }
@@ -71,4 +71,3 @@ type OrderLineRepository interface {
 	// Statistics and analytics
 	GetStats(ctx context.Context, filter OrderLineFilter) (*OrderLineStats, error)
 }
-

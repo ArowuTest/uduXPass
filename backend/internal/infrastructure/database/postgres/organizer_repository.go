@@ -46,7 +46,7 @@ func (r *organizerRepository) Create(ctx context.Context, organizer *entities.Or
 			:logo_url, :is_active,
 			:created_at, :updated_at
 		)`
-	
+
 	_, err := r.db.NamedExecContext(ctx, query, organizer)
 	if err != nil {
 		if pqErr, ok := err.(*pq.Error); ok {
@@ -62,7 +62,7 @@ func (r *organizerRepository) Create(ctx context.Context, organizer *entities.Or
 		}
 		return fmt.Errorf("failed to create organizer: %w", err)
 	}
-	
+
 	return nil
 }
 
@@ -72,7 +72,7 @@ func (r *organizerRepository) GetByID(ctx context.Context, id uuid.UUID) (*entit
 		SELECT %s
 		FROM organizers 
 		WHERE id = $1 AND is_active = true`, organizerSelectColumns)
-	
+
 	err := r.db.GetContext(ctx, &organizer, query, id)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -80,7 +80,7 @@ func (r *organizerRepository) GetByID(ctx context.Context, id uuid.UUID) (*entit
 		}
 		return nil, fmt.Errorf("failed to get organizer by ID: %w", err)
 	}
-	
+
 	return &organizer, nil
 }
 
@@ -90,7 +90,7 @@ func (r *organizerRepository) GetBySlug(ctx context.Context, slug string) (*enti
 		SELECT %s
 		FROM organizers 
 		WHERE slug = $1 AND is_active = true`, organizerSelectColumns)
-	
+
 	err := r.db.GetContext(ctx, &organizer, query, slug)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -98,7 +98,7 @@ func (r *organizerRepository) GetBySlug(ctx context.Context, slug string) (*enti
 		}
 		return nil, fmt.Errorf("failed to get organizer by slug: %w", err)
 	}
-	
+
 	return &organizer, nil
 }
 
@@ -108,7 +108,7 @@ func (r *organizerRepository) GetByEmail(ctx context.Context, email string) (*en
 		SELECT %s
 		FROM organizers 
 		WHERE email = $1 AND is_active = true`, organizerSelectColumns)
-	
+
 	err := r.db.GetContext(ctx, &organizer, query, email)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -116,13 +116,13 @@ func (r *organizerRepository) GetByEmail(ctx context.Context, email string) (*en
 		}
 		return nil, fmt.Errorf("failed to get organizer by email: %w", err)
 	}
-	
+
 	return &organizer, nil
 }
 
 func (r *organizerRepository) Update(ctx context.Context, organizer *entities.Organizer) error {
 	organizer.UpdatedAt = time.Now()
-	
+
 	query := `
 		UPDATE organizers SET
 			name = :name,
@@ -135,7 +135,7 @@ func (r *organizerRepository) Update(ctx context.Context, organizer *entities.Or
 			is_active = :is_active,
 			updated_at = :updated_at
 		WHERE id = :id AND is_active = true`
-	
+
 	result, err := r.db.NamedExecContext(ctx, query, organizer)
 	if err != nil {
 		if pqErr, ok := err.(*pq.Error); ok {
@@ -151,94 +151,94 @@ func (r *organizerRepository) Update(ctx context.Context, organizer *entities.Or
 		}
 		return fmt.Errorf("failed to update organizer: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrNotFoundError
 	}
-	
+
 	return nil
 }
 
 func (r *organizerRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	query := `UPDATE organizers SET is_active = false WHERE id = $1 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to delete organizer: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrNotFoundError
 	}
-	
+
 	return nil
 }
 
 func (r *organizerRepository) List(ctx context.Context, filter repositories.OrganizerFilter) ([]*entities.Organizer, *repositories.PaginationResult, error) {
 	var organizers []*entities.Organizer
 	var totalCount int
-	
+
 	// Build WHERE clause
 	whereConditions := []string{"is_active = true"}
 	args := []interface{}{}
 	argIndex := 1
-	
+
 	if filter.IsActive != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("is_active = $%d", argIndex))
 		args = append(args, *filter.IsActive)
 		argIndex++
 	}
-	
+
 	if filter.Country != "" {
 		whereConditions = append(whereConditions, fmt.Sprintf("country = $%d", argIndex))
 		args = append(args, filter.Country)
 		argIndex++
 	}
-	
+
 	if filter.City != "" {
 		whereConditions = append(whereConditions, fmt.Sprintf("city = $%d", argIndex))
 		args = append(args, filter.City)
 		argIndex++
 	}
-	
+
 	if filter.Search != "" {
 		searchPattern := "%" + filter.Search + "%"
 		whereConditions = append(whereConditions, fmt.Sprintf("(name ILIKE $%d OR description ILIKE $%d OR email ILIKE $%d)", argIndex, argIndex, argIndex))
 		args = append(args, searchPattern)
 		argIndex++
 	}
-	
+
 	if filter.CreatedFrom != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("created_at >= $%d", argIndex))
 		args = append(args, *filter.CreatedFrom)
 		argIndex++
 	}
-	
+
 	if filter.CreatedTo != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("created_at <= $%d", argIndex))
 		args = append(args, *filter.CreatedTo)
 		argIndex++
 	}
-	
+
 	whereClause := strings.Join(whereConditions, " AND ")
-	
+
 	// Count total records
 	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM organizers WHERE %s", whereClause)
 	err := r.db.GetContext(ctx, &totalCount, countQuery, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to count organizers: %w", err)
 	}
-	
+
 	// Sorting — whitelist permitted columns to prevent SQL injection (Fix #2)
 	sortCol := "created_at"
 	switch filter.SortBy {
@@ -262,7 +262,7 @@ func (r *organizerRepository) List(ctx context.Context, filter repositories.Orga
 		sortDir = "DESC"
 	}
 	orderBy := fmt.Sprintf("%s %s", sortCol, sortDir)
-	
+
 	// Handle pagination defaults
 	if filter.Limit <= 0 {
 		filter.Limit = 20
@@ -270,7 +270,7 @@ func (r *organizerRepository) List(ctx context.Context, filter repositories.Orga
 	if filter.Page <= 0 {
 		filter.Page = 1
 	}
-	
+
 	// Build main query with pagination
 	offset := (filter.Page - 1) * filter.Limit
 	query := fmt.Sprintf(`
@@ -279,14 +279,14 @@ func (r *organizerRepository) List(ctx context.Context, filter repositories.Orga
 		WHERE %s 
 		ORDER BY %s 
 		LIMIT $%d OFFSET $%d`, organizerSelectColumns, whereClause, orderBy, argIndex, argIndex+1)
-	
+
 	args = append(args, filter.Limit, offset)
-	
+
 	err = r.db.SelectContext(ctx, &organizers, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list organizers: %w", err)
 	}
-	
+
 	// Calculate pagination
 	totalPages := (totalCount + filter.Limit - 1) / filter.Limit
 	pagination := &repositories.PaginationResult{
@@ -295,49 +295,49 @@ func (r *organizerRepository) List(ctx context.Context, filter repositories.Orga
 		Total:      totalCount,
 		TotalPages: totalPages,
 	}
-	
+
 	return organizers, pagination, nil
 }
 
 func (r *organizerRepository) Exists(ctx context.Context, id uuid.UUID) (bool, error) {
 	var exists bool
 	query := `SELECT EXISTS(SELECT 1 FROM organizers WHERE id = $1 AND is_active = true)`
-	
+
 	err := r.db.GetContext(ctx, &exists, query, id)
 	if err != nil {
 		return false, fmt.Errorf("failed to check organizer existence: %w", err)
 	}
-	
+
 	return exists, nil
 }
 
 func (r *organizerRepository) ExistsBySlug(ctx context.Context, slug string) (bool, error) {
 	var exists bool
 	query := `SELECT EXISTS(SELECT 1 FROM organizers WHERE slug = $1 AND is_active = true)`
-	
+
 	err := r.db.GetContext(ctx, &exists, query, slug)
 	if err != nil {
 		return false, fmt.Errorf("failed to check organizer slug existence: %w", err)
 	}
-	
+
 	return exists, nil
 }
 
 func (r *organizerRepository) ExistsByEmail(ctx context.Context, email string) (bool, error) {
 	var exists bool
 	query := `SELECT EXISTS(SELECT 1 FROM organizers WHERE email = $1 AND is_active = true)`
-	
+
 	err := r.db.GetContext(ctx, &exists, query, email)
 	if err != nil {
 		return false, fmt.Errorf("failed to check organizer email existence: %w", err)
 	}
-	
+
 	return exists, nil
 }
 
 func (r *organizerRepository) GetStats(ctx context.Context, organizerID uuid.UUID) (*repositories.OrganizerStats, error) {
 	var stats repositories.OrganizerStats
-	
+
 	query := `
 		SELECT 
 			$1 as organizer_id,
@@ -358,11 +358,11 @@ func (r *organizerRepository) GetStats(ctx context.Context, organizerID uuid.UUI
 		LEFT JOIN tickets t ON o.id = t.order_id
 		WHERE org.id = $1 AND org.is_active = true
 		GROUP BY org.id`
-	
+
 	err := r.db.GetContext(ctx, &stats, query, organizerID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get organizer stats: %w", err)
 	}
-	
+
 	return &stats, nil
 }

@@ -1,9 +1,9 @@
 package middleware
 
 import (
-	"log"
 	"context"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -39,7 +39,7 @@ func RequestID() gin.HandlerFunc {
 		if requestID == "" {
 			requestID = uuid.New().String()
 		}
-		
+
 		c.Header("X-Request-ID", requestID)
 		c.Set("request_id", requestID)
 		c.Next()
@@ -50,11 +50,11 @@ func RequestID() gin.HandlerFunc {
 func RateLimit() gin.HandlerFunc {
 	// Create a rate limiter: 100 requests per minute
 	limiter := rate.NewLimiter(rate.Every(time.Minute/100), 100)
-	
+
 	return func(c *gin.Context) {
 		if !limiter.Allow() {
 			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error": "Rate limit exceeded",
+				"error":       "Rate limit exceeded",
 				"retry_after": "60s",
 			})
 			c.Abort()
@@ -167,14 +167,14 @@ func extractClientIP(c *gin.Context) string {
 func ErrorHandler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Next()
-		
+
 		// Handle any errors that occurred during request processing
 		if len(c.Errors) > 0 {
 			err := c.Errors.Last()
-			
+
 			// Log the error
 			log.Printf("warn: request error err=%v", err.Err)
-			
+
 			// Return appropriate error response
 			switch err.Type {
 			case gin.ErrorTypePublic:
@@ -194,19 +194,19 @@ func ErrorHandler() gin.HandlerFunc {
 func CORS() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
-		
+
 		// Allow all origins for development
 		// In production, you should restrict this to your frontend domains
 		c.Header("Access-Control-Allow-Origin", origin)
 		c.Header("Access-Control-Allow-Credentials", "true")
 		c.Header("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With")
 		c.Header("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE, PATCH")
-		
+
 		if c.Request.Method == "OPTIONS" {
 			c.AbortWithStatus(http.StatusNoContent)
 			return
 		}
-		
+
 		c.Next()
 	}
 }
@@ -229,7 +229,7 @@ func Timeout(timeout time.Duration) gin.HandlerFunc {
 		// Set a timeout for the request context
 		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 		defer cancel()
-		
+
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
@@ -244,4 +244,3 @@ func Recovery() gin.HandlerFunc {
 		c.AbortWithStatus(http.StatusInternalServerError)
 	})
 }
-

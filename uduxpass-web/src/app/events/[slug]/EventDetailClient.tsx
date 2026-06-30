@@ -24,6 +24,7 @@ interface TicketTier {
   min_purchase: number;
   max_purchase: number;
   sort_order: number;
+  seating_type?: string; // "assigned" => seats auto-allocated; else general admission
 }
 
 interface Event {
@@ -44,6 +45,7 @@ interface Event {
   tiers: TicketTier[];
   has_livestream?: boolean;
   livestream_url?: string;
+  seating_chart_url?: string;
 }
 
 // ── Mock ─────────────────────────────────────────────────────────────────────
@@ -326,6 +328,20 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
               </Card>
             </motion.div>
 
+            {/* Seating chart — static venue image for orientation (assigned-seating events) */}
+            {event.seating_chart_url && (
+              <motion.div variants={staggerItem}>
+                <Card>
+                  <h2 className="font-bold text-lg mb-3">Seating Chart</h2>
+                  <div className="relative w-full overflow-hidden rounded-xl border border-[var(--color-border)]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={event.seating_chart_url} alt={`${event.name} seating chart`} className="w-full h-auto" />
+                  </div>
+                  <p className="mt-2 text-xs text-[var(--color-text-muted)]">Seats are assigned automatically at checkout. This chart is for orientation.</p>
+                </Card>
+              </motion.div>
+            )}
+
             {/* Livestream CTA — deep-links to uduxConcerts.com for remote viewers */}
             {event.has_livestream && event.livestream_url && (
               <motion.div variants={staggerItem}>
@@ -381,6 +397,11 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                             <TierStatusBadge tier={tier} />
                           </div>
                           <p className="text-sm text-[var(--color-text-muted)] mb-2">{tier.description}</p>
+                          {tier.seating_type === "assigned" && (
+                            <div className="inline-flex items-center gap-1.5 mb-2 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--color-accent-500)]/12 text-[var(--color-accent-700)] border border-[var(--color-accent-500)]/25">
+                              🎟️ Reserved seating — your seat is assigned automatically
+                            </div>
+                          )}
                           <div className="text-xl font-black text-[var(--color-primary)]">
                             {formatCurrency(tier.price)}
                           </div>

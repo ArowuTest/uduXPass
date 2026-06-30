@@ -17,18 +17,21 @@ const (
 
 // Ticket represents individual tickets generated from paid orders
 type Ticket struct {
-	ID              uuid.UUID     `json:"id" db:"id"`
-	OrderLineID     uuid.UUID     `json:"order_line_id" db:"order_line_id"`
-	OrderID         uuid.UUID     `json:"order_id,omitempty" db:"order_id"`  // set when generating tickets
-	EventID         uuid.UUID     `json:"event_id,omitempty" db:"event_id"`  // populated via JOIN in GetBySerialNumber
-	SerialNumber    string        `json:"serial_number" db:"serial_number"`
-	QRCodeData      string        `json:"qr_code_data" db:"qr_code_data"`
-	QRCodeImageURL  *string       `json:"qr_code_image_url,omitempty" db:"qr_code_image_url"`
-	Status          TicketStatus  `json:"status" db:"status"`
-	RedeemedAt      *time.Time    `json:"redeemed_at,omitempty" db:"redeemed_at"`
-	RedeemedBy      *string       `json:"redeemed_by,omitempty" db:"redeemed_by"`
-	CreatedAt       time.Time     `json:"created_at" db:"created_at"`
-	UpdatedAt       time.Time     `json:"updated_at" db:"updated_at"`
+	ID             uuid.UUID    `json:"id" db:"id"`
+	OrderLineID    uuid.UUID    `json:"order_line_id" db:"order_line_id"`
+	OrderID        uuid.UUID    `json:"order_id,omitempty" db:"order_id"` // set when generating tickets
+	EventID        uuid.UUID    `json:"event_id,omitempty" db:"event_id"` // populated via JOIN in GetBySerialNumber
+	SerialNumber   string       `json:"serial_number" db:"serial_number"`
+	QRCodeData     string       `json:"qr_code_data" db:"qr_code_data"`
+	QRCodeImageURL *string      `json:"qr_code_image_url,omitempty" db:"qr_code_image_url"`
+	Status         TicketStatus `json:"status" db:"status"`
+	RedeemedAt     *time.Time   `json:"redeemed_at,omitempty" db:"redeemed_at"`
+	RedeemedBy     *string      `json:"redeemed_by,omitempty" db:"redeemed_by"`
+	// Assigned seating — null for general-admission tickets (GA flow unaffected).
+	SeatID    *uuid.UUID `json:"seat_id,omitempty" db:"seat_id"`
+	SeatLabel *string    `json:"seat_label,omitempty" db:"seat_label"`
+	CreatedAt time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at" db:"updated_at"`
 	// Enrichment fields — populated via JOIN in List/GetByUser queries
 	EventName         *string    `json:"event_name,omitempty" db:"event_name"`
 	EventDate         *time.Time `json:"event_date,omitempty" db:"event_date"`
@@ -66,7 +69,7 @@ func (t *Ticket) Validate() error {
 	if len(t.SerialNumber) > 50 {
 		return NewValidationError("serial_number", "serial number must be 50 characters or less")
 	}
-	
+
 	// Validate redemption data consistency
 	if t.Status == TicketStatusRedeemed {
 		if t.RedeemedAt == nil {
@@ -83,7 +86,7 @@ func (t *Ticket) Validate() error {
 			return NewValidationError("redeemed_by", "non-redeemed tickets cannot have redeemer information")
 		}
 	}
-	
+
 	return nil
 }
 
@@ -92,7 +95,7 @@ func (t *Ticket) Redeem(redeemedBy string) error {
 	if t.Status != TicketStatusActive {
 		return NewBusinessRuleError("business_rule", "only active tickets can be redeemed", nil)
 	}
-	
+
 	now := time.Now()
 	t.Status = TicketStatusRedeemed
 	t.RedeemedAt = &now
@@ -106,7 +109,7 @@ func (t *Ticket) Void() error {
 	if t.Status == TicketStatusRedeemed {
 		return NewBusinessRuleError("business_rule", "redeemed tickets cannot be voided", nil)
 	}
-	
+
 	t.Status = TicketStatusVoided
 	t.UpdatedAt = time.Now()
 	return nil
@@ -117,7 +120,7 @@ func (t *Ticket) Reactivate() error {
 	if t.Status != TicketStatusVoided {
 		return NewBusinessRuleError("business_rule", "only voided tickets can be reactivated", nil)
 	}
-	
+
 	t.Status = TicketStatusActive
 	t.UpdatedAt = time.Now()
 	return nil
@@ -159,17 +162,17 @@ func (t *Ticket) GetRedeemedDuration() *time.Duration {
 
 // Payment represents payment transaction tracking
 type Payment struct {
-	ID                      uuid.UUID              `json:"id" db:"id"`
-	OrderID                 uuid.UUID              `json:"order_id" db:"order_id"`
-	Provider                PaymentMethod          `json:"provider" db:"provider"`
-	ProviderTransactionID   *string                `json:"provider_transaction_id,omitempty" db:"provider_transaction_id"`
-	Amount                  float64                `json:"amount" db:"amount"`
-	Currency                string                 `json:"currency" db:"currency"`
-	Status                  PaymentStatus          `json:"status" db:"status"`
-	ProviderResponse        JSONB `json:"provider_response" db:"provider_response"`
-	WebhookReceivedAt       *time.Time             `json:"webhook_received_at,omitempty" db:"webhook_received_at"`
-	CreatedAt               time.Time              `json:"created_at" db:"created_at"`
-	UpdatedAt               time.Time              `json:"updated_at" db:"updated_at"`
+	ID                    uuid.UUID     `json:"id" db:"id"`
+	OrderID               uuid.UUID     `json:"order_id" db:"order_id"`
+	Provider              PaymentMethod `json:"provider" db:"provider"`
+	ProviderTransactionID *string       `json:"provider_transaction_id,omitempty" db:"provider_transaction_id"`
+	Amount                float64       `json:"amount" db:"amount"`
+	Currency              string        `json:"currency" db:"currency"`
+	Status                PaymentStatus `json:"status" db:"status"`
+	ProviderResponse      JSONB         `json:"provider_response" db:"provider_response"`
+	WebhookReceivedAt     *time.Time    `json:"webhook_received_at,omitempty" db:"webhook_received_at"`
+	CreatedAt             time.Time     `json:"created_at" db:"created_at"`
+	UpdatedAt             time.Time     `json:"updated_at" db:"updated_at"`
 }
 
 // PaymentStatus represents the status of a payment
@@ -299,4 +302,3 @@ func (p *Payment) IsFailed() bool {
 func (p *Payment) CanBeRefunded() bool {
 	return p.Status == PaymentStatusCompleted
 }
-

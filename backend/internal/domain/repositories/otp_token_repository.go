@@ -91,10 +91,10 @@ type OTPTokenRepository interface {
 
 // OTPTokenStats represents statistics about OTP tokens
 type OTPTokenStats struct {
-	TotalTokens    int `json:"total_tokens"`
-	PendingTokens  int `json:"pending_tokens"`
-	UsedTokens     int `json:"used_tokens"`
-	ExpiredTokens  int `json:"expired_tokens"`
+	TotalTokens     int `json:"total_tokens"`
+	PendingTokens   int `json:"pending_tokens"`
+	UsedTokens      int `json:"used_tokens"`
+	ExpiredTokens   int `json:"expired_tokens"`
 	CancelledTokens int `json:"cancelled_tokens"`
 }
 
@@ -105,31 +105,31 @@ func NewOTPToken(phone string, code string, purpose entities.OTPPurpose, expiryD
 
 // OTP Purpose constants for easy access
 const (
-	OTPPurposeLogin            = entities.OTPPurposeLogin
-	OTPPurposeRegistration     = entities.OTPPurposeRegistration
-	OTPPurposePasswordReset    = entities.OTPPurposePasswordReset
-	OTPPurposePhoneVerification = entities.OTPPurposePhoneVerification
-	OTPPurposeEmailVerification = entities.OTPPurposeEmailVerification
+	OTPPurposeLogin               = entities.OTPPurposeLogin
+	OTPPurposeRegistration        = entities.OTPPurposeRegistration
+	OTPPurposePasswordReset       = entities.OTPPurposePasswordReset
+	OTPPurposePhoneVerification   = entities.OTPPurposePhoneVerification
+	OTPPurposeEmailVerification   = entities.OTPPurposeEmailVerification
 	OTPPurposePaymentVerification = entities.OTPPurposePaymentVerification
 )
 
 // OTPTokenFilter represents filtering options for OTP tokens
 type OTPTokenFilter struct {
-	Phone       *string                `json:"phone,omitempty"`
-	Email       *string                `json:"email,omitempty"`
-	Identifier  *string                `json:"identifier,omitempty"`
-	Purpose     *entities.OTPPurpose   `json:"purpose,omitempty"`
-	Status      *entities.OTPStatus    `json:"status,omitempty"`
-	IsUsed      *bool                  `json:"is_used,omitempty"`
-	ExpiredOnly *bool                  `json:"expired_only,omitempty"`
-	ActiveOnly  *bool                  `json:"active_only,omitempty"`
-	CreatedAt   *time.Time             `json:"created_at,omitempty"`
-	CreatedFrom *time.Time             `json:"created_from,omitempty"`
-	CreatedTo   *time.Time             `json:"created_to,omitempty"`
-	ExpiresAt   *time.Time             `json:"expires_at,omitempty"`
-	ExpiresFrom *time.Time             `json:"expires_from,omitempty"`
-	ExpiresTo   *time.Time             `json:"expires_to,omitempty"`
-	
+	Phone       *string              `json:"phone,omitempty"`
+	Email       *string              `json:"email,omitempty"`
+	Identifier  *string              `json:"identifier,omitempty"`
+	Purpose     *entities.OTPPurpose `json:"purpose,omitempty"`
+	Status      *entities.OTPStatus  `json:"status,omitempty"`
+	IsUsed      *bool                `json:"is_used,omitempty"`
+	ExpiredOnly *bool                `json:"expired_only,omitempty"`
+	ActiveOnly  *bool                `json:"active_only,omitempty"`
+	CreatedAt   *time.Time           `json:"created_at,omitempty"`
+	CreatedFrom *time.Time           `json:"created_from,omitempty"`
+	CreatedTo   *time.Time           `json:"created_to,omitempty"`
+	ExpiresAt   *time.Time           `json:"expires_at,omitempty"`
+	ExpiresFrom *time.Time           `json:"expires_from,omitempty"`
+	ExpiresTo   *time.Time           `json:"expires_to,omitempty"`
+
 	// Pagination and sorting
 	Page      *int    `json:"page,omitempty"`
 	Limit     *int    `json:"limit,omitempty"`
@@ -139,9 +139,8 @@ type OTPTokenFilter struct {
 
 // OTPValidationResult represents the result of OTP validation
 type OTPValidationResult struct {
-	Valid     bool                `json:"valid"`
-	Token     *entities.OTPToken  `json:"token,omitempty"`
-	Error     string              `json:"error,omitempty"`
-	Attempts  int                 `json:"attempts"`
+	Valid    bool               `json:"valid"`
+	Token    *entities.OTPToken `json:"token,omitempty"`
+	Error    string             `json:"error,omitempty"`
+	Attempts int                `json:"attempts"`
 }
-

@@ -14,7 +14,7 @@ import { authApi, ordersApi, paymentsApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
 
-interface TicketItem { id: string; serial_number: string; tier_name: string; price: number; }
+interface TicketItem { id: string; serial_number: string; tier_name: string; seat_label?: string; price: number; }
 interface OrderData {
   id: string; code: string; event_name: string; event_date: string;
   event_venue: string; total_amount: number; tickets: TicketItem[];
@@ -133,7 +133,7 @@ function OrderConfirmationInner() {
                 <Link key={t.id} href={`/tickets/${t.id}`}
                   className="flex items-center justify-between p-3 rounded-xl bg-[var(--color-surface-2)] hover:bg-[var(--color-surface-3)] transition-colors group">
                   <div>
-                    <div className="text-sm font-medium">{t.tier_name}</div>
+                    <div className="text-sm font-medium">{t.tier_name}{t.seat_label ? ` · Seat ${t.seat_label}` : ""}</div>
                     <div className="text-xs text-[var(--color-text-muted)] font-mono">{t.serial_number}</div>
                   </div>
                   <div className="flex items-center gap-2 text-[var(--color-text-muted)]">

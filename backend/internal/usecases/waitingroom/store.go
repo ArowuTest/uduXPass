@@ -100,8 +100,8 @@ func (s *redisStore) Advance(ctx context.Context, event string, rate int64) erro
 // ── In-memory backend (single instance / dev) ───────────────────────────────────
 
 type memEvent struct {
-	order    []string         // FIFO member ids
-	index    map[string]int   // id -> position
+	order    []string       // FIFO member ids
+	index    map[string]int // id -> position
 	admitted int64
 	lastTick int64
 }

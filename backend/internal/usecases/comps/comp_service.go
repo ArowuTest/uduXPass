@@ -38,13 +38,13 @@ type PhoneNormalizer func(string) string
 
 // CompService issues complimentary tickets.
 type CompService struct {
-	eventRepo   repositories.EventRepository
-	tierRepo    repositories.TicketTierRepository
-	unitOfWork  repositories.UnitOfWork
-	signer      *ticketjwt.Signer
-	qr          *qrcode.Generator
-	sms         SMSNotifier
-	normalize   PhoneNormalizer
+	eventRepo  repositories.EventRepository
+	tierRepo   repositories.TicketTierRepository
+	unitOfWork repositories.UnitOfWork
+	signer     *ticketjwt.Signer
+	qr         *qrcode.Generator
+	sms        SMSNotifier
+	normalize  PhoneNormalizer
 }
 
 // NewCompService creates a complimentary-ticket service.
@@ -84,11 +84,11 @@ type PhoneResult struct {
 
 // AllocateResponse aggregates the outcome of a bulk allocation.
 type AllocateResponse struct {
-	Total    int           `json:"total"`
-	Issued   int           `json:"issued"`
-	Skipped  int           `json:"skipped"`
-	Failed   int           `json:"failed"`
-	Results  []PhoneResult `json:"results"`
+	Total   int           `json:"total"`
+	Issued  int           `json:"issued"`
+	Skipped int           `json:"skipped"`
+	Failed  int           `json:"failed"`
+	Results []PhoneResult `json:"results"`
 }
 
 // AllocateFreeTickets issues one comp ticket per unique MSISDN for the given
@@ -222,6 +222,17 @@ func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, ti
 	ticket.OrderID = order.ID
 	if img, qrErr := s.qr.GenerateQRCodeBase64(qrData); qrErr == nil {
 		ticket.QRCodeImageURL = &img
+	}
+	// Assigned seating: give the comp a real seat too (owner-approved). GA comps skip this.
+	if compTier, terr := tx.TicketTiers().GetByID(txc, tierID); terr == nil && compTier != nil && compTier.SeatingType == entities.SeatingTypeAssigned {
+		seats, serr := tx.Seats().AllocateSeats(txc, tierID, order.ID, 1)
+		if serr != nil || len(seats) == 0 {
+			return "failed", "no seat available for assigned tier"
+		}
+		seatID := seats[0].ID
+		seatLabel := seats[0].Label
+		ticket.SeatID = &seatID
+		ticket.SeatLabel = &seatLabel
 	}
 	if err := tx.Tickets().Create(txc, ticket); err != nil {
 		return "failed", "could not create ticket"

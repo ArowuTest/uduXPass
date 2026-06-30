@@ -20,8 +20,8 @@ func NewTicketPDFGenerator() *TicketPDFGenerator {
 // TicketData contains all information needed to generate a ticket PDF
 type TicketData struct {
 	TicketID      string
-	QRCode        string    // JWT content encoded in the QR image
-	SerialNumber  string    // human-readable ref printed below the QR
+	QRCode        string // JWT content encoded in the QR image
+	SerialNumber  string // human-readable ref printed below the QR
 	EventName     string
 	EventDate     time.Time
 	VenueName     string
@@ -67,7 +67,7 @@ func (g *TicketPDFGenerator) GenerateTicketPDF(ticket TicketData) ([]byte, error
 	qrSize := 60.0
 	pageWidth := 210.0 // A4 width
 	qrX := (pageWidth - qrSize) / 2
-	
+
 	// Register QR code image
 	imageOpts := gofpdf.ImageOptions{
 		ImageType: "PNG",
@@ -128,20 +128,20 @@ func (g *TicketPDFGenerator) GenerateTicketPDF(ticket TicketData) ([]byte, error
 	pdf.SetFillColor(255, 248, 220) // Light yellow
 	pdf.SetDrawColor(255, 193, 7)   // Yellow border
 	pdf.Rect(20, pdf.GetY(), 170, 25, "FD")
-	
+
 	currentY := pdf.GetY()
 	pdf.SetY(currentY + 3)
 	pdf.SetX(25)
-	
+
 	pdf.SetFont("Arial", "B", 10)
 	pdf.SetTextColor(0, 0, 0)
 	pdf.CellFormat(0, 5, "Important Information", "", 1, "L", false, 0, "")
 	pdf.SetX(25)
-	
+
 	pdf.SetFont("Arial", "", 9)
 	pdf.SetTextColor(60, 60, 60)
 	pdf.MultiCell(160, 4, "• Present this ticket (printed or on mobile) at the venue entrance\n• QR code will be scanned for entry validation\n• Each ticket is valid for one entry only\n• Ticket is non-transferable and non-refundable", "", "L", false)
-	
+
 	pdf.SetY(currentY + 25)
 	pdf.Ln(10)
 
@@ -167,7 +167,7 @@ func (g *TicketPDFGenerator) addInfoRow(pdf *gofpdf.Fpdf, label, value string) {
 	pdf.SetFont("Arial", "B", 10)
 	pdf.SetTextColor(100, 100, 100)
 	pdf.CellFormat(45, 6, label, "", 0, "L", false, 0, "")
-	
+
 	pdf.SetFont("Arial", "", 10)
 	pdf.SetTextColor(0, 0, 0)
 	pdf.CellFormat(0, 6, value, "", 1, "L", false, 0, "")

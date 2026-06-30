@@ -45,13 +45,13 @@ func (r *adminUserRepository) Create(ctx context.Context, admin *entities.AdminU
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
 		)`
-	
+
 	_, err := r.db.ExecContext(ctx, query,
 		admin.ID, admin.Email, admin.PasswordHash, admin.FirstName, admin.LastName,
 		admin.Role, pq.Array(admin.Permissions), admin.IsActive, admin.TwoFactorEnabled,
 		admin.LoginAttempts, admin.CreatedAt, admin.UpdatedAt,
 	)
-	
+
 	if err != nil {
 		if pqErr, ok := err.(*pq.Error); ok {
 			switch pqErr.Code {
@@ -63,7 +63,7 @@ func (r *adminUserRepository) Create(ctx context.Context, admin *entities.AdminU
 		}
 		return fmt.Errorf("failed to create admin user: %w", err)
 	}
-	
+
 	return nil
 }
 
@@ -75,17 +75,17 @@ func (r *adminUserRepository) GetByID(ctx context.Context, id uuid.UUID) (*entit
 			   login_attempts, locked_until, last_login, created_at, updated_at
 		FROM admin_users
 		WHERE id = $1`
-	
+
 	admin := &entities.AdminUser{}
 	err := r.db.QueryRowxContext(ctx, query, id).StructScan(admin)
-	
+
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, entities.ErrAdminUserNotFound
 		}
 		return nil, fmt.Errorf("failed to get admin user by ID: %w", err)
 	}
-	
+
 	return admin, nil
 }
 
@@ -97,17 +97,17 @@ func (r *adminUserRepository) GetByEmail(ctx context.Context, email string) (*en
 			   login_attempts, locked_until, last_login, created_at, updated_at
 		FROM admin_users
 		WHERE email = $1`
-	
+
 	admin := &entities.AdminUser{}
 	err := r.db.QueryRowxContext(ctx, query, email).StructScan(admin)
-	
+
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, entities.ErrAdminUserNotFound
 		}
 		return nil, fmt.Errorf("failed to get admin user by email: %w", err)
 	}
-	
+
 	return admin, nil
 }
 
@@ -120,50 +120,50 @@ func (r *adminUserRepository) Update(ctx context.Context, admin *entities.AdminU
 			two_factor_secret = $10, failed_login_attempts = $11, login_attempts = $12,
 			locked_until = $13, last_login = $14, last_login_at = $15, updated_at = $16
 		WHERE id = $1`
-	
+
 	admin.UpdatedAt = time.Now().UTC()
-	
+
 	result, err := r.db.ExecContext(ctx, query,
 		admin.ID, admin.Email, admin.PasswordHash, admin.FirstName, admin.LastName,
 		admin.Role, pq.Array(admin.Permissions), admin.IsActive, admin.TwoFactorEnabled,
 		admin.TwoFactorSecret, admin.LoginAttempts,
 		admin.LockedUntil, admin.LastLogin, admin.UpdatedAt,
 	)
-	
+
 	if err != nil {
 		return fmt.Errorf("failed to update admin user: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrAdminUserNotFound
 	}
-	
+
 	return nil
 }
 
 // Delete deletes an admin user
 func (r *adminUserRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	query := `DELETE FROM admin_users WHERE id = $1`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to delete admin user: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrAdminUserNotFound
 	}
-	
+
 	return nil
 }
 
@@ -176,16 +176,16 @@ func (r *adminUserRepository) List(ctx context.Context, limit, offset int) ([]*e
 			FROM admin_users
 			ORDER BY created_at DESC
 			LIMIT $1 OFFSET $2`
-	
+
 	var admins []*entities.AdminUser
 	err := r.db.SelectContext(ctx, &admins, query, limit, offset)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list admin users: %w", err)
-		}
-		
-		return admins, nil
+	if err != nil {
+		return nil, fmt.Errorf("failed to list admin users: %w", err)
 	}
-	
+
+	return admins, nil
+}
+
 // ListWithFilter lists admin users using a fully-populated AdminUserFilter.
 // Supports filtering by role, status (is_active / locked), email (ILIKE), free-text search,
 // sorting (created_at, email, first_name, last_name, role — defaulting to created_at DESC),
@@ -341,12 +341,12 @@ func (r *adminUserRepository) CountWithFilter(ctx context.Context, filter reposi
 func (r *adminUserRepository) Count(ctx context.Context) (int64, error) {
 	var count int64
 	query := `SELECT COUNT(*) FROM admin_users`
-	
+
 	err := r.db.QueryRowxContext(ctx, query).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("failed to count admin users: %w", err)
 	}
-	
+
 	return count, nil
 }
 
@@ -356,11 +356,11 @@ func (r *adminUserRepository) ValidateCredentials(ctx context.Context, email, pa
 	if err != nil {
 		return nil, err
 	}
-	
+
 	if admin.PasswordHash != passwordHash {
 		return nil, entities.ErrInvalidCredentials
 	}
-	
+
 	return admin, nil
 }
 
@@ -376,7 +376,7 @@ func (r *adminUserRepository) RecordLoginAttempt(ctx context.Context, email stri
 			END,
 			updated_at = NOW()
 		WHERE email = $1`
-	
+
 	_, err := r.db.ExecContext(ctx, query, email)
 	return err
 }
@@ -391,7 +391,7 @@ func (r *adminUserRepository) RecordSuccessfulLogin(ctx context.Context, id uuid
 			locked_until = NULL,
 			updated_at = NOW()
 		WHERE id = $1`
-	
+
 	_, err := r.db.ExecContext(ctx, query, id)
 	return err
 }
@@ -404,7 +404,7 @@ func (r *adminUserRepository) UnlockAccount(ctx context.Context, id uuid.UUID) e
 			locked_until = NULL,
 			updated_at = NOW()
 		WHERE id = $1`
-	
+
 	_, err := r.db.ExecContext(ctx, query, id)
 	return err
 }
@@ -417,7 +417,7 @@ func (r *adminUserRepository) UpdateRole(ctx context.Context, id uuid.UUID, role
 			permissions = $3,
 			updated_at = NOW()
 		WHERE id = $1`
-	
+
 	permissions := entities.GetRolePermissions(role)
 	_, err := r.db.ExecContext(ctx, query, id, role, pq.Array(permissions))
 	return err
@@ -430,7 +430,7 @@ func (r *adminUserRepository) UpdatePermissions(ctx context.Context, id uuid.UUI
 		SET permissions = $2,
 			updated_at = NOW()
 		WHERE id = $1`
-	
+
 	_, err := r.db.ExecContext(ctx, query, id, pq.Array(permissions))
 	return err
 }
@@ -448,7 +448,7 @@ func (r *adminUserRepository) EnableTwoFactor(ctx context.Context, id uuid.UUID,
 			two_factor_secret = $2,
 			updated_at = NOW()
 		WHERE id = $1`
-	
+
 	_, err := r.db.ExecContext(ctx, query, id, secret)
 	return err
 }
@@ -461,7 +461,7 @@ func (r *adminUserRepository) DisableTwoFactor(ctx context.Context, id uuid.UUID
 			two_factor_secret = NULL,
 			updated_at = NOW()
 		WHERE id = $1`
-	
+
 	_, err := r.db.ExecContext(ctx, query, id)
 	return err
 }
@@ -469,13 +469,13 @@ func (r *adminUserRepository) DisableTwoFactor(ctx context.Context, id uuid.UUID
 // GetTwoFactorSecret gets the two-factor secret for an admin
 func (r *adminUserRepository) GetTwoFactorSecret(ctx context.Context, id uuid.UUID) (string, error) {
 	query := `SELECT two_factor_secret FROM admin_users WHERE id = $1`
-	
+
 	var secret sql.NullString
 	err := r.db.QueryRowxContext(ctx, query, id).Scan(&secret)
 	if err != nil {
 		return "", err
 	}
-	
+
 	return secret.String, nil
 }
 
@@ -488,13 +488,13 @@ func (r *adminUserRepository) GetRecentLogins(ctx context.Context, since time.Ti
 		FROM admin_users
 		WHERE last_login >= $1
 		ORDER BY last_login DESC`
-	
+
 	rows, err := r.db.QueryxContext(ctx, query, since)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get recent logins: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	
+
 	var admins []*entities.AdminUser
 	for rows.Next() {
 		admin := &entities.AdminUser{}
@@ -503,7 +503,7 @@ func (r *adminUserRepository) GetRecentLogins(ctx context.Context, since time.Ti
 		}
 		admins = append(admins, admin)
 	}
-	
+
 	return admins, nil
 }
 
@@ -516,13 +516,13 @@ func (r *adminUserRepository) GetLockedAccounts(ctx context.Context) ([]*entitie
 		FROM admin_users
 		WHERE locked_until > NOW()
 		ORDER BY locked_until DESC`
-	
+
 	rows, err := r.db.QueryxContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get locked accounts: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	
+
 	var admins []*entities.AdminUser
 	for rows.Next() {
 		admin := &entities.AdminUser{}
@@ -531,7 +531,7 @@ func (r *adminUserRepository) GetLockedAccounts(ctx context.Context) ([]*entitie
 		}
 		admins = append(admins, admin)
 	}
-	
+
 	return admins, nil
 }
 
@@ -546,25 +546,25 @@ func (r *adminUserRepository) GetStats(ctx context.Context) (*repositories.Admin
 			COUNT(*) FILTER (WHERE two_factor_enabled = true) as two_factor_enabled,
 			COUNT(*) FILTER (WHERE last_login >= NOW() - INTERVAL '24 hours') as recent_logins
 		FROM admin_users`
-	
+
 	stats := &repositories.AdminUserStats{}
 	err := r.db.QueryRowxContext(ctx, query).StructScan(stats)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get admin user stats: %w", err)
 	}
-	
+
 	// Get role statistics
 	roleQuery := `
 		SELECT role, COUNT(*) as count
 		FROM admin_users
 		GROUP BY role`
-	
+
 	rows, err := r.db.QueryxContext(ctx, roleQuery)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get role stats: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	
+
 	stats.AdminsByRole = make(map[entities.AdminRole]int64)
 	for rows.Next() {
 		var role entities.AdminRole
@@ -574,7 +574,7 @@ func (r *adminUserRepository) GetStats(ctx context.Context) (*repositories.Admin
 		}
 		stats.AdminsByRole[role] = count
 	}
-	
+
 	return stats, nil
 }
 
@@ -590,15 +590,15 @@ func (r *adminUserRepository) BulkUpdateStatus(ctx context.Context, ids []uuid.U
 	if len(ids) == 0 {
 		return nil
 	}
-	
+
 	// Convert AdminStatus to boolean for database
 	isActive := status == entities.AdminStatusActive
-	
+
 	query := `
 		UPDATE admin_users 
 		SET is_active = $1, updated_at = NOW()
 		WHERE id = ANY($2)`
-	
+
 	_, err := r.db.ExecContext(ctx, query, isActive, pq.Array(ids))
 	return err
 }
@@ -608,14 +608,14 @@ func (r *adminUserRepository) BulkUnlock(ctx context.Context, ids []uuid.UUID) e
 	if len(ids) == 0 {
 		return nil
 	}
-	
+
 	query := `
 		UPDATE admin_users 
 		SET failed_login_attempts = 0,
 			locked_until = NULL,
 			updated_at = NOW()
 		WHERE id = ANY($1)`
-	
+
 	_, err := r.db.ExecContext(ctx, query, pq.Array(ids))
 	return err
 }
@@ -623,26 +623,26 @@ func (r *adminUserRepository) BulkUnlock(ctx context.Context, ids []uuid.UUID) e
 // ExistsByEmail checks if an admin user exists by email
 func (r *adminUserRepository) ExistsByEmail(ctx context.Context, email string) (bool, error) {
 	query := `SELECT EXISTS(SELECT 1 FROM admin_users WHERE email = $1)`
-	
+
 	var exists bool
 	err := r.db.QueryRowxContext(ctx, query, email).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("failed to check admin user existence by email: %w", err)
 	}
-	
+
 	return exists, nil
 }
 
 // ExistsByID checks if an admin user exists by ID
 func (r *adminUserRepository) ExistsByID(ctx context.Context, id uuid.UUID) (bool, error) {
 	query := `SELECT EXISTS(SELECT 1 FROM admin_users WHERE id = $1)`
-	
+
 	var exists bool
 	err := r.db.QueryRowxContext(ctx, query, id).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("failed to check admin user existence by ID: %w", err)
 	}
-	
+
 	return exists, nil
 }
 
@@ -652,52 +652,50 @@ func (r *adminUserRepository) Activate(ctx context.Context, id uuid.UUID) error 
 		UPDATE admin_users 
 		SET status = 'active', updated_at = NOW()
 		WHERE id = $1`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to activate admin user: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrAdminUserNotFound
 	}
-	
+
 	return nil
 }
-
 
 // BulkDelete deletes multiple admin users by their IDs
 func (r *adminUserRepository) BulkDelete(ctx context.Context, ids []uuid.UUID) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	
+
 	query := `DELETE FROM admin_users WHERE id = ANY($1)`
-	
+
 	_, err := r.db.ExecContext(ctx, query, pq.Array(ids))
 	if err != nil {
 		return fmt.Errorf("failed to bulk delete admin users: %w", err)
 	}
-	
+
 	return nil
 }
-
 
 // CountByRole counts admin users by role
 func (r *adminUserRepository) CountByRole(ctx context.Context, role entities.AdminRole) (int64, error) {
 	var count int64
 	query := `SELECT COUNT(*) FROM admin_users WHERE role = $1 AND is_active = true`
-	
+
 	err := r.db.QueryRowxContext(ctx, query, string(role)).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("failed to count admin users by role: %w", err)
 	}
-	
+
 	return count, nil
 }
 
@@ -705,7 +703,7 @@ func (r *adminUserRepository) CountByRole(ctx context.Context, role entities.Adm
 func (r *adminUserRepository) CountByStatus(ctx context.Context, status entities.AdminStatus) (int64, error) {
 	var count int64
 	var query string
-	
+
 	switch status {
 	case entities.AdminStatusActive:
 		query = `SELECT COUNT(*) FROM admin_users WHERE is_active = true AND is_active = true`
@@ -716,15 +714,14 @@ func (r *adminUserRepository) CountByStatus(ctx context.Context, status entities
 	default:
 		return 0, fmt.Errorf("unsupported admin status: %s", status)
 	}
-	
+
 	err := r.db.QueryRowxContext(ctx, query).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("failed to count admin users by status: %w", err)
 	}
-	
+
 	return count, nil
 }
-
 
 // Deactivate deactivates an admin user account
 func (r *adminUserRepository) Deactivate(ctx context.Context, id uuid.UUID) error {
@@ -733,38 +730,36 @@ func (r *adminUserRepository) Deactivate(ctx context.Context, id uuid.UUID) erro
 		SET is_active = false,
 			updated_at = NOW()
 		WHERE id = $1 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to deactivate admin user: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrAdminUserNotFound
 	}
-	
+
 	return nil
 }
-
 
 // GetActiveAdminsCount returns the count of active admin users
 func (r *adminUserRepository) GetActiveAdminsCount(ctx context.Context) (int64, error) {
 	var count int64
 	query := `SELECT COUNT(*) FROM admin_users WHERE is_active = true AND is_active = true`
-	
+
 	err := r.db.QueryRowContext(ctx, query).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get active admin count: %w", err)
 	}
-	
+
 	return count, nil
 }
-
 
 // GetAdminsByCreatedDate retrieves admin users created within a date range
 func (r *adminUserRepository) GetAdminsByCreatedDate(ctx context.Context, startDate, endDate time.Time) ([]*entities.AdminUser, error) {
@@ -776,16 +771,15 @@ func (r *adminUserRepository) GetAdminsByCreatedDate(ctx context.Context, startD
 		WHERE created_at >= $1 AND created_at <= $2 
 		  AND is_active = true
 		ORDER BY created_at DESC`
-	
+
 	var admins []*entities.AdminUser
 	err := r.db.SelectContext(ctx, &admins, query, startDate, endDate)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get admins by created date: %w", err)
 	}
-	
+
 	return admins, nil
 }
-
 
 // GetMostActiveAdmins retrieves the most active admin users
 func (r *adminUserRepository) GetMostActiveAdmins(ctx context.Context, limit int) ([]*entities.AdminUser, error) {
@@ -797,16 +791,15 @@ func (r *adminUserRepository) GetMostActiveAdmins(ctx context.Context, limit int
 		WHERE is_active = true AND is_active = true
 		ORDER BY last_login_at DESC NULLS LAST
 		LIMIT $1`
-	
+
 	var admins []*entities.AdminUser
 	err := r.db.SelectContext(ctx, &admins, query, limit)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get most active admins: %w", err)
 	}
-	
+
 	return admins, nil
 }
-
 
 // HasPermission checks if an admin user has a specific permission
 func (r *adminUserRepository) HasPermission(ctx context.Context, id uuid.UUID, permission entities.AdminPermission) (bool, error) {
@@ -814,7 +807,7 @@ func (r *adminUserRepository) HasPermission(ctx context.Context, id uuid.UUID, p
 		SELECT permissions 
 		FROM admin_users 
 		WHERE id = $1 AND is_active = true AND is_active = true`
-	
+
 	var permissions []entities.AdminPermission
 	err := r.db.GetContext(ctx, &permissions, query, id)
 	if err != nil {
@@ -823,17 +816,16 @@ func (r *adminUserRepository) HasPermission(ctx context.Context, id uuid.UUID, p
 		}
 		return false, fmt.Errorf("failed to check admin permission: %w", err)
 	}
-	
+
 	// Check if the permission exists in the permissions array
 	for _, p := range permissions {
 		if p == permission {
 			return true, nil
 		}
 	}
-	
+
 	return false, nil
 }
-
 
 // IncrementFailedAttempts increments the failed login attempts for an admin user
 func (r *adminUserRepository) IncrementFailedAttempts(ctx context.Context, id uuid.UUID) error {
@@ -842,24 +834,23 @@ func (r *adminUserRepository) IncrementFailedAttempts(ctx context.Context, id uu
 		SET failed_login_attempts = failed_login_attempts + 1,
 			updated_at = NOW()
 		WHERE id = $1 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to increment failed attempts: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrAdminUserNotFound
 	}
-	
+
 	return nil
 }
-
 
 // ListByRole lists admin users by role
 func (r *adminUserRepository) ListByRole(ctx context.Context, role entities.AdminRole, limit, offset int) ([]*entities.AdminUser, error) {
@@ -871,16 +862,15 @@ func (r *adminUserRepository) ListByRole(ctx context.Context, role entities.Admi
 		WHERE role = $1 AND is_active = true
 		ORDER BY created_at DESC
 		LIMIT $2 OFFSET $3`
-	
+
 	var admins []*entities.AdminUser
 	err := r.db.SelectContext(ctx, &admins, query, string(role), limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list admin users by role: %w", err)
 	}
-	
+
 	return admins, nil
 }
-
 
 // ListByStatus lists admin users by status
 func (r *adminUserRepository) ListByStatus(ctx context.Context, status entities.AdminStatus, limit, offset int) ([]*entities.AdminUser, error) {
@@ -892,16 +882,15 @@ func (r *adminUserRepository) ListByStatus(ctx context.Context, status entities.
 		WHERE status = $1 AND is_active = true
 		ORDER BY created_at DESC
 		LIMIT $2 OFFSET $3`
-	
+
 	var admins []*entities.AdminUser
 	err := r.db.SelectContext(ctx, &admins, query, string(status), limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list admin users by status: %w", err)
 	}
-	
+
 	return admins, nil
 }
-
 
 // LockAccount locks an admin user account until a specific time
 func (r *adminUserRepository) LockAccount(ctx context.Context, id uuid.UUID, lockUntil *time.Time) error {
@@ -910,24 +899,23 @@ func (r *adminUserRepository) LockAccount(ctx context.Context, id uuid.UUID, loc
 		SET locked_until = $2,
 			updated_at = NOW()
 		WHERE id = $1 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id, lockUntil)
 	if err != nil {
 		return fmt.Errorf("failed to lock admin account: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrAdminUserNotFound
 	}
-	
+
 	return nil
 }
-
 
 // LogLogin logs a login attempt for an admin user
 func (r *adminUserRepository) LogLogin(ctx context.Context, adminID uuid.UUID, ipAddress, userAgent string, success bool) error {
@@ -939,19 +927,18 @@ func (r *adminUserRepository) LogLogin(ctx context.Context, adminID uuid.UUID, i
 			SET last_login_at = NOW(),
 				updated_at = NOW()
 			WHERE id = $1 AND is_active = true`
-		
+
 		_, err := r.db.ExecContext(ctx, query, adminID)
 		if err != nil {
 			return fmt.Errorf("failed to log successful login: %w", err)
 		}
 	}
-	
+
 	// In a full implementation, this would also insert into admin_login_history table
 	// with ipAddress, userAgent, success status, etc.
-	
+
 	return nil
 }
-
 
 // ResetFailedAttempts resets the failed login attempts for an admin user
 func (r *adminUserRepository) ResetFailedAttempts(ctx context.Context, id uuid.UUID) error {
@@ -960,24 +947,23 @@ func (r *adminUserRepository) ResetFailedAttempts(ctx context.Context, id uuid.U
 		SET failed_login_attempts = 0,
 			updated_at = NOW()
 		WHERE id = $1 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to reset failed attempts: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrAdminUserNotFound
 	}
-	
+
 	return nil
 }
-
 
 // Search searches admin users by query string
 func (r *adminUserRepository) Search(ctx context.Context, query string, limit, offset int) ([]*entities.AdminUser, error) {
@@ -994,17 +980,16 @@ func (r *adminUserRepository) Search(ctx context.Context, query string, limit, o
 		) AND is_active = true
 		ORDER BY created_at DESC
 		LIMIT $2 OFFSET $3`
-	
+
 	searchPattern := "%" + query + "%"
 	var admins []*entities.AdminUser
 	err := r.db.SelectContext(ctx, &admins, searchQuery, searchPattern, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("failed to search admin users: %w", err)
 	}
-	
+
 	return admins, nil
 }
-
 
 // UpdateLastLogin updates the last login timestamp for an admin user
 func (r *adminUserRepository) UpdateLastLogin(ctx context.Context, id uuid.UUID) error {
@@ -1013,24 +998,23 @@ func (r *adminUserRepository) UpdateLastLogin(ctx context.Context, id uuid.UUID)
 		SET last_login_at = NOW(),
 			updated_at = NOW()
 		WHERE id = $1 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to update last login: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrAdminUserNotFound
 	}
-	
+
 	return nil
 }
-
 
 // UpdatePassword updates the password hash for an admin user
 func (r *adminUserRepository) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error {
@@ -1039,24 +1023,23 @@ func (r *adminUserRepository) UpdatePassword(ctx context.Context, id uuid.UUID, 
 		SET password_hash = $2,
 			updated_at = NOW()
 		WHERE id = $1 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id, passwordHash)
 	if err != nil {
 		return fmt.Errorf("failed to update password: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrAdminUserNotFound
 	}
-	
+
 	return nil
 }
-
 
 // UpdateStatus updates the status for an admin user
 func (r *adminUserRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status entities.AdminStatus) error {
@@ -1065,24 +1048,23 @@ func (r *adminUserRepository) UpdateStatus(ctx context.Context, id uuid.UUID, st
 		SET status = $2,
 			updated_at = NOW()
 		WHERE id = $1 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id, string(status))
 	if err != nil {
 		return fmt.Errorf("failed to update status: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrAdminUserNotFound
 	}
-	
+
 	return nil
 }
-
 
 // UpdateTwoFactorSecret updates the two-factor authentication secret for an admin user
 func (r *adminUserRepository) UpdateTwoFactorSecret(ctx context.Context, id uuid.UUID, secret string) error {
@@ -1091,21 +1073,20 @@ func (r *adminUserRepository) UpdateTwoFactorSecret(ctx context.Context, id uuid
 		SET two_factor_secret = $2,
 			updated_at = NOW()
 		WHERE id = $1 AND is_active = true`
-	
+
 	result, err := r.db.ExecContext(ctx, query, id, secret)
 	if err != nil {
 		return fmt.Errorf("failed to update two-factor secret: %w", err)
 	}
-	
+
 	rowsAffected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("failed to get rows affected: %w", err)
 	}
-	
+
 	if rowsAffected == 0 {
 		return entities.ErrAdminUserNotFound
 	}
-	
+
 	return nil
 }
-

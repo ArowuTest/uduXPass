@@ -10,9 +10,9 @@ import (
 type ScannerRole string
 
 const (
-	ScannerRoleOperator    ScannerRole = "scanner_operator"
-	ScannerRoleLead        ScannerRole = "lead_scanner"
-	ScannerRoleSupervisor  ScannerRole = "scanner_supervisor"
+	ScannerRoleOperator   ScannerRole = "scanner_operator"
+	ScannerRoleLead       ScannerRole = "lead_scanner"
+	ScannerRoleSupervisor ScannerRole = "scanner_supervisor"
 )
 
 // ScannerStatus represents scanner account status
@@ -29,31 +29,31 @@ const (
 type ScannerPermission string
 
 const (
-	ScannerPermissionScanTickets      ScannerPermission = "scan_tickets"
-	ScannerPermissionManualEntry      ScannerPermission = "manual_entry"
+	ScannerPermissionScanTickets       ScannerPermission = "scan_tickets"
+	ScannerPermissionManualEntry       ScannerPermission = "manual_entry"
 	ScannerPermissionEmergencyOverride ScannerPermission = "emergency_override"
-	ScannerPermissionBulkScan         ScannerPermission = "bulk_scan"
-	ScannerPermissionViewReports      ScannerPermission = "view_reports"
-	ScannerPermissionManageSettings   ScannerPermission = "manage_settings"
+	ScannerPermissionBulkScan          ScannerPermission = "bulk_scan"
+	ScannerPermissionViewReports       ScannerPermission = "view_reports"
+	ScannerPermissionManageSettings    ScannerPermission = "manage_settings"
 )
 
 // ScannerUser represents a scanner operator user in the system
 type ScannerUser struct {
-	ID                  uuid.UUID     `json:"id" db:"id"`
-	Username            string        `json:"username" db:"username"`
-	PasswordHash        string        `json:"-" db:"password_hash"`
-	Name                string        `json:"name" db:"name"`
-	Email               string        `json:"email" db:"email"`
-	Role                ScannerRole   `json:"role" db:"role"`
-	Permissions         []string      `json:"permissions" db:"permissions"`
-	Status              ScannerStatus `json:"status" db:"status"`
-	LastLogin           *time.Time    `json:"last_login,omitempty" db:"last_login"`
-	LoginAttempts       int           `json:"-" db:"login_attempts"`
-	LockedUntil         *time.Time    `json:"-" db:"locked_until"`
-	MustChangePassword  bool          `json:"must_change_password" db:"must_change_password"`
-	CreatedBy           *uuid.UUID    `json:"created_by,omitempty" db:"created_by"`
-	CreatedAt           time.Time     `json:"created_at" db:"created_at"`
-	UpdatedAt           time.Time     `json:"updated_at" db:"updated_at"`
+	ID                 uuid.UUID     `json:"id" db:"id"`
+	Username           string        `json:"username" db:"username"`
+	PasswordHash       string        `json:"-" db:"password_hash"`
+	Name               string        `json:"name" db:"name"`
+	Email              string        `json:"email" db:"email"`
+	Role               ScannerRole   `json:"role" db:"role"`
+	Permissions        []string      `json:"permissions" db:"permissions"`
+	Status             ScannerStatus `json:"status" db:"status"`
+	LastLogin          *time.Time    `json:"last_login,omitempty" db:"last_login"`
+	LoginAttempts      int           `json:"-" db:"login_attempts"`
+	LockedUntil        *time.Time    `json:"-" db:"locked_until"`
+	MustChangePassword bool          `json:"must_change_password" db:"must_change_password"`
+	CreatedBy          *uuid.UUID    `json:"created_by,omitempty" db:"created_by"`
+	CreatedAt          time.Time     `json:"created_at" db:"created_at"`
+	UpdatedAt          time.Time     `json:"updated_at" db:"updated_at"`
 }
 
 // ScannerEventAssignment represents the assignment of a scanner to an event
@@ -84,16 +84,16 @@ type ScannerSession struct {
 
 // ScannerAuditLog represents audit trail for scanner actions
 type ScannerAuditLog struct {
-	ID           uuid.UUID              `json:"id" db:"id"`
-	ScannerID    uuid.UUID              `json:"scanner_id" db:"scanner_id"`
-	SessionID    *uuid.UUID             `json:"session_id,omitempty" db:"session_id"`
-	Action       string                 `json:"action" db:"action"`
-	ResourceType *string                `json:"resource_type,omitempty" db:"resource_type"`
-	ResourceID   *uuid.UUID             `json:"resource_id,omitempty" db:"resource_id"`
-	Details      JSONB `json:"details" db:"details"`
-	IPAddress    *string                `json:"ip_address,omitempty" db:"ip_address"`
-	UserAgent    *string                `json:"user_agent,omitempty" db:"user_agent"`
-	CreatedAt    time.Time              `json:"created_at" db:"created_at"`
+	ID           uuid.UUID  `json:"id" db:"id"`
+	ScannerID    uuid.UUID  `json:"scanner_id" db:"scanner_id"`
+	SessionID    *uuid.UUID `json:"session_id,omitempty" db:"session_id"`
+	Action       string     `json:"action" db:"action"`
+	ResourceType *string    `json:"resource_type,omitempty" db:"resource_type"`
+	ResourceID   *uuid.UUID `json:"resource_id,omitempty" db:"resource_id"`
+	Details      JSONB      `json:"details" db:"details"`
+	IPAddress    *string    `json:"ip_address,omitempty" db:"ip_address"`
+	UserAgent    *string    `json:"user_agent,omitempty" db:"user_agent"`
+	CreatedAt    time.Time  `json:"created_at" db:"created_at"`
 }
 
 // ScannerLoginHistory represents login history for scanner users
@@ -109,13 +109,13 @@ type ScannerLoginHistory struct {
 
 // TicketValidation represents a ticket validation attempt
 type TicketValidation struct {
-	ID                   uuid.UUID  `json:"id" db:"id"`
-	TicketID             *uuid.UUID `json:"ticket_id,omitempty" db:"ticket_id"`
-	ScannerID            uuid.UUID  `json:"scanner_id" db:"scanner_id"`
-	SessionID            uuid.UUID  `json:"session_id" db:"session_id"`
-	ValidationResult     string     `json:"validation_result" db:"validation_result"`
-	ValidationTimestamp  time.Time  `json:"validation_timestamp" db:"validation_timestamp"`
-	Notes                *string    `json:"notes,omitempty" db:"notes"`
+	ID                  uuid.UUID  `json:"id" db:"id"`
+	TicketID            *uuid.UUID `json:"ticket_id,omitempty" db:"ticket_id"`
+	ScannerID           uuid.UUID  `json:"scanner_id" db:"scanner_id"`
+	SessionID           uuid.UUID  `json:"session_id" db:"session_id"`
+	ValidationResult    string     `json:"validation_result" db:"validation_result"`
+	ValidationTimestamp time.Time  `json:"validation_timestamp" db:"validation_timestamp"`
+	Notes               *string    `json:"notes,omitempty" db:"notes"`
 	// IsOffline marks a validation that was captured offline and synced later.
 	IsOffline bool `json:"is_offline" db:"is_offline"`
 	// ClientValidationID is a device-generated id that makes offline sync idempotent.
@@ -210,15 +210,15 @@ type ScannerUpdateRequest struct {
 
 // ScannerAssignedEvent represents an event assigned to a scanner
 type ScannerAssignedEvent struct {
-	ScannerID   uuid.UUID   `json:"scanner_id" db:"scanner_id"`
-	EventID     uuid.UUID   `json:"event_id" db:"event_id"`
-	AssignedBy  uuid.UUID   `json:"assigned_by" db:"assigned_by"`
-	AssignedAt  time.Time   `json:"assigned_at" db:"assigned_at"`
-	EventName   string      `json:"event_name" db:"event_name"`
-	EventDate   time.Time   `json:"event_date" db:"event_date"`
-	VenueName   string      `json:"venue_name" db:"venue_name"`
-	VenueCity   string      `json:"venue_city" db:"venue_city"`
-	Status      EventStatus `json:"status" db:"event_status"`
+	ScannerID  uuid.UUID   `json:"scanner_id" db:"scanner_id"`
+	EventID    uuid.UUID   `json:"event_id" db:"event_id"`
+	AssignedBy uuid.UUID   `json:"assigned_by" db:"assigned_by"`
+	AssignedAt time.Time   `json:"assigned_at" db:"assigned_at"`
+	EventName  string      `json:"event_name" db:"event_name"`
+	EventDate  time.Time   `json:"event_date" db:"event_date"`
+	VenueName  string      `json:"venue_name" db:"venue_name"`
+	VenueCity  string      `json:"venue_city" db:"venue_city"`
+	Status     EventStatus `json:"status" db:"event_status"`
 }
 
 // TicketValidationRequest represents a ticket validation request
@@ -237,6 +237,7 @@ type TicketValidationResponse struct {
 	SerialNumber     *string   `json:"serial_number,omitempty"`
 	TicketType       *string   `json:"ticket_type,omitempty"`
 	HolderName       *string   `json:"holder_name,omitempty"`
+	SeatLabel        *string   `json:"seat_label,omitempty"` // assigned seating only
 	ValidationTime   time.Time `json:"validation_time"`
 	AlreadyValidated bool      `json:"already_validated"`
 }
@@ -248,8 +249,7 @@ type ScannerSessionStartRequest struct {
 
 // ScannerSessionResponse represents a scanner session response
 type ScannerSessionResponse struct {
-	Success bool             `json:"success"`
-	Session *ScannerSession  `json:"session,omitempty"`
-	Message string           `json:"message,omitempty"`
+	Success bool            `json:"success"`
+	Session *ScannerSession `json:"session,omitempty"`
+	Message string          `json:"message,omitempty"`
 }
-

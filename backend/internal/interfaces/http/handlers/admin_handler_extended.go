@@ -36,7 +36,7 @@ type AdminHandlerExtended struct {
 	settingsRepo     repositories.SystemSettingsRepository
 	// dashboardCache holds the last assembled dashboard payload for up to 15 seconds.
 	// This eliminates 3 DB round-trips on repeated admin dashboard loads.
-	dashboardCache   *ttlcache.Cache
+	dashboardCache *ttlcache.Cache
 }
 
 // NewAdminHandlerExtended creates a new extended admin handler.

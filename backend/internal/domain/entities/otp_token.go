@@ -10,11 +10,11 @@ import (
 type OTPPurpose string
 
 const (
-	OTPPurposeLogin            OTPPurpose = "login"
-	OTPPurposeRegistration     OTPPurpose = "registration"
-	OTPPurposePasswordReset    OTPPurpose = "password_reset"
-	OTPPurposePhoneVerification OTPPurpose = "phone_verification"
-	OTPPurposeEmailVerification OTPPurpose = "email_verification"
+	OTPPurposeLogin               OTPPurpose = "login"
+	OTPPurposeRegistration        OTPPurpose = "registration"
+	OTPPurposePasswordReset       OTPPurpose = "password_reset"
+	OTPPurposePhoneVerification   OTPPurpose = "phone_verification"
+	OTPPurposeEmailVerification   OTPPurpose = "email_verification"
 	OTPPurposePaymentVerification OTPPurpose = "payment_verification"
 )
 
@@ -30,34 +30,34 @@ const (
 
 // OTPToken represents an OTP token entity
 type OTPToken struct {
-	ID          uuid.UUID  `json:"id" db:"id"`
-	Phone       string     `json:"phone" db:"phone"`
-	Email       *string    `json:"email,omitempty" db:"email"`
-	Code        string     `json:"code" db:"code"`
-	Purpose     OTPPurpose `json:"purpose" db:"purpose"`
-	Status      OTPStatus  `json:"status" db:"status"`
-	ExpiresAt   time.Time  `json:"expires_at" db:"expires_at"`
-	UsedAt      *time.Time `json:"used_at,omitempty" db:"used_at"`
-	CreatedAt   time.Time  `json:"created_at" db:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at" db:"updated_at"`
-	AttemptCount int       `json:"attempt_count" db:"attempt_count"`
-	MaxAttempts  int       `json:"max_attempts" db:"max_attempts"`
-	UserAgent   *string    `json:"user_agent,omitempty" db:"user_agent"`
-	IPAddress   *string    `json:"ip_address,omitempty" db:"ip_address"`
+	ID           uuid.UUID  `json:"id" db:"id"`
+	Phone        string     `json:"phone" db:"phone"`
+	Email        *string    `json:"email,omitempty" db:"email"`
+	Code         string     `json:"code" db:"code"`
+	Purpose      OTPPurpose `json:"purpose" db:"purpose"`
+	Status       OTPStatus  `json:"status" db:"status"`
+	ExpiresAt    time.Time  `json:"expires_at" db:"expires_at"`
+	UsedAt       *time.Time `json:"used_at,omitempty" db:"used_at"`
+	CreatedAt    time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at" db:"updated_at"`
+	AttemptCount int        `json:"attempt_count" db:"attempt_count"`
+	MaxAttempts  int        `json:"max_attempts" db:"max_attempts"`
+	UserAgent    *string    `json:"user_agent,omitempty" db:"user_agent"`
+	IPAddress    *string    `json:"ip_address,omitempty" db:"ip_address"`
 }
 
 // NewOTPToken creates a new OTP token
 func NewOTPToken(phone string, code string, purpose OTPPurpose, expiryDuration time.Duration) *OTPToken {
 	now := time.Now()
 	return &OTPToken{
-		ID:          uuid.New(),
-		Phone:       phone,
-		Code:        code,
-		Purpose:     purpose,
-		Status:      OTPStatusPending,
-		ExpiresAt:   now.Add(expiryDuration),
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:           uuid.New(),
+		Phone:        phone,
+		Code:         code,
+		Purpose:      purpose,
+		Status:       OTPStatusPending,
+		ExpiresAt:    now.Add(expiryDuration),
+		CreatedAt:    now,
+		UpdatedAt:    now,
 		AttemptCount: 0,
 		MaxAttempts:  3, // Default max attempts
 	}
@@ -169,4 +169,3 @@ func (o *OTPToken) GetTimeUntilExpiry() time.Duration {
 	}
 	return time.Until(o.ExpiresAt)
 }
-

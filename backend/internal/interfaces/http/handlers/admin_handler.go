@@ -32,7 +32,7 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	// Add IP address and user agent
 	req.IPAddress = c.ClientIP()
 	req.UserAgent = c.GetHeader("User-Agent")
@@ -63,7 +63,7 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		}
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, response)
 }
 
@@ -77,7 +77,7 @@ func (h *AdminHandler) ChangePassword(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	var req admin.ChangePasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
@@ -87,7 +87,7 @@ func (h *AdminHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 	req.AdminID = adminID.(uuid.UUID)
-	
+
 	err := h.adminAuthService.ChangePassword(c.Request.Context(), &req)
 	if err != nil {
 		switch err {
@@ -111,7 +111,7 @@ func (h *AdminHandler) ChangePassword(c *gin.Context) {
 		}
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, gin.H{
 		"message": "Password changed successfully",
 	})
@@ -135,7 +135,7 @@ func (h *AdminHandler) CreateAdmin(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	response, err := h.adminAuthService.CreateAdmin(c.Request.Context(), &req)
 	if err != nil {
 		switch err {
@@ -159,7 +159,7 @@ func (h *AdminHandler) CreateAdmin(c *gin.Context) {
 		}
 		return
 	}
-	
+
 	c.JSON(http.StatusCreated, response)
 }
 
@@ -174,7 +174,7 @@ func (h *AdminHandler) GetAdmin(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	// Check if requesting own profile or has permission
 	currentAdminID, _ := c.Get("admin_id")
 	if adminID != currentAdminID.(uuid.UUID) && !h.hasPermission(c, entities.PermissionAdminManagement) {
@@ -184,7 +184,7 @@ func (h *AdminHandler) GetAdmin(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	admin, err := h.adminAuthService.GetAdmin(c.Request.Context(), adminID)
 	if err != nil {
 		switch err {
@@ -201,7 +201,7 @@ func (h *AdminHandler) GetAdmin(c *gin.Context) {
 		}
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, admin)
 }
 
@@ -216,7 +216,7 @@ func (h *AdminHandler) UpdateAdmin(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	// Check if updating own profile or has permission
 	currentAdminID, _ := c.Get("admin_id")
 	if adminID != currentAdminID.(uuid.UUID) && !h.hasPermission(c, entities.PermissionAdminManagement) {
@@ -226,7 +226,7 @@ func (h *AdminHandler) UpdateAdmin(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	var req admin.UpdateAdminRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
@@ -236,7 +236,7 @@ func (h *AdminHandler) UpdateAdmin(c *gin.Context) {
 		return
 	}
 	req.AdminID = adminID
-	
+
 	response, err := h.adminAuthService.UpdateAdmin(c.Request.Context(), &req)
 	if err != nil {
 		switch err {
@@ -260,7 +260,7 @@ func (h *AdminHandler) UpdateAdmin(c *gin.Context) {
 		}
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, response)
 }
 
@@ -274,8 +274,8 @@ func (h *AdminHandler) ListAdmins(c *gin.Context) {
 		})
 		return
 	}
-	
-// Parse query parameters into the request — all filter fields forwarded
+
+	// Parse query parameters into the request — all filter fields forwarded
 	req := &admin.ListAdminsRequest{
 		Page:          1,
 		Limit:         20,
@@ -315,7 +315,7 @@ func (h *AdminHandler) ListAdmins(c *gin.Context) {
 			req.Page = p
 		}
 	}
-	
+
 	response, err := h.adminAuthService.ListAdmins(c.Request.Context(), req)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -324,7 +324,7 @@ func (h *AdminHandler) ListAdmins(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, response)
 }
 
@@ -338,7 +338,7 @@ func (h *AdminHandler) DeleteAdmin(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	adminIDParam := c.Param("id")
 	adminID, err := uuid.Parse(adminIDParam)
 	if err != nil {
@@ -348,7 +348,7 @@ func (h *AdminHandler) DeleteAdmin(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	// Prevent self-deletion
 	currentAdminID, _ := c.Get("admin_id")
 	if adminID == currentAdminID.(uuid.UUID) {
@@ -358,7 +358,7 @@ func (h *AdminHandler) DeleteAdmin(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	err = h.adminAuthService.DeleteAdmin(c.Request.Context(), adminID)
 	if err != nil {
 		switch err {
@@ -375,7 +375,7 @@ func (h *AdminHandler) DeleteAdmin(c *gin.Context) {
 		}
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, gin.H{
 		"message": "Admin user deleted successfully",
 	})
@@ -391,7 +391,7 @@ func (h *AdminHandler) UnlockAdmin(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	adminIDParam := c.Param("id")
 	adminID, err := uuid.Parse(adminIDParam)
 	if err != nil {
@@ -401,7 +401,7 @@ func (h *AdminHandler) UnlockAdmin(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	err = h.adminAuthService.UnlockAdmin(c.Request.Context(), adminID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -410,7 +410,7 @@ func (h *AdminHandler) UnlockAdmin(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, gin.H{
 		"message": "Admin account unlocked successfully",
 	})
@@ -426,7 +426,7 @@ func (h *AdminHandler) GetAdminStats(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	stats, err := h.adminAuthService.GetAdminStats(c.Request.Context())
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -435,7 +435,7 @@ func (h *AdminHandler) GetAdminStats(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, stats)
 }
 
@@ -444,7 +444,7 @@ func (h *AdminHandler) RefreshToken(c *gin.Context) {
 	var req struct {
 		RefreshToken string `json:"refresh_token" binding:"required"`
 	}
-	
+
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "Invalid request",
@@ -455,7 +455,7 @@ func (h *AdminHandler) RefreshToken(c *gin.Context) {
 	refreshReq := &admin.RefreshTokenRequest{
 		RefreshToken: req.RefreshToken,
 	}
-	
+
 	response, err := h.adminAuthService.RefreshToken(c.Request.Context(), refreshReq)
 	if err != nil {
 		switch err {
@@ -477,7 +477,7 @@ func (h *AdminHandler) RefreshToken(c *gin.Context) {
 		}
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, response)
 }
 
@@ -495,7 +495,7 @@ func (h *AdminHandler) GetProfile(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	var adminID uuid.UUID
 	switch v := adminIDRaw.(type) {
 	case uuid.UUID:
@@ -508,7 +508,7 @@ func (h *AdminHandler) GetProfile(c *gin.Context) {
 			return
 		}
 	}
-	
+
 	response, err := h.adminAuthService.GetAdmin(c.Request.Context(), adminID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -517,7 +517,7 @@ func (h *AdminHandler) GetProfile(c *gin.Context) {
 		})
 		return
 	}
-	
+
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
 }
 
@@ -533,18 +533,17 @@ func (h *AdminHandler) hasPermission(c *gin.Context, permission entities.AdminPe
 	if !exists {
 		return false
 	}
-	
+
 	adminPermissions, ok := permissions.([]entities.AdminPermission)
 	if !ok {
 		return false
 	}
-	
+
 	for _, p := range adminPermissions {
 		if p == permission {
 			return true
 		}
 	}
-	
+
 	return false
 }
-

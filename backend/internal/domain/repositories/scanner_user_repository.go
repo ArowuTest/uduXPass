@@ -103,27 +103,27 @@ type ScannerStats struct {
 // EventScanStats represents scanning statistics for an event
 // db tags must match the SQL column aliases in GetEventScanStats query
 type EventScanStats struct {
-	EventID          uuid.UUID          `json:"event_id" db:"event_id"`
-	TotalScanners    int                `json:"total_scanners" db:"total_scanners"`
-	ActiveScanners   int                `json:"active_scanners" db:"active_scanners"`
-	TotalScans       int                `json:"total_scans" db:"total_scans"`
-	ValidScans       int                `json:"valid_scans" db:"valid_scans"`
-	InvalidScans     int                `json:"invalid_scans" db:"invalid_scans"`
-	TotalRevenue     float64            `json:"total_revenue" db:"total_revenue"`
-	SuccessRate      float64            `json:"success_rate" db:"success_rate"`
-	PeakScanTime     *string            `json:"peak_scan_time,omitempty" db:"-"`
+	EventID          uuid.UUID           `json:"event_id" db:"event_id"`
+	TotalScanners    int                 `json:"total_scanners" db:"total_scanners"`
+	ActiveScanners   int                 `json:"active_scanners" db:"active_scanners"`
+	TotalScans       int                 `json:"total_scans" db:"total_scans"`
+	ValidScans       int                 `json:"valid_scans" db:"valid_scans"`
+	InvalidScans     int                 `json:"invalid_scans" db:"invalid_scans"`
+	TotalRevenue     float64             `json:"total_revenue" db:"total_revenue"`
+	SuccessRate      float64             `json:"success_rate" db:"success_rate"`
+	PeakScanTime     *string             `json:"peak_scan_time,omitempty" db:"-"`
 	ScannerBreakdown []ScannerEventStats `json:"scanner_breakdown" db:"-"`
 }
 
 // ScannerEventStats represents statistics for a scanner within a specific event
 // db tags must match the SQL column aliases in GetEventScanStats breakdown query
 type ScannerEventStats struct {
-	ScannerID    uuid.UUID `json:"scanner_id" db:"scanner_id"`
-	ScannerName  string    `json:"scanner_name" db:"scanner_name"`
-	TotalScans   int       `json:"total_scans" db:"total_scans"`
-	ValidScans   int       `json:"valid_scans" db:"valid_scans"`
-	InvalidScans int       `json:"invalid_scans" db:"invalid_scans"`
-	Revenue      float64   `json:"revenue" db:"revenue"`
-	SuccessRate  float64   `json:"success_rate" db:"success_rate"`
+	ScannerID    uuid.UUID  `json:"scanner_id" db:"scanner_id"`
+	ScannerName  string     `json:"scanner_name" db:"scanner_name"`
+	TotalScans   int        `json:"total_scans" db:"total_scans"`
+	ValidScans   int        `json:"valid_scans" db:"valid_scans"`
+	InvalidScans int        `json:"invalid_scans" db:"invalid_scans"`
+	Revenue      float64    `json:"revenue" db:"revenue"`
+	SuccessRate  float64    `json:"success_rate" db:"success_rate"`
 	LastScanAt   *time.Time `json:"last_scan_at,omitempty" db:"last_scan_at"`
 }

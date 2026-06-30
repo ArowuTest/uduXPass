@@ -59,16 +59,16 @@ func ScannerAuthMiddleware(jwtSecret string) gin.HandlerFunc {
 			return
 		}
 
-	// Extract scanner information from claims
-	scannerIDStr, ok := claims["user_id"].(string)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"success": false,
-			"message": "Invalid token: missing user ID",
-		})
-		c.Abort()
-		return
-	}
+		// Extract scanner information from claims
+		scannerIDStr, ok := claims["user_id"].(string)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"success": false,
+				"message": "Invalid token: missing user ID",
+			})
+			c.Abort()
+			return
+		}
 
 		scannerID, err := uuid.Parse(scannerIDStr)
 		if err != nil {
@@ -137,8 +137,8 @@ func ScannerPermissionMiddleware(requiredPermission string) gin.HandlerFunc {
 
 		if !hasPermission {
 			c.JSON(http.StatusForbidden, gin.H{
-				"success": false,
-				"message": "Insufficient permissions",
+				"success":             false,
+				"message":             "Insufficient permissions",
 				"required_permission": requiredPermission,
 			})
 			c.Abort()
@@ -183,8 +183,8 @@ func ScannerRoleMiddleware(allowedRoles ...string) gin.HandlerFunc {
 
 		if !hasRole {
 			c.JSON(http.StatusForbidden, gin.H{
-				"success": false,
-				"message": "Insufficient role privileges",
+				"success":        false,
+				"message":        "Insufficient role privileges",
 				"required_roles": allowedRoles,
 				"current_role":   scannerRole,
 			})
@@ -195,4 +195,3 @@ func ScannerRoleMiddleware(allowedRoles ...string) gin.HandlerFunc {
 		c.Next()
 	}
 }
-

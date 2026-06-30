@@ -492,6 +492,12 @@ func (s *OrderService) CancelOrder(ctx context.Context, orderID uuid.UUID, reaso
 			}
 		}
 	}
+
+	// Assigned seating: return any seats sold to this order back to the available pool.
+	// No-op for GA orders and for pending orders (seats are only allocated on payment).
+	if err := tx.Seats().ReleaseByOrder(tx.Context(), orderID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

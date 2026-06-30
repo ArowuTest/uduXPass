@@ -98,7 +98,7 @@ func (j JSONB) Keys() []string {
 	if j == nil {
 		return []string{}
 	}
-	
+
 	keys := make([]string, 0, len(j))
 	for k := range j {
 		keys = append(keys, k)
@@ -116,11 +116,10 @@ func (j JSONB) Clone() JSONB {
 	if j == nil {
 		return make(JSONB)
 	}
-	
+
 	clone := make(JSONB, len(j))
 	for k, v := range j {
 		clone[k] = v
 	}
 	return clone
 }
-

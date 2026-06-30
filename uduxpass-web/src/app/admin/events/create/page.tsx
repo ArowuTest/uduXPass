@@ -13,6 +13,8 @@ interface Organizer { id: string; name: string; email: string; is_active: boolea
 interface TicketTier {
   name: string; description: string; price: string;
   quantity: string; maxPerOrder: number; imageUrl: string;
+  // Assigned seating (optional). seatingType: "general_admission" (default) | "assigned".
+  seatingType?: string; sectionLabel?: string; rowCount?: string; seatsPerRow?: string; flatCount?: string;
 }
 
 const iS: React.CSSProperties = {
@@ -47,7 +49,8 @@ export default function AdminEventCreatePage() {
     startDate: getDateTime(30), endDate: getDateTime(31, 0),
     venueName: "", venueAddress: "", venueCity: "", venueState: "", venueCountry: "Nigeria", venueCapacity: "",
     eventImageUrl: "", galleryImages: [] as string[], promoVideoUrl: "",
-    ticketTiers: [{ name: "", description: "", price: "", quantity: "", maxPerOrder: 10, imageUrl: "" }] as TicketTier[],
+    ticketTiers: [{ name: "", description: "", price: "", quantity: "", maxPerOrder: 10, imageUrl: "", seatingType: "general_admission" }] as TicketTier[],
+    seatingChartUrl: "",
     enableMomo: true, enablePaystack: true,
     hasLivestream: false, livestreamUrl: "",
   });
@@ -82,7 +85,7 @@ export default function AdminEventCreatePage() {
 
   const addTier = () => setEventData(p => ({
     ...p,
-    ticketTiers: [...p.ticketTiers, { name: "", description: "", price: "", quantity: "", maxPerOrder: 10, imageUrl: "" }],
+    ticketTiers: [...p.ticketTiers, { name: "", description: "", price: "", quantity: "", maxPerOrder: 10, imageUrl: "", seatingType: "general_admission" }],
   }));
 
   const removeTier = (i: number) => {
@@ -117,11 +120,27 @@ export default function AdminEventCreatePage() {
         venue_state: eventData.venueState || undefined,
         venue_country: eventData.venueCountry || "Nigeria",
         venue_capacity: parseInt(eventData.venueCapacity) || undefined,
-        ticket_tiers: validTiers.map((t, i) => ({
-          name: t.name.trim(), price: parseFloat(t.price), quota: parseInt(t.quantity) || 100,
-          max_per_order: t.maxPerOrder || 10, description: t.description || undefined,
-          sort_order: i + 1, image_url: t.imageUrl || undefined,
-        })),
+        ticket_tiers: validTiers.map((t, i) => {
+          const tier: Record<string, unknown> = {
+            name: t.name.trim(), price: parseFloat(t.price), quota: parseInt(t.quantity) || 100,
+            max_per_order: t.maxPerOrder || 10, description: t.description || undefined,
+            sort_order: i + 1, image_url: t.imageUrl || undefined,
+          };
+          // Assigned seating: send the layout so the backend generates seats and derives
+          // the quota from the seat count. GA tiers omit this entirely (unchanged).
+          if (t.seatingType === "assigned") {
+            tier.seating_type = "assigned";
+            const flat = parseInt(t.flatCount || "") || 0;
+            tier.seat_layout = flat > 0
+              ? { section_label: t.sectionLabel || t.name.trim(), flat_count: flat }
+              : {
+                  section_label: t.sectionLabel || t.name.trim(),
+                  row_count: parseInt(t.rowCount || "") || 0,
+                  seats_per_row: parseInt(t.seatsPerRow || "") || 0,
+                };
+          }
+          return tier;
+        }),
         enable_momo: eventData.enableMomo,
         enable_paystack: eventData.enablePaystack,
         has_livestream: eventData.hasLivestream,
@@ -130,6 +149,7 @@ export default function AdminEventCreatePage() {
       if (eventData.promoVideoUrl) body.promo_video_url = eventData.promoVideoUrl;
       if (eventData.galleryImages.length) body.gallery_images = eventData.galleryImages;
       if (eventData.hasLivestream && eventData.livestreamUrl) body.livestream_url = eventData.livestreamUrl;
+      if (eventData.seatingChartUrl) body.seating_chart_url = eventData.seatingChartUrl;
 
       const res = await adminFetch("/api/v1/admin/events", {
         method: "POST",
@@ -354,6 +374,49 @@ export default function AdminEventCreatePage() {
                       value={tier.imageUrl} onChange={e => setTier(i, "imageUrl", e.target.value)} />
                   </div>
                 </div>
+
+                {/* Seating type */}
+                <div>
+                  <label className={lC}>Seating</label>
+                  <select className={iC} style={iS}
+                    value={tier.seatingType || "general_admission"}
+                    onChange={e => setTier(i, "seatingType", e.target.value)}>
+                    <option value="general_admission">General Admission (no seats)</option>
+                    <option value="assigned">Assigned Seating (auto-allocated)</option>
+                  </select>
+                </div>
+
+                {/* Assigned-seating layout — quota is derived from the seats generated here */}
+                {tier.seatingType === "assigned" && (
+                  <div className="rounded-xl p-3 space-y-3" style={{ background: "rgba(245,158,11,0.06)", border: "1px solid rgba(245,158,11,0.2)" }}>
+                    <p className="text-xs" style={{ color: "#fbbf24" }}>
+                      Define the seat block. The tier quantity is set automatically from the number of seats.
+                      Use rows × seats, or a flat count for an unrowed block.
+                    </p>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className={lC}>Section label</label>
+                        <input type="text" className={iC} style={iS} placeholder={tier.name || "e.g. VIP"}
+                          value={tier.sectionLabel || ""} onChange={e => setTier(i, "sectionLabel", e.target.value)} />
+                      </div>
+                      <div>
+                        <label className={lC}>Flat count (optional)</label>
+                        <input type="number" className={iC} style={iS} placeholder="e.g. 200"
+                          value={tier.flatCount || ""} onChange={e => setTier(i, "flatCount", e.target.value)} />
+                      </div>
+                      <div>
+                        <label className={lC}>Rows</label>
+                        <input type="number" className={iC} style={iS} placeholder="e.g. 10"
+                          value={tier.rowCount || ""} onChange={e => setTier(i, "rowCount", e.target.value)} />
+                      </div>
+                      <div>
+                        <label className={lC}>Seats per row</label>
+                        <input type="number" className={iC} style={iS} placeholder="e.g. 20"
+                          value={tier.seatsPerRow || ""} onChange={e => setTier(i, "seatsPerRow", e.target.value)} />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -420,6 +483,11 @@ export default function AdminEventCreatePage() {
                   value={eventData.livestreamUrl} onChange={e => setField("livestreamUrl", e.target.value)} />
               </div>
             )}
+            <div>
+              <label className={lC}>Seating chart image URL (optional)</label>
+              <input type="url" className={iC} style={iS} placeholder="https://… venue seating map (shown to buyers for orientation)"
+                value={eventData.seatingChartUrl} onChange={e => setField("seatingChartUrl", e.target.value)} />
+            </div>
           </div>
         </div>
 

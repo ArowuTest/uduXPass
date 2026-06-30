@@ -8,19 +8,19 @@ import (
 
 // Tour represents a grouping mechanism for related events
 type Tour struct {
-	ID           uuid.UUID              `json:"id" db:"id"`
-	OrganizerID  uuid.UUID              `json:"organizer_id" db:"organizer_id"`
-	Name         string                 `json:"name" db:"name"`
-	Slug         string                 `json:"slug" db:"slug"`
-	Description  *string                `json:"description,omitempty" db:"description"`
-	ArtistName   string                 `json:"artist_name" db:"artist_name"`
-	TourImageURL *string                `json:"tour_image_url,omitempty" db:"tour_image_url"`
-	StartDate    *time.Time             `json:"start_date,omitempty" db:"start_date"`
-	EndDate      *time.Time             `json:"end_date,omitempty" db:"end_date"`
-	Settings     JSONB `json:"settings" db:"settings"`
-	CreatedAt    time.Time              `json:"created_at" db:"created_at"`
-	UpdatedAt    time.Time              `json:"updated_at" db:"updated_at"`
-	IsActive     bool                   `json:"is_active" db:"is_active"`
+	ID           uuid.UUID  `json:"id" db:"id"`
+	OrganizerID  uuid.UUID  `json:"organizer_id" db:"organizer_id"`
+	Name         string     `json:"name" db:"name"`
+	Slug         string     `json:"slug" db:"slug"`
+	Description  *string    `json:"description,omitempty" db:"description"`
+	ArtistName   string     `json:"artist_name" db:"artist_name"`
+	TourImageURL *string    `json:"tour_image_url,omitempty" db:"tour_image_url"`
+	StartDate    *time.Time `json:"start_date,omitempty" db:"start_date"`
+	EndDate      *time.Time `json:"end_date,omitempty" db:"end_date"`
+	Settings     JSONB      `json:"settings" db:"settings"`
+	CreatedAt    time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at" db:"updated_at"`
+	IsActive     bool       `json:"is_active" db:"is_active"`
 }
 
 // NewTour creates a new tour with default values
@@ -59,12 +59,12 @@ func (t *Tour) Validate() error {
 	if len(t.ArtistName) > 255 {
 		return NewValidationError("artist_name", "artist name must be 255 characters or less")
 	}
-	
+
 	// Validate date range if both dates are provided
 	if t.StartDate != nil && t.EndDate != nil && t.StartDate.After(*t.EndDate) {
 		return NewValidationError("date_range", "start date must be before end date")
 	}
-	
+
 	return nil
 }
 
@@ -137,4 +137,3 @@ func (t *Tour) IsCompleted() bool {
 	}
 	return time.Now().After(*t.EndDate)
 }
-

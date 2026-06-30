@@ -86,13 +86,13 @@ func TestValidate(t *testing.T) {
 		}
 	}
 	bad := []struct{ k, v string }{
-		{"unknown_key", "x"},               // unknown
-		{"booking_fee_percentage", "abc"},  // not a number
-		{"booking_fee_percentage", "150"},  // above max 100
-		{"order_hold_minutes", "0"},        // below min 1
-		{"max_tickets_per_order", "1000"},  // above max 100
-		{"momo_enabled", "maybe"},          // not a bool
-		{"currency", ""},                   // empty string
+		{"unknown_key", "x"},              // unknown
+		{"booking_fee_percentage", "abc"}, // not a number
+		{"booking_fee_percentage", "150"}, // above max 100
+		{"order_hold_minutes", "0"},       // below min 1
+		{"max_tickets_per_order", "1000"}, // above max 100
+		{"momo_enabled", "maybe"},         // not a bool
+		{"currency", ""},                  // empty string
 	}
 	for _, c := range bad {
 		if err := Validate(c.k, c.v); err == nil {

@@ -64,4 +64,3 @@ func (pp PaymentProvider) SupportsRefunds() bool {
 		return false
 	}
 }
-

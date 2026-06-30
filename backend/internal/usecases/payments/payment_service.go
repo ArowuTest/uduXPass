@@ -37,7 +37,7 @@ type PaymentService struct {
 	// redisClient is optional. When non-nil it provides a fast SET NX idempotency
 	// guard before the DB-level unique partial index on payments(order_id).
 	// When nil (Redis not configured) the DB constraint is the sole guard.
-	redisClient       *redisclient.Client
+	redisClient *redisclient.Client
 }
 
 // NewPaymentService creates a new payment service
@@ -600,6 +600,22 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 			}
 
 			lineTickets = append(lineTickets, ticket)
+		}
+
+		// Assigned seating: atomically claim specific seats for this line and stamp them
+		// onto the tickets. GA tiers skip this entirely (seat_id/seat_label stay null), so
+		// the general-admission path is unchanged.
+		if tier.SeatingType == entities.SeatingTypeAssigned {
+			seats, serr := tx.Seats().AllocateSeats(ctx, line.TicketTierID, order.ID, line.Quantity)
+			if serr != nil {
+				return fmt.Errorf("failed to allocate seats for tier %s: %w", line.TicketTierID, serr)
+			}
+			for i := range lineTickets {
+				seatID := seats[i].ID
+				seatLabel := seats[i].Label
+				lineTickets[i].SeatID = &seatID
+				lineTickets[i].SeatLabel = &seatLabel
+			}
 		}
 
 		allTickets = append(allTickets, lineTickets...)

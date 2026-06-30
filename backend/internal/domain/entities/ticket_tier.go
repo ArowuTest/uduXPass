@@ -9,25 +9,34 @@ import (
 
 // TicketTier represents product definitions for tickets
 type TicketTier struct {
-	ID           uuid.UUID       `json:"id" db:"id"`
-	EventID      uuid.UUID       `json:"event_id" db:"event_id"`
-	Name         string          `json:"name" db:"name"`
-	Description  *string         `json:"description,omitempty" db:"description"`
-	Price        float64         `json:"price" db:"price"`
-	Currency     string          `json:"currency" db:"currency"`
-	Quota        int             `json:"quota" db:"quota"`
-	Sold         int             `json:"sold" db:"sold"`
-	MinPurchase  int             `json:"min_per_order" db:"min_per_order"`
-	MaxPurchase  int             `json:"max_per_order" db:"max_per_order"`
-	SaleStart    *time.Time      `json:"sale_start,omitempty" db:"sale_start"`
-	SaleEnd      *time.Time      `json:"sale_end,omitempty" db:"sale_end"`
-	ImageURL     *string         `json:"image_url,omitempty" db:"image_url"`
-	MetaInfo     json.RawMessage `json:"meta_info,omitempty" db:"meta_info"`
-	Position     int             `json:"position" db:"position"`
-	IsActive     bool            `json:"is_active" db:"is_active"`
-	CreatedAt    time.Time       `json:"created_at" db:"created_at"`
-	UpdatedAt    time.Time       `json:"updated_at" db:"updated_at"`
+	ID          uuid.UUID       `json:"id" db:"id"`
+	EventID     uuid.UUID       `json:"event_id" db:"event_id"`
+	Name        string          `json:"name" db:"name"`
+	Description *string         `json:"description,omitempty" db:"description"`
+	Price       float64         `json:"price" db:"price"`
+	Currency    string          `json:"currency" db:"currency"`
+	Quota       int             `json:"quota" db:"quota"`
+	Sold        int             `json:"sold" db:"sold"`
+	MinPurchase int             `json:"min_per_order" db:"min_per_order"`
+	MaxPurchase int             `json:"max_per_order" db:"max_per_order"`
+	SaleStart   *time.Time      `json:"sale_start,omitempty" db:"sale_start"`
+	SaleEnd     *time.Time      `json:"sale_end,omitempty" db:"sale_end"`
+	ImageURL    *string         `json:"image_url,omitempty" db:"image_url"`
+	MetaInfo    json.RawMessage `json:"meta_info,omitempty" db:"meta_info"`
+	Position    int             `json:"position" db:"position"`
+	IsActive    bool            `json:"is_active" db:"is_active"`
+	// SeatingType is 'general_admission' (default) or 'assigned'. Assigned tiers own a
+	// generated seat pool; GA tiers behave exactly as before.
+	SeatingType string    `json:"seating_type" db:"seating_type"`
+	CreatedAt   time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at" db:"updated_at"`
 }
+
+// Seating type values for TicketTier.SeatingType.
+const (
+	SeatingTypeGeneralAdmission = "general_admission"
+	SeatingTypeAssigned         = "assigned"
+)
 
 // NewTicketTier creates a new ticket tier with default values
 func NewTicketTier(eventID uuid.UUID, name string, price float64) *TicketTier {
@@ -42,6 +51,7 @@ func NewTicketTier(eventID uuid.UUID, name string, price float64) *TicketTier {
 		MaxPurchase: 10,
 		MinPurchase: 1,
 		IsActive:    true,
+		SeatingType: SeatingTypeGeneralAdmission,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
@@ -67,12 +77,12 @@ func (tt *TicketTier) Validate() error {
 	if tt.Quota <= 0 {
 		return NewValidationError("quota", "quota must be positive")
 	}
-	
+
 	// Validate sale dates if provided
 	if tt.SaleStart != nil && tt.SaleEnd != nil && tt.SaleStart.After(*tt.SaleEnd) {
 		return NewValidationError("sale_dates", "sale start must be before sale end")
 	}
-	
+
 	return nil
 }
 
@@ -134,19 +144,19 @@ func (tt *TicketTier) IsOnSale() bool {
 	if !tt.IsActive {
 		return false
 	}
-	
+
 	now := time.Now()
-	
+
 	// Check sale start time
 	if tt.SaleStart != nil && now.Before(*tt.SaleStart) {
 		return false
 	}
-	
+
 	// Check sale end time
 	if tt.SaleEnd != nil && now.After(*tt.SaleEnd) {
 		return false
 	}
-	
+
 	return true
 }
 

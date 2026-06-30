@@ -1,9 +1,10 @@
 // Package orders — unit tests for CreateOrder booking fee calculation (Fix #4).
 //
 // The crown-jewel invariant under test is:
-//   "The booking fee must be calculated as (booking_fee_percentage / 100) * subtotal
-//    and added to the order total. If the setting is absent or invalid, the fee
-//    must default to zero — never panic or return an error."
+//
+//	"The booking fee must be calculated as (booking_fee_percentage / 100) * subtotal
+//	 and added to the order total. If the setting is absent or invalid, the fee
+//	 must default to zero — never panic or return an error."
 //
 // These tests exercise the pure arithmetic of the booking fee formula without
 // requiring a database or full service wiring.

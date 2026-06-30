@@ -32,15 +32,15 @@ const (
 
 // Setting describes one configurable value.
 type Setting struct {
-	Key      string  `json:"key"`
-	Kind     Kind    `json:"kind"`
-	Default  string  `json:"default"`
-	Group    string  `json:"group"`
-	Label    string  `json:"label"`
-	Help     string  `json:"help"`
-	Min      *float64 `json:"min,omitempty"`
-	Max      *float64 `json:"max,omitempty"`
-	Secret   bool    `json:"secret,omitempty"` // never returned in plaintext to the UI
+	Key     string   `json:"key"`
+	Kind    Kind     `json:"kind"`
+	Default string   `json:"default"`
+	Group   string   `json:"group"`
+	Label   string   `json:"label"`
+	Help    string   `json:"help"`
+	Min     *float64 `json:"min,omitempty"`
+	Max     *float64 `json:"max,omitempty"`
+	Secret  bool     `json:"secret,omitempty"` // never returned in plaintext to the UI
 }
 
 func f(v float64) *float64 { return &v }

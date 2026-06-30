@@ -1,8 +1,9 @@
 // Package scanner — unit tests for ValidateTicket double-scan prevention.
 //
 // The crown-jewel invariant under test is:
-//   "A ticket that has already been redeemed must never be accepted as valid
-//    by a second scan, even if two scanners race concurrently."
+//
+//	"A ticket that has already been redeemed must never be accepted as valid
+//	 by a second scan, even if two scanners race concurrently."
 //
 // Because ValidateTicket calls MarkRedeemed with an atomic SQL UPDATE
 // (WHERE id = $id AND status = 'active'), we test the business logic through
@@ -137,7 +138,7 @@ func TestValidateTicket_ConcurrentDoubleScan(t *testing.T) {
 	repo.add(ticket)
 
 	var (
-		wg       sync.WaitGroup
+		wg        sync.WaitGroup
 		successes atomic.Int64
 		failures  atomic.Int64
 	)

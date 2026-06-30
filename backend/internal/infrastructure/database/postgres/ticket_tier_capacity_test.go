@@ -2,8 +2,9 @@
 //
 // These tests exercise the SQL semantics using a mock/stub repository so they
 // run without a live database. The crown-jewel invariant under test is:
-//   "Two concurrent goroutines that both see available capacity must not both
-//    succeed when the combined quantity would exceed the tier quota."
+//
+//	"Two concurrent goroutines that both see available capacity must not both
+//	 succeed when the combined quantity would exceed the tier quota."
 //
 // Because the real AtomicClaimCapacity relies on a single atomic SQL UPDATE
 // (WHERE quota - sold - held_count >= qty), we validate the business logic
@@ -109,7 +110,7 @@ func TestAtomicClaimCapacity_NoConcurrentOversell(t *testing.T) {
 	tier := &stubTier{quota: quota, sold: 0, heldCount: 0}
 
 	var (
-		wg       sync.WaitGroup
+		wg        sync.WaitGroup
 		successes atomic.Int64
 		failures  atomic.Int64
 	)

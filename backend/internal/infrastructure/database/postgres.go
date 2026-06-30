@@ -16,22 +16,22 @@ type DatabaseManager struct {
 	db *sqlx.DB
 
 	// Repository instances
-	userRepo           repositories.UserRepository
-	adminUserRepo      repositories.AdminUserRepository
-	orderRepo          repositories.OrderRepository
-	orderLineRepo      repositories.OrderLineRepository
-	organizerRepo      repositories.OrganizerRepository
-	eventRepo          repositories.EventRepository
-	ticketTierRepo     repositories.TicketTierRepository
-	tourRepo           repositories.TourRepository
-	ticketRepo         repositories.TicketRepository
-	paymentRepo        repositories.PaymentRepository
-	inventoryHoldRepo  repositories.InventoryHoldRepository
-	otpTokenRepo       repositories.OTPTokenRepository
-	scannerUserRepo    repositories.ScannerUserRepository
-	categoryRepo       repositories.CategoryRepository
-	analyticsRepo      repositories.AnalyticsRepository
-	settingsRepo       repositories.SystemSettingsRepository
+	userRepo          repositories.UserRepository
+	adminUserRepo     repositories.AdminUserRepository
+	orderRepo         repositories.OrderRepository
+	orderLineRepo     repositories.OrderLineRepository
+	organizerRepo     repositories.OrganizerRepository
+	eventRepo         repositories.EventRepository
+	ticketTierRepo    repositories.TicketTierRepository
+	tourRepo          repositories.TourRepository
+	ticketRepo        repositories.TicketRepository
+	paymentRepo       repositories.PaymentRepository
+	inventoryHoldRepo repositories.InventoryHoldRepository
+	otpTokenRepo      repositories.OTPTokenRepository
+	scannerUserRepo   repositories.ScannerUserRepository
+	categoryRepo      repositories.CategoryRepository
+	analyticsRepo     repositories.AnalyticsRepository
+	settingsRepo      repositories.SystemSettingsRepository
 }
 
 func NewDatabaseManager(databaseURL string) (*DatabaseManager, error) {
@@ -72,7 +72,7 @@ func NewDatabaseManager(databaseURL string) (*DatabaseManager, error) {
 	db.SetMaxIdleConns(10)
 	db.SetConnMaxLifetime(5 * time.Minute)
 	db.SetConnMaxIdleTime(2 * time.Minute)
-	
+
 	return &DatabaseManager{
 		db:                db,
 		userRepo:          postgres.NewUserRepository(db),
@@ -159,7 +159,6 @@ func (dm *DatabaseManager) BeginTx(ctx context.Context) (*sqlx.Tx, error) {
 // Note: Transaction support would require repository interface changes
 // For now, repositories work with the main DB connection
 
-
 func (dm *DatabaseManager) ScannerUsers() repositories.ScannerUserRepository {
 	return dm.scannerUserRepo
 }
@@ -176,7 +175,6 @@ func (dm *DatabaseManager) SystemSettings() repositories.SystemSettingsRepositor
 	return dm.settingsRepo
 }
 
-
 // UnitOfWork returns the unit of work for transaction management
 func (dm *DatabaseManager) UnitOfWork() repositories.UnitOfWork {
 	return postgres.NewUnitOfWork(dm.db)
@@ -186,4 +184,3 @@ func (dm *DatabaseManager) UnitOfWork() repositories.UnitOfWork {
 func (dm *DatabaseManager) GetDB() *sqlx.DB {
 	return dm.db
 }
-

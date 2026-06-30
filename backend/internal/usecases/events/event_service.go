@@ -60,37 +60,53 @@ type TicketTierRequest struct {
 	MaxPurchase int        `json:"max_per_order,omitempty"`
 	SaleStart   *time.Time `json:"sale_start,omitempty"`
 	SaleEnd     *time.Time `json:"sale_end,omitempty"`
+	// Assigned seating (optional). When SeatingType == "assigned" and SeatLayout is set,
+	// a seat pool is generated and the tier quota is derived from the seat count.
+	SeatingType string             `json:"seating_type,omitempty"`
+	SeatLayout  *SeatLayoutRequest `json:"seat_layout,omitempty"`
+}
+
+// SeatLayoutRequest describes how to generate a seat pool for an assigned tier.
+// Either provide Rows/RowCount + SeatsPerRow (rowed layout) OR FlatCount (a single
+// block of sequentially numbered seats).
+type SeatLayoutRequest struct {
+	SectionLabel string   `json:"section_label,omitempty"` // defaults to the tier name
+	Rows         []string `json:"rows,omitempty"`          // explicit row labels, e.g. ["A","B"]
+	RowCount     int      `json:"row_count,omitempty"`     // or auto-generate A,B,C… this many rows
+	SeatsPerRow  int      `json:"seats_per_row,omitempty"`
+	FlatCount    int      `json:"flat_count,omitempty"` // alternative: N seats, no rows
 }
 
 // CreateEventRequest represents the request to create an event
 type CreateEventRequest struct {
-	OrganizerID    uuid.UUID            `json:"organizer_id" validate:"required"`
-	TourID         *uuid.UUID           `json:"tour_id,omitempty"`
-	Name           string               `json:"name" validate:"required"`
-	Slug           string               `json:"slug"`             // Auto-generated from Name if omitted
-	Status         entities.EventStatus `json:"status,omitempty"` // e.g. "published", "on_sale"; defaults to "draft"
-	Description    *string              `json:"description,omitempty"`
-	EventDate      time.Time            `json:"event_date" validate:"required"`
-	DoorsOpen      *time.Time           `json:"doors_open,omitempty"`
-	VenueName      string               `json:"venue_name" validate:"required"`
-	VenueAddress   string               `json:"venue_address" validate:"required"`
-	VenueCity      string               `json:"venue_city" validate:"required"`
-	VenueState     *string              `json:"venue_state,omitempty"`
-	VenueCountry   string               `json:"venue_country" validate:"required"`
-	VenueCapacity  *int                 `json:"venue_capacity,omitempty"`
-	VenueLatitude  *float64             `json:"venue_latitude,omitempty"`
-	VenueLongitude *float64             `json:"venue_longitude,omitempty"`
-	EventImageURL  *string              `json:"event_image_url,omitempty"`
-	ThumbnailURL   *string              `json:"thumbnail_url,omitempty"`
-	PromoVideoURL  *string              `json:"promo_video_url,omitempty"`
-	GalleryImages  []string             `json:"gallery_images,omitempty"`
-	SaleStart      *time.Time           `json:"sale_start,omitempty"`
-	SaleEnd        *time.Time           `json:"sale_end,omitempty"`
-	TicketTiers    []TicketTierRequest  `json:"ticket_tiers,omitempty"`
-	EnableMomo     *bool                `json:"enable_momo,omitempty"`
-	EnablePaystack *bool                `json:"enable_paystack,omitempty"`
-	HasLivestream  *bool                `json:"has_livestream,omitempty"`
-	LivestreamURL  *string              `json:"livestream_url,omitempty"`
+	OrganizerID     uuid.UUID            `json:"organizer_id" validate:"required"`
+	TourID          *uuid.UUID           `json:"tour_id,omitempty"`
+	Name            string               `json:"name" validate:"required"`
+	Slug            string               `json:"slug"`             // Auto-generated from Name if omitted
+	Status          entities.EventStatus `json:"status,omitempty"` // e.g. "published", "on_sale"; defaults to "draft"
+	Description     *string              `json:"description,omitempty"`
+	EventDate       time.Time            `json:"event_date" validate:"required"`
+	DoorsOpen       *time.Time           `json:"doors_open,omitempty"`
+	VenueName       string               `json:"venue_name" validate:"required"`
+	VenueAddress    string               `json:"venue_address" validate:"required"`
+	VenueCity       string               `json:"venue_city" validate:"required"`
+	VenueState      *string              `json:"venue_state,omitempty"`
+	VenueCountry    string               `json:"venue_country" validate:"required"`
+	VenueCapacity   *int                 `json:"venue_capacity,omitempty"`
+	VenueLatitude   *float64             `json:"venue_latitude,omitempty"`
+	VenueLongitude  *float64             `json:"venue_longitude,omitempty"`
+	EventImageURL   *string              `json:"event_image_url,omitempty"`
+	ThumbnailURL    *string              `json:"thumbnail_url,omitempty"`
+	PromoVideoURL   *string              `json:"promo_video_url,omitempty"`
+	GalleryImages   []string             `json:"gallery_images,omitempty"`
+	SaleStart       *time.Time           `json:"sale_start,omitempty"`
+	SaleEnd         *time.Time           `json:"sale_end,omitempty"`
+	TicketTiers     []TicketTierRequest  `json:"ticket_tiers,omitempty"`
+	EnableMomo      *bool                `json:"enable_momo,omitempty"`
+	EnablePaystack  *bool                `json:"enable_paystack,omitempty"`
+	HasLivestream   *bool                `json:"has_livestream,omitempty"`
+	LivestreamURL   *string              `json:"livestream_url,omitempty"`
+	SeatingChartURL *string              `json:"seating_chart_url,omitempty"`
 }
 
 // CreateEventResponse represents the response from event creation
@@ -197,6 +213,9 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	if req.LivestreamURL != nil {
 		event.LivestreamURL = req.LivestreamURL
 	}
+	if req.SeatingChartURL != nil {
+		event.SeatingChartURL = req.SeatingChartURL
+	}
 
 	// Apply requested status (override default "draft" if caller specifies published/on_sale)
 	if req.Status == entities.EventStatusPublished || req.Status == entities.EventStatusOnSale {
@@ -230,11 +249,30 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 			// Create ticket tier entity
 			tier := entities.NewTicketTier(event.ID, tierReq.Name, tierReq.Price)
 
+			// Assigned seating: generate the seat pool up front so the tier quota is
+			// DERIVED from the seat count (single source of truth). GA tiers skip all of
+			// this entirely and behave exactly as before.
+			var generatedSeats []*entities.Seat
+			isAssigned := tierReq.SeatingType == entities.SeatingTypeAssigned && tierReq.SeatLayout != nil
+			if isAssigned {
+				tier.SeatingType = entities.SeatingTypeAssigned
+				seats, serr := buildSeats(event.ID, tier.ID, tierReq.Name, tierReq.SeatLayout)
+				if serr != nil {
+					return nil, fmt.Errorf("invalid seat layout for tier '%s': %w", tierReq.Name, serr)
+				}
+				generatedSeats = seats
+			}
+
 			// Set optional fields
 			if tierReq.Description != nil {
 				tier.Description = tierReq.Description
 			}
-			if tierReq.Quota > 0 {
+			if isAssigned {
+				// Quota = number of generated seats (overrides any quota the admin typed).
+				if err := tier.SetQuota(len(generatedSeats)); err != nil {
+					return nil, fmt.Errorf("invalid seat count for tier '%s': %w", tierReq.Name, err)
+				}
+			} else if tierReq.Quota > 0 {
 				if err := tier.SetQuota(tierReq.Quota); err != nil {
 					return nil, fmt.Errorf("invalid tier quota: %w", err)
 				}
@@ -262,6 +300,13 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 			// Create tier within transaction
 			if err = tx.TicketTiers().Create(tx.Context(), tier); err != nil {
 				return nil, fmt.Errorf("failed to create ticket tier '%s': %w", tierReq.Name, err)
+			}
+
+			// Persist the generated seat pool for assigned tiers (same tx as the tier).
+			if isAssigned && len(generatedSeats) > 0 {
+				if err = tx.Seats().CreateBatch(tx.Context(), generatedSeats); err != nil {
+					return nil, fmt.Errorf("failed to create seats for tier '%s': %w", tierReq.Name, err)
+				}
 			}
 		}
 	}
@@ -592,4 +637,112 @@ func mapTicketTierAvailabilityToInfo(tier *repositories.TicketTierAvailability) 
 		IsOnSale:   tier.IsOnSale,
 		SaleStatus: tier.SaleStatus,
 	}
+}
+
+// maxSeatsPerTier guards against accidentally generating an enormous seat pool.
+const maxSeatsPerTier = 100000
+
+// buildSeats generates the seat pool for an assigned tier from a layout spec.
+// Either FlatCount (one block of numbered seats) OR Rows/RowCount + SeatsPerRow.
+func buildSeats(eventID, tierID uuid.UUID, tierName string, layout *SeatLayoutRequest) ([]*entities.Seat, error) {
+	if layout == nil {
+		return nil, fmt.Errorf("seat layout is required for assigned seating")
+	}
+	section := strings.TrimSpace(layout.SectionLabel)
+	if section == "" {
+		section = tierName
+	}
+	prefix := seatLabelPrefix(section)
+	now := time.Now()
+
+	newSeat := func(rowLabel string, seatNum int, label string) *entities.Seat {
+		return &entities.Seat{
+			ID:           uuid.New(),
+			EventID:      eventID,
+			TicketTierID: tierID,
+			SectionLabel: section,
+			RowLabel:     rowLabel,
+			SeatNumber:   seatNum,
+			Label:        label,
+			Status:       entities.SeatStatusAvailable,
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		}
+	}
+
+	var seats []*entities.Seat
+
+	// Flat block (no rows).
+	if layout.FlatCount > 0 {
+		if layout.FlatCount > maxSeatsPerTier {
+			return nil, fmt.Errorf("flat_count %d exceeds max %d", layout.FlatCount, maxSeatsPerTier)
+		}
+		for n := 1; n <= layout.FlatCount; n++ {
+			seats = append(seats, newSeat("", n, fmt.Sprintf("%s-%d", prefix, n)))
+		}
+		return seats, nil
+	}
+
+	// Rowed layout.
+	if layout.SeatsPerRow <= 0 {
+		return nil, fmt.Errorf("seats_per_row must be > 0 (or use flat_count)")
+	}
+	rows := layout.Rows
+	if len(rows) == 0 {
+		if layout.RowCount <= 0 {
+			return nil, fmt.Errorf("provide rows or row_count (or use flat_count)")
+		}
+		rows = generateRowLabels(layout.RowCount)
+	}
+	if len(rows)*layout.SeatsPerRow > maxSeatsPerTier {
+		return nil, fmt.Errorf("layout would create more than %d seats", maxSeatsPerTier)
+	}
+	for _, r := range rows {
+		r = strings.TrimSpace(r)
+		for n := 1; n <= layout.SeatsPerRow; n++ {
+			seats = append(seats, newSeat(r, n, fmt.Sprintf("%s-%s-%d", prefix, r, n)))
+		}
+	}
+	if len(seats) == 0 {
+		return nil, fmt.Errorf("seat layout produced no seats")
+	}
+	return seats, nil
+}
+
+// seatLabelPrefix builds a short uppercase alphanumeric prefix from a section name.
+func seatLabelPrefix(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(s) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	p := b.String()
+	if p == "" {
+		p = "S"
+	}
+	if len(p) > 12 {
+		p = p[:12]
+	}
+	return p
+}
+
+// generateRowLabels yields A, B, …, Z, AA, AB … for n rows.
+func generateRowLabels(n int) []string {
+	labels := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		labels = append(labels, excelColLabel(i))
+	}
+	return labels
+}
+
+func excelColLabel(i int) string {
+	s := ""
+	i++ // 1-based
+	for i > 0 {
+		i--
+		s = string(rune('A'+(i%26))) + s
+		i /= 26
+	}
+	return s
 }

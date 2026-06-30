@@ -21,7 +21,7 @@ func JWTAuth(jwtService jwt.Service) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Check if it's a Bearer token
 		tokenParts := strings.Split(authHeader, " ")
 		if len(tokenParts) != 2 || tokenParts[0] != "Bearer" {
@@ -31,9 +31,9 @@ func JWTAuth(jwtService jwt.Service) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		token := tokenParts[1]
-		
+
 		// Validate token
 		claims, err := jwtService.ValidateAccessToken(token)
 		if err != nil {
@@ -43,7 +43,7 @@ func JWTAuth(jwtService jwt.Service) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Parse user ID
 		userID, err := uuid.Parse(claims.UserID)
 		if err != nil {
@@ -53,12 +53,12 @@ func JWTAuth(jwtService jwt.Service) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		
+
 		// Set user information in context
 		c.Set("user_id", userID)
 		c.Set("user_identifier", claims.Identifier)
 		c.Set("jwt_claims", claims)
-		
+
 		c.Next()
 	}
 }
@@ -72,35 +72,35 @@ func OptionalJWTAuth(jwtService jwt.Service) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		
+
 		// Check if it's a Bearer token
 		tokenParts := strings.Split(authHeader, " ")
 		if len(tokenParts) != 2 || tokenParts[0] != "Bearer" {
 			c.Next()
 			return
 		}
-		
+
 		token := tokenParts[1]
-		
+
 		// Validate token
 		claims, err := jwtService.ValidateAccessToken(token)
 		if err != nil {
 			c.Next()
 			return
 		}
-		
+
 		// Parse user ID
 		userID, err := uuid.Parse(claims.UserID)
 		if err != nil {
 			c.Next()
 			return
 		}
-		
+
 		// Set user information in context
 		c.Set("user_id", userID)
 		c.Set("user_identifier", claims.Identifier)
 		c.Set("jwt_claims", claims)
-		
+
 		c.Next()
 	}
 }
@@ -111,7 +111,7 @@ func GetUserID(c *gin.Context) (uuid.UUID, bool) {
 	if !exists {
 		return uuid.Nil, false
 	}
-	
+
 	id, ok := userID.(uuid.UUID)
 	return id, ok
 }
@@ -122,7 +122,7 @@ func GetUserIdentifier(c *gin.Context) (string, bool) {
 	if !exists {
 		return "", false
 	}
-	
+
 	id, ok := identifier.(string)
 	return id, ok
 }
@@ -137,7 +137,6 @@ func RequireUserID(c *gin.Context) (uuid.UUID, bool) {
 		c.Abort()
 		return uuid.Nil, false
 	}
-	
+
 	return userID, true
 }
-

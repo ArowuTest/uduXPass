@@ -19,22 +19,22 @@ const (
 
 // User represents a unified user management entity for all authentication types
 type User struct {
-	ID             uuid.UUID              `json:"id" db:"id"`
-	Email          *string                `json:"email,omitempty" db:"email"`
-	Phone          *string                `json:"phone,omitempty" db:"phone"`
-	Password       *string                `json:"-" db:"password"`           // Added missing field
-	PasswordHash   *string                `json:"-" db:"password_hash"`
-	FirstName      *string                `json:"first_name,omitempty" db:"first_name"`
-	LastName       *string                `json:"last_name,omitempty" db:"last_name"`
-	AuthProvider   AuthProvider           `json:"auth_provider" db:"auth_provider"`
-	MoMoID         *string                `json:"momo_id,omitempty" db:"momo_id"`
-	EmailVerified  bool                   `json:"email_verified" db:"email_verified"`
-	PhoneVerified  bool                   `json:"phone_verified" db:"phone_verified"`
-	IsActive       bool                   `json:"is_active" db:"is_active"`
-	LastLogin      *time.Time             `json:"last_login,omitempty" db:"last_login"`
-	Settings       JSONB `json:"settings" db:"settings"`
-	CreatedAt      time.Time              `json:"created_at" db:"created_at"`
-	UpdatedAt      time.Time              `json:"updated_at" db:"updated_at"`
+	ID            uuid.UUID    `json:"id" db:"id"`
+	Email         *string      `json:"email,omitempty" db:"email"`
+	Phone         *string      `json:"phone,omitempty" db:"phone"`
+	Password      *string      `json:"-" db:"password"` // Added missing field
+	PasswordHash  *string      `json:"-" db:"password_hash"`
+	FirstName     *string      `json:"first_name,omitempty" db:"first_name"`
+	LastName      *string      `json:"last_name,omitempty" db:"last_name"`
+	AuthProvider  AuthProvider `json:"auth_provider" db:"auth_provider"`
+	MoMoID        *string      `json:"momo_id,omitempty" db:"momo_id"`
+	EmailVerified bool         `json:"email_verified" db:"email_verified"`
+	PhoneVerified bool         `json:"phone_verified" db:"phone_verified"`
+	IsActive      bool         `json:"is_active" db:"is_active"`
+	LastLogin     *time.Time   `json:"last_login,omitempty" db:"last_login"`
+	Settings      JSONB        `json:"settings" db:"settings"`
+	CreatedAt     time.Time    `json:"created_at" db:"created_at"`
+	UpdatedAt     time.Time    `json:"updated_at" db:"updated_at"`
 }
 
 // NewUser creates a new user (generic constructor)
@@ -77,11 +77,11 @@ func NewEmailUserWithPassword(email, passwordHash, firstName, lastName, phoneNum
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
-	
+
 	if phoneNumber != "" {
 		user.Phone = &phoneNumber
 	}
-	
+
 	return user
 }
 
@@ -201,7 +201,7 @@ func (u *User) Validate() error {
 			return NewValidationError("email", "email is required for email authentication")
 		}
 	}
-	
+
 	if u.AuthProvider == AuthProviderMoMo {
 		if u.Phone == nil || *u.Phone == "" {
 			return NewValidationError("phone", "phone is required for MoMo authentication")
@@ -210,7 +210,7 @@ func (u *User) Validate() error {
 			return NewValidationError("momo_id", "MoMo ID is required for MoMo authentication")
 		}
 	}
-	
+
 	return nil
 }
 
@@ -235,4 +235,3 @@ func (u *User) SetPassword(passwordHash string) {
 func (u *User) HasPassword() bool {
 	return u.PasswordHash != nil && *u.PasswordHash != ""
 }
-

@@ -10,21 +10,21 @@ import (
 type AdminRole string
 
 const (
-	AdminRoleSuperAdmin       AdminRole = "super_admin"       // Full system access
-	AdminRoleAdmin            AdminRole = "admin"             // All functions except system settings
-	AdminRoleEventManager     AdminRole = "event_manager"     // Event and organizer management
-	AdminRoleSupport          AdminRole = "support"           // Customer support and user management
-	AdminRoleAnalyst          AdminRole = "analyst"           // Read-only access to reports and analytics
-	AdminRoleScannerOperator  AdminRole = "scanner_operator"  // Scanner operations only
+	AdminRoleSuperAdmin      AdminRole = "super_admin"      // Full system access
+	AdminRoleAdmin           AdminRole = "admin"            // All functions except system settings
+	AdminRoleEventManager    AdminRole = "event_manager"    // Event and organizer management
+	AdminRoleSupport         AdminRole = "support"          // Customer support and user management
+	AdminRoleAnalyst         AdminRole = "analyst"          // Read-only access to reports and analytics
+	AdminRoleScannerOperator AdminRole = "scanner_operator" // Scanner operations only
 )
 
 // AdminStatus represents admin account status
 type AdminStatus string
 
 const (
-	AdminStatusActive   AdminStatus = "active"
-	AdminStatusInactive AdminStatus = "inactive"
-	AdminStatusLocked   AdminStatus = "locked"
+	AdminStatusActive    AdminStatus = "active"
+	AdminStatusInactive  AdminStatus = "inactive"
+	AdminStatusLocked    AdminStatus = "locked"
 	AdminStatusSuspended AdminStatus = "suspended"
 )
 
@@ -33,81 +33,81 @@ type AdminPermission string
 
 const (
 	// System Management
-	PermissionSystemSettings     AdminPermission = "system_settings"
-	PermissionUserManagement     AdminPermission = "user_management"
-	PermissionAdminManagement    AdminPermission = "admin_management"
-	
+	PermissionSystemSettings  AdminPermission = "system_settings"
+	PermissionUserManagement  AdminPermission = "user_management"
+	PermissionAdminManagement AdminPermission = "admin_management"
+
 	// Event Management
-	PermissionEventCreate        AdminPermission = "event_create"
-	PermissionEventEdit          AdminPermission = "event_edit"
-	PermissionEventDelete        AdminPermission = "event_delete"
-	PermissionEventPublish       AdminPermission = "event_publish"
-	AdminPermissionEventsCreate  AdminPermission = "events_create"
-	AdminPermissionEventsUpdate  AdminPermission = "events_update"
-	AdminPermissionEventsDelete  AdminPermission = "events_delete"
-	AdminPermissionEventsView    AdminPermission = "events_view"
-	
+	PermissionEventCreate       AdminPermission = "event_create"
+	PermissionEventEdit         AdminPermission = "event_edit"
+	PermissionEventDelete       AdminPermission = "event_delete"
+	PermissionEventPublish      AdminPermission = "event_publish"
+	AdminPermissionEventsCreate AdminPermission = "events_create"
+	AdminPermissionEventsUpdate AdminPermission = "events_update"
+	AdminPermissionEventsDelete AdminPermission = "events_delete"
+	AdminPermissionEventsView   AdminPermission = "events_view"
+
 	// Organizer Management
-	PermissionOrganizerCreate    AdminPermission = "organizer_create"
-	PermissionOrganizerEdit      AdminPermission = "organizer_edit"
-	PermissionOrganizerDelete    AdminPermission = "organizer_delete"
-	PermissionOrganizerApprove   AdminPermission = "organizer_approve"
-	
+	PermissionOrganizerCreate  AdminPermission = "organizer_create"
+	PermissionOrganizerEdit    AdminPermission = "organizer_edit"
+	PermissionOrganizerDelete  AdminPermission = "organizer_delete"
+	PermissionOrganizerApprove AdminPermission = "organizer_approve"
+
 	// Order Management
-	PermissionOrderView          AdminPermission = "order_view"
-	PermissionOrderEdit          AdminPermission = "order_edit"
-	PermissionOrderRefund        AdminPermission = "order_refund"
-	PermissionOrderCancel        AdminPermission = "order_cancel"
-	
+	PermissionOrderView   AdminPermission = "order_view"
+	PermissionOrderEdit   AdminPermission = "order_edit"
+	PermissionOrderRefund AdminPermission = "order_refund"
+	PermissionOrderCancel AdminPermission = "order_cancel"
+
 	// Payment Management
-	PermissionPaymentView        AdminPermission = "payment_view"
-	PermissionPaymentProcess     AdminPermission = "payment_process"
-	PermissionPaymentRefund      AdminPermission = "payment_refund"
-	
+	PermissionPaymentView    AdminPermission = "payment_view"
+	PermissionPaymentProcess AdminPermission = "payment_process"
+	PermissionPaymentRefund  AdminPermission = "payment_refund"
+
 	// Customer Support
-	PermissionSupportTickets     AdminPermission = "support_tickets"
-	PermissionCustomerView       AdminPermission = "customer_view"
-	PermissionCustomerEdit       AdminPermission = "customer_edit"
-	
+	PermissionSupportTickets AdminPermission = "support_tickets"
+	PermissionCustomerView   AdminPermission = "customer_view"
+	PermissionCustomerEdit   AdminPermission = "customer_edit"
+
 	// Analytics and Reports
-	PermissionAnalyticsView      AdminPermission = "analytics_view"
-	PermissionReportsGenerate    AdminPermission = "reports_generate"
-	PermissionReportsExport      AdminPermission = "reports_export"
-	
+	PermissionAnalyticsView   AdminPermission = "analytics_view"
+	PermissionReportsGenerate AdminPermission = "reports_generate"
+	PermissionReportsExport   AdminPermission = "reports_export"
+
 	// Scanner Management
-	PermissionScannerManage      AdminPermission = "scanner_manage"
-	PermissionScannerView        AdminPermission = "scanner_view"
-	
+	PermissionScannerManage AdminPermission = "scanner_manage"
+	PermissionScannerView   AdminPermission = "scanner_view"
+
 	// Additional specific permissions for middleware
-	AdminPermissionUsersView     AdminPermission = "users_view"
-	AdminPermissionUsersUpdate   AdminPermission = "users_update"
-	AdminPermissionOrdersView    AdminPermission = "orders_view"
-	AdminPermissionOrdersUpdate  AdminPermission = "orders_update"
-	AdminPermissionAnalyticsView AdminPermission = "analytics_view"
-	AdminPermissionScannersView  AdminPermission = "scanners_view"
-	AdminPermissionScannersUpdate AdminPermission = "scanners_update"
+	AdminPermissionUsersView       AdminPermission = "users_view"
+	AdminPermissionUsersUpdate     AdminPermission = "users_update"
+	AdminPermissionOrdersView      AdminPermission = "orders_view"
+	AdminPermissionOrdersUpdate    AdminPermission = "orders_update"
+	AdminPermissionAnalyticsView   AdminPermission = "analytics_view"
+	AdminPermissionScannersView    AdminPermission = "scanners_view"
+	AdminPermissionScannersUpdate  AdminPermission = "scanners_update"
 	AdminPermissionTicketsValidate AdminPermission = "tickets_validate"
 )
 
 // AdminUser represents an administrative user with role-based permissions
 type AdminUser struct {
-	ID                  uuid.UUID              `json:"id" db:"id"`
-	Email               string                 `json:"email" db:"email"`
-	PasswordHash        string                 `json:"-" db:"password_hash"`
-	FirstName           string                 `json:"first_name" db:"first_name"`
-	LastName            string                 `json:"last_name" db:"last_name"`
-	Role                AdminRole              `json:"role" db:"role"`
-	Permissions         AdminPermissionArray   `json:"permissions" db:"permissions"`
-	IsActive            bool                   `json:"is_active" db:"is_active"`
-	LastLogin           *time.Time             `json:"last_login,omitempty" db:"last_login"`
-	LoginAttempts       int                    `json:"login_attempts" db:"login_attempts"`
-	LockedUntil         *time.Time             `json:"locked_until,omitempty" db:"locked_until"`
-	MustChangePassword  bool                   `json:"must_change_password" db:"must_change_password"`
-	TwoFactorEnabled    bool                   `json:"two_factor_enabled" db:"two_factor_enabled"`
-	TwoFactorSecret     *string                `json:"-" db:"two_factor_secret"`
-	CreatedBy           *uuid.UUID             `json:"created_by,omitempty" db:"created_by"`
-	CreatedAt           time.Time              `json:"created_at" db:"created_at"`
-	UpdatedAt           time.Time              `json:"updated_at" db:"updated_at"`
+	ID                 uuid.UUID            `json:"id" db:"id"`
+	Email              string               `json:"email" db:"email"`
+	PasswordHash       string               `json:"-" db:"password_hash"`
+	FirstName          string               `json:"first_name" db:"first_name"`
+	LastName           string               `json:"last_name" db:"last_name"`
+	Role               AdminRole            `json:"role" db:"role"`
+	Permissions        AdminPermissionArray `json:"permissions" db:"permissions"`
+	IsActive           bool                 `json:"is_active" db:"is_active"`
+	LastLogin          *time.Time           `json:"last_login,omitempty" db:"last_login"`
+	LoginAttempts      int                  `json:"login_attempts" db:"login_attempts"`
+	LockedUntil        *time.Time           `json:"locked_until,omitempty" db:"locked_until"`
+	MustChangePassword bool                 `json:"must_change_password" db:"must_change_password"`
+	TwoFactorEnabled   bool                 `json:"two_factor_enabled" db:"two_factor_enabled"`
+	TwoFactorSecret    *string              `json:"-" db:"two_factor_secret"`
+	CreatedBy          *uuid.UUID           `json:"created_by,omitempty" db:"created_by"`
+	CreatedAt          time.Time            `json:"created_at" db:"created_at"`
+	UpdatedAt          time.Time            `json:"updated_at" db:"updated_at"`
 }
 
 // Error definitions
@@ -120,19 +120,19 @@ var (
 func NewAdminUser(email, firstName, lastName string, role AdminRole, createdBy *uuid.UUID) *AdminUser {
 	now := time.Now()
 	admin := &AdminUser{
-		ID:                  uuid.New(),
-		Email:               email,
-		FirstName:           firstName,
-		LastName:            lastName,
-		Role:                role,
-		Permissions:         GetRolePermissions(role),
-		IsActive:            true,
-		LoginAttempts:       0,
-		MustChangePassword:  true,
-		TwoFactorEnabled:    false,
-		CreatedBy:           createdBy,
-		CreatedAt:           now,
-		UpdatedAt:           now,
+		ID:                 uuid.New(),
+		Email:              email,
+		FirstName:          firstName,
+		LastName:           lastName,
+		Role:               role,
+		Permissions:        GetRolePermissions(role),
+		IsActive:           true,
+		LoginAttempts:      0,
+		MustChangePassword: true,
+		TwoFactorEnabled:   false,
+		CreatedBy:          createdBy,
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 	return admin
 }
@@ -263,7 +263,7 @@ func (au *AdminUser) IncrementFailedAttempts() {
 	au.LoginAttempts++
 	now := time.Now()
 	au.UpdatedAt = now
-	
+
 	// Lock account after 5 failed attempts
 	if au.LoginAttempts >= 5 {
 		lockUntil := now.Add(30 * time.Minute)
@@ -290,19 +290,19 @@ func (au *AdminUser) Validate() error {
 	if au.Email == "" {
 		return NewValidationError("email", "email is required")
 	}
-	
+
 	if au.FirstName == "" {
 		return NewValidationError("first_name", "first name is required")
 	}
-	
+
 	if au.LastName == "" {
 		return NewValidationError("last_name", "last name is required")
 	}
-	
+
 	if au.Role == "" {
 		return NewValidationError("role", "role is required")
 	}
-	
+
 	return nil
 }
 
@@ -319,4 +319,3 @@ func (au *AdminUser) GetPermissionStrings() []string {
 	}
 	return permissions
 }
-

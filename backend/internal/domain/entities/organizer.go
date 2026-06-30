@@ -8,18 +8,18 @@ import (
 
 // Organizer represents a top-level entity for multi-tenancy
 type Organizer struct {
-	ID          uuid.UUID              `json:"id" db:"id"`
-	Name        string                 `json:"name" db:"name"`
-	Slug        string                 `json:"slug" db:"slug"`
-	Email       string                 `json:"email" db:"email"`
-	Phone       *string                `json:"phone,omitempty" db:"phone"`
-	Website     *string                `json:"website,omitempty" db:"website"`
-	LogoURL     *string                `json:"logo_url,omitempty" db:"logo_url"`
-	Description *string                `json:"description,omitempty" db:"description"`
-	Settings    JSONB `json:"settings" db:"settings"`
-	CreatedAt   time.Time              `json:"created_at" db:"created_at"`
-	UpdatedAt   time.Time              `json:"updated_at" db:"updated_at"`
-	IsActive    bool                   `json:"is_active" db:"is_active"`
+	ID          uuid.UUID `json:"id" db:"id"`
+	Name        string    `json:"name" db:"name"`
+	Slug        string    `json:"slug" db:"slug"`
+	Email       string    `json:"email" db:"email"`
+	Phone       *string   `json:"phone,omitempty" db:"phone"`
+	Website     *string   `json:"website,omitempty" db:"website"`
+	LogoURL     *string   `json:"logo_url,omitempty" db:"logo_url"`
+	Description *string   `json:"description,omitempty" db:"description"`
+	Settings    JSONB     `json:"settings" db:"settings"`
+	CreatedAt   time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at" db:"updated_at"`
+	IsActive    bool      `json:"is_active" db:"is_active"`
 }
 
 // NewOrganizer creates a new organizer with default values
@@ -85,4 +85,3 @@ func (o *Organizer) Activate() {
 	o.IsActive = true
 	o.UpdatedAt = time.Now()
 }
-
