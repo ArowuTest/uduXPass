@@ -57,21 +57,23 @@ test.describe("deployed Paystack ticket lifecycle", () => {
 
     const checkoutCta = page.getByTestId("event-checkout-cta");
     await expect(checkoutCta).toContainText("Continue to Checkout");
-    await checkoutCta.click();
 
-    await expect(page.getByRole("heading", { name: "Order Summary" })).toBeVisible();
+    // Single-step "Review & Pay": navigating to /checkout reserves the order (and inventory
+    // hold) on mount — there is no separate "Continue to Payment" step. Arm the /orders POST
+    // watcher before clicking the CTA (which triggers the navigation that fires it).
     const orderResponsePromise = page.waitForResponse((response) => response.url().includes("/orders") && response.request().method() === "POST");
-    await page.getByRole("button", { name: "Continue to Payment" }).click();
+    await checkoutCta.click();
+    await expect(page.getByRole("heading", { name: /Review & Pay/i })).toBeVisible({ timeout: 60_000 });
     const orderResponse = await orderResponsePromise;
     if (!orderResponse.ok()) {
       throw new Error(await safeResponseText(orderResponse));
     }
 
-    await expect(page.getByRole("heading", { name: "Payment Method" })).toBeVisible();
     const paymentResponsePromise = page.waitForResponse((response) =>
       response.url().includes("/payments/initiate") &&
       response.request().method() === "POST"
     );
+    await expect(page.getByTestId("pay-now-button")).toContainText(/Pay /, { timeout: 60_000 });
     await page.getByTestId("pay-now-button").click();
     const paymentResponse = await paymentResponsePromise;
     if (!paymentResponse.ok()) {
@@ -98,17 +100,17 @@ test.describe("deployed Paystack ticket lifecycle", () => {
       await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
       await expect(page.getByRole("heading", { name: /You're In/i })).toBeVisible({ timeout: 60_000 });
       await expect(page.getByText("Reference")).toBeVisible();
-      await expect.poll(async () => page.getByText(/UDUX-/).count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(selectedTicketCount);
+      await expect.poll(async () => page.getByText(/TIX-/).count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(selectedTicketCount);
 
       await page.getByRole("button", { name: /View My Tickets/i }).click();
       await expect(page).toHaveURL(/\/dashboard/);
       await expect(page.getByText("My Tickets")).toBeVisible();
-      await expect(page.getByText(/UDUX-/).first()).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByText(/TIX-/).first()).toBeVisible({ timeout: 60_000 });
 
-      await page.getByRole("link", { name: /UDUX-/ }).first().click();
+      await page.getByRole("link", { name: /TIX-/ }).first().click();
       await expect(page).toHaveURL(/\/tickets\/[0-9a-f-]+/i);
       await expect(page.getByText("Your Ticket")).toBeVisible();
-      await expect(page.getByText(/UDUX-/)).toBeVisible();
+      await expect(page.getByText(/TIX-/)).toBeVisible();
       const qr = page.getByTestId("ticket-qr");
       await expect(qr.locator("svg")).toBeVisible();
       await expect(page.getByRole("button", { name: /Save PDF/i })).toBeVisible();
