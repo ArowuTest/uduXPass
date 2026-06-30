@@ -27,6 +27,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const router = useRouter();
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Track hydration: anything derived from client-only state (cookies) must render the
+  // SAME on the server and the first client render, then update after mount. Without this,
+  // the admin name/avatar initial differ (server "Admin"/"A" vs client "Tunde"/"T"),
+  // causing a React #418 hydration mismatch.
+  const [mounted, setMounted] = useState(false);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- canonical hydration gate: flip once after mount
+  useEffect(() => { setMounted(true); }, []);
   // Reactively track the admin token from the store. The admin layout is SHARED
   // between /admin/login and the authenticated pages, so it does NOT remount on a
   // client-side navigation. Reading the token via a Zustand selector (instead of a
@@ -48,6 +55,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   // name/email claim, so decoding it would surface the UUID `sub`). Fall back to the JWT
   // email if present, then "Admin" — never the raw UUID.
   const adminName = useMemo<string>(() => {
+    // Until mounted, return the SSR-safe default so server + first client render match.
+    if (!mounted) return "Admin";
     if (typeof document !== "undefined") {
       const named = document.cookie.match(/(?:^|;\s*)admin_name=([^;]+)/)?.[1];
       if (named) {
@@ -67,7 +76,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     } catch {
       return "Admin";
     }
-  }, [adminToken]);
+  }, [adminToken, mounted]);
 
   // Guard: redirect to login only when there is genuinely no session — neither the
   // reactive store token NOR the cookie (the cookie check covers the brief window on

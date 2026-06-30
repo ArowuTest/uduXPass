@@ -103,7 +103,7 @@ export default function Footer() {
         </div>
 
         <div className="mt-10 pt-6 border-t border-[var(--color-border)] flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p className="text-xs text-[var(--color-text-muted)]">
+          <p className="text-xs text-[var(--color-text-muted)]" suppressHydrationWarning>
             © {new Date().getFullYear()} uduXPass. All rights reserved.
           </p>
           <div className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
