@@ -222,12 +222,11 @@ export default async function EventsPage({
                       </div>
                       <span className={`flex items-center gap-1 text-sm font-medium ${
                         status === "sold_out" ? "text-[var(--color-error-fg)]" :
-                        status === "low_stock" ? "text-[var(--color-warning-fg)]" :
                         "text-[var(--color-success-fg)]"
                       }`}>
-                        {status === "sold_out" ? "Sold Out" :
-                         status === "low_stock" ? `${minTier?.available} left` :
-                         "Available"}
+                        {/* The list endpoint carries no per-tier counts, so cards show a simple
+                            available/sold-out state; exact numbers live on the event page. */}
+                        {status === "sold_out" ? "Sold Out" : "Tickets Available"}
                         {status !== "sold_out" && <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />}
                       </span>
                     </div>

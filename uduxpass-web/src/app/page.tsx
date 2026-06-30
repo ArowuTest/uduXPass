@@ -232,11 +232,9 @@ export default async function HomePage() {
           {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
           {events.map((event: any, idx: number) => {
             const minPrice = event.min_price ?? event.tiers?.[0]?.price ?? 0;
-            // The events LIST endpoint does not carry per-tier availability, so we must NOT
-            // infer "Sold Out" from a missing/zero `available` (that wrongly marked every
-            // card sold out). Trust the event's own status; the detail page is the source of
-            // truth for real per-tier availability at purchase time.
-            const available = event.tiers?.[0]?.available;
+            // The events LIST endpoint does not carry per-tier availability, so cards show a
+            // simple "Tickets Available" / "Sold Out" derived from the event's own status —
+            // the detail page is the source of truth for exact per-tier counts.
             const soldOut = event.status === "sold_out";
             const slug = event.slug ?? event.id;
             const city = event.city ?? event.venue_city ?? "";
@@ -275,9 +273,9 @@ export default async function HomePage() {
                         Sold Out
                       </span>
                     )}
-                    {!soldOut && typeof available === "number" && available < 200 && available > 0 && (
-                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--color-warning-bg)] text-[var(--color-warning-fg)]">
-                        Low Stock
+                    {!soldOut && (
+                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--color-success-bg)] text-[var(--color-success-fg)]">
+                        Tickets Available
                       </span>
                     )}
                     {event.has_livestream && (
@@ -309,11 +307,6 @@ export default async function HomePage() {
                     <div className="text-sm font-bold text-[var(--color-brand-600)]">
                       from {formatCurrency(minPrice, event.currency)}
                     </div>
-                    {!soldOut && available > 0 && (
-                      <div className="text-xs text-[var(--color-text-tertiary)]">
-                        {available.toLocaleString()} available
-                      </div>
-                    )}
                   </div>
                   <ChevronRight className="w-5 h-5 text-[var(--color-text-tertiary)] group-hover:text-[var(--color-brand-600)] group-hover:translate-x-0.5 transition-all" />
                 </div>
