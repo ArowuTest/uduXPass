@@ -479,7 +479,33 @@ func (r *otpTokenRepository) GetActiveByPhoneAndPurpose(ctx context.Context, pho
 		}
 		return nil, fmt.Errorf("failed to get active OTP token by phone and purpose: %w", err)
 	}
-	
+
+	return &token, nil
+}
+
+// GetActiveByEmailAndPurpose returns the latest pending, unexpired OTP for an email + purpose.
+// Used by the profile email-change flow, which keys OTPs on the target email rather than phone.
+func (r *otpTokenRepository) GetActiveByEmailAndPurpose(ctx context.Context, email string, purpose entities.OTPPurpose) (*entities.OTPToken, error) {
+	query := `
+		SELECT id, phone, email, code, purpose, status, expires_at,
+			   used_at, created_at, updated_at, attempt_count, max_attempts, user_agent, ip_address
+		FROM otp_tokens
+		WHERE email = $1
+		  AND purpose = $2
+		  AND expires_at > NOW()
+		  AND status = 'pending'
+		ORDER BY created_at DESC
+		LIMIT 1`
+
+	var token entities.OTPToken
+	err := r.db.GetContext(ctx, &token, query, email, string(purpose))
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, entities.ErrOTPTokenNotFound
+		}
+		return nil, fmt.Errorf("failed to get active OTP token by email and purpose: %w", err)
+	}
+
 	return &token, nil
 }
 

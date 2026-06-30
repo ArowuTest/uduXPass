@@ -254,10 +254,21 @@ export const ticketsApi = {
 export const userApi = {
   getProfile:    () =>
     api.get("/user/profile"),
-  updateProfile: (data: { first_name?: string; last_name?: string; phone?: string }) =>
+  // Name-only update. Email/phone go through the OTP-verified flows below.
+  updateProfile: (data: { first_name?: string; last_name?: string }) =>
     api.put("/user/profile", data),
   updatePassword: (data: { current_password: string; new_password: string; confirm_password: string }) =>
     api.put("/user/password", data),
+  // OTP-verified email change
+  requestEmailChange: (email: string) =>
+    api.post("/user/profile/email/request", { email }),
+  confirmEmailChange: (email: string, otp: string) =>
+    api.post("/user/profile/email/confirm", { email, otp }),
+  // OTP-verified phone change
+  requestPhoneChange: (phone: string) =>
+    api.post("/user/profile/phone/request", { phone }),
+  confirmPhoneChange: (phone: string, otp: string) =>
+    api.post("/user/profile/phone/confirm", { phone, otp }),
 };
 
 /* ── Admin endpoints ────────────────────────────────────────────────────── */

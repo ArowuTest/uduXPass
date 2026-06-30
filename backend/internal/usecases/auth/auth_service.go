@@ -13,6 +13,7 @@ import (
 	"github.com/uduxpass/backend/internal/config"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
+	"github.com/uduxpass/backend/internal/domain/services"
 	"github.com/uduxpass/backend/pkg/jwt"
 	"github.com/uduxpass/backend/pkg/security"
 )
@@ -26,34 +27,37 @@ type SMSSender interface {
 
 // AuthService handles user authentication
 type AuthService struct {
-	userRepo    repositories.UserRepository
-	otpRepo     repositories.OTPTokenRepository
-	jwtService  jwt.Service
-	passwordSvc security.PasswordService
-	otpService  security.OTPService
-	smsSender   SMSSender
-	cfg         *config.Service // admin-managed OTP params
+	userRepo     repositories.UserRepository
+	otpRepo      repositories.OTPTokenRepository
+	jwtService   jwt.Service
+	passwordSvc  security.PasswordService
+	otpService   security.OTPService
+	smsSender    SMSSender
+	emailService services.EmailService // verification codes + security alerts (may be nil)
+	cfg          *config.Service       // admin-managed OTP params
 }
 
-// NewAuthService creates a new auth service. smsSender may be nil, in which case
-// OTP codes are written to the server log (read them from Render logs) until a
-// real SMS provider is configured. cfg supplies admin-managed OTP parameters.
+// NewAuthService creates a new auth service. smsSender and emailService may be nil,
+// in which case OTP codes are written to the server log (read them from Render logs)
+// until real providers are configured. cfg supplies admin-managed OTP parameters.
 func NewAuthService(
 	userRepo repositories.UserRepository,
 	otpRepo repositories.OTPTokenRepository,
 	jwtService jwt.Service,
 	passwordSvc security.PasswordService,
 	smsSender SMSSender,
+	emailService services.EmailService,
 	cfg *config.Service,
 ) *AuthService {
 	return &AuthService{
-		userRepo:    userRepo,
-		otpRepo:     otpRepo,
-		jwtService:  jwtService,
-		passwordSvc: passwordSvc,
-		otpService:  security.NewOTPService(),
-		smsSender:   smsSender,
-		cfg:         cfg,
+		userRepo:     userRepo,
+		otpRepo:      otpRepo,
+		jwtService:   jwtService,
+		passwordSvc:  passwordSvc,
+		otpService:   security.NewOTPService(),
+		smsSender:    smsSender,
+		emailService: emailService,
+		cfg:          cfg,
 	}
 }
 
@@ -544,4 +548,203 @@ func (s *AuthService) VerifyPhoneAuth(ctx context.Context, rawPhone, code string
 		ExpiresIn:    int64(s.jwtService.AccessTokenTTL().Seconds()),
 		User:         user,
 	}, nil
+}
+
+// profileEmailRegex is a pragmatic email shape check for profile email changes.
+var profileEmailRegex = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
+
+// RequestEmailChange starts a verified email add/change: it validates the address,
+// enforces uniqueness (no other account may own it), then issues a one-time code to
+// the NEW email. The change does not take effect until ConfirmEmailChange succeeds —
+// this is what prevents a session from silently rebinding the account to an attacker's
+// address. Codes fall back to the server log when no mail provider is configured.
+func (s *AuthService) RequestEmailChange(ctx context.Context, userID uuid.UUID, rawEmail string) error {
+	email := strings.ToLower(strings.TrimSpace(rawEmail))
+	if email == "" || !profileEmailRegex.MatchString(email) {
+		return entities.NewValidationError("email", "enter a valid email address")
+	}
+	user, err := s.userRepo.GetByID(ctx, userID)
+	if err != nil || user == nil {
+		return entities.NewValidationError("user", "user not found")
+	}
+	if user.Email != nil && strings.EqualFold(*user.Email, email) && user.EmailVerified {
+		return entities.NewValidationError("email", "this is already your verified email")
+	}
+	if existing, lookupErr := s.userRepo.GetByEmail(ctx, email); lookupErr == nil && existing != nil && existing.ID != userID {
+		return entities.NewValidationError("email", "that email is already in use")
+	}
+
+	length, expiry, maxAttempts, _ := s.otpParams(ctx)
+	code, err := s.otpService.GenerateNumericOTP(length)
+	if err != nil {
+		return fmt.Errorf("failed to generate code: %w", err)
+	}
+	phoneIdent := "email-change"
+	if user.Phone != nil && *user.Phone != "" {
+		phoneIdent = *user.Phone
+	}
+	token := &entities.OTPToken{
+		ID:           uuid.New(),
+		Phone:        phoneIdent,
+		Email:        &email,
+		Code:         code,
+		Purpose:      entities.OTPPurposeEmailVerification,
+		Status:       entities.OTPStatusPending,
+		ExpiresAt:    time.Now().Add(expiry),
+		CreatedAt:    time.Now(),
+		UpdatedAt:    time.Now(),
+		AttemptCount: 0,
+		MaxAttempts:  maxAttempts,
+	}
+	if err := s.otpRepo.Create(ctx, token); err != nil {
+		return fmt.Errorf("failed to save code: %w", err)
+	}
+	if s.emailService != nil {
+		if sendErr := s.emailService.SendVerificationCode(ctx, email, code, "email change"); sendErr != nil {
+			log.Printf("warn: email code delivery failed to=%s err=%v", email, sendErr)
+			log.Printf("[EMAIL-OTP-FALLBACK] to=%s code=%s purpose=email_change (delivery error)", email, code)
+		}
+	} else {
+		log.Printf("[EMAIL-OTP-FALLBACK] to=%s code=%s purpose=email_change (no email service)", email, code)
+	}
+	return nil
+}
+
+// ConfirmEmailChange validates the code sent to the new email and, on success, sets
+// it as the account email (verified). The old email — if any — is alerted so a real
+// owner can react to an attempted takeover.
+func (s *AuthService) ConfirmEmailChange(ctx context.Context, userID uuid.UUID, rawEmail, code string) error {
+	email := strings.ToLower(strings.TrimSpace(rawEmail))
+	code = strings.TrimSpace(code)
+	if email == "" || code == "" {
+		return entities.NewValidationError("otp", "email and code are required")
+	}
+	token, err := s.otpRepo.GetActiveByEmailAndPurpose(ctx, email, entities.OTPPurposeEmailVerification)
+	if err != nil || token == nil || !token.IsValid() || token.UsedAt != nil {
+		return entities.NewValidationError("otp", "invalid or expired code")
+	}
+	if !token.CanAttempt() {
+		return entities.NewValidationError("otp", "too many attempts, request a new code")
+	}
+	if token.Code != code {
+		_ = s.otpRepo.IncrementAttempt(ctx, token.ID)
+		return entities.NewValidationError("otp", "incorrect code")
+	}
+	if existing, lookupErr := s.userRepo.GetByEmail(ctx, email); lookupErr == nil && existing != nil && existing.ID != userID {
+		return entities.NewValidationError("email", "that email is already in use")
+	}
+	user, err := s.userRepo.GetByID(ctx, userID)
+	if err != nil || user == nil {
+		return entities.NewValidationError("user", "user not found")
+	}
+	var oldEmail string
+	if user.Email != nil {
+		oldEmail = *user.Email
+	}
+	user.Email = &email
+	user.MarkEmailVerified()
+	if err := s.userRepo.Update(ctx, user); err != nil {
+		return fmt.Errorf("failed to update profile: %w", err)
+	}
+	_ = s.otpRepo.MarkUsed(ctx, token.ID)
+	if s.emailService != nil && oldEmail != "" && !strings.EqualFold(oldEmail, email) {
+		_ = s.emailService.SendSecurityAlert(ctx, oldEmail, "Your uduXPass email was changed",
+			fmt.Sprintf("The email address on your uduXPass account was just changed to %s.", email))
+	}
+	return nil
+}
+
+// RequestPhoneChange starts a verified phone change: normalises + enforces uniqueness,
+// then sends a one-time code to the NEW number. The change applies only after
+// ConfirmPhoneChange — closing the previous hole where PUT /user/profile overwrote the
+// login phone with no verification. Codes fall back to the server log without SMS.
+func (s *AuthService) RequestPhoneChange(ctx context.Context, userID uuid.UUID, rawPhone string) error {
+	phone := NormalizePhone(rawPhone)
+	if phone == "" {
+		return entities.NewValidationError("phone", "enter a valid phone number")
+	}
+	user, err := s.userRepo.GetByID(ctx, userID)
+	if err != nil || user == nil {
+		return entities.NewValidationError("user", "user not found")
+	}
+	if user.Phone != nil && *user.Phone == phone && user.PhoneVerified {
+		return entities.NewValidationError("phone", "this is already your verified phone")
+	}
+	if existing, lookupErr := s.userRepo.GetByPhone(ctx, phone); lookupErr == nil && existing != nil && existing.ID != userID {
+		return entities.NewValidationError("phone", "that phone number is already in use")
+	}
+
+	length, expiry, maxAttempts, _ := s.otpParams(ctx)
+	code, err := s.otpService.GenerateNumericOTP(length)
+	if err != nil {
+		return fmt.Errorf("failed to generate code: %w", err)
+	}
+	token := &entities.OTPToken{
+		ID:           uuid.New(),
+		Phone:        phone,
+		Code:         code,
+		Purpose:      entities.OTPPurposePhoneVerification,
+		Status:       entities.OTPStatusPending,
+		ExpiresAt:    time.Now().Add(expiry),
+		CreatedAt:    time.Now(),
+		UpdatedAt:    time.Now(),
+		AttemptCount: 0,
+		MaxAttempts:  maxAttempts,
+	}
+	if err := s.otpRepo.Create(ctx, token); err != nil {
+		return fmt.Errorf("failed to save code: %w", err)
+	}
+	message := fmt.Sprintf("Your uduXPass phone-change code is %s. It expires in %d minutes.", code, int(expiry.Minutes()))
+	delivered := false
+	if s.smsSender != nil {
+		if sendErr := s.smsSender.Send(ctx, phone, message); sendErr != nil {
+			log.Printf("warn: SMS delivery failed phone=%s err=%v", phone, sendErr)
+		} else {
+			delivered = true
+		}
+	}
+	if !delivered {
+		log.Printf("[OTP-FALLBACK] phone=%s code=%s purpose=phone_change (no SMS provider configured)", phone, code)
+	}
+	return nil
+}
+
+// ConfirmPhoneChange validates the code sent to the new number and, on success, sets
+// it as the account phone (verified). The old phone is unaffected; a security alert is
+// sent to the account email if one exists.
+func (s *AuthService) ConfirmPhoneChange(ctx context.Context, userID uuid.UUID, rawPhone, code string) error {
+	phone := NormalizePhone(rawPhone)
+	code = strings.TrimSpace(code)
+	if phone == "" || code == "" {
+		return entities.NewValidationError("otp", "phone and code are required")
+	}
+	token, err := s.otpRepo.GetActiveByPhoneAndPurpose(ctx, phone, entities.OTPPurposePhoneVerification)
+	if err != nil || token == nil || !token.IsValid() || token.UsedAt != nil {
+		return entities.NewValidationError("otp", "invalid or expired code")
+	}
+	if !token.CanAttempt() {
+		return entities.NewValidationError("otp", "too many attempts, request a new code")
+	}
+	if token.Code != code {
+		_ = s.otpRepo.IncrementAttempt(ctx, token.ID)
+		return entities.NewValidationError("otp", "incorrect code")
+	}
+	if existing, lookupErr := s.userRepo.GetByPhone(ctx, phone); lookupErr == nil && existing != nil && existing.ID != userID {
+		return entities.NewValidationError("phone", "that phone number is already in use")
+	}
+	user, err := s.userRepo.GetByID(ctx, userID)
+	if err != nil || user == nil {
+		return entities.NewValidationError("user", "user not found")
+	}
+	user.Phone = &phone
+	user.MarkPhoneVerified()
+	if err := s.userRepo.Update(ctx, user); err != nil {
+		return fmt.Errorf("failed to update profile: %w", err)
+	}
+	_ = s.otpRepo.MarkUsed(ctx, token.ID)
+	if s.emailService != nil && user.Email != nil && *user.Email != "" {
+		_ = s.emailService.SendSecurityAlert(ctx, *user.Email, "Your uduXPass phone number was changed",
+			fmt.Sprintf("The phone number on your uduXPass account was just changed to %s.", phone))
+	}
+	return nil
 }

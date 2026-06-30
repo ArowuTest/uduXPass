@@ -28,6 +28,9 @@ type OTPTokenRepository interface {
 	// GetActiveByPhoneAndPurpose retrieves active OTP tokens by phone and purpose
 	GetActiveByPhoneAndPurpose(ctx context.Context, phone string, purpose entities.OTPPurpose) (*entities.OTPToken, error)
 
+	// GetActiveByEmailAndPurpose retrieves the latest active (pending) OTP token by email and purpose
+	GetActiveByEmailAndPurpose(ctx context.Context, email string, purpose entities.OTPPurpose) (*entities.OTPToken, error)
+
 	// GetByCode retrieves an OTP token by code
 	GetByCode(ctx context.Context, code string) (*entities.OTPToken, error)
 

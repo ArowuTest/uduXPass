@@ -123,12 +123,17 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// Initialize use case services.
 	// smsSender is nil until an SMS provider (Termii/vas2nets) is wired; phone
 	// OTPs are written to the server log in the meantime (readable in Render logs).
+	// Email service (verification codes, security alerts, ticket/order mail).
+	// Created before authService so profile email-change codes can be delivered.
+	emailService := email.NewSMTPEmailService()
+
 	authService := auth.NewAuthService(
 		dbManager.Users(),
 		dbManager.OTPTokens(),
 		jwtService,
 		passwordService,
 		nil,
+		emailService,
 		cfg,
 	)
 
@@ -159,9 +164,6 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.UnitOfWork(),
 		cfg,
 	)
-
-	// Initialize email service
-	emailService := email.NewSMTPEmailService()
 
 	// Initialize payment providers
 	// Keys are required for payment processing. Log a warning if missing (don't panic —
@@ -502,6 +504,11 @@ func (s *Server) setupRoutes() {
 			user.GET("/profile", s.handleGetProfile)
 			user.PUT("/profile", s.handleUpdateProfile)
 			user.PUT("/password", s.handleUpdatePassword)
+			// OTP-verified email/phone changes (account-takeover protection).
+			user.POST("/profile/email/request", s.handleRequestEmailChange)
+			user.POST("/profile/email/confirm", s.handleConfirmEmailChange)
+			user.POST("/profile/phone/request", s.handleRequestPhoneChange)
+			user.POST("/profile/phone/confirm", s.handleConfirmPhoneChange)
 			user.GET("/orders", s.handleGetUserOrders)
 			user.GET("/tickets", s.handleGetUserTickets)
 			user.GET("/tickets/:ticketId", s.handleGetUserTicketByID)
@@ -1353,10 +1360,12 @@ func (s *Server) handleUpdateProfile(c *gin.Context) {
 		return
 	}
 
+	// Name-only self-update. Email and phone are login/recovery identifiers and are
+	// changed through the dedicated OTP-verified flows (email/phone request+confirm),
+	// never silently here — this closes the unverified-overwrite takeover vector.
 	var req struct {
 		FirstName string `json:"first_name"`
 		LastName  string `json:"last_name"`
-		Phone     string `json:"phone"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
@@ -1378,10 +1387,6 @@ func (s *Server) handleUpdateProfile(c *gin.Context) {
 		v := req.LastName
 		user.LastName = &v
 	}
-	if req.Phone != "" {
-		v := req.Phone
-		user.Phone = &v
-	}
 
 	if err := s.dbManager.Users().Update(ctx, user); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update profile"})
@@ -1399,6 +1404,98 @@ func (s *Server) handleUpdateProfile(c *gin.Context) {
 			"phone":      user.Phone,
 		},
 	})
+}
+
+// profileChangeError maps a service error to an HTTP status: validation errors are the
+// user-facing 400s (bad email, code mismatch, already in use); everything else is 500.
+func profileChangeError(c *gin.Context, err error) {
+	if entities.IsValidationError(err) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "Something went wrong. Please try again."})
+}
+
+// handleRequestEmailChange sends an OTP to a new email address (add/change email).
+func (s *Server) handleRequestEmailChange(c *gin.Context) {
+	userID, ok := s.getUserID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Email string `json:"email"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "email is required"})
+		return
+	}
+	if err := s.authService.RequestEmailChange(c.Request.Context(), userID, req.Email); err != nil {
+		profileChangeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "We sent a verification code to that email."})
+}
+
+// handleConfirmEmailChange verifies the OTP and applies the new email.
+func (s *Server) handleConfirmEmailChange(c *gin.Context) {
+	userID, ok := s.getUserID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Email string `json:"email"`
+		OTP   string `json:"otp"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "email and otp are required"})
+		return
+	}
+	if err := s.authService.ConfirmEmailChange(c.Request.Context(), userID, req.Email, req.OTP); err != nil {
+		profileChangeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Email updated and verified."})
+}
+
+// handleRequestPhoneChange sends an OTP to a new phone number.
+func (s *Server) handleRequestPhoneChange(c *gin.Context) {
+	userID, ok := s.getUserID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Phone string `json:"phone"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "phone is required"})
+		return
+	}
+	if err := s.authService.RequestPhoneChange(c.Request.Context(), userID, req.Phone); err != nil {
+		profileChangeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "We sent a verification code to that number."})
+}
+
+// handleConfirmPhoneChange verifies the OTP and applies the new phone.
+func (s *Server) handleConfirmPhoneChange(c *gin.Context) {
+	userID, ok := s.getUserID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Phone string `json:"phone"`
+		OTP   string `json:"otp"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "phone and otp are required"})
+		return
+	}
+	if err := s.authService.ConfirmPhoneChange(c.Request.Context(), userID, req.Phone, req.OTP); err != nil {
+		profileChangeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Phone number updated and verified."})
 }
 
 // handleUpdatePassword implements SRS FR-3.4.4: user password self-update.

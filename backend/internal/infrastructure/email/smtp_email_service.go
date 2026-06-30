@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"html"
 	"html/template"
+	"log"
 	"net/smtp"
 	"os"
 	"path/filepath"
@@ -167,6 +169,57 @@ func (s *SMTPEmailService) SendPasswordResetEmail(ctx context.Context, email, re
 	}
 
 	return s.sendEmail(email, subject, body)
+}
+
+// SendVerificationCode emails a one-time code used to verify ownership of an email
+// address (profile email add/change). When SMTP is not configured it falls back to
+// logging the code — same interim behaviour as phone OTPs — so the flow still works
+// in environments without a mail provider. Remove the fallback once SMTP is live.
+func (s *SMTPEmailService) SendVerificationCode(ctx context.Context, to, code, purposeLabel string) error {
+	label := purposeLabel
+	if label == "" {
+		label = "verification"
+	}
+	subject := "Your uduXPass verification code"
+	body := fmt.Sprintf(`<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111827">`+
+		`<h2 style="margin:0 0 12px">Confirm your %s</h2>`+
+		`<p style="margin:0 0 16px;color:#4b5563">Enter this code to confirm the change on your uduXPass account:</p>`+
+		`<div style="font-size:32px;font-weight:800;letter-spacing:8px;color:#DB2777;background:#FFF7ED;border:1px solid #FCD9B6;border-radius:12px;padding:16px;text-align:center">%s</div>`+
+		`<p style="margin:16px 0 0;color:#6b7280;font-size:13px">This code expires in a few minutes. If you didn't request this, you can safely ignore this email — your account is unchanged.</p>`+
+		`</div>`, html.EscapeString(label), html.EscapeString(code))
+
+	configured, err := s.validateSendConfig(to)
+	if err != nil {
+		return err
+	}
+	if !configured {
+		log.Printf("[EMAIL-OTP-FALLBACK] to=%s code=%s purpose=%s (SMTP not configured)", to, code, label)
+		return nil
+	}
+	return s.sendEmail(to, subject, body)
+}
+
+// SendSecurityAlert notifies a (former) contact about a sensitive account change.
+// Best-effort: never blocks the change. Falls back to a log line when SMTP is off.
+func (s *SMTPEmailService) SendSecurityAlert(ctx context.Context, to, subject, message string) error {
+	if strings.TrimSpace(to) == "" {
+		return nil
+	}
+	body := fmt.Sprintf(`<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111827">`+
+		`<h2 style="margin:0 0 12px">Security notice</h2>`+
+		`<p style="margin:0 0 16px;color:#4b5563">%s</p>`+
+		`<p style="margin:0;color:#6b7280;font-size:13px">If this was you, no action is needed. If not, contact support@uduxpass.com immediately.</p>`+
+		`</div>`, html.EscapeString(message))
+
+	configured, err := s.validateSendConfig(to)
+	if err != nil {
+		return err
+	}
+	if !configured {
+		log.Printf("[EMAIL-ALERT-FALLBACK] to=%s msg=%s (SMTP not configured)", to, message)
+		return nil
+	}
+	return s.sendEmail(to, subject, body)
 }
 
 // sendEmail sends an email using SMTP

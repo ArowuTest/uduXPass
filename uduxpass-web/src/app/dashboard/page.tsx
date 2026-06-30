@@ -33,7 +33,7 @@ interface Order {
   id: string; code: string; event_name: string; event_date: string;
   total_amount: number; status: "pending" | "paid" | "cancelled" | "expired"; ticket_count: number;
 }
-interface Profile { first_name: string; last_name: string; email: string; phone?: string; is_verified: boolean; }
+interface Profile { first_name: string; last_name: string; email?: string; phone?: string; email_verified?: boolean; phone_verified?: boolean; }
 
 const ticketStatusMap = {
   active:    { label: "Valid",      variant: "success" as const,  Icon: CheckCircle2 },
@@ -107,7 +107,7 @@ export default function DashboardPage() {
       } catch {
         setTickets([]);
         setOrders([]);
-        setProfile({ first_name: "User", last_name: "", email: "", is_verified: false });
+        setProfile({ first_name: "User", last_name: "", email: "" });
       } finally { setLoading(false); }
     };
     load();
@@ -131,6 +131,63 @@ export default function DashboardPage() {
     finally { setSaving(false); }
   };
 
+  // OTP-verified email/phone change. The change only applies after a code sent to the
+  // NEW contact is confirmed — so a hijacked session can't silently rebind the account.
+  const [contactFlow, setContactFlow] = useState<null | "email" | "phone">(null);
+  const [contactStep, setContactStep] = useState<"input" | "code">("input");
+  const [contactValue, setContactValue] = useState("");
+  const [contactCode, setContactCode] = useState("");
+  const [contactBusy, setContactBusy] = useState(false);
+  const [contactError, setContactError] = useState("");
+
+  const openContactFlow = (kind: "email" | "phone") => {
+    setContactFlow(kind);
+    setContactStep("input");
+    setContactValue("");
+    setContactCode("");
+    setContactError("");
+  };
+  const closeContactFlow = () => { setContactFlow(null); setContactBusy(false); };
+
+  const errMsg = (e: unknown, fallback: string) => {
+    const r = (e as { response?: { data?: { error?: string; message?: string } } })?.response;
+    return r?.data?.error ?? r?.data?.message ?? fallback;
+  };
+
+  const sendContactCode = async () => {
+    if (!contactFlow) return;
+    const val = contactValue.trim();
+    if (!val) { setContactError(contactFlow === "email" ? "Enter an email address" : "Enter a phone number"); return; }
+    setContactBusy(true); setContactError("");
+    try {
+      if (contactFlow === "email") await userApi.requestEmailChange(val);
+      else await userApi.requestPhoneChange(val);
+      setContactStep("code");
+      toast.success("Verification code sent");
+    } catch (e) { setContactError(errMsg(e, "Couldn't send the code. Try again.")); }
+    finally { setContactBusy(false); }
+  };
+
+  const verifyContactCode = async () => {
+    if (!contactFlow) return;
+    const val = contactValue.trim();
+    const code = contactCode.trim();
+    if (code.length < 4) { setContactError("Enter the code we sent"); return; }
+    setContactBusy(true); setContactError("");
+    try {
+      if (contactFlow === "email") {
+        await userApi.confirmEmailChange(val, code);
+        setProfile(p => p ? { ...p, email: val, email_verified: true } : p);
+      } else {
+        await userApi.confirmPhoneChange(val, code);
+        setProfile(p => p ? { ...p, phone: val, phone_verified: true } : p);
+      }
+      toast.success(contactFlow === "email" ? "Email updated and verified" : "Phone updated and verified");
+      closeContactFlow();
+    } catch (e) { setContactError(errMsg(e, "That code didn't work. Try again.")); }
+    finally { setContactBusy(false); }
+  };
+
   const activeTickets = tickets.filter(t => t.status === "active");
   const paidOrders    = orders.filter(o => o.status === "paid");
   const totalSpent    = paidOrders.reduce((s, o) => s + o.total_amount, 0);
@@ -139,6 +196,65 @@ export default function DashboardPage() {
     .filter(t => t.event_date && new Date(t.event_date).getTime() >= Date.now() - 12 * 3600 * 1000)
     .sort((a, b) => new Date(a.event_date!).getTime() - new Date(b.event_date!).getTime())[0];
   const firstName = profile?.first_name?.trim() ?? "";
+
+  // One reusable contact row (email or phone) with an inline send-code → verify flow.
+  const renderContactRow = (kind: "email" | "phone", label: string, current: string | undefined, verified: boolean) => {
+    const open = contactFlow === kind;
+    const fieldCls = "w-full bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-lg px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none";
+    return (
+      <div className="py-3 border-t border-[var(--color-border-secondary)] first:border-t-0 first:pt-0">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs text-[var(--color-text-muted)] mb-0.5">{label}</div>
+            <div className="text-sm font-medium flex items-center gap-2 flex-wrap">
+              {current ? <span className="truncate">{current}</span> : <span className="text-[var(--color-text-muted)]">Not set</span>}
+              {current && verified && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600"><CheckCircle2 className="w-3 h-3" />Verified</span>
+              )}
+              {current && !verified && (
+                <span className="text-[10px] font-semibold text-amber-600">Unverified</span>
+              )}
+            </div>
+          </div>
+          {!open && (
+            <button onClick={() => openContactFlow(kind)} className="shrink-0 text-xs font-semibold text-[var(--color-primary)] hover:underline">
+              {current ? "Change" : `Add ${kind}`}
+            </button>
+          )}
+        </div>
+
+        {open && (
+          <div className="mt-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 space-y-2">
+            {contactStep === "input" ? (
+              <>
+                <input type={kind === "email" ? "email" : "tel"} value={contactValue} autoFocus
+                  onChange={e => setContactValue(e.target.value)}
+                  placeholder={kind === "email" ? "you@example.com" : "08012345678"} className={fieldCls} />
+                {contactError && <p className="text-xs text-red-600">{contactError}</p>}
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={sendContactCode} loading={contactBusy} disabled={contactBusy}>Send code</Button>
+                  <Button size="sm" variant="ghost" onClick={closeContactFlow} disabled={contactBusy}>Cancel</Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-[var(--color-text-muted)]">Enter the code sent to <span className="font-medium text-[var(--color-text)]">{contactValue}</span>.</p>
+                <input inputMode="numeric" maxLength={6} value={contactCode} autoFocus
+                  onChange={e => setContactCode(e.target.value.replace(/\D/g, ""))}
+                  placeholder="••••••" className={`${fieldCls} text-center tracking-[0.5em]`} />
+                {contactError && <p className="text-xs text-red-600">{contactError}</p>}
+                <div className="flex gap-2 flex-wrap">
+                  <Button size="sm" onClick={verifyContactCode} loading={contactBusy} disabled={contactBusy}>Verify</Button>
+                  <Button size="sm" variant="ghost" onClick={sendContactCode} disabled={contactBusy}>Resend</Button>
+                  <Button size="sm" variant="ghost" onClick={closeContactFlow} disabled={contactBusy}>Cancel</Button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   if (loading) return <div className="min-h-screen flex items-center justify-center"><Spinner className="w-10 h-10" /></div>;
 
@@ -316,35 +432,35 @@ export default function DashboardPage() {
           <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="space-y-4">
             <Card>
               <div className="flex items-center justify-between mb-4">
-                <h3 className="font-bold">Account Details</h3>
-                <button onClick={() => { if (editMode) { handleSaveProfile(); } else { setEditFirst(profile.first_name); setEditLast(profile.last_name); setEditMode(true); } }}
+                <h3 className="font-bold">Your details</h3>
+                <button onClick={() => { if (editMode) { handleSaveProfile(); } else { setEditFirst(profile.first_name ?? ""); setEditLast(profile.last_name ?? ""); setEditMode(true); } }}
                   className="text-xs text-[var(--color-primary)] hover:underline font-medium">
                   {editMode ? (saving ? "Saving..." : "Save") : "Edit"}
                 </button>
               </div>
-              <div className="space-y-3">
-                {[
-                  { label: "First Name", value: editMode ? editFirst : profile.first_name, editable: true,  setter: setEditFirst },
-                  { label: "Last Name",  value: editMode ? editLast  : profile.last_name,  editable: true,  setter: setEditLast  },
-                  { label: "Email",      value: profile.email,                              editable: false, setter: () => {}     },
-                  { label: "Phone",      value: profile.phone ?? "Not set",                 editable: false, setter: () => {}     },
-                ].map(f => (
-                  <div key={f.label}>
-                    <div className="text-xs text-[var(--color-text-muted)] mb-1">{f.label}</div>
-                    {editMode && f.editable ? (
-                      <input value={f.value} onChange={e => f.setter(e.target.value)}
-                        className="w-full bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none" />
-                    ) : (
-                      <div className="text-sm font-medium">{f.value}</div>
-                    )}
-                  </div>
-                ))}
-              </div>
-              {profile.is_verified && (
-                <div className="flex items-center gap-1.5 mt-4 text-xs text-[var(--color-primary)]">
-                  <CheckCircle2 className="w-3.5 h-3.5" />Email verified
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="text-xs text-[var(--color-text-muted)] mb-1">First Name</div>
+                  {editMode ? (
+                    <input value={editFirst} onChange={e => setEditFirst(e.target.value)}
+                      className="w-full bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none" />
+                  ) : <div className="text-sm font-medium">{profile.first_name || "—"}</div>}
                 </div>
-              )}
+                <div>
+                  <div className="text-xs text-[var(--color-text-muted)] mb-1">Last Name</div>
+                  {editMode ? (
+                    <input value={editLast} onChange={e => setEditLast(e.target.value)}
+                      className="w-full bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-3 py-2 text-sm focus:border-[var(--color-primary)] focus:outline-none" />
+                  ) : <div className="text-sm font-medium">{profile.last_name || "—"}</div>}
+                </div>
+              </div>
+            </Card>
+
+            <Card>
+              <h3 className="font-bold mb-1">Contact &amp; sign-in</h3>
+              <p className="text-xs text-[var(--color-text-muted)] mb-3">For your security, changing your email or phone requires a verification code sent to the new one.</p>
+              {renderContactRow("email", "Email", profile.email, !!profile.email_verified)}
+              {renderContactRow("phone", "Phone", profile.phone, !!profile.phone_verified)}
             </Card>
             <Button variant="destructive" className="w-full" onClick={handleLogout}>
               <LogOut className="w-4 h-4 mr-2" /> Sign Out

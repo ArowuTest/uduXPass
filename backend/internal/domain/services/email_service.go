@@ -21,4 +21,13 @@ type EmailService interface {
 	
 	// SendPasswordResetEmail sends password reset link
 	SendPasswordResetEmail(ctx context.Context, email, resetToken string) error
+
+	// SendVerificationCode sends a one-time numeric code to verify ownership of an
+	// email address (e.g. when a user adds/changes the email on their profile).
+	// purposeLabel is a short human label like "email change" used in the copy.
+	SendVerificationCode(ctx context.Context, to, code, purposeLabel string) error
+
+	// SendSecurityAlert notifies a previously-trusted contact that a sensitive
+	// account change occurred, so a legitimate owner can react to a takeover attempt.
+	SendSecurityAlert(ctx context.Context, to, subject, message string) error
 }
