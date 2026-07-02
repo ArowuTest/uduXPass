@@ -531,6 +531,7 @@ type EventInfo struct {
 
 type PublicEventInfo struct {
 	ID            uuid.UUID            `json:"id"`
+	CategoryID    *uuid.UUID           `json:"category_id,omitempty"`
 	Name          string               `json:"name"`
 	Slug          string               `json:"slug"`
 	Description   *string              `json:"description,omitempty"`
@@ -606,6 +607,7 @@ func mapEventToEventInfo(event *entities.Event) *EventInfo {
 func mapEventToPublicEventInfo(event *entities.Event) *PublicEventInfo {
 	return &PublicEventInfo{
 		ID:            event.ID,
+		CategoryID:    event.CategoryID,
 		Name:          event.Name,
 		Slug:          event.Slug,
 		Description:   event.Description,
