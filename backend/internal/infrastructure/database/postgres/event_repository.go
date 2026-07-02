@@ -396,6 +396,7 @@ func (r *eventRepository) GetByDateRange(ctx context.Context, startDate, endDate
 func (r *eventRepository) Update(ctx context.Context, event *entities.Event) error {
 	query := `
 		UPDATE events SET
+			category_id = :category_id,
 			name = :name,
 			slug = :slug,
 			description = :description,
