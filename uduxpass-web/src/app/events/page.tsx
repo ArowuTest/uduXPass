@@ -39,7 +39,9 @@ function normalizeEvent(event: any) {
     city: event.city ?? event.venue_city ?? "",
     venue: event.venue ?? event.venue_name ?? "Venue TBA",
     starts_at: event.starts_at ?? event.event_date ?? event.start_time,
-    banner_url: event.banner_url ?? event.event_image_url ?? "",
+    // event_image_url is the admin-controlled field (create/edit forms only set
+    // this one); banner_url/thumbnail_url are seed-only. Prefer it so admin edits show.
+    banner_url: event.event_image_url ?? event.banner_url ?? "",
     min_price: parseMoney(event.min_price ?? event.minPrice),
     max_price: parseMoney(event.max_price ?? event.maxPrice),
     has_livestream: Boolean(event.has_livestream),

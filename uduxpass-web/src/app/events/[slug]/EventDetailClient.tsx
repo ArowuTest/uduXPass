@@ -41,6 +41,7 @@ interface Event {
   starts_at: string;
   ends_at: string;
   banner_url: string;
+  event_image_url?: string;
   status: string;
   tiers: TicketTier[];
   has_livestream?: boolean;
@@ -275,8 +276,8 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
 
       {/* Hero Banner */}
       <motion.div variants={staggerItem} className="relative h-80 sm:h-[28rem] w-full overflow-hidden">
-        {event.banner_url ? (
-          <Image src={event.banner_url} alt={event.name} fill priority className="object-cover -z-10" />
+        {(event.banner_url || event.event_image_url) ? (
+          <Image src={event.banner_url || event.event_image_url!} alt={event.name} fill priority className="object-cover -z-10" />
         ) : (
           <div className="absolute inset-0 -z-10 bg-gradient-to-br from-[var(--color-brand-800)] via-[var(--color-bg-tertiary)] to-[var(--color-accent-900)]" />
         )}

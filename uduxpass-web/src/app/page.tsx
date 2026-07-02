@@ -210,7 +210,8 @@ export default async function HomePage() {
               const city = event.city ?? event.venue_city ?? "";
               const venue = event.venue ?? event.venue_name ?? "";
               const date = event.starts_at ?? event.event_date ?? "";
-              const img = event.thumbnail_url ?? event.event_image_url ?? event.banner_url ?? "";
+              // event_image_url is the admin-controlled field; thumbnail/banner are seed-only.
+              const img = event.event_image_url ?? event.thumbnail_url ?? event.banner_url ?? "";
               return (
                 <Link key={event.id} href={ROUTES.eventDetail(slug)} className="ux-ec group">
                   <div className="ux-ec-img bg-[var(--color-bg-tertiary)]">
