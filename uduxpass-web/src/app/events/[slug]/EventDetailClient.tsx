@@ -373,7 +373,6 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                       />
                     </div>
                   ) : isDirectVideo(event.promo_video_url) ? (
-                    // eslint-disable-next-line jsx-a11y/media-has-caption
                     <video controls className="w-full rounded-xl border border-[var(--color-border)]" src={event.promo_video_url} />
                   ) : (
                     <a href={event.promo_video_url} target="_blank" rel="noopener noreferrer"

@@ -297,6 +297,9 @@ export const adminApi = {
   // Get a single scanner user
   getScannerUser: (id: string) =>
     api.get(`/admin/scanner-users/${id}`),
+  // Get a scanner's ticket-validation (scan) history
+  getScannerValidations: (id: string, params?: Record<string, string | number>) =>
+    api.get(`/admin/scanner-users/${id}/validations`, { params }),
   // Create scanner account
   createScannerUser: (data: {
     username: string; password: string; name: string; email: string;

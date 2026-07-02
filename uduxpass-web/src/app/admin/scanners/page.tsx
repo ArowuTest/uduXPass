@@ -21,7 +21,7 @@ import {
   Plus, Search, Edit2, Trash2, KeyRound, Power,
   Ticket, X, ChevronDown, Calendar,
   CheckCircle2, Users, LayoutDashboard,
-  CalendarDays, LogOut, Settings
+  CalendarDays, LogOut, Settings, ScanLine
 } from "lucide-react";
 import { Button, Input, Card, Badge, Spinner, ErrorMessage } from "@/components/ui";
 import { ROUTES } from "@/lib/utils";
@@ -65,7 +65,16 @@ interface AvailableEvent {
   status: string;
 }
 
-type ModalType = "create" | "edit" | "reset-pw" | "assign-events" | "delete" | null;
+type ModalType = "create" | "edit" | "reset-pw" | "assign-events" | "delete" | "scans" | null;
+
+interface ScanRecord {
+  id: string;
+  validation_result: string;
+  validation_timestamp: string;
+  is_offline?: boolean;
+  ticket_id?: string | null;
+  notes?: string | null;
+}
 
 // ── Nav items (same as dashboard) ─────────────────────────────────────────
 
@@ -120,6 +129,8 @@ export default function AdminScannersPage() {
   const [expandedId, setExpandedId]   = useState<string | null>(null);
   const [modal, setModal]             = useState<ModalType>(null);
   const [selected, setSelected]       = useState<ScannerUser | null>(null);
+  const [scanRecords, setScanRecords] = useState<ScanRecord[]>([]);
+  const [scanLoading, setScanLoading] = useState(false);
   const [modalLoading, setModalLoading] = useState(false);
   const [modalError, setModalError]   = useState("");
 
@@ -181,9 +192,22 @@ export default function AdminScannersPage() {
 
   // ── Modal helpers ────────────────────────────────────────────────────────
 
+  const loadScans = async (scannerId: string) => {
+    setScanLoading(true);
+    setScanRecords([]);
+    try {
+      const res = await adminApi.getScannerValidations(scannerId, { limit: 100 });
+      const items = res.data?.data ?? [];
+      setScanRecords(Array.isArray(items) ? items : []);
+    } catch {
+      setScanRecords([]);
+    } finally { setScanLoading(false); }
+  };
+
   const openModal = async (type: ModalType, scanner?: ScannerUser) => {
     setModalError("");
     setSelected(scanner ?? null);
+    if (type === "scans" && scanner) { void loadScans(scanner.id); }
     if (type === "edit" && scanner) {
       setForm({
         username: scanner.username,
@@ -440,6 +464,10 @@ export default function AdminScannersPage() {
                         {/* Actions */}
                         <td className="px-4 py-3">
                           <div className="flex items-center justify-end gap-1">
+                            <button title="Scan records" onClick={() => openModal("scans", scanner)}
+                              className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors">
+                              <ScanLine className="w-3.5 h-3.5" />
+                            </button>
                             <button title="Assign events" onClick={() => openModal("assign-events", scanner)}
                               className="p-1.5 rounded-lg text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors">
                               <Calendar className="w-3.5 h-3.5" />
@@ -591,6 +619,58 @@ export default function AdminScannersPage() {
                       <Button type="submit" variant="primary" className="flex-1" loading={modalLoading}>Reset</Button>
                     </div>
                   </form>
+                </div>
+              )}
+
+              {/* Scan Records */}
+              {modal === "scans" && selected && (
+                <div className="p-6">
+                  <div className="flex items-center justify-between mb-2">
+                    <h2 className="text-lg font-black">Scan Records</h2>
+                    <button onClick={closeModal}><X className="w-5 h-5 text-[var(--color-text-muted)]" /></button>
+                  </div>
+                  <p className="text-sm text-[var(--color-text-muted)] mb-4">Tickets scanned by <strong>@{selected.username}</strong></p>
+                  <div className="grid grid-cols-3 gap-2 mb-4">
+                    {(() => {
+                      const total = scanRecords.length;
+                      const valid = scanRecords.filter(r => r.validation_result === "valid").length;
+                      return [
+                        { label: "Total", value: total, color: "var(--color-text-primary)" },
+                        { label: "Valid", value: valid, color: "var(--color-success-fg)" },
+                        { label: "Rejected", value: total - valid, color: "var(--color-error-fg)" },
+                      ].map(s => (
+                        <div key={s.label} className="rounded-xl border border-[var(--color-border)] p-3 text-center">
+                          <div className="text-lg font-black" style={{ color: s.color }}>{s.value}</div>
+                          <div className="text-xs text-[var(--color-text-muted)]">{s.label}</div>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                    {scanLoading ? (
+                      <p className="text-sm text-[var(--color-text-muted)] text-center py-6">Loading…</p>
+                    ) : scanRecords.length === 0 ? (
+                      <p className="text-sm text-[var(--color-text-muted)] text-center py-6">No scans recorded yet for this scanner.</p>
+                    ) : scanRecords.map(r => {
+                      const ok = r.validation_result === "valid";
+                      const dup = r.validation_result === "already_redeemed";
+                      const color = ok ? "var(--color-success-fg)" : dup ? "var(--color-warning-fg)" : "var(--color-error-fg)";
+                      return (
+                        <div key={r.id} className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[var(--color-border)]">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold capitalize" style={{ color }}>{r.validation_result.replace(/_/g, " ")}</p>
+                            <p className="text-xs text-[var(--color-text-muted)]">
+                              {new Date(r.validation_timestamp).toLocaleString()}{r.is_offline ? " · offline" : ""}
+                            </p>
+                          </div>
+                          {r.ticket_id && <span className="text-[10px] font-mono text-[var(--color-text-muted)] flex-shrink-0">{r.ticket_id.slice(0, 8)}</span>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="pt-4">
+                    <Button type="button" variant="outline" className="w-full" onClick={closeModal}>Close</Button>
+                  </div>
                 </div>
               )}
 
