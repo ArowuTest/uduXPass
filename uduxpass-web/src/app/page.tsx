@@ -195,11 +195,14 @@ export default async function HomePage() {
           </Link>
         </div>
 
-        {/* Category pills (browse by type) */}
+        {/* Category pills — real admin categories, link into the filtered browse */}
         {events.length > 0 && (
           <div className="ux-cat-row flex gap-2 mb-8 flex-wrap">
-            {["All Events", "Music", "Comedy", "Festival", "Sports", "Nightlife"].map((c, i) => (
-              <Link key={c} href={ROUTES.EVENTS} className={`ux-cat-pill${i === 0 ? " active" : ""}`}>{c}</Link>
+            <Link href={ROUTES.EVENTS} className="ux-cat-pill active">All Events</Link>
+            {Object.values(categoryMap).map((c) => (
+              <Link key={c.id} href={`${ROUTES.EVENTS}?category=${c.slug}`} className="ux-cat-pill">
+                {c.icon ? `${c.icon} ` : ""}{c.name}
+              </Link>
             ))}
           </div>
         )}

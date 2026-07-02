@@ -93,15 +93,27 @@ const PAGE_SIZE = 12;
 export default async function EventsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; city?: string; page?: string }>;
+  searchParams: Promise<{ q?: string; city?: string; category?: string; page?: string }>;
 }) {
   const params = await searchParams;
   const events = await getEvents();
   const categoryMap = await getCategoryMap();
   const query = (params.q ?? "").trim();
   const activeCity = (params.city ?? "").trim() || "All";
+  const activeCategory = (params.category ?? "").trim().toLowerCase();
 
-  // Free-text search (name / venue / city / description) + city filter, combined.
+  // Category list in display order; the active one (if any) + the resolver used to
+  // read each event's category from its category_id.
+  const categories = Object.values(categoryMap);
+  const activeCat = categories.find((c) => c.slug === activeCategory);
+  const catOf = (e: any) => (e.category_id ? categoryMap[e.category_id] : undefined);
+
+  // Which categories actually have live events — used to offer alternatives when a
+  // chosen category is empty ("No Comedy events — try these instead").
+  const presentCatIds = new Set(events.map((e: any) => e.category_id).filter(Boolean));
+  const availableCategories = categories.filter((c) => presentCatIds.has(c.id));
+
+  // Free-text search (name / venue / city / description) + city + category, combined.
   let matching = events;
   if (query) {
     const ql = query.toLowerCase();
@@ -116,20 +128,25 @@ export default async function EventsPage({
       e.city?.toLowerCase().includes(activeCity.toLowerCase()),
     );
   }
+  if (activeCategory) {
+    matching = matching.filter((e: any) => catOf(e)?.slug === activeCategory);
+  }
 
   // Pagination (12/page). Clamp the requested page into range.
   const totalPages = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
   const page = Math.min(Math.max(1, parseInt(params.page ?? "1", 10) || 1), totalPages);
   const filtered = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  // Builds an /events URL that preserves the active search + city across links
-  // (city chips, pagination). Pass overrides to change one dimension at a time.
-  const buildQS = (overrides: { q?: string; city?: string; page?: string }) => {
+  // Builds an /events URL that preserves the active search + city + category across
+  // links (chips, pagination). Pass overrides to change one dimension at a time.
+  const buildQS = (overrides: { q?: string; city?: string; category?: string; page?: string }) => {
     const sp = new URLSearchParams();
     const q = overrides.q !== undefined ? overrides.q : query;
     const c = overrides.city !== undefined ? overrides.city : (activeCity === "All" ? "" : activeCity);
+    const cat = overrides.category !== undefined ? overrides.category : activeCategory;
     if (q) sp.set("q", q);
     if (c) sp.set("city", c);
+    if (cat) sp.set("category", cat);
     if (overrides.page && overrides.page !== "1") sp.set("page", overrides.page);
     const s = sp.toString();
     return s ? `/events?${s}` : "/events";
@@ -144,12 +161,17 @@ export default async function EventsPage({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
           <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-2">Live &amp; On Sale</p>
           <h1 className="text-4xl sm:text-5xl font-black tracking-tight mb-2">
-            {query ? <>Results for <span className="ux-gradient-text">&ldquo;{query}&rdquo;</span></> : "All Events"}
+            {query
+              ? <>Results for <span className="ux-gradient-text">&ldquo;{query}&rdquo;</span></>
+              : activeCat
+                ? <>{activeCat.icon ? `${activeCat.icon} ` : ""}<span className="ux-gradient-text">{activeCat.name}</span> Events</>
+                : "All Events"}
           </h1>
-          {(query || activeCity !== "All") && (
+          {(query || activeCity !== "All" || activeCategory) && (
             <p className="text-sm text-[var(--color-text-secondary)] mb-6">
               {matching.length} {matching.length === 1 ? "event" : "events"}
-              {activeCity !== "All" && <> in {activeCity}</>}
+              {activeCat && <> · {activeCat.name}</>}
+              {activeCity !== "All" && <> · {activeCity}</>}
               {"  ·  "}
               <Link href="/events" className="text-[var(--color-brand-600)] hover:underline">Clear filters</Link>
             </p>
@@ -167,6 +189,35 @@ export default async function EventsPage({
             </div>
             <button type="submit" className="ux-search-submit">Search</button>
           </form>
+
+          {/* Category filter — admin-assigned categories. Preserves search + city. */}
+          {categories.length > 0 && (
+            <div className="flex gap-2 flex-wrap mb-3">
+              <Link
+                href={buildQS({ category: "", page: "1" })}
+                className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
+                  activeCategory === ""
+                    ? "bg-[var(--color-brand-500)] text-[var(--color-text-on-brand)]"
+                    : "bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-primary)]"
+                }`}
+              >
+                All categories
+              </Link>
+              {categories.map((c) => (
+                <Link
+                  key={c.id}
+                  href={buildQS({ category: c.slug, page: "1" })}
+                  className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
+                    activeCategory === c.slug
+                      ? "bg-[var(--color-brand-500)] text-[var(--color-text-on-brand)]"
+                      : "bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-primary)]"
+                  }`}
+                >
+                  {c.icon ? `${c.icon} ` : ""}{c.name}
+                </Link>
+              ))}
+            </div>
+          )}
 
           {/* City filter — preserves any active search query */}
           <div className="flex gap-2 flex-wrap">
@@ -258,12 +309,36 @@ export default async function EventsPage({
           {matching.length === 0 && (
             <div className="text-center py-20">
               <Search className="w-12 h-12 mx-auto text-[var(--color-text-tertiary)]/30 mb-4" />
-              <p className="text-[var(--color-text-secondary)]">
-                No events found
-                {query ? <> for &ldquo;{query}&rdquo;</> : null}
-                {activeCity !== "All" ? <> in {activeCity}</> : null}
+              <h3 className="text-lg font-black">
+                No {activeCat ? `${activeCat.name} ` : ""}events{activeCat ? " right now" : " found"}
+              </h3>
+              <p className="text-[var(--color-text-secondary)] mt-1">
+                {activeCat
+                  ? <>There are no live {activeCat.name.toLowerCase()} events{activeCity !== "All" ? <> in {activeCity}</> : null} at the moment.</>
+                  : <>Nothing matched{query ? <> &ldquo;{query}&rdquo;</> : " your search"}{activeCity !== "All" ? <> in {activeCity}</> : null}.</>}
               </p>
-              <Link href="/events" className="mt-4 inline-block text-sm text-[var(--color-brand-600)] hover:text-[var(--color-brand-300)]">
+
+              {/* Point people at categories that actually have live events */}
+              {availableCategories.filter((c) => c.slug !== activeCategory).length > 0 && (
+                <div className="mt-6">
+                  <p className="text-xs font-semibold text-[var(--color-text-tertiary)] uppercase tracking-widest mb-3">
+                    Browse other categories
+                  </p>
+                  <div className="flex gap-2 flex-wrap justify-center">
+                    {availableCategories.filter((c) => c.slug !== activeCategory).map((c) => (
+                      <Link
+                        key={c.id}
+                        href={buildQS({ category: c.slug, page: "1" })}
+                        className="px-4 py-2 rounded-xl text-sm font-medium bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-primary)] transition-colors"
+                      >
+                        {c.icon ? `${c.icon} ` : ""}{c.name}
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <Link href="/events" className="mt-6 inline-block text-sm text-[var(--color-brand-600)] hover:text-[var(--color-brand-300)]">
                 View all events
               </Link>
             </div>
