@@ -20,6 +20,9 @@ interface Event {
 interface RawTier { name: string; price: number; quota?: number; available?: number; sold?: number; }
 
 const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16, padding: 20 };
+const inpC = "w-full rounded-xl px-3 py-2.5 text-sm border focus:outline-none";
+const inpS: React.CSSProperties = { background: "#0f1729", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9" };
+const lbl = "block text-xs font-medium mb-1.5 text-slate-300";
 
 function Toggle({ label, desc, checked, onChange }: { label: string; desc: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -51,6 +54,29 @@ export default function AdminEventDetailPage() {
   const [paySettings, setPaySettings] = useState({ cardPayments: true, bankTransfer: false, mobileMoney: true, paystackEnabled: true });
   const [livestream, setLivestream] = useState({ hasLivestream: false, livestreamUrl: "" });
   const [savingLivestream, setSavingLivestream] = useState(false);
+  // Editable core event details (the overview tab was previously read-only).
+  const [details, setDetails] = useState({
+    name: "", description: "", eventDate: "", venueName: "", venueCity: "", venueAddress: "",
+    capacity: "", categoryId: "", imageUrl: "",
+  });
+  const [savingDetails, setSavingDetails] = useState(false);
+  const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
+
+  // Categories for the dropdown (admin-managed table).
+  useEffect(() => {
+    adminFetch("/api/v1/categories")
+      .then(r => r.json())
+      .then(d => setCategories((d?.data || []).map((c: { id: string; name: string }) => ({ id: c.id, name: c.name }))))
+      .catch(() => undefined);
+  }, []);
+
+  // Converts an ISO timestamp to the value a <input type="datetime-local"> expects.
+  const toLocalInput = (iso?: string) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -77,6 +103,17 @@ export default function AdminEventDetailPage() {
             })),
           });
           setLivestream({ hasLivestream: !!raw.has_livestream, livestreamUrl: raw.livestream_url || "" });
+          setDetails({
+            name: raw.name || "",
+            description: raw.description || "",
+            eventDate: toLocalInput(raw.event_date),
+            venueName: raw.venue_name || "",
+            venueCity: raw.venue_city || "",
+            venueAddress: raw.venue_address || "",
+            capacity: String(raw.venue_capacity ?? raw.capacity ?? ""),
+            categoryId: raw.category_id || "",
+            imageUrl: raw.event_image_url || "",
+          });
         }
       }).catch(console.error).finally(() => setLoading(false));
   }, [id]);
@@ -92,6 +129,36 @@ export default function AdminEventDetailPage() {
       else toast.error("Failed to publish event");
     } catch { toast.error("Failed to publish event"); }
     finally { setPublishing(false); }
+  };
+
+  const handleSaveDetails = async () => {
+    if (!event) return;
+    setSavingDetails(true);
+    try {
+      const body: Record<string, unknown> = {
+        name: details.name,
+        description: details.description,
+        venue_name: details.venueName,
+        venue_city: details.venueCity,
+        venue_address: details.venueAddress,
+        event_image_url: details.imageUrl,
+      };
+      if (details.eventDate) body.event_date = new Date(details.eventDate).toISOString();
+      if (details.capacity !== "") body.venue_capacity = parseInt(details.capacity, 10) || 0;
+      if (details.categoryId) body.category_id = details.categoryId;
+      const res = await adminFetch(`/api/v1/admin/events/${event.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        toast.success("Event details saved");
+        setEvent({ ...event, name: details.name, description: details.description });
+      } else {
+        toast.error("Failed to save details");
+      }
+    } catch { toast.error("Failed to save"); }
+    finally { setSavingDetails(false); }
   };
 
   const handleSavePayment = async () => {
@@ -201,21 +268,63 @@ export default function AdminEventDetailPage() {
       {/* Tab content */}
       {tab === "overview" && (
         <div style={card} className="space-y-4">
-          <h3 className="font-semibold text-sm" style={{ color: "#f1f5f9" }}>Event Details</h3>
+          <h3 className="font-semibold text-sm" style={{ color: "#f1f5f9" }}>Edit Event Details</h3>
+
           <div>
-            <p className="text-xs font-medium mb-1" style={{ color: "#64748b" }}>Description</p>
-            <p className="text-sm" style={{ color: "#94a3b8" }}>{event.description || "No description provided"}</p>
+            <label className={lbl}>Event Name</label>
+            <input className={inpC} style={inpS} value={details.name} onChange={e => setDetails(d => ({ ...d, name: e.target.value }))} />
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={lbl}>Category</label>
+              <select className={inpC} style={inpS} value={details.categoryId} onChange={e => setDetails(d => ({ ...d, categoryId: e.target.value }))}>
+                <option value="">Select category</option>
+                {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={lbl}>Event Date &amp; Time</label>
+              <input type="datetime-local" className={inpC} style={inpS} value={details.eventDate} onChange={e => setDetails(d => ({ ...d, eventDate: e.target.value }))} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className={lbl}>Venue Name</label>
+              <input className={inpC} style={inpS} value={details.venueName} onChange={e => setDetails(d => ({ ...d, venueName: e.target.value }))} />
+            </div>
+            <div>
+              <label className={lbl}>City</label>
+              <input className={inpC} style={inpS} value={details.venueCity} onChange={e => setDetails(d => ({ ...d, venueCity: e.target.value }))} />
+            </div>
+            <div>
+              <label className={lbl}>Capacity</label>
+              <input type="number" className={inpC} style={inpS} value={details.capacity} onChange={e => setDetails(d => ({ ...d, capacity: e.target.value }))} />
+            </div>
+          </div>
+
           <div>
-            <p className="text-xs font-medium mb-1" style={{ color: "#64748b" }}>Venue Address</p>
-            <p className="text-sm" style={{ color: "#94a3b8" }}>{event.venue.address || event.venue.city || "TBD"}</p>
+            <label className={lbl}>Venue Address</label>
+            <input className={inpC} style={inpS} value={details.venueAddress} onChange={e => setDetails(d => ({ ...d, venueAddress: e.target.value }))} />
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full"
-              style={{ background: event.status === "published" ? "rgba(16,185,129,0.15)" : "rgba(245,158,11,0.15)", color: event.status === "published" ? "#10b981" : "#F59E0B" }}>
-              {event.status}
-            </span>
-            {event.status === "published" && <span className="text-sm" style={{ color: "#10b981" }}>✅ Live — accepting ticket purchases</span>}
+
+          <div>
+            <label className={lbl}>Event Image URL</label>
+            <input className={inpC} style={inpS} placeholder="https://res.cloudinary.com/…" value={details.imageUrl} onChange={e => setDetails(d => ({ ...d, imageUrl: e.target.value }))} />
+          </div>
+
+          <div>
+            <label className={lbl}>Description</label>
+            <textarea rows={4} className={inpC} style={inpS} value={details.description} onChange={e => setDetails(d => ({ ...d, description: e.target.value }))} />
+          </div>
+
+          <div className="flex justify-end">
+            <button onClick={handleSaveDetails} disabled={savingDetails}
+              className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
+              style={{ background: "#F59E0B", color: "#0f1729" }}>
+              <Save size={14} />{savingDetails ? "Saving..." : "Save Details"}
+            </button>
           </div>
         </div>
       )}
