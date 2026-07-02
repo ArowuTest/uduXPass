@@ -448,12 +448,13 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                 })}
               </div>
             </motion.div>
-
-            {/* FE-009: Venue Map */}
-            <VenueMap event={event} />
           </div>
 
-          {/* Right — sticky order summary */}
+          {/* Right — sticky order summary.
+           * On mobile (single-column stack) this must sit immediately after the
+           * ticket picker and BEFORE the venue map, so it's the 2nd grid child.
+           * On desktop it's the sticky right sidebar; the venue map (3rd child,
+           * col-span-2) wraps to the next row under the ticket content. */}
           <motion.div variants={staggerItem} className="lg:sticky lg:top-24 space-y-4 h-fit">
             <Card glow>
               <h2 className="font-bold mb-4">Order Summary</h2>
@@ -493,6 +494,13 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                 You have 10 minutes to complete payment after checkout.
               </div>
             </Card>
+          </motion.div>
+
+          {/* FE-009: Venue Map — 3rd grid child so it renders below the ticket
+           * content on desktop (col-span-2, next row) and after the order summary
+           * on mobile. */}
+          <motion.div variants={staggerItem} className="lg:col-span-2">
+            <VenueMap event={event} />
           </motion.div>
         </div>
       </div>
