@@ -96,7 +96,7 @@ export default function Navbar() {
 
         {/* Desktop actions */}
         <div className="hidden md:flex items-center gap-2">
-          <ThemeToggle />
+          <ThemeToggle withLabel />
           {isAuthenticated() ? (
             <>
               <Link
@@ -128,17 +128,14 @@ export default function Navbar() {
           )}
         </div>
 
-        {/* Mobile actions */}
-        <div className="md:hidden flex items-center gap-1">
-          <ThemeToggle />
-          <button
-            className="p-2 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-            onClick={() => setOpen(!open)}
-            aria-label="Toggle menu"
-          >
-            {open ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
-        </div>
+        {/* Mobile menu button (theme switch lives inside the menu, clearly labelled) */}
+        <button
+          className="md:hidden p-2 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+          onClick={() => setOpen(!open)}
+          aria-label="Toggle menu"
+        >
+          {open ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+        </button>
       </nav>
 
       {/* Mobile menu */}
@@ -161,7 +158,12 @@ export default function Navbar() {
                 {link.label}
               </Link>
             ))}
-            <div className="pt-3 border-t border-[var(--color-border-secondary)] flex flex-col gap-2">
+            {/* Appearance / theme — clearly labelled so it's obvious on mobile */}
+            <div className="pt-3 border-t border-[var(--color-border-secondary)] flex items-center justify-between px-4 py-2">
+              <span className="text-sm font-medium text-[var(--color-text-secondary)]">Appearance</span>
+              <ThemeToggle withLabel />
+            </div>
+            <div className="pt-1 flex flex-col gap-2">
               {isAuthenticated() ? (
                 <>
                   <Link href={ROUTES.DASHBOARD} onClick={() => setOpen(false)}
