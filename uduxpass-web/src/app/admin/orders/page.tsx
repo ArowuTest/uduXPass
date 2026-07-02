@@ -16,7 +16,14 @@ interface Order {
   event_title?: string; total_amount: number;
   status: string; payment_method?: string;
   payment_reference?: string; paid_at?: string; created_at: string;
+  meta_info?: { comp?: boolean; comp_note?: string; comp_source?: string } | null;
 }
+
+// A comp/complimentary order: explicitly flagged, or a zero-total order with no
+// payment method (admin free-ticket allocation). Used to show a "Free" tag
+// instead of the misleading "Paid ₦0".
+const isComp = (o: { meta_info?: { comp?: boolean } | null; total_amount: number; payment_method?: string }) =>
+  o.meta_info?.comp === true || (o.total_amount === 0 && !o.payment_method);
 
 const STATUS_C: Record<string, { bg: string; text: string }> = {
   pending:   { bg: "rgba(245,158,11,0.15)", text: "#F59E0B" },
@@ -203,9 +210,16 @@ export default function AdminOrdersPage() {
                         {o.customer_phone && <p className="text-xs flex items-center gap-1" style={{ color: "#64748b" }}><Phone size={10} />{o.customer_phone}</p>}
                       </td>
                       <td className="px-5 py-3 text-xs" style={{ color: "#94a3b8" }}>{o.event_title || "N/A"}</td>
-                      <td className="px-5 py-3 text-xs font-bold" style={{ color: "#F59E0B" }}>{fmt(o.total_amount)}</td>
-                      <td className="px-5 py-3"><Badge status={o.status} /></td>
-                      <td className="px-5 py-3 text-xs capitalize" style={{ color: "#64748b" }}>{o.payment_method || "—"}</td>
+                      <td className="px-5 py-3 text-xs font-bold" style={{ color: "#F59E0B" }}>
+                        {isComp(o) ? <span style={{ color: "#10b981" }}>Free</span> : fmt(o.total_amount)}
+                      </td>
+                      <td className="px-5 py-3">
+                        <div className="flex items-center gap-1.5">
+                          <Badge status={o.status} />
+                          {isComp(o) && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: "rgba(16,185,129,0.15)", color: "#10b981" }}>COMP</span>}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3 text-xs capitalize" style={{ color: "#64748b" }}>{isComp(o) ? "Complimentary" : (o.payment_method || "—")}</td>
                       <td className="px-5 py-3 text-xs whitespace-nowrap" style={{ color: "#64748b" }}>{fmtDate(o.created_at)}</td>
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-1">
@@ -266,9 +280,10 @@ export default function AdminOrdersPage() {
                 ["Email", selected.customer_email],
                 ["Phone", selected.customer_phone || "Not provided"],
                 ["Event", selected.event_title || "N/A"],
-                ["Amount", fmt(selected.total_amount)],
+                ["Amount", isComp(selected) ? "Free (complimentary)" : fmt(selected.total_amount)],
                 ["Status", selected.status],
-                ["Payment Method", selected.payment_method || "N/A"],
+                ["Payment Method", isComp(selected) ? "Complimentary" : (selected.payment_method || "N/A")],
+                ...(isComp(selected) ? [["Comp note", selected.meta_info?.comp_note || "—"] as [string, string]] : []),
                 ["Reference", selected.payment_reference || "N/A"],
                 ["Paid At", fmtDate(selected.paid_at)],
               ].map(([k, v]) => (

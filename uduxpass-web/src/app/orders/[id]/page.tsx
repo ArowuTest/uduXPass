@@ -133,7 +133,12 @@ function OrderConfirmationInner() {
         <motion.div variants={staggerItem}>
           <Card glow className="p-0 overflow-hidden">
             <div className="bg-gradient-to-br from-[var(--color-primary)]/20 via-[var(--color-primary)]/5 to-transparent p-6 border-b border-[var(--color-border)]">
-              <div className="text-xs font-semibold text-[var(--color-primary)] uppercase tracking-widest mb-1">Booking Confirmed</div>
+              <div className="flex items-center gap-2 mb-1 flex-wrap">
+                <div className="text-xs font-semibold text-[var(--color-primary)] uppercase tracking-widest">Booking Confirmed</div>
+                {order.total_amount === 0 && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--color-success-bg)] text-[var(--color-success-fg)] uppercase tracking-wide">🎟️ Free Ticket</span>
+                )}
+              </div>
               <h2 className="text-xl font-black mb-1">{order.event_name}</h2>
               <p className="text-sm text-[var(--color-text-muted)]">{formatDate(order.event_date)}</p>
               <p className="text-xs text-[var(--color-text-muted)] mt-0.5">{order.event_venue}</p>
@@ -159,7 +164,7 @@ function OrderConfirmationInner() {
 
             <div className="p-6 space-y-2 text-sm">
               <div className="flex justify-between"><span className="text-[var(--color-text-muted)]">Reference</span><span className="font-mono text-[var(--color-primary)] font-semibold">{order.code}</span></div>
-              <div className="flex justify-between"><span className="text-[var(--color-text-muted)]">Total Paid</span><span className="font-bold">{formatCurrency(order.total_amount)}</span></div>
+              <div className="flex justify-between"><span className="text-[var(--color-text-muted)]">{order.total_amount === 0 ? "Total" : "Total Paid"}</span><span className="font-bold">{order.total_amount === 0 ? <span className="text-[var(--color-success-fg)]">Free</span> : formatCurrency(order.total_amount)}</span></div>
               <div className="flex justify-between"><span className="text-[var(--color-text-muted)]">Payment</span><span className="capitalize">{order.payment_method}</span></div>
             </div>
           </Card>

@@ -102,7 +102,14 @@ export default function TicketViewPage() {
               <div className="absolute inset-0 bg-gradient-to-br from-[var(--color-primary)]/15 via-transparent to-transparent pointer-events-none" />
               <div className="relative flex items-start justify-between gap-3 mb-4">
                 <div>
-                  <div className="text-xs font-semibold text-[var(--color-primary)] uppercase tracking-widest mb-1">{ticket.tier_name}</div>
+                  <div className="flex items-center gap-2 mb-1 flex-wrap">
+                    <div className="text-xs font-semibold text-[var(--color-primary)] uppercase tracking-widest">{ticket.tier_name}</div>
+                    {ticket.price === 0 && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--color-success-bg)] text-[var(--color-success-fg)] uppercase tracking-wide">
+                        🎟️ Free Ticket
+                      </span>
+                    )}
+                  </div>
                   <h1 className="text-lg font-black leading-tight">{ticket.event_name}</h1>
                 </div>
                 <Badge variant={status.variant} className="shrink-0">{status.label}</Badge>
@@ -142,7 +149,7 @@ export default function TicketViewPage() {
               )}
               <div className="flex justify-between items-center mt-4 pt-4 border-t border-[var(--color-border)] text-sm">
                 <span className="text-[var(--color-text-muted)]">Value</span>
-                <span className="font-bold">{formatCurrency(ticket.price)}</span>
+                <span className="font-bold">{ticket.price === 0 ? "Free" : formatCurrency(ticket.price)}</span>
               </div>
             </div>
           </motion.div>
