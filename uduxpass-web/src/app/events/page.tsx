@@ -2,7 +2,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { MapPin, Clock, ChevronRight, Search } from "lucide-react";
+import { MapPin, Clock, Search } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import { formatCurrency, formatDate, ROUTES, tierStatus } from "@/lib/utils";
 import { apiV1 } from "@/lib/apiBase";
@@ -186,7 +186,7 @@ export default async function EventsPage({
 
         {/* Events grid */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-24">
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="ux-events-grid">
             {filtered.map((event: any) => {
               const minTier = event.tiers
                 ?.filter((tier: any) => typeof tier.price === "number")
@@ -201,85 +201,43 @@ export default async function EventsPage({
                   : (minTier && typeof minTier.sold_count === "number" && typeof minTier.capacity === "number")
                     ? tierStatus(minTier.sold_count, minTier.capacity)
                     : "available";
+              const img = event.banner_url || event.thumbnail_url || "";
 
               return (
-                <Link
-                  key={event.id}
-                  href={ROUTES.eventDetail(event.slug)}
-                  className="group block bg-[image:var(--gradient-surface)] border border-[var(--color-border-secondary)] hover:border-[var(--color-border-brand)] rounded-2xl overflow-hidden card-glow-hover"
-                >
-                  {/* Image banner */}
-                  <div className="relative h-44 flex items-end p-5 overflow-hidden">
-                    {(event.banner_url || event.thumbnail_url) ? (
+                <Link key={event.id} href={ROUTES.eventDetail(event.slug)} className="ux-ec group">
+                  <div className="ux-ec-img bg-[var(--color-bg-tertiary)]">
+                    {img && (
                       <Image
-                        src={event.banner_url || event.thumbnail_url}
+                        src={img}
                         alt={event.name}
                         fill
-                        sizes="(min-width: 1024px) 384px, (min-width: 640px) 50vw, 100vw"
-                        className="object-cover transition-transform duration-500 group-hover:scale-105"
+                        sizes="(max-width:620px) 100vw, (max-width:1100px) 50vw, 25vw"
+                        className="object-cover transition-transform duration-300 group-hover:scale-105"
                       />
-                    ) : (
-                      <div className="absolute inset-0 bg-gradient-to-br from-[var(--color-brand-800)] via-[var(--color-bg-tertiary)] to-[var(--color-accent-900)]" />
                     )}
-                    {/* Scrim for legible title + badges */}
-                    <div className="absolute inset-0 img-overlay" />
-
-                    {/* Livestream badge */}
                     {event.has_livestream && (
-                      <span className="absolute top-4 right-4 flex items-center gap-1.5 pl-2 pr-2.5 py-1 rounded-full text-xs font-semibold text-white bg-black/45 backdrop-blur-md border border-white/15 shadow-md">
-                        <span className="relative flex w-1.5 h-1.5">
-                          <span className="absolute inset-0 rounded-full bg-[var(--color-accent-400)] animate-ping opacity-75" />
-                          <span className="relative w-1.5 h-1.5 rounded-full bg-[var(--color-accent-400)]" />
-                        </span>
-                        Livestream Available
-                      </span>
+                      <div className="ux-ec-badges">
+                        <span className="ux-ec-live"><span className="ux-ec-live-dot" />LIVE STREAM</span>
+                      </div>
                     )}
-                    {/* Status badges */}
-                    <div className="absolute top-4 left-4 flex flex-col items-start gap-1.5">
-                      {status === "sold_out" && (
-                        <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-black/45 backdrop-blur-md text-[var(--color-error-fg)] border border-[var(--color-error-fg)]/30">
-                          Sold Out
-                        </span>
-                      )}
-                      {status === "low_stock" && (
-                        <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-black/45 backdrop-blur-md text-[var(--color-warning-fg)] border border-[var(--color-warning-fg)]/30">
-                          Almost Gone
-                        </span>
-                      )}
-                    </div>
-                    <h2 className="relative text-lg font-black leading-tight text-white drop-shadow-lg">{event.name}</h2>
                   </div>
-
-                  <div className="p-5 space-y-3">
-                    <div className="flex items-start gap-3 text-sm">
-                      <div className="flex-1 space-y-1.5">
-                        <p className="flex items-center gap-1.5 text-[var(--color-text-secondary)]">
-                          <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
-                          {event.venue}
-                        </p>
-                        <p className="flex items-center gap-1.5 text-[var(--color-text-tertiary)]">
-                          <Clock className="w-3.5 h-3.5 flex-shrink-0" />
-                          {formatDate(event.starts_at)}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-2 border-t border-[var(--color-border-secondary)]">
-                      <div>
-                        <div className="text-xs text-[var(--color-text-tertiary)]">From</div>
-                        <div className="font-black text-[var(--color-brand-600)]">
-                          {displayPrice === undefined ? "Price TBA" : formatCurrency(displayPrice, event.currency)}
-                        </div>
-                      </div>
-                      <span className={`flex items-center gap-1 text-sm font-medium ${
-                        status === "sold_out" ? "text-[var(--color-error-fg)]" :
-                        "text-[var(--color-success-fg)]"
-                      }`}>
-                        {/* The list endpoint carries no per-tier counts, so cards show a simple
-                            available/sold-out state; exact numbers live on the event page. */}
-                        {status === "sold_out" ? "Sold Out" : "Tickets Available"}
-                        {status !== "sold_out" && <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />}
+                  <div className="ux-ec-body">
+                    <div className="ux-ec-name">{event.name}</div>
+                    {event.starts_at && (
+                      <div className="ux-ec-meta"><Clock className="w-3.5 h-3.5" />{formatDate(event.starts_at)}</div>
+                    )}
+                    <div className="ux-ec-meta"><MapPin className="w-3.5 h-3.5" />{event.venue}{event.city ? `, ${event.city}` : ""}</div>
+                    <div className="ux-ec-footer">
+                      <span className="ux-ec-price">
+                        {displayPrice === undefined ? "Price TBA" : `From ${formatCurrency(displayPrice, event.currency)}`}
                       </span>
+                      {status === "sold_out" ? (
+                        <span className="ux-ec-avail text-[var(--color-error-fg)]">Sold Out</span>
+                      ) : status === "low_stock" ? (
+                        <span className="ux-ec-avail"><span className="ux-avail-dot" style={{ background: "var(--color-warning-fg)" }} />Almost gone</span>
+                      ) : (
+                        <span className="ux-ec-avail"><span className="ux-avail-dot" />Available</span>
+                      )}
                     </div>
                   </div>
                 </Link>
