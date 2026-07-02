@@ -98,10 +98,13 @@ const STATS = [
 ];
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
+// Standard cinematic hero backdrop (landscape concert shot), matching the design.
+// Fixed rather than event-derived so the hero always reads as a premium billboard.
+const HERO_IMAGE =
+  "https://res.cloudinary.com/kz08ypn8/image/upload/v1783001389/concert_landscape_cgsepf.png";
+
 export default async function HomePage() {
   const events = await getFeaturedEvents();
-  const heroImg =
-    events[0]?.event_image_url ?? events[0]?.banner_url ?? events[0]?.thumbnail_url ?? "";
 
   return (
     <main className="min-h-screen bg-[var(--color-bg-primary)]">
@@ -109,16 +112,12 @@ export default async function HomePage() {
 
       {/* ── HERO — cinematic full-bleed ──────────────────────────────────── */}
       <section className="ux-hero pt-16 flex flex-col justify-center min-h-[560px] lg:h-[660px]">
-        {/* Full-bleed background: the headline event's image, else a brand wash */}
-        {heroImg ? (
-          <div
-            className="ux-hero-bg"
-            style={{ backgroundImage: `url('${heroImg}')` }}
-            aria-hidden
-          />
-        ) : (
-          <div className="ux-hero-bg" style={{ background: "var(--gradient-brand)", opacity: 0.5 }} aria-hidden />
-        )}
+        {/* Full-bleed standard concert backdrop */}
+        <div
+          className="ux-hero-bg"
+          style={{ backgroundImage: `url('${HERO_IMAGE}')` }}
+          aria-hidden
+        />
         <div className="ux-hero-scrim" aria-hidden />
         <div className="ux-hero-scrim-b" aria-hidden />
 
