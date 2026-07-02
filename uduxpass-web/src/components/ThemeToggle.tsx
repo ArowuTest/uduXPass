@@ -25,7 +25,10 @@ export default function ThemeToggle({
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    // Sync from the DOM attribute the no-flash layout script already set. This is a
+    // legitimate "read external state after mount" sync (can't run on the server).
     const current = (document.documentElement.getAttribute("data-theme") as Theme) ?? "dark";
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setTheme(current);
     setMounted(true);
   }, []);
