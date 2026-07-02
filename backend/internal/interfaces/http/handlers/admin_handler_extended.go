@@ -312,10 +312,26 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 		EnablePaystack *bool   `json:"enable_paystack,omitempty"`
 		HasLivestream  *bool   `json:"has_livestream,omitempty"`
 		LivestreamURL  *string `json:"livestream_url,omitempty"`
+		EventDate      *time.Time `json:"event_date,omitempty"`
+		DoorsOpen      *time.Time `json:"doors_open,omitempty"`
+		SaleStart      *time.Time `json:"sale_start,omitempty"`
+		SaleEnd        *time.Time `json:"sale_end,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
+	}
+	if req.EventDate != nil {
+		event.EventDate = *req.EventDate
+	}
+	if req.DoorsOpen != nil {
+		event.DoorsOpen = req.DoorsOpen
+	}
+	if req.SaleStart != nil {
+		event.SaleStart = req.SaleStart
+	}
+	if req.SaleEnd != nil {
+		event.SaleEnd = req.SaleEnd
 	}
 	if req.Name != nil {
 		event.Name = *req.Name
