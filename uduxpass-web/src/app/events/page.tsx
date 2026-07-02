@@ -92,20 +92,46 @@ const PAGE_SIZE = 12;
 export default async function EventsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ city?: string; page?: string }>;
+  searchParams: Promise<{ q?: string; city?: string; page?: string }>;
 }) {
   const params = await searchParams;
   const events = await getEvents();
-  const activeCity = params.city ?? "All";
-  const matching = activeCity === "All"
-    ? events
-    : events.filter((e: any) => e.city?.toLowerCase().includes(activeCity.toLowerCase()));
+  const query = (params.q ?? "").trim();
+  const activeCity = (params.city ?? "").trim() || "All";
+
+  // Free-text search (name / venue / city / description) + city filter, combined.
+  let matching = events;
+  if (query) {
+    const ql = query.toLowerCase();
+    matching = matching.filter((e: any) =>
+      [e.name, e.venue, e.city, e.description].some(
+        (f: any) => typeof f === "string" && f.toLowerCase().includes(ql),
+      ),
+    );
+  }
+  if (activeCity !== "All") {
+    matching = matching.filter((e: any) =>
+      e.city?.toLowerCase().includes(activeCity.toLowerCase()),
+    );
+  }
 
   // Pagination (12/page). Clamp the requested page into range.
   const totalPages = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
   const page = Math.min(Math.max(1, parseInt(params.page ?? "1", 10) || 1), totalPages);
   const filtered = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const cityQS = activeCity === "All" ? "" : `city=${encodeURIComponent(activeCity)}&`;
+
+  // Builds an /events URL that preserves the active search + city across links
+  // (city chips, pagination). Pass overrides to change one dimension at a time.
+  const buildQS = (overrides: { q?: string; city?: string; page?: string }) => {
+    const sp = new URLSearchParams();
+    const q = overrides.q !== undefined ? overrides.q : query;
+    const c = overrides.city !== undefined ? overrides.city : (activeCity === "All" ? "" : activeCity);
+    if (q) sp.set("q", q);
+    if (c) sp.set("city", c);
+    if (overrides.page && overrides.page !== "1") sp.set("page", overrides.page);
+    const s = sp.toString();
+    return s ? `/events?${s}` : "/events";
+  };
 
   return (
     <main className="min-h-screen bg-[var(--color-bg-primary)]">
@@ -115,14 +141,37 @@ export default async function EventsPage({
         {/* Page header */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
           <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-2">Live &amp; On Sale</p>
-          <h1 className="text-4xl sm:text-5xl font-black tracking-tight mb-8">All Events</h1>
+          <h1 className="text-4xl sm:text-5xl font-black tracking-tight mb-2">
+            {query ? <>Results for <span className="ux-gradient-text">&ldquo;{query}&rdquo;</span></> : "All Events"}
+          </h1>
+          {(query || activeCity !== "All") && (
+            <p className="text-sm text-[var(--color-text-secondary)] mb-6">
+              {matching.length} {matching.length === 1 ? "event" : "events"}
+              {activeCity !== "All" && <> in {activeCity}</>}
+              {"  ·  "}
+              <Link href="/events" className="text-[var(--color-brand-600)] hover:underline">Clear filters</Link>
+            </p>
+          )}
 
-          {/* City filter — client-side navigation */}
+          {/* On-page search — mirrors the landing search bar, lets users refine here */}
+          <form action="/events" className="ux-search-bar mb-6 max-w-3xl">
+            <div className="ux-search-field">
+              <Search className="w-[18px] h-[18px] shrink-0 text-[var(--color-text-secondary)]" />
+              <input name="q" defaultValue={query} placeholder="Search events, artists, venues" aria-label="Search events" />
+            </div>
+            <div className="ux-search-field">
+              <MapPin className="w-[18px] h-[18px] shrink-0 text-[var(--color-text-secondary)]" />
+              <input name="city" defaultValue={activeCity === "All" ? "" : activeCity} placeholder="Location" aria-label="Location" />
+            </div>
+            <button type="submit" className="ux-search-submit">Search</button>
+          </form>
+
+          {/* City filter — preserves any active search query */}
           <div className="flex gap-2 flex-wrap">
             {CITIES.map((city) => (
               <Link
                 key={city}
-                href={city === "All" ? "/events" : `/events?city=${city}`}
+                href={city === "All" ? buildQS({ city: "", page: "1" }) : buildQS({ city, page: "1" })}
                 className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
                   activeCity === city
                     ? "bg-[var(--color-brand-500)] text-[var(--color-text-on-brand)]"
@@ -241,18 +290,23 @@ export default async function EventsPage({
           {matching.length === 0 && (
             <div className="text-center py-20">
               <Search className="w-12 h-12 mx-auto text-[var(--color-text-tertiary)]/30 mb-4" />
-              <p className="text-[var(--color-text-secondary)]">No events found for this city</p>
+              <p className="text-[var(--color-text-secondary)]">
+                No events found
+                {query ? <> for &ldquo;{query}&rdquo;</> : null}
+                {activeCity !== "All" ? <> in {activeCity}</> : null}
+              </p>
               <Link href="/events" className="mt-4 inline-block text-sm text-[var(--color-brand-600)] hover:text-[var(--color-brand-300)]">
                 View all events
               </Link>
             </div>
           )}
 
-          {/* Pagination — only shows when there is more than one page */}
+          {/* Pagination — only shows when there is more than one page. Preserves
+              the active search query + city via buildQS. */}
           {totalPages > 1 && (
             <div className="mt-10 flex items-center justify-center gap-3">
               {page > 1 ? (
-                <Link href={`/events?${cityQS}page=${page - 1}`}
+                <Link href={buildQS({ page: String(page - 1) })}
                   className="px-4 py-2 rounded-xl text-sm font-medium bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-primary)] transition-colors">
                   ← Previous
                 </Link>
@@ -261,7 +315,7 @@ export default async function EventsPage({
               )}
               <span className="text-sm text-[var(--color-text-secondary)]">Page {page} of {totalPages}</span>
               {page < totalPages ? (
-                <Link href={`/events?${cityQS}page=${page + 1}`}
+                <Link href={buildQS({ page: String(page + 1) })}
                   className="px-4 py-2 rounded-xl text-sm font-medium bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-primary)] transition-colors">
                   Next →
                 </Link>
