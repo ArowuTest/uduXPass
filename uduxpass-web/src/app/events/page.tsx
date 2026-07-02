@@ -6,6 +6,7 @@ import { MapPin, Clock, Search } from "lucide-react";
 import Navbar from "@/components/layout/Navbar";
 import { formatCurrency, formatDate, ROUTES, tierStatus } from "@/lib/utils";
 import { apiV1 } from "@/lib/apiBase";
+import { getCategoryMap, badgeTextColor } from "@/lib/categories";
 
 export const metadata: Metadata = {
   title: "Events — uduXPass",
@@ -96,6 +97,7 @@ export default async function EventsPage({
 }) {
   const params = await searchParams;
   const events = await getEvents();
+  const categoryMap = await getCategoryMap();
   const query = (params.q ?? "").trim();
   const activeCity = (params.city ?? "").trim() || "All";
 
@@ -202,6 +204,7 @@ export default async function EventsPage({
                     ? tierStatus(minTier.sold_count, minTier.capacity)
                     : "available";
               const img = event.banner_url || event.thumbnail_url || "";
+              const cat = event.category_id ? categoryMap[event.category_id] : undefined;
 
               return (
                 <Link key={event.id} href={ROUTES.eventDetail(event.slug)} className="ux-ec group">
@@ -215,9 +218,16 @@ export default async function EventsPage({
                         className="object-cover transition-transform duration-300 group-hover:scale-105"
                       />
                     )}
-                    {event.has_livestream && (
+                    {(cat || event.has_livestream) && (
                       <div className="ux-ec-badges">
-                        <span className="ux-ec-live"><span className="ux-ec-live-dot" />LIVE STREAM</span>
+                        {cat && (
+                          <span className="ux-ec-cat" style={{ background: cat.color, color: badgeTextColor(cat.color) }}>
+                            {cat.name}
+                          </span>
+                        )}
+                        {event.has_livestream && (
+                          <span className="ux-ec-live"><span className="ux-ec-live-dot" />LIVE STREAM</span>
+                        )}
                       </div>
                     )}
                   </div>

@@ -10,6 +10,7 @@ import Navbar from "@/components/layout/Navbar";
 import Footer from "@/components/layout/Footer";
 import { formatCurrency, formatDate, ROUTES } from "@/lib/utils";
 import { apiV1 } from "@/lib/apiBase";
+import { getCategoryMap, badgeTextColor } from "@/lib/categories";
 
 export const metadata: Metadata = {
   title: "uduXPass — Africa's Premier Event Ticketing Platform",
@@ -107,6 +108,7 @@ const HERO_IMAGE =
 
 export default async function HomePage() {
   const events = await getFeaturedEvents();
+  const categoryMap = await getCategoryMap();
 
   return (
     <main className="min-h-screen bg-[var(--color-bg-primary)]">
@@ -214,6 +216,7 @@ export default async function HomePage() {
               const date = event.starts_at ?? event.event_date ?? "";
               // event_image_url is the admin-controlled field; thumbnail/banner are seed-only.
               const img = event.event_image_url ?? event.thumbnail_url ?? event.banner_url ?? "";
+              const cat = event.category_id ? categoryMap[event.category_id] : undefined;
               return (
                 <Link key={event.id} href={ROUTES.eventDetail(slug)} className="ux-ec group">
                   <div className="ux-ec-img bg-[var(--color-bg-tertiary)]">
@@ -221,9 +224,16 @@ export default async function HomePage() {
                       <Image src={img} alt={event.name} fill sizes="(max-width:620px) 100vw, (max-width:1100px) 50vw, 25vw"
                         className="object-cover transition-transform duration-300 group-hover:scale-105" />
                     )}
-                    {event.has_livestream && (
+                    {(cat || event.has_livestream) && (
                       <div className="ux-ec-badges">
-                        <span className="ux-ec-live"><span className="ux-ec-live-dot" />LIVE STREAM</span>
+                        {cat && (
+                          <span className="ux-ec-cat" style={{ background: cat.color, color: badgeTextColor(cat.color) }}>
+                            {cat.name}
+                          </span>
+                        )}
+                        {event.has_livestream && (
+                          <span className="ux-ec-live"><span className="ux-ec-live-dot" />LIVE STREAM</span>
+                        )}
                       </div>
                     )}
                   </div>
