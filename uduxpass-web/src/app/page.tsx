@@ -212,108 +212,71 @@ export default async function HomePage() {
       </section>
 
       {/* ── FEATURED EVENTS ──────────────────────────────────────────────── */}
-      <section id="events" className="max-w-7xl mx-auto px-4 sm:px-6 py-24">
-        <div className="flex items-end justify-between mb-10">
-          <div>
-            <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-2">
-              Live &amp; On Sale
-            </p>
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight">Upcoming Events</h2>
-          </div>
-          <Link
-            href={ROUTES.EVENTS}
-            className="text-sm font-medium text-[var(--color-brand-600)] hover:text-[var(--color-brand-300)] flex items-center gap-1 transition-colors"
-          >
-            All events <ChevronRight className="w-4 h-4" />
+      <section id="events" className="ux-section max-w-[1400px] mx-auto">
+        <div className="ux-section-header">
+          <h2 className="ux-section-title">Featured <em>Events</em></h2>
+          <Link href={ROUTES.EVENTS} className="ux-see-all">
+            View all events <ChevronRight className="w-4 h-4" />
           </Link>
         </div>
 
-        <div className="space-y-3">
-          {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-          {events.map((event: any, idx: number) => {
-            const minPrice = event.min_price ?? event.tiers?.[0]?.price ?? 0;
-            // The events LIST endpoint does not carry per-tier availability, so cards show a
-            // simple "Tickets Available" / "Sold Out" derived from the event's own status —
-            // the detail page is the source of truth for exact per-tier counts.
-            const soldOut = event.status === "sold_out";
-            const slug = event.slug ?? event.id;
-            const city = event.city ?? event.venue_city ?? "";
-            const venue = event.venue ?? event.venue_name ?? "";
-            const date = event.starts_at ?? event.event_date ?? "";
-            const img = event.thumbnail_url ?? event.event_image_url ?? event.banner_url ?? "";
+        {/* Category pills (browse by type) */}
+        {events.length > 0 && (
+          <div className="ux-cat-row flex gap-2 mb-8 flex-wrap">
+            {["All Events", "Music", "Comedy", "Festival", "Sports", "Nightlife"].map((c, i) => (
+              <Link key={c} href={ROUTES.EVENTS} className={`ux-cat-pill${i === 0 ? " active" : ""}`}>{c}</Link>
+            ))}
+          </div>
+        )}
 
-            return (
-              <Link
-                key={event.id}
-                href={ROUTES.eventDetail(slug)}
-                className="group flex items-center gap-4 sm:gap-6 p-3 sm:p-4 rounded-2xl bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] hover:border-[var(--color-border-brand)] transition-all duration-200 hover:bg-[var(--color-bg-tertiary)]"
-              >
-                {/* Event thumbnail */}
-                <div className="relative flex-shrink-0 w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-[var(--color-bg-tertiary)] border border-[var(--color-border-primary)]">
-                  {img ? (
-                    <Image
-                      src={img}
-                      alt={event.name}
-                      fill
-                      sizes="80px"
-                      className="object-cover transition-transform duration-300 group-hover:scale-110"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-sm font-black text-[var(--color-brand-600)]">
-                      {String(idx + 1).padStart(2, "0")}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-bold text-base truncate">{event.name}</span>
-                    {soldOut && (
-                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--color-error-bg)] text-[var(--color-error-fg)]">
-                        Sold Out
-                      </span>
-                    )}
-                    {!soldOut && (
-                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--color-success-bg)] text-[var(--color-success-fg)]">
-                        Tickets Available
-                      </span>
+        {events.length > 0 && (
+          <div className="ux-events-grid">
+            {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+            {events.map((event: any) => {
+              const minPrice = event.min_price ?? event.tiers?.[0]?.price ?? 0;
+              const soldOut = event.status === "sold_out";
+              const slug = event.slug ?? event.id;
+              const city = event.city ?? event.venue_city ?? "";
+              const venue = event.venue ?? event.venue_name ?? "";
+              const date = event.starts_at ?? event.event_date ?? "";
+              const img = event.thumbnail_url ?? event.event_image_url ?? event.banner_url ?? "";
+              return (
+                <Link key={event.id} href={ROUTES.eventDetail(slug)} className="ux-ec group">
+                  <div className="ux-ec-img bg-[var(--color-bg-tertiary)]">
+                    {img && (
+                      <Image src={img} alt={event.name} fill sizes="(max-width:620px) 100vw, (max-width:1100px) 50vw, 25vw"
+                        className="object-cover transition-transform duration-300 group-hover:scale-105" />
                     )}
                     {event.has_livestream && (
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-semibold bg-[var(--color-accent-500)]/12 text-[var(--color-accent-700)] border border-[var(--color-accent-500)]/25">
-                        <span className="relative flex w-1.5 h-1.5">
-                          <span className="absolute inset-0 rounded-full bg-[var(--color-accent-500)] animate-ping opacity-75" />
-                          <span className="relative w-1.5 h-1.5 rounded-full bg-[var(--color-accent-500)]" />
-                        </span>
-                        Livestream Available
-                      </span>
+                      <div className="ux-ec-badges">
+                        <span className="ux-ec-live"><span className="ux-ec-live-dot" />LIVE STREAM</span>
+                      </div>
                     )}
                   </div>
-                  <div className="flex items-center gap-3 mt-1 text-sm text-[var(--color-text-tertiary)]">
-                    {venue && (
-                      <span className="flex items-center gap-1 truncate">
-                        <MapPin className="w-3.5 h-3.5 shrink-0" />{venue}{city ? `, ${city}` : ""}
-                      </span>
-                    )}
+                  <div className="ux-ec-body">
+                    <div className="ux-ec-name">{event.name}</div>
                     {date && (
-                      <span className="hidden sm:flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5 shrink-0" />{formatDate(date)}
-                      </span>
+                      <div className="ux-ec-meta"><Clock className="w-3.5 h-3.5" />{formatDate(date)}</div>
                     )}
-                  </div>
-                </div>
-
-                <div className="flex-shrink-0 flex items-center gap-4">
-                  <div className="hidden sm:block text-right">
-                    <div className="text-sm font-bold text-[var(--color-brand-600)]">
-                      from {formatCurrency(minPrice, event.currency)}
+                    {venue && (
+                      <div className="ux-ec-meta"><MapPin className="w-3.5 h-3.5" />{venue}{city ? `, ${city}` : ""}</div>
+                    )}
+                    <div className="ux-ec-footer">
+                      <span className="ux-ec-price">From {formatCurrency(minPrice, event.currency)}</span>
+                      {soldOut ? (
+                        <span className="ux-ec-avail text-[var(--color-error-fg)]">Sold Out</span>
+                      ) : (
+                        <span className="ux-ec-avail"><span className="ux-avail-dot" />Available</span>
+                      )}
                     </div>
                   </div>
-                  <ChevronRight className="w-5 h-5 text-[var(--color-text-tertiary)] group-hover:text-[var(--color-brand-600)] group-hover:translate-x-0.5 transition-all" />
-                </div>
-              </Link>
-            );
-          })}
+                </Link>
+              );
+            })}
+          </div>
+        )}
 
+        <div>
           {/* Empty state — no live events right now (e.g. just after launch) */}
           {events.length === 0 && (
             <div className="rounded-2xl border border-[var(--color-border-secondary)] bg-[image:var(--gradient-surface)] px-6 py-16 text-center">

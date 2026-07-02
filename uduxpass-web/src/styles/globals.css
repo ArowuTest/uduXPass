@@ -229,3 +229,80 @@
   .no-scrollbar::-webkit-scrollbar { display: none; }
   .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 }
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Redesign component classes (ux-*) — ported from the approved design, mapped
+ * to our theme tokens and made responsive (design was fixed 1440px). Namespaced
+ * with ux- to avoid collisions with existing utility usage.
+ * ───────────────────────────────────────────────────────────────────────── */
+@layer components {
+  /* Section shell */
+  .ux-section { padding: 72px clamp(20px, 6vw, 80px); }
+  .ux-section-header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 32px; gap: 16px; flex-wrap: wrap; }
+  .ux-section-title { font-size: clamp(26px, 4vw, 34px); font-weight: 900; letter-spacing: -0.8px; }
+  .ux-section-title em { font-style: normal; background: var(--gradient-brand); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+  .ux-see-all { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--color-brand-500); }
+
+  /* Hero */
+  .ux-hero { position: relative; overflow: hidden; }
+  .ux-hero-bg { position: absolute; inset: 0; background-size: cover; background-position: center top; }
+  .ux-hero-scrim { position: absolute; inset: 0; background: linear-gradient(to right, rgba(10,10,15,0.94) 0%, rgba(10,10,15,0.70) 55%, rgba(10,10,15,0.30) 100%); }
+  .ux-hero-scrim-b { position: absolute; bottom: 0; left: 0; right: 0; height: 240px; background: linear-gradient(to top, var(--color-bg-primary) 0%, transparent 100%); }
+  .ux-eyebrow { display: inline-flex; align-items: center; gap: 8px; background: rgba(255,90,31,0.12); border: 1px solid rgba(255,90,31,0.35); border-radius: 9999px; padding: 6px 16px; font-size: 11px; font-weight: 700; color: var(--color-brand-500); letter-spacing: 1.5px; text-transform: uppercase; }
+  .ux-eyebrow-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-brand-500); animation: ux-pulse 2s ease-in-out infinite; }
+  @keyframes ux-pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.5; transform: scale(0.8); } }
+  .ux-hero-h1 { font-size: clamp(40px, 7vw, 74px); font-weight: 900; line-height: 1.0; letter-spacing: -2.5px; }
+  .ux-gradient-text { background: var(--gradient-brand); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+
+  /* Search bar */
+  .ux-search-bar { display: flex; align-items: stretch; background: var(--color-bg-secondary); border: 1px solid var(--color-border-primary); border-radius: 18px; overflow: hidden; box-shadow: 0 12px 40px rgba(0,0,0,0.5); }
+  .ux-search-field { display: flex; align-items: center; gap: 10px; flex: 1; padding: 14px 20px; border-right: 1px solid var(--color-border-primary); min-width: 0; }
+  .ux-search-field:last-of-type { border-right: none; }
+  .ux-search-field input, .ux-search-field select { background: transparent; border: none; outline: none; color: var(--color-text-primary); font-size: 14px; width: 100%; }
+  .ux-search-field input::placeholder { color: var(--color-text-secondary); }
+  .ux-search-submit { padding: 0 32px; background: var(--gradient-brand); color: #fff; font-weight: 700; font-size: 14px; border: none; white-space: nowrap; }
+
+  /* Category pills */
+  .ux-cat-pill { padding: 8px 20px; border-radius: 9999px; border: 1.5px solid var(--color-border-primary); font-size: 13px; font-weight: 600; color: var(--color-text-secondary); background: transparent; transition: all 0.15s; white-space: nowrap; }
+  .ux-cat-pill:hover { border-color: rgba(255,90,31,0.4); color: var(--color-text-primary); }
+  .ux-cat-pill.active { background: var(--gradient-brand); border-color: transparent; color: #fff; }
+
+  /* Event card */
+  .ux-events-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; }
+  @media (max-width: 1100px) { .ux-events-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 620px)  { .ux-events-grid { grid-template-columns: 1fr; } }
+  .ux-ec { background: var(--color-bg-secondary); border-radius: 18px; overflow: hidden; border: 1px solid var(--color-border-primary); box-shadow: var(--shadow-sm); transition: transform 0.2s, box-shadow 0.2s; display: block; }
+  .ux-ec:hover { transform: translateY(-5px); box-shadow: 0 0 28px rgba(255,90,31,0.28); }
+  .ux-ec-img { position: relative; height: 200px; overflow: hidden; }
+  .ux-ec-img img { width: 100%; height: 100%; object-fit: cover; }
+  .ux-ec-badges { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .ux-ec-cat { display: inline-block; padding: 4px 10px; border-radius: 9999px; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; background: rgba(255,90,31,0.88); color: #fff; }
+  .ux-ec-live { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 9999px; background: rgba(10,10,15,0.82); border: 1px solid rgba(255,50,50,0.6); font-size: 10px; font-weight: 700; color: #ff4444; }
+  .ux-ec-live-dot { width: 6px; height: 6px; border-radius: 50%; background: #ff4444; animation: ux-pulse 1.2s ease-in-out infinite; }
+  .ux-ec-body { padding: 16px; }
+  .ux-ec-name { font-size: 15px; font-weight: 700; margin-bottom: 6px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ux-ec-meta { font-size: 12px; color: var(--color-text-secondary); display: flex; align-items: center; gap: 5px; margin-bottom: 4px; }
+  .ux-ec-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--color-border-primary); }
+  .ux-ec-price { font-size: 16px; font-weight: 800; color: var(--color-brand-500); }
+  .ux-ec-avail { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--color-text-secondary); }
+  .ux-avail-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-success-fg); }
+
+  /* How it works */
+  .ux-how-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; border: 1px solid var(--color-border-primary); border-radius: 18px; overflow: hidden; }
+  @media (max-width: 900px) { .ux-how-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 560px) { .ux-how-grid { grid-template-columns: 1fr; } }
+  .ux-how-step { padding: 40px 32px; text-align: center; background: var(--color-bg-secondary); }
+  .ux-how-num { font-size: 11px; font-weight: 700; letter-spacing: 2px; color: var(--color-brand-500); margin-bottom: 20px; }
+  .ux-how-icon { width: 64px; height: 64px; border-radius: 50%; background: rgba(255,90,31,0.08); border: 1.5px solid rgba(255,90,31,0.22); display: flex; align-items: center; justify-content: center; margin: 0 auto 20px; color: var(--color-brand-500); }
+  .ux-how-title { font-size: 17px; font-weight: 700; margin-bottom: 10px; }
+  .ux-how-desc { font-size: 13px; color: var(--color-text-secondary); line-height: 1.7; }
+
+  /* CTA banner */
+  .ux-cta { border-radius: 18px; background: linear-gradient(135deg, rgba(255,90,31,0.18) 0%, rgba(245,166,35,0.12) 50%, rgba(255,90,31,0.08) 100%); border: 1px solid rgba(255,90,31,0.3); padding: clamp(36px, 6vw, 60px); display: flex; justify-content: space-between; align-items: center; gap: 32px; flex-wrap: wrap; }
+  .ux-cta-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--color-accent-500); margin-bottom: 14px; }
+  .ux-cta-title { font-size: clamp(28px, 5vw, 40px); font-weight: 900; letter-spacing: -1px; line-height: 1.1; margin-bottom: 14px; }
+  .ux-cta-btn { padding: 18px 44px; background: var(--gradient-brand); color: #fff; font-size: 16px; font-weight: 800; border: none; border-radius: 9999px; box-shadow: 0 0 28px rgba(255,90,31,0.28); white-space: nowrap; display: inline-block; }
+
+  /* Adinkra divider */
+  .ux-divider { height: 3px; background: linear-gradient(90deg, transparent 0%, var(--color-brand-500) 20%, var(--color-accent-500) 50%, var(--color-brand-500) 80%, transparent 100%); opacity: 0.35; }
+}
