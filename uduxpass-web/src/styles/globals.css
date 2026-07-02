@@ -8,56 +8,56 @@
 
 @layer base {
   :root {
-    /* ── Brand colours (Amber-Gold) ──────────────────────────────── */
-    --color-brand-25:  oklch(0.98 0.03 85);
-    --color-brand-50:  oklch(0.96 0.06 85);
-    --color-brand-100: oklch(0.93 0.09 80);
-    --color-brand-200: oklch(0.88 0.13 78);
-    --color-brand-300: oklch(0.82 0.17 75);
-    --color-brand-400: oklch(0.76 0.20 72);
-    --color-brand-500: oklch(0.72 0.22 68);   /* Primary */
-    --color-brand-600: oklch(0.66 0.22 65);   /* Hover */
-    --color-brand-700: oklch(0.58 0.20 62);   /* Active */
-    --color-brand-800: oklch(0.48 0.16 60);
-    --color-brand-900: oklch(0.38 0.12 58);
-    --color-brand-950: oklch(0.26 0.08 55);
+    /* ── Brand colours (Orange — #FF5A1F) ────────────────────────── */
+    --color-brand-25:  #FFF4EF;
+    --color-brand-50:  #FFE7DB;
+    --color-brand-100: #FFD0BB;
+    --color-brand-200: #FFB18C;
+    --color-brand-300: #FF8F5E;
+    --color-brand-400: #FF7438;
+    --color-brand-500: #FF5A1F;   /* Primary */
+    --color-brand-600: #EB4A12;   /* Hover */
+    --color-brand-700: #C23C0E;   /* Active */
+    --color-brand-800: #8F2C0B;
+    --color-brand-900: #5E1E08;
+    --color-brand-950: #3A1305;
 
-    /* ── Accent colours (Electric Magenta → Violet) ──────────────── */
-    --color-accent-50:  oklch(0.95 0.04 340);
-    --color-accent-100: oklch(0.90 0.08 338);
-    --color-accent-200: oklch(0.83 0.14 335);
-    --color-accent-300: oklch(0.76 0.19 333);
-    --color-accent-400: oklch(0.70 0.24 330);
-    --color-accent-500: oklch(0.64 0.27 328);   /* Primary accent */
-    --color-accent-600: oklch(0.58 0.27 322);   /* Hover */
-    --color-accent-700: oklch(0.50 0.24 315);   /* Active / violet shift */
-    --color-accent-800: oklch(0.40 0.19 308);
-    --color-accent-900: oklch(0.30 0.14 302);
-    --color-accent-950: oklch(0.22 0.10 300);
-    --color-accent-fg:  oklch(0.98 0.01 330);
+    /* ── Accent colours (Gold — #F5A623) ─────────────────────────── */
+    --color-accent-50:  #FEF6E7;
+    --color-accent-100: #FCE9C2;
+    --color-accent-200: #F9D488;
+    --color-accent-300: #F7C155;
+    --color-accent-400: #F6B23A;
+    --color-accent-500: #F5A623;   /* Primary accent */
+    --color-accent-600: #DB8E14;   /* Hover */
+    --color-accent-700: #B0700F;   /* Active */
+    --color-accent-800: #7E500B;
+    --color-accent-900: #533507;
+    --color-accent-950: #332005;
+    --color-accent-fg:  #1A1205;   /* dark text on gold */
 
-    /* ── Surface palette (light / bright) ────────────────────────── */
-    --color-bg-primary:       oklch(0.985 0.004 285);  /* page bg — soft off-white */
-    --color-bg-secondary:     oklch(1 0 0);            /* card bg — white */
-    --color-bg-tertiary:      oklch(0.965 0.005 285);  /* subtle gray fill */
-    --color-bg-overlay:       oklch(0.99 0.003 285);   /* modal/sheet */
-    --color-bg-inverted:      oklch(0.16 0.012 285);   /* dark elements on light */
+    /* ── Surface palette (dark) ──────────────────────────────────── */
+    --color-bg-primary:       #0A0A0F;  /* page bg — near-black */
+    --color-bg-secondary:     #141418;  /* card / surface */
+    --color-bg-tertiary:      #1E1E26;  /* elevated surface */
+    --color-bg-overlay:       #16161C;  /* modal / sheet */
+    --color-bg-inverted:      #F5F5F7;  /* light elements on dark */
     /* Layered gradient for elevated surfaces */
-    --gradient-surface: linear-gradient(160deg, oklch(1 0 0) 0%, oklch(0.975 0.005 285) 100%);
+    --gradient-surface: linear-gradient(160deg, #16161C 0%, #101014 100%);
     --gradient-brand:   linear-gradient(135deg, var(--color-brand-500), var(--color-accent-500));
 
     /* ── Border ──────────────────────────────────────────────────── */
-    --color-border-primary:   oklch(0.90 0.006 285);
-    --color-border-secondary: oklch(0.93 0.005 285);
-    --color-border-brand:     oklch(0.66 0.22 65 / 0.45);
+    --color-border-primary:   #2A2A35;
+    --color-border-secondary: #202028;
+    --color-border-brand:     rgba(255, 90, 31, 0.45);
 
-    /* ── Text (dark on light) ────────────────────────────────────── */
-    --color-text-primary:     oklch(0.21 0.012 285);
-    --color-text-secondary:   oklch(0.44 0.012 285);
-    --color-text-tertiary:    oklch(0.56 0.010 285);
-    --color-text-disabled:    oklch(0.72 0.008 285);
-    --color-text-brand:       oklch(0.58 0.20 62);
-    --color-text-on-brand:    oklch(0.18 0.012 285);  /* dark text on bright amber */
+    /* ── Text (light on dark) ────────────────────────────────────── */
+    --color-text-primary:     #FFFFFF;
+    --color-text-secondary:   #A0A0B0;
+    --color-text-tertiary:    #6E6E7E;
+    --color-text-disabled:    #4A4A57;
+    --color-text-brand:       #FF7438;   /* lighter orange for text on dark */
+    --color-text-on-brand:    #FFFFFF;   /* white text on orange button */
 
     /* Legacy semantic aliases used by shared UI primitives */
     --color-background:        var(--color-bg-primary);
@@ -73,23 +73,23 @@
     --color-destructive:       var(--color-error-fg);
 
     /* ── Semantic status ─────────────────────────────────────────── */
-    --color-success-fg:    oklch(0.72 0.20 145);
-    --color-success-bg:    oklch(0.72 0.20 145 / 0.12);
-    --color-warning-fg:    oklch(0.82 0.19 85);
-    --color-warning-bg:    oklch(0.82 0.19 85 / 0.12);
-    --color-error-fg:      oklch(0.65 0.22 25);
-    --color-error-bg:      oklch(0.65 0.22 25 / 0.12);
-    --color-info-fg:       oklch(0.65 0.18 250);
-    --color-info-bg:       oklch(0.65 0.18 250 / 0.12);
+    --color-success-fg:    #00E676;
+    --color-success-bg:    rgba(0, 230, 118, 0.14);
+    --color-warning-fg:    #F5A623;
+    --color-warning-bg:    rgba(245, 166, 35, 0.14);
+    --color-error-fg:      #FF5A5A;
+    --color-error-bg:      rgba(255, 90, 90, 0.14);
+    --color-info-fg:       #4EA1FF;
+    --color-info-bg:       rgba(78, 161, 255, 0.14);
 
-    /* ── Shadows (soft, light-theme) ─────────────────────────────── */
-    --shadow-xs:  0 1px 2px oklch(0.40 0.02 285 / 0.06);
-    --shadow-sm:  0 2px 8px oklch(0.40 0.02 285 / 0.08);
-    --shadow-md:  0 6px 20px oklch(0.40 0.02 285 / 0.10);
-    --shadow-lg:  0 14px 36px oklch(0.40 0.02 285 / 0.13);
-    --shadow-xl:  0 24px 56px oklch(0.40 0.02 285 / 0.16);
-    --shadow-brand: 0 8px 28px oklch(0.66 0.22 65 / 0.30);
-    --shadow-accent: 0 8px 28px oklch(0.64 0.27 328 / 0.30);
+    /* ── Shadows (dark theme — deep, on near-black) ──────────────── */
+    --shadow-xs:  0 1px 2px rgba(0, 0, 0, 0.50);
+    --shadow-sm:  0 2px 8px rgba(0, 0, 0, 0.60);
+    --shadow-md:  0 8px 24px rgba(0, 0, 0, 0.55);
+    --shadow-lg:  0 16px 40px rgba(0, 0, 0, 0.60);
+    --shadow-xl:  0 24px 56px rgba(0, 0, 0, 0.65);
+    --shadow-brand: 0 8px 28px rgba(255, 90, 31, 0.35);
+    --shadow-accent: 0 8px 28px rgba(245, 166, 35, 0.30);
 
     /* ── Radius ──────────────────────────────────────────────────── */
     --radius-sm:  6px;
@@ -132,7 +132,7 @@
 
   /* Selection */
   ::selection {
-    background-color: oklch(0.76 0.20 72 / 0.25);
+    background-color: rgba(255, 90, 31, 0.28);
     color: var(--color-text-primary);
   }
 
@@ -155,13 +155,12 @@
     background-clip: text;
   }
 
-  /* Hero / section ambient mesh — amber + magenta radial glows on dark.
-     Previously referenced in markup but never defined (silent no-op). */
+  /* Hero / section ambient mesh — orange + gold radial glows on near-black. */
   .bg-hero-gradient {
     background-image:
-      radial-gradient(55% 50% at 12% 8%, oklch(0.80 0.16 70 / 0.28) 0%, transparent 62%),
-      radial-gradient(50% 48% at 92% 18%, oklch(0.74 0.20 330 / 0.22) 0%, transparent 62%),
-      radial-gradient(60% 55% at 60% 105%, oklch(0.70 0.18 318 / 0.16) 0%, transparent 65%);
+      radial-gradient(55% 50% at 12% 8%, rgba(255, 90, 31, 0.28) 0%, transparent 62%),
+      radial-gradient(50% 48% at 92% 18%, rgba(245, 166, 35, 0.20) 0%, transparent 62%),
+      radial-gradient(60% 55% at 60% 105%, rgba(255, 90, 31, 0.14) 0%, transparent 65%);
   }
 
   /* Bottom-up scrim for text-over-image cards (keeps contrast ≥ 4.5:1) */
