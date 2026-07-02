@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Ticket, Menu, X, User, LogOut } from "lucide-react";
+import { Menu, X, User, LogOut } from "lucide-react";
 import { ROUTES } from "@/lib/utils";
 import { useAuthStore } from "@/store/auth";
 import { authApi } from "@/api";
@@ -56,9 +56,14 @@ export default function Navbar() {
 
       <nav className="relative max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between">
         {/* Logo */}
-        <Link href={ROUTES.HOME} className="flex items-center gap-2.5 group">
-          <div className="w-8 h-8 rounded-xl bg-[image:var(--gradient-brand)] flex items-center justify-center shadow-[var(--shadow-brand)] group-hover:scale-105 transition-transform duration-150">
-            <Ticket className="w-4 h-4 text-[var(--color-bg-primary)]" />
+        <Link href={ROUTES.HOME} className="flex items-center gap-2 group">
+          <div
+            className="w-8 h-8 rounded-lg flex items-center justify-center shadow-[var(--shadow-brand)] group-hover:scale-105 transition-transform duration-150"
+            style={{ background: "linear-gradient(135deg, #FF5A1F, #FF8C42)" }}
+          >
+            <svg viewBox="0 0 24 24" className="w-[18px] h-[18px]" fill="none" stroke="#fff" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
+            </svg>
           </div>
           <span className="font-black text-lg tracking-tight">
             udu<span className="text-[var(--color-brand-500)]">X</span>Pass
