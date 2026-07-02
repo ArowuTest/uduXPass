@@ -39,8 +39,8 @@ const nextConfig: NextConfig = {
               // API calls + Paystack payment page
               // Includes both the Render deployment URL and the future custom domain
               "connect-src 'self' https://uduxpass-api.onrender.com https://api.uduxpass.com https://*.paystack.com wss://uduxpass-api.onrender.com wss://api.uduxpass.com",
-              // Paystack embedded checkout + Google Maps embed (FE-009)
-              "frame-src https://checkout.paystack.com https://maps.google.com https://www.google.com",
+              // Paystack embedded checkout + Google Maps embed (FE-009) + promo video embeds
+              "frame-src https://checkout.paystack.com https://maps.google.com https://www.google.com https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com",
               "media-src 'none'",
               "object-src 'none'",
               "base-uri 'self'",

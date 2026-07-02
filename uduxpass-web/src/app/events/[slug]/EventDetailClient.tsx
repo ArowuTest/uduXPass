@@ -46,7 +46,35 @@ interface Event {
   tiers: TicketTier[];
   has_livestream?: boolean;
   livestream_url?: string;
+  promo_video_url?: string;
   seating_chart_url?: string;
+}
+
+/** Returns a YouTube/Vimeo embed URL for a watch link, or null if not embeddable. */
+function videoEmbedUrl(url?: string): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, "");
+    if (host === "youtube.com" || host === "m.youtube.com") {
+      const v = u.searchParams.get("v");
+      if (v) return `https://www.youtube.com/embed/${v}`;
+    }
+    if (host === "youtu.be") {
+      const idp = u.pathname.slice(1);
+      if (idp) return `https://www.youtube.com/embed/${idp}`;
+    }
+    if (host === "vimeo.com") {
+      const seg = u.pathname.split("/").filter(Boolean)[0];
+      if (seg && /^\d+$/.test(seg)) return `https://player.vimeo.com/video/${seg}`;
+    }
+  } catch { /* not a URL */ }
+  return null;
+}
+
+/** True for a direct video file that can play in a <video> element. */
+function isDirectVideo(url?: string): boolean {
+  return !!url && /\.(mp4|webm|ogg|mov)(\?|#|$)/i.test(url);
 }
 
 // ── Mock ─────────────────────────────────────────────────────────────────────
@@ -328,6 +356,34 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                 </div>
               </Card>
             </motion.div>
+
+            {/* Promo / trailer video — embedded for YouTube/Vimeo/direct files, else a link */}
+            {event.promo_video_url && (
+              <motion.div variants={staggerItem}>
+                <Card>
+                  <h2 className="font-bold text-lg mb-3">Watch</h2>
+                  {videoEmbedUrl(event.promo_video_url) ? (
+                    <div className="relative w-full rounded-xl overflow-hidden border border-[var(--color-border)]" style={{ aspectRatio: "16 / 9" }}>
+                      <iframe
+                        src={videoEmbedUrl(event.promo_video_url)!}
+                        title={`${event.name} video`}
+                        className="absolute inset-0 w-full h-full"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    </div>
+                  ) : isDirectVideo(event.promo_video_url) ? (
+                    // eslint-disable-next-line jsx-a11y/media-has-caption
+                    <video controls className="w-full rounded-xl border border-[var(--color-border)]" src={event.promo_video_url} />
+                  ) : (
+                    <a href={event.promo_video_url} target="_blank" rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--color-primary)] hover:underline">
+                      Watch video <ExternalLink className="w-4 h-4" />
+                    </a>
+                  )}
+                </Card>
+              </motion.div>
+            )}
 
             {/* Seating chart — static venue image for orientation (assigned-seating events) */}
             {event.seating_chart_url && (

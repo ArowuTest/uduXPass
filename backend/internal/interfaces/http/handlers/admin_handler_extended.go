@@ -306,6 +306,7 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 		VenueCountry   *string `json:"venue_country,omitempty"`
 		VenueCapacity  *int    `json:"venue_capacity,omitempty"`
 		EventImageURL  *string `json:"event_image_url,omitempty"`
+		PromoVideoURL  *string `json:"promo_video_url,omitempty"`
 		CategoryID     *string `json:"category_id,omitempty"`
 		Status         *string `json:"status,omitempty"`
 		EnableMomo     *bool   `json:"enable_momo,omitempty"`
@@ -359,6 +360,9 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 	}
 	if req.EventImageURL != nil {
 		event.EventImageURL = req.EventImageURL
+	}
+	if req.PromoVideoURL != nil {
+		event.PromoVideoURL = req.PromoVideoURL
 	}
 	if req.CategoryID != nil {
 		if cid, err := uuid.Parse(*req.CategoryID); err == nil {

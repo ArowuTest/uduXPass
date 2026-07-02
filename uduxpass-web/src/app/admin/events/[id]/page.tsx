@@ -3,7 +3,7 @@
  * Admin Event Detail Page — ported from frontend/src/pages/admin/AdminEventDetailPage.tsx
  * All features: stats cards, tabs (overview, payments, tickets, settings), publish, save payment settings
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { ArrowLeft, Calendar, MapPin, Users, DollarSign, Globe, Save } from "lucide-react";
 import { toast } from "sonner";
@@ -57,10 +57,14 @@ export default function AdminEventDetailPage() {
   // Editable core event details (the overview tab was previously read-only).
   const [details, setDetails] = useState({
     name: "", description: "", eventDate: "", venueName: "", venueCity: "", venueAddress: "",
-    capacity: "", categoryId: "", imageUrl: "",
+    capacity: "", categoryId: "", imageUrl: "", promoVideoUrl: "",
   });
   const [savingDetails, setSavingDetails] = useState(false);
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
+  // Ticket-tier management (the Tickets tab was previously read-only).
+  const [tiers, setTiers] = useState<{ id: string; name: string; price: number; available?: number; sold?: number; sale_status?: string }[]>([]);
+  const [newTier, setNewTier] = useState({ name: "", price: "", quota: "", maxPerOrder: "" });
+  const [tierBusy, setTierBusy] = useState(false);
 
   // Categories for the dropdown (admin-managed table).
   useEffect(() => {
@@ -78,16 +82,15 @@ export default function AdminEventDetailPage() {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
 
-  useEffect(() => {
+  // Loads the event + its tiers. Reusable so tier add/delete can refresh in place.
+  const loadEvent = useCallback(() => {
     if (!id) return;
     // Admin GET /api/v1/admin/events/:id returns { success, data: EventWithTiers }
-    // EventWithTiers embeds EventInfo fields directly (id, name, event_date, venue_name…)
-    // plus ticket_tiers[] and stats at the top level of data — no nested .event key.
+    // — EventInfo fields flat, plus ticket_tiers[] and stats at the top level.
     adminFetch(`/api/v1/admin/events/${id}`)
       .then(r => r.json()).then(d => {
-        // d.data IS the EventWithTiers object — fields are flat at d.data level
         const raw = d?.data || null;
-        const tiers = raw?.ticket_tiers || [];
+        const rawTiers = raw?.ticket_tiers || [];
         const stats = raw?.stats || null;
         if (raw) {
           setEvent({
@@ -98,10 +101,11 @@ export default function AdminEventDetailPage() {
             ticketsSold: stats?.sold_tickets || raw.tickets_sold || 0,
             revenue: stats?.confirmed_revenue || raw.revenue || 0,
             capacity: raw.venue_capacity || raw.capacity || 0,
-            ticketTiers: (tiers || []).map((t: RawTier) => ({
+            ticketTiers: (rawTiers || []).map((t: RawTier) => ({
               name: t.name, price: t.price, quantity: t.quota || t.available || 0, sold: t.sold || 0,
             })),
           });
+          setTiers(rawTiers);
           setLivestream({ hasLivestream: !!raw.has_livestream, livestreamUrl: raw.livestream_url || "" });
           setDetails({
             name: raw.name || "",
@@ -113,10 +117,46 @@ export default function AdminEventDetailPage() {
             capacity: String(raw.venue_capacity ?? raw.capacity ?? ""),
             categoryId: raw.category_id || "",
             imageUrl: raw.event_image_url || "",
+            promoVideoUrl: raw.promo_video_url || "",
           });
         }
       }).catch(console.error).finally(() => setLoading(false));
   }, [id]);
+
+  useEffect(() => { loadEvent(); }, [loadEvent]);
+
+  const handleAddTier = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!event) return;
+    if (!newTier.name.trim() || newTier.price === "" || newTier.quota === "") {
+      toast.error("Name, price and quantity are required"); return;
+    }
+    setTierBusy(true);
+    try {
+      const body: Record<string, unknown> = {
+        name: newTier.name.trim(),
+        price: parseFloat(newTier.price) || 0,
+        quota: parseInt(newTier.quota, 10) || 0,
+      };
+      if (newTier.maxPerOrder) body.max_per_order = parseInt(newTier.maxPerOrder, 10);
+      const res = await adminFetch(`/api/v1/admin/events/${event.id}/ticket-tiers`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      if (res.ok) { toast.success("Ticket tier added"); setNewTier({ name: "", price: "", quota: "", maxPerOrder: "" }); loadEvent(); }
+      else { const d = await res.json().catch(() => ({})); toast.error(d?.error || "Failed to add tier"); }
+    } catch { toast.error("Failed to add tier"); }
+    finally { setTierBusy(false); }
+  };
+
+  const handleDeleteTier = async (tierId: string) => {
+    if (!event) return;
+    if (!window.confirm("Delete this ticket tier? This can't be undone.")) return;
+    try {
+      const res = await adminFetch(`/api/v1/admin/events/${event.id}/ticket-tiers/${tierId}`, { method: "DELETE" });
+      if (res.ok) { toast.success("Ticket tier deleted"); loadEvent(); }
+      else { const d = await res.json().catch(() => ({})); toast.error(d?.error || "Failed to delete tier"); }
+    } catch { toast.error("Failed to delete tier"); }
+  };
 
   const handlePublish = async () => {
     if (!event) return;
@@ -142,6 +182,7 @@ export default function AdminEventDetailPage() {
         venue_city: details.venueCity,
         venue_address: details.venueAddress,
         event_image_url: details.imageUrl,
+        promo_video_url: details.promoVideoUrl,
       };
       if (details.eventDate) body.event_date = new Date(details.eventDate).toISOString();
       if (details.capacity !== "") body.venue_capacity = parseInt(details.capacity, 10) || 0;
@@ -315,6 +356,11 @@ export default function AdminEventDetailPage() {
           </div>
 
           <div>
+            <label className={lbl}>Promo Video URL <span style={{ color: "#64748b" }}>(YouTube, Vimeo, or MP4 — shows on the public event page)</span></label>
+            <input className={inpC} style={inpS} placeholder="https://youtube.com/watch?v=…" value={details.promoVideoUrl} onChange={e => setDetails(d => ({ ...d, promoVideoUrl: e.target.value }))} />
+          </div>
+
+          <div>
             <label className={lbl}>Description</label>
             <textarea rows={4} className={inpC} style={inpS} value={details.description} onChange={e => setDetails(d => ({ ...d, description: e.target.value }))} />
           </div>
@@ -349,25 +395,60 @@ export default function AdminEventDetailPage() {
       )}
 
       {tab === "tickets" && (
-        <div style={card}>
-          <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Ticket Tiers</h3>
-          <div className="space-y-3">
-            {event.ticketTiers.length === 0 && <p className="text-sm" style={{ color: "#64748b" }}>No ticket tiers configured</p>}
-            {event.ticketTiers.map((tier, i) => (
-              <div key={i} className="flex items-center justify-between p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
-                <div>
-                  <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>{tier.name}</p>
-                  <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>
-                    {fmtMoney(tier.price)} · {fmt(tier.sold)} of {fmt(tier.quantity)} sold
-                  </p>
+        <div className="space-y-4">
+          <div style={card}>
+            <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Ticket Tiers ({tiers.length})</h3>
+            <div className="space-y-3">
+              {tiers.length === 0 && <p className="text-sm" style={{ color: "#64748b" }}>No ticket tiers yet — add one below.</p>}
+              {tiers.map(tier => (
+                <div key={tier.id} className="flex items-center justify-between gap-3 p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate" style={{ color: "#f1f5f9" }}>{tier.name}</p>
+                    <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>
+                      {fmtMoney(tier.price)}
+                      {typeof tier.available === "number" && <> · {fmt(tier.available)} available</>}
+                      {tier.sale_status && <> · {tier.sale_status}</>}
+                    </p>
+                  </div>
+                  <button onClick={() => handleDeleteTier(tier.id)}
+                    className="flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold"
+                    style={{ background: "rgba(239,68,68,0.1)", color: "#f87171", border: "1px solid rgba(239,68,68,0.2)" }}>
+                    Delete
+                  </button>
                 </div>
-                <div className="text-right">
-                  <p className="text-sm font-bold" style={{ color: "#F59E0B" }}>{fmtMoney(tier.price * tier.sold)}</p>
-                  <p className="text-xs" style={{ color: "#64748b" }}>Revenue</p>
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
+
+          {/* Add a new tier */}
+          <form onSubmit={handleAddTier} style={card} className="space-y-4">
+            <h3 className="font-semibold text-sm" style={{ color: "#f1f5f9" }}>Add Ticket Tier</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className={lbl}>Tier Name</label>
+                <input className={inpC} style={inpS} placeholder="e.g. VIP" value={newTier.name} onChange={e => setNewTier(t => ({ ...t, name: e.target.value }))} />
+              </div>
+              <div>
+                <label className={lbl}>Price (₦)</label>
+                <input type="number" min="0" className={inpC} style={inpS} placeholder="0" value={newTier.price} onChange={e => setNewTier(t => ({ ...t, price: e.target.value }))} />
+              </div>
+              <div>
+                <label className={lbl}>Quantity</label>
+                <input type="number" min="1" className={inpC} style={inpS} placeholder="100" value={newTier.quota} onChange={e => setNewTier(t => ({ ...t, quota: e.target.value }))} />
+              </div>
+              <div>
+                <label className={lbl}>Max per order (optional)</label>
+                <input type="number" min="1" className={inpC} style={inpS} placeholder="10" value={newTier.maxPerOrder} onChange={e => setNewTier(t => ({ ...t, maxPerOrder: e.target.value }))} />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button type="submit" disabled={tierBusy}
+                className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
+                style={{ background: "#F59E0B", color: "#0f1729" }}>
+                <Save size={14} />{tierBusy ? "Adding..." : "Add Tier"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
