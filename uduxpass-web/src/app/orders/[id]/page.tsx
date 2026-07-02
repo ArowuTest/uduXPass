@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { CheckCircle2, Download, Share2, Ticket, ChevronRight, QrCode, Sparkles } from "lucide-react";
+import { CheckCircle2, Download, Share2, Ticket, ChevronRight, QrCode, Sparkles, Mail } from "lucide-react";
 import { Button, Card, Spinner } from "@/components/ui";
 import Navbar from "@/components/layout/Navbar";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
@@ -113,6 +113,20 @@ function OrderConfirmationInner() {
           </motion.div>
           <h1 className="text-3xl font-black mb-2">You&apos;re In! 🎉</h1>
           <p className="text-[var(--color-text-muted)]">Tickets confirmed. Check your email for a copy.</p>
+        </motion.div>
+
+        {/* Email-delivery notice — signups aren't force email-verified, so remind the
+            buyer their tickets live in the dashboard and to verify email for delivery.
+            Phone accounts are secured via OTP login and don't need this. */}
+        <motion.div variants={staggerItem}
+          className="mb-8 flex items-start gap-3 rounded-2xl border border-[var(--color-accent-500)]/30 bg-[var(--color-accent-500)]/10 p-4 text-sm">
+          <Mail className="w-5 h-5 flex-shrink-0 text-[var(--color-accent-400)] mt-0.5" />
+          <div className="text-[var(--color-text-muted)] leading-relaxed">
+            <span className="font-semibold text-[var(--color-text)]">Your tickets are saved to your Dashboard</span> and a
+            copy has been emailed to you. If you signed up with an email address, please{" "}
+            <Link href={ROUTES.DASHBOARD} className="text-[var(--color-primary)] font-semibold hover:underline">verify your email</Link>{" "}
+            so your tickets always reach your inbox. (Phone accounts are secured via OTP login.)
+          </div>
         </motion.div>
 
         {/* Order Card */}

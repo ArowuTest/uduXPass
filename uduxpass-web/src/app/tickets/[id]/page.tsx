@@ -68,12 +68,19 @@ export default function TicketViewPage() {
 
   return (
     <>
-      {/* FE-007: Print-only styles injected via a <style> tag — hides nav chrome, shows only the ticket card */}
+      {/* FE-007: Print-only styles. Uses the visibility pattern (not display:none) so
+          ONLY the ticket card prints, regardless of how deeply it's nested under the
+          app's layout wrappers — the whole page no longer ends up in the PDF. */}
       <style>{`
         @media print {
-          body > * { display: none !important; }
-          #ticket-print-root { display: block !important; }
-          #ticket-print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          body * { visibility: hidden !important; }
+          #ticket-printable, #ticket-printable * { visibility: visible !important; }
+          #ticket-printable {
+            position: absolute !important;
+            left: 0; top: 0; width: 100%;
+            -webkit-print-color-adjust: exact; print-color-adjust: exact;
+          }
+          @page { margin: 12mm; }
         }
       `}</style>
 
@@ -89,7 +96,7 @@ export default function TicketViewPage() {
         </div>
 
         <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="max-w-sm mx-auto px-4 py-6">
-          <motion.div variants={staggerItem} ref={printRef}>
+          <motion.div variants={staggerItem} ref={printRef} id="ticket-printable">
             {/* Ticket card */}
             <div className="bg-[var(--color-surface-1)] border border-[var(--color-border)] rounded-t-3xl p-6 relative overflow-hidden">
               <div className="absolute inset-0 bg-gradient-to-br from-[var(--color-primary)]/15 via-transparent to-transparent pointer-events-none" />
