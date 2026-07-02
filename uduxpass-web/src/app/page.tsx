@@ -100,8 +100,10 @@ const STATS = [
 /* ═══════════════════════════════════════════════════════════════════════════ */
 // Standard cinematic hero backdrop (landscape concert shot), matching the design.
 // Fixed rather than event-derived so the hero always reads as a premium billboard.
+// Served through Cloudinary's optimizer: auto format/quality + auto-enhance + sharpen,
+// delivered at 2400px so it stays crisp on large displays instead of upscaling the PNG.
 const HERO_IMAGE =
-  "https://res.cloudinary.com/kz08ypn8/image/upload/v1783001389/concert_landscape_cgsepf.png";
+  "https://res.cloudinary.com/kz08ypn8/image/upload/w_2400,q_auto:best,f_auto,e_improve,e_sharpen:60/v1783001389/concert_landscape_cgsepf.png";
 
 export default async function HomePage() {
   const events = await getFeaturedEvents();

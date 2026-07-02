@@ -246,7 +246,7 @@
   /* Hero */
   .ux-hero { position: relative; overflow: hidden; }
   .ux-hero-bg { position: absolute; inset: 0; background-size: cover; background-position: center top; }
-  .ux-hero-scrim { position: absolute; inset: 0; background: linear-gradient(to right, rgba(10,10,15,0.94) 0%, rgba(10,10,15,0.70) 55%, rgba(10,10,15,0.30) 100%); }
+  .ux-hero-scrim { position: absolute; inset: 0; background: linear-gradient(to right, rgba(10,10,15,0.92) 0%, rgba(10,10,15,0.58) 52%, rgba(10,10,15,0.10) 100%); }
   .ux-hero-scrim-b { position: absolute; bottom: 0; left: 0; right: 0; height: 240px; background: linear-gradient(to top, var(--color-bg-primary) 0%, transparent 100%); }
   .ux-eyebrow { display: inline-flex; align-items: center; gap: 8px; background: rgba(255,90,31,0.12); border: 1px solid rgba(255,90,31,0.35); border-radius: 9999px; padding: 6px 16px; font-size: 11px; font-weight: 700; color: var(--color-brand-500); letter-spacing: 1.5px; text-transform: uppercase; }
   .ux-eyebrow-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-brand-500); animation: ux-pulse 2s ease-in-out infinite; }
