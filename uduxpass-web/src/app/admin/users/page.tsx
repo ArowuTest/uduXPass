@@ -8,6 +8,7 @@ import { useState, useEffect } from "react";
 import { Users, Search, Plus, Eye, Edit, Download, RefreshCw, Mail, Phone, Shield, Crown, UserCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { adminFetch } from "@/lib/adminFetch";
+import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
 
 interface AdminUser {
   id: string; first_name: string; last_name: string; email: string;
@@ -62,6 +63,7 @@ export default function AdminUsersPage() {
     const matchStatus = statusFilter === "all" || (statusFilter === "active" ? u.is_active : !u.is_active);
     return matchSearch && matchRole && matchStatus;
   });
+  const pg = usePagination(filtered, 15);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -195,7 +197,7 @@ export default function AdminUsersPage() {
               <tbody>
                 {filtered.length === 0 ? (
                   <tr><td colSpan={7} className="text-center py-12 text-sm" style={{ color: "#64748b" }}>No users found</td></tr>
-                ) : filtered.map(u => {
+                ) : pg.pageItems.map(u => {
                   const rc = ROLE_C[u.role] || { bg: "rgba(255,255,255,0.08)", text: "#94a3b8", label: u.role };
                   return (
                     <tr key={u.id} className="border-b hover:bg-white/[0.02] transition-colors" style={{ borderColor: "rgba(255,255,255,0.05)" }}>
@@ -241,6 +243,7 @@ export default function AdminUsersPage() {
                 })}
               </tbody>
             </table>
+            <AdminPagination page={pg.page} totalPages={pg.totalPages} total={pg.total} pageSize={pg.pageSize} onPage={pg.setPage} />
           </div>
         )}
       </div>

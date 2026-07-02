@@ -5,6 +5,7 @@
 import { useState, useEffect } from "react";
 import { CreditCard, Search, RefreshCw, CheckCircle, Clock, TrendingUp, DollarSign } from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
+import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
 
 interface Payment {
   id: string; code: string; customer_email: string;
@@ -27,7 +28,7 @@ export default function AdminPaymentsPage() {
   const fetchPayments = async () => {
     setLoading(true); setError(null);
     try {
-      const res = await adminFetch("/api/v1/admin/orders?limit=100");
+      const res = await adminFetch("/api/v1/admin/orders?limit=500");
       if (res.ok) { const r = await res.json(); setPayments(r.data?.orders || []); }
       else setError("Failed to load payment data");
     } catch { setError("Network error while loading payments"); }
@@ -45,6 +46,7 @@ export default function AdminPaymentsPage() {
     const matchStatus = statusFilter === "all" || p.status === statusFilter;
     return matchSearch && matchStatus;
   });
+  const pg = usePagination(filtered, 15);
 
   const paid = payments.filter(p => p.status === "paid");
   const pending = payments.filter(p => p.status === "pending");
@@ -122,7 +124,7 @@ export default function AdminPaymentsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map(p => (
+                {pg.pageItems.map(p => (
                   <tr key={p.id} className="border-b hover:bg-white/[0.02] transition-colors" style={{ borderColor: "rgba(255,255,255,0.05)" }}>
                     <td className="px-5 py-3 font-mono text-xs font-medium" style={{ color: "#f1f5f9" }}>{p.code.substring(0, 12)}{p.code.length > 12 ? "…" : ""}</td>
                     <td className="px-5 py-3">
@@ -145,6 +147,7 @@ export default function AdminPaymentsPage() {
                 ))}
               </tbody>
             </table>
+            <AdminPagination page={pg.page} totalPages={pg.totalPages} total={pg.total} pageSize={pg.pageSize} onPage={pg.setPage} />
           </div>
         )}
       </div>
