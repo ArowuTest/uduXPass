@@ -261,6 +261,11 @@
   .ux-search-field input, .ux-search-field select { background: transparent; border: none; outline: none; color: var(--color-text-primary); font-size: 14px; width: 100%; }
   .ux-search-field input::placeholder { color: var(--color-text-secondary); }
   .ux-search-submit { padding: 0 32px; background: var(--gradient-brand); color: #fff; font-weight: 700; font-size: 14px; border: none; white-space: nowrap; }
+  @media (max-width: 640px) {
+    .ux-search-bar { flex-direction: column; }
+    .ux-search-field { border-right: none; border-bottom: 1px solid var(--color-border-primary); }
+    .ux-search-submit { padding: 14px; width: 100%; }
+  }
 
   /* Category pills */
   .ux-cat-pill { padding: 8px 20px; border-radius: 9999px; border: 1.5px solid var(--color-border-primary); font-size: 13px; font-weight: 600; color: var(--color-text-secondary); background: transparent; transition: all 0.15s; white-space: nowrap; }
@@ -305,4 +310,37 @@
 
   /* Adinkra divider */
   .ux-divider { height: 3px; background: linear-gradient(90deg, transparent 0%, var(--color-brand-500) 20%, var(--color-accent-500) 50%, var(--color-brand-500) 80%, transparent 100%); opacity: 0.35; }
+
+  /* Hero stats (over image, bottom-right) */
+  .ux-hero-stats { display: flex; gap: clamp(24px, 4vw, 48px); }
+  .ux-hstat-val { font-size: clamp(24px, 3.5vw, 36px); font-weight: 900; letter-spacing: -1px; line-height: 1; background: var(--gradient-brand); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+  .ux-hstat-label { font-size: 11px; font-weight: 600; letter-spacing: 1.5px; text-transform: uppercase; color: var(--color-text-secondary); margin-top: 6px; }
+
+  /* Why uduXPass — two-column: feature list + card grid */
+  .ux-why { background: var(--color-bg-secondary); border-top: 1px solid var(--color-border-primary); border-bottom: 1px solid var(--color-border-primary); padding: clamp(56px, 8vw, 80px) clamp(20px, 6vw, 80px); }
+  .ux-why-inner { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(40px, 6vw, 80px); align-items: center; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 900px) { .ux-why-inner { grid-template-columns: 1fr; } }
+  .ux-why-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--color-brand-500); margin-bottom: 16px; }
+  .ux-why-title { font-size: clamp(30px, 5vw, 44px); font-weight: 900; line-height: 1.1; letter-spacing: -1px; margin-bottom: 20px; }
+  .ux-why-title em { font-style: normal; background: var(--gradient-brand); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+  .ux-why-sub { font-size: 16px; color: var(--color-text-secondary); line-height: 1.7; margin-bottom: 36px; max-width: 440px; }
+  .ux-why-features { display: flex; flex-direction: column; gap: 20px; }
+  .ux-why-feat { display: flex; gap: 16px; align-items: flex-start; }
+  .ux-why-feat-icon { width: 48px; height: 48px; border-radius: 14px; background: rgba(255,90,31,0.1); border: 1px solid rgba(255,90,31,0.25); display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--color-brand-500); }
+  .ux-why-feat-title { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
+  .ux-why-feat-desc { font-size: 13px; color: var(--color-text-secondary); line-height: 1.6; }
+  .ux-why-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 480px) { .ux-why-cards { grid-template-columns: 1fr; } }
+  .ux-why-card { background: var(--color-bg-tertiary); border: 1px solid var(--color-border-primary); border-radius: 18px; padding: 28px 24px; text-align: center; }
+  .ux-why-card-icon { width: 56px; height: 56px; border-radius: 50%; background: linear-gradient(135deg, rgba(255,90,31,0.2), rgba(245,166,35,0.15)); border: 1.5px solid rgba(255,90,31,0.25); display: flex; align-items: center; justify-content: center; margin: 0 auto 16px; color: var(--color-brand-500); }
+  .ux-why-card-title { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
+  .ux-why-card-desc { font-size: 12px; color: var(--color-text-secondary); line-height: 1.6; }
+  .ux-why-card.gold .ux-why-card-icon { background: linear-gradient(135deg, rgba(245,166,35,0.2), rgba(255,90,31,0.15)); border-color: rgba(245,166,35,0.3); color: var(--color-accent-500); }
+  .ux-why-card.gold .ux-why-card-title { color: var(--color-accent-500); }
+
+  /* CTA banner extras */
+  .ux-cta-sub { font-size: 15px; color: var(--color-text-secondary); max-width: 460px; line-height: 1.65; }
+  .ux-cta-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; }
+  @media (max-width: 720px) { .ux-cta-actions { align-items: flex-start; } }
+  .ux-cta-note { font-size: 12px; color: var(--color-text-secondary); text-align: right; }
 }
