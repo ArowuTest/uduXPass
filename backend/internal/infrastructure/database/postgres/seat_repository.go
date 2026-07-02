@@ -24,12 +24,17 @@ func NewSeatRepositoryWithTx(tx *sqlx.Tx) repositories.SeatRepository {
 	return &seatRepository{db: tx}
 }
 
-// CreateBatch inserts a generated seat pool.
+// seatInsertChunk bounds rows per INSERT. Each seat binds 12 params and Postgres caps
+// a statement at 65535 params (~5461 seats), so we chunk well under that. Without this,
+// a tier with more than ~5.4k seats would fail to insert outright.
+const seatInsertChunk = 2000
+
+// CreateBatch inserts a generated seat pool, chunked to stay under the param limit.
 func (r *seatRepository) CreateBatch(ctx context.Context, seats []*entities.Seat) error {
 	if len(seats) == 0 {
 		return nil
 	}
-	query := `
+	const query = `
 		INSERT INTO seats (
 			id, event_id, ticket_tier_id, section_label, row_label, seat_number,
 			label, status, order_id, ticket_id, created_at, updated_at
@@ -37,8 +42,14 @@ func (r *seatRepository) CreateBatch(ctx context.Context, seats []*entities.Seat
 			:id, :event_id, :ticket_tier_id, :section_label, :row_label, :seat_number,
 			:label, :status, :order_id, :ticket_id, :created_at, :updated_at
 		)`
-	if _, err := r.db.NamedExecContext(ctx, query, seats); err != nil {
-		return fmt.Errorf("failed to create seats batch: %w", err)
+	for start := 0; start < len(seats); start += seatInsertChunk {
+		end := start + seatInsertChunk
+		if end > len(seats) {
+			end = len(seats)
+		}
+		if _, err := r.db.NamedExecContext(ctx, query, seats[start:end]); err != nil {
+			return fmt.Errorf("failed to create seats batch [%d:%d]: %w", start, end, err)
+		}
 	}
 	return nil
 }

@@ -505,11 +505,13 @@ func (s *Server) setupRoutes() {
 			user.GET("/profile", s.handleGetProfile)
 			user.PUT("/profile", s.handleUpdateProfile)
 			user.PUT("/password", s.handleUpdatePassword)
-			// OTP-verified email/phone changes (account-takeover protection).
-			user.POST("/profile/email/request", s.handleRequestEmailChange)
-			user.POST("/profile/email/confirm", s.handleConfirmEmailChange)
-			user.POST("/profile/phone/request", s.handleRequestPhoneChange)
-			user.POST("/profile/phone/confirm", s.handleConfirmPhoneChange)
+			// OTP-verified email/phone changes (account-takeover protection). Per-IP rate
+			// limit on top of auth so a logged-in user can't spam verification codes at
+			// arbitrary email addresses / phone numbers (email/SMS bombing).
+			user.POST("/profile/email/request", middleware.AuthRateLimit(), s.handleRequestEmailChange)
+			user.POST("/profile/email/confirm", middleware.AuthRateLimit(), s.handleConfirmEmailChange)
+			user.POST("/profile/phone/request", middleware.AuthRateLimit(), s.handleRequestPhoneChange)
+			user.POST("/profile/phone/confirm", middleware.AuthRateLimit(), s.handleConfirmPhoneChange)
 			user.GET("/orders", s.handleGetUserOrders)
 			user.GET("/tickets", s.handleGetUserTickets)
 			user.GET("/tickets/:ticketId", s.handleGetUserTicketByID)
