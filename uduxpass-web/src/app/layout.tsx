@@ -34,6 +34,15 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
+      <head>
+        {/* No-flash theme init: set data-theme before first paint from the saved
+            choice (default dark — the brand is dark-first). */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem('uxpass-theme');if(t!=='light'&&t!=='dark'){t='dark';}document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();`,
+          }}
+        />
+      </head>
       <body className={`${inter.variable} bg-[var(--color-bg-primary)] text-[var(--color-text-primary)] antialiased`}>
         {children}
         <Toaster

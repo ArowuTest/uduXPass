@@ -104,6 +104,45 @@
     --transition-slow:   400ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  /* ── LIGHT THEME ──────────────────────────────────────────────────────────
+   * Opt-in via <html data-theme="light">. Overrides only the surface / border /
+   * text / shadow / status-bg tokens; brand + accent ramps stay identical so the
+   * orange identity is consistent across themes. The semantic aliases reference
+   * these via var(), so they update automatically. Dark scrims/pills that sit
+   * OVER photos (hero, card badges) intentionally stay dark in both themes.
+   * ─────────────────────────────────────────────────────────────────────── */
+  [data-theme="light"] {
+    --color-bg-primary:   #FFFFFF;
+    --color-bg-secondary: #F7F7FA;
+    --color-bg-tertiary:  #EFEFF4;
+    --color-bg-overlay:   #FFFFFF;
+    --color-bg-inverted:  #0A0A0F;
+    --gradient-surface: linear-gradient(160deg, #FFFFFF 0%, #F4F4F8 100%);
+
+    --color-border-primary:   #E4E4EC;
+    --color-border-secondary: #EDEDF2;
+
+    --color-text-primary:   #14141A;
+    --color-text-secondary: #55555F;
+    --color-text-tertiary:  #86868F;
+    --color-text-disabled:  #B2B2BB;
+    --color-text-brand:     #C23C0E;   /* darker orange, readable on white */
+
+    --shadow-xs:  0 1px 2px rgba(16, 16, 24, 0.06);
+    --shadow-sm:  0 2px 8px rgba(16, 16, 24, 0.08);
+    --shadow-md:  0 8px 24px rgba(16, 16, 24, 0.10);
+    --shadow-lg:  0 16px 40px rgba(16, 16, 24, 0.12);
+    --shadow-xl:  0 24px 56px rgba(16, 16, 24, 0.14);
+
+    --color-success-fg: #0A9D57;
+    --color-success-bg: rgba(10, 157, 87, 0.12);
+    --color-error-fg:   #DC2626;
+    --color-error-bg:   rgba(220, 38, 38, 0.10);
+    --color-warning-bg: rgba(245, 166, 35, 0.16);
+    --color-info-fg:    #2563EB;
+    --color-info-bg:    rgba(37, 99, 235, 0.10);
+  }
+
   /* Global reset */
   *, *::before, *::after { box-sizing: border-box; }
 

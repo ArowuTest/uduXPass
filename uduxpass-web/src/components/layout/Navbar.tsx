@@ -8,6 +8,7 @@ import { Menu, X, User, LogOut } from "lucide-react";
 import { ROUTES } from "@/lib/utils";
 import { useAuthStore } from "@/store/auth";
 import { authApi } from "@/api";
+import ThemeToggle from "@/components/ThemeToggle";
 
 const NAV_LINKS = [
   { href: ROUTES.EVENTS,        label: "Events" },
@@ -95,6 +96,7 @@ export default function Navbar() {
 
         {/* Desktop actions */}
         <div className="hidden md:flex items-center gap-2">
+          <ThemeToggle />
           {isAuthenticated() ? (
             <>
               <Link
@@ -126,14 +128,17 @@ export default function Navbar() {
           )}
         </div>
 
-        {/* Mobile menu button */}
-        <button
-          className="md:hidden p-2 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-          onClick={() => setOpen(!open)}
-          aria-label="Toggle menu"
-        >
-          {open ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-        </button>
+        {/* Mobile actions */}
+        <div className="md:hidden flex items-center gap-1">
+          <ThemeToggle />
+          <button
+            className="p-2 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+            onClick={() => setOpen(!open)}
+            aria-label="Toggle menu"
+          >
+            {open ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+        </div>
       </nav>
 
       {/* Mobile menu */}
