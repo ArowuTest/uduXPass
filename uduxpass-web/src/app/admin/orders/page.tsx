@@ -8,6 +8,7 @@ import { useState, useEffect } from "react";
 import { ShoppingCart, Search, Eye, Download, RefreshCw, Mail, Phone, CheckCircle, Clock, CreditCard, X } from "lucide-react";
 import { toast } from "sonner";
 import { adminFetch } from "@/lib/adminFetch";
+import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
 
 interface Order {
   id: string; code: string;
@@ -50,37 +51,36 @@ export default function AdminOrdersPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [totalCount, setTotalCount] = useState(0);
   const [selected, setSelected] = useState<Order | null>(null);
   const [exporting, setExporting] = useState(false);
 
-  const fetchOrders = async (p = 1) => {
+  // Fetch the full order set so search + status filter cover ALL orders (not just
+  // one server page), then filter + paginate client-side.
+  const fetchOrders = async () => {
     setLoading(true);
     try {
-      const res = await adminFetch(`/api/v1/admin/orders?limit=50&page=${p}`);
+      const res = await adminFetch(`/api/v1/admin/orders?limit=500`);
       if (res.ok) {
         const result = await res.json();
-        const pag = result.data?.pagination;
-        if (pag) { setPage(pag.page || p); setTotalPages(pag.total_pages || 1); setTotalCount(pag.total || 0); }
         setOrders(result.data?.orders || []);
       }
     } catch { toast.error("Failed to load orders"); }
     finally { setLoading(false); }
   };
 
-  useEffect(() => { fetchOrders(1); }, []);
+  useEffect(() => { fetchOrders(); }, []);
 
   const filtered = orders.filter(o => {
     const name = `${o.customer_first_name || ""} ${o.customer_last_name || ""}`.trim();
+    const lower = search.toLowerCase();
     const matchSearch = !search ||
-      o.code.toLowerCase().includes(search.toLowerCase()) ||
-      name.toLowerCase().includes(search.toLowerCase()) ||
-      o.customer_email.toLowerCase().includes(search.toLowerCase());
+      o.code.toLowerCase().includes(lower) ||
+      name.toLowerCase().includes(lower) ||
+      (o.customer_email || "").toLowerCase().includes(lower);
     const matchStatus = statusFilter === "all" || o.status === statusFilter;
     return matchSearch && matchStatus;
   });
+  const pg = usePagination(filtered, 15);
 
   const handleAction = async (orderId: string, action: string) => {
     try {
@@ -90,7 +90,7 @@ export default function AdminOrdersPage() {
       else if (action === "refund") { url = `/api/v1/admin/orders/${orderId}/refund`; }
       else { url = `/api/v1/admin/orders/${orderId}`; method = "PUT"; body = JSON.stringify({ status: action }); }
       const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body });
-      if (res.ok) { toast.success("Order updated"); fetchOrders(page); setSelected(null); }
+      if (res.ok) { toast.success("Order updated"); fetchOrders(); setSelected(null); }
       else { const d = await res.json().catch(() => ({})); toast.error(d.error || "Failed to update"); }
     } catch { toast.error("An error occurred"); }
   };
@@ -129,7 +129,7 @@ export default function AdminOrdersPage() {
           <h1 className="text-2xl font-bold" style={{ color: "#f1f5f9" }}>Order Management</h1>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => fetchOrders(page)} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
+          <button onClick={() => fetchOrders()} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
             style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
             <RefreshCw size={14} /> Refresh
           </button>
@@ -143,7 +143,7 @@ export default function AdminOrdersPage() {
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {[
-          { icon: ShoppingCart, label: "Total Orders", value: totalCount || orders.length, color: "#3b82f6" },
+          { icon: ShoppingCart, label: "Total Orders", value: orders.length, color: "#3b82f6" },
           { icon: CreditCard,   label: "Revenue",      value: fmt(totalRevenue),           color: "#10b981" },
           { icon: CheckCircle,  label: "Completed",    value: completed,                    color: "#10b981" },
           { icon: Clock,        label: "Pending",      value: pending,                      color: "#F59E0B" },
@@ -175,7 +175,7 @@ export default function AdminOrdersPage() {
       {/* Table */}
       <div style={{ ...card, overflow: "hidden" }}>
         <div className="px-5 py-4 border-b" style={{ borderColor: "rgba(255,255,255,0.07)" }}>
-          <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Orders ({filtered.length}{totalCount > orders.length ? ` of ${totalCount} total` : ""})</p>
+          <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Orders ({filtered.length})</p>
         </div>
         {loading ? (
           <div className="flex justify-center py-12">
@@ -194,7 +194,7 @@ export default function AdminOrdersPage() {
               <tbody>
                 {filtered.length === 0 ? (
                   <tr><td colSpan={8} className="text-center py-12 text-sm" style={{ color: "#64748b" }}>No orders found</td></tr>
-                ) : filtered.map(o => {
+                ) : pg.pageItems.map(o => {
                   const name = `${o.customer_first_name || ""} ${o.customer_last_name || ""}`.trim() || o.customer_email || (isComp(o) ? "Complimentary recipient" : "—");
                   return (
                     <tr key={o.id} className="border-b hover:bg-white/[0.02] transition-colors"
@@ -244,20 +244,10 @@ export default function AdminOrdersPage() {
           </div>
         )}
 
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between px-5 py-3 border-t" style={{ borderColor: "rgba(255,255,255,0.07)" }}>
-            <p className="text-xs" style={{ color: "#64748b" }}>Page {page} of {totalPages}</p>
-            <div className="flex gap-2">
-              <button disabled={page <= 1} onClick={() => fetchOrders(page - 1)}
-                className="px-3 py-1.5 rounded-lg text-xs border disabled:opacity-40"
-                style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>Previous</button>
-              <button disabled={page >= totalPages} onClick={() => fetchOrders(page + 1)}
-                className="px-3 py-1.5 rounded-lg text-xs border disabled:opacity-40"
-                style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>Next</button>
-            </div>
-          </div>
-        )}
+        {/* Pagination — client-side over the filtered set */}
+        <div className="px-5 pb-2">
+          <AdminPagination page={pg.page} totalPages={pg.totalPages} total={pg.total} pageSize={pg.pageSize} onPage={pg.setPage} />
+        </div>
       </div>
 
       {/* Order Detail Modal */}
