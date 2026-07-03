@@ -16,7 +16,7 @@ const NAV = [
   { href: "/admin/comp-tickets", icon: Gift,         label: "Free Tickets", perm: "events_view" },
   { href: "/admin/orders",    icon: ShoppingCart,    label: "Orders",    perm: "orders_view" },
   { href: "/admin/users",     icon: Users,           label: "Admin Users", perm: "users_view" },
-  { href: "/admin/scanner-users", icon: Scan,        label: "Scanner Users", perm: "scanners_view" },
+  { href: "/admin/scanners", icon: Scan,             label: "Scanners", perm: "scanners_view" },
   { href: "/admin/payments",  icon: CreditCard,      label: "Payments",  perm: "orders_view" },
   { href: "/admin/organizers",icon: Building,        label: "Organizers",perm: null },
   { href: "/admin/analytics", icon: BarChart3,       label: "Analytics", perm: "analytics_view" },

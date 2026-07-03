@@ -10,9 +10,15 @@ import AdminPagination, { usePagination } from "@/components/admin/AdminPaginati
 interface Payment {
   id: string; code: string; customer_email: string;
   customer_first_name: string; customer_last_name: string;
+  customer_phone?: string; phone?: string;
   event_title: string; total_amount: number; currency: string;
   status: string; payment_method: string; payment_reference: string; created_at: string;
+  meta_info?: { comp?: boolean; comp_note?: string } | null;
 }
+
+// Comp/complimentary transaction: flagged, or zero-total with no payment method.
+const isComp = (p: Payment) =>
+  p.meta_info?.comp === true || (p.total_amount === 0 && !p.payment_method);
 
 const fmt = (n: number, cur = "NGN") => new Intl.NumberFormat("en-NG", { style: "currency", currency: cur, minimumFractionDigits: 0 }).format(n || 0);
 const fmtDate = (s: string) => new Date(s).toLocaleDateString("en-NG", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -129,19 +135,24 @@ export default function AdminPaymentsPage() {
                     <td className="px-5 py-3 font-mono text-xs font-medium" style={{ color: "#f1f5f9" }}>{p.code.substring(0, 12)}{p.code.length > 12 ? "…" : ""}</td>
                     <td className="px-5 py-3">
                       <p className="text-xs font-medium" style={{ color: "#f1f5f9" }}>
-                        {`${p.customer_first_name || ""} ${p.customer_last_name || ""}`.trim() || p.customer_email}
+                        {`${p.customer_first_name || ""} ${p.customer_last_name || ""}`.trim() || p.customer_email || (isComp(p) ? "Complimentary recipient" : "—")}
                       </p>
-                      <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>{p.customer_email}</p>
+                      <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>{p.customer_email || p.customer_phone || p.phone || (isComp(p) ? "Free ticket" : "")}</p>
                     </td>
                     <td className="px-5 py-3 text-xs max-w-[160px] truncate" style={{ color: "#94a3b8" }}>{p.event_title || "N/A"}</td>
-                    <td className="px-5 py-3 text-xs font-bold" style={{ color: "#F59E0B" }}>{fmt(p.total_amount, p.currency)}</td>
-                    <td className="px-5 py-3">
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded-full"
-                        style={{ background: p.status === "paid" ? "rgba(16,185,129,0.15)" : "rgba(245,158,11,0.15)", color: p.status === "paid" ? "#10b981" : "#F59E0B" }}>
-                        {p.status === "paid" ? "Paid" : "Pending"}
-                      </span>
+                    <td className="px-5 py-3 text-xs font-bold" style={{ color: "#F59E0B" }}>
+                      {isComp(p) ? <span style={{ color: "#10b981" }}>Free</span> : fmt(p.total_amount, p.currency)}
                     </td>
-                    <td className="px-5 py-3 text-xs capitalize" style={{ color: "#64748b" }}>{p.payment_method || "—"}</td>
+                    <td className="px-5 py-3">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold px-2 py-0.5 rounded-full"
+                          style={{ background: p.status === "paid" ? "rgba(16,185,129,0.15)" : "rgba(245,158,11,0.15)", color: p.status === "paid" ? "#10b981" : "#F59E0B" }}>
+                          {p.status === "paid" ? "Paid" : "Pending"}
+                        </span>
+                        {isComp(p) && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: "rgba(16,185,129,0.15)", color: "#10b981" }}>COMP</span>}
+                      </div>
+                    </td>
+                    <td className="px-5 py-3 text-xs capitalize" style={{ color: "#64748b" }}>{isComp(p) ? "Complimentary" : (p.payment_method || "—")}</td>
                     <td className="px-5 py-3 text-xs whitespace-nowrap" style={{ color: "#64748b" }}>{fmtDate(p.created_at)}</td>
                   </tr>
                 ))}

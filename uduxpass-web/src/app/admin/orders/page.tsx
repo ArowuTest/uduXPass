@@ -195,7 +195,7 @@ export default function AdminOrdersPage() {
                 {filtered.length === 0 ? (
                   <tr><td colSpan={8} className="text-center py-12 text-sm" style={{ color: "#64748b" }}>No orders found</td></tr>
                 ) : filtered.map(o => {
-                  const name = `${o.customer_first_name || ""} ${o.customer_last_name || ""}`.trim() || o.customer_email;
+                  const name = `${o.customer_first_name || ""} ${o.customer_last_name || ""}`.trim() || o.customer_email || (isComp(o) ? "Complimentary recipient" : "—");
                   return (
                     <tr key={o.id} className="border-b hover:bg-white/[0.02] transition-colors"
                       style={{ borderColor: "rgba(255,255,255,0.05)" }}>
