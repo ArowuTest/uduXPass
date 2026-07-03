@@ -82,12 +82,13 @@ function addSecurityHeaders(response: NextResponse): NextResponse {
     "Content-Security-Policy",
     [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-      "style-src 'self' 'unsafe-inline'",
+      // https://accounts.google.com: Google Identity Services (Sign-In button + One Tap)
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://accounts.google.com",
+      "style-src 'self' 'unsafe-inline' https://accounts.google.com",
       "img-src 'self' data: blob: https:",
       "font-src 'self' data:",
-      `connect-src 'self' ${apiOrigin} https://api.uduxpass.com https://api.paystack.co`,
-      "frame-src https://checkout.paystack.com",
+      `connect-src 'self' ${apiOrigin} https://api.uduxpass.com https://api.paystack.co https://accounts.google.com`,
+      "frame-src https://checkout.paystack.com https://accounts.google.com",
       "frame-ancestors 'none'",
     ].join("; ")
   );
