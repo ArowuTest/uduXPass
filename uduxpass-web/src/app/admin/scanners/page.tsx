@@ -383,7 +383,7 @@ export default function AdminScannersPage() {
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#475569" }} />
           <input className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border"
             style={inpS}
-            placeholder="Search by name, username or email..." value={search} onChange={e => setSearch(e.target.value)} />
+            placeholder="Search by name or username or email..." value={search} onChange={e => setSearch(e.target.value)} />
         </div>
         <select className="px-3 py-2.5 text-sm rounded-xl border" style={inpS}
           value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>

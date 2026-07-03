@@ -17,7 +17,7 @@ interface Order {
   event_title?: string; total_amount: number;
   status: string; payment_method?: string;
   payment_reference?: string; paid_at?: string; created_at: string;
-  meta_info?: { comp?: boolean; comp_note?: string; comp_source?: string } | null;
+  meta_info?: { comp?: boolean; comp_note?: string; comp_source?: string; comp_issued_by?: string } | null;
 }
 
 // A comp/complimentary order: explicitly flagged, or a zero-total order with no
@@ -33,7 +33,13 @@ const STATUS_C: Record<string, { bg: string; text: string }> = {
   paid:      { bg: "rgba(16,185,129,0.15)", text: "#10b981" },
   cancelled: { bg: "rgba(239,68,68,0.15)", text: "#f87171" },
   refunded:  { bg: "rgba(139,92,246,0.15)", text: "#a78bfa" },
+  expired:   { bg: "rgba(107,114,128,0.18)", text: "#9ca3af" },
+  failed:    { bg: "rgba(239,68,68,0.15)", text: "#f87171" },
 };
+
+// Statuses the order table can filter by (must include every status the API emits,
+// e.g. "expired", or those rows become invisible to the filter).
+const STATUS_OPTIONS = ["pending", "confirmed", "paid", "completed", "expired", "cancelled", "refunded", "failed"];
 
 function Badge({ status }: { status: string }) {
   const c = STATUS_C[status] || { bg: "rgba(255,255,255,0.1)", text: "#94a3b8" };
@@ -73,10 +79,15 @@ export default function AdminOrdersPage() {
   const filtered = orders.filter(o => {
     const name = `${o.customer_first_name || ""} ${o.customer_last_name || ""}`.trim();
     const lower = search.toLowerCase();
-    const matchSearch = !search ||
-      o.code.toLowerCase().includes(lower) ||
-      name.toLowerCase().includes(lower) ||
-      (o.customer_email || "").toLowerCase().includes(lower);
+    // Searchable haystack: order code, customer name/email/phone, event title,
+    // payment ref, and comp keywords ("free"/"comp"/"complimentary") so a search for
+    // "free" surfaces complimentary orders (which have no customer name/email).
+    const haystack = [
+      o.code, name, o.customer_email, o.customer_phone, o.event_title,
+      o.payment_reference,
+      isComp(o) ? "free complimentary comp complimentary recipient" : (o.payment_method || ""),
+    ].filter(Boolean).join(" ").toLowerCase();
+    const matchSearch = !search || haystack.includes(lower);
     const matchStatus = statusFilter === "all" || o.status === statusFilter;
     return matchSearch && matchStatus;
   });
@@ -166,7 +177,7 @@ export default function AdminOrdersPage() {
         <select className="px-3 py-2.5 text-sm rounded-xl border" style={iS}
           value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
           <option value="all">All Status</option>
-          {["pending", "confirmed", "completed", "paid", "cancelled", "refunded"].map(s => (
+          {STATUS_OPTIONS.map(s => (
             <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>
           ))}
         </select>
@@ -274,6 +285,7 @@ export default function AdminOrdersPage() {
                 ["Status", selected.status],
                 ["Payment Method", isComp(selected) ? "Complimentary" : (selected.payment_method || "N/A")],
                 ...(isComp(selected) ? [["Comp note", selected.meta_info?.comp_note || "—"] as [string, string]] : []),
+                ...(isComp(selected) ? [["Issued by (admin ID)", selected.meta_info?.comp_issued_by || "—"] as [string, string]] : []),
                 ["Reference", selected.payment_reference || "N/A"],
                 ["Paid At", fmtDate(selected.paid_at)],
               ].map(([k, v]) => (

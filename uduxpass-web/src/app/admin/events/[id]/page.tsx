@@ -62,9 +62,11 @@ export default function AdminEventDetailPage() {
   const [savingDetails, setSavingDetails] = useState(false);
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
   // Ticket-tier management (the Tickets tab was previously read-only).
-  const [tiers, setTiers] = useState<{ id: string; name: string; price: number; available?: number; sold?: number; sale_status?: string }[]>([]);
+  const [tiers, setTiers] = useState<{ id: string; name: string; price: number; quota?: number; available?: number; sold?: number; sale_status?: string }[]>([]);
   const [newTier, setNewTier] = useState({ name: "", price: "", quota: "", maxPerOrder: "" });
   const [tierBusy, setTierBusy] = useState(false);
+  const [editingTierId, setEditingTierId] = useState<string | null>(null);
+  const [editTier, setEditTier] = useState({ name: "", price: "", quota: "", maxPerOrder: "" });
 
   // Categories for the dropdown (admin-managed table).
   useEffect(() => {
@@ -148,13 +150,46 @@ export default function AdminEventDetailPage() {
     finally { setTierBusy(false); }
   };
 
-  const handleDeleteTier = async (tierId: string) => {
+  const startEditTier = (tier: { id: string; name: string; price: number; quota?: number; available?: number; sold?: number }) => {
+    setEditingTierId(tier.id);
+    // Prefer the raw quota; fall back to available+sold if the API only returned those.
+    const quota = tier.quota ?? ((tier.available ?? 0) + (tier.sold ?? 0));
+    setEditTier({ name: tier.name, price: String(tier.price ?? ""), quota: String(quota), maxPerOrder: "" });
+  };
+
+  const handleUpdateTier = async (tierId: string) => {
     if (!event) return;
-    if (!window.confirm("Delete this ticket tier? This can't be undone.")) return;
+    if (!editTier.name.trim() || editTier.price === "" || editTier.quota === "") {
+      toast.error("Name, price and quantity are required"); return;
+    }
+    setTierBusy(true);
+    try {
+      const body: Record<string, unknown> = {
+        name: editTier.name.trim(),
+        price: parseFloat(editTier.price) || 0,
+        quota: parseInt(editTier.quota, 10) || 0,
+      };
+      if (editTier.maxPerOrder) body.max_per_order = parseInt(editTier.maxPerOrder, 10);
+      const res = await adminFetch(`/api/v1/admin/events/${event.id}/ticket-tiers/${tierId}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      if (res.ok) { toast.success("Ticket tier updated"); setEditingTierId(null); loadEvent(); }
+      else { const d = await res.json().catch(() => ({})); toast.error(d?.error || d?.message || "Failed to update tier"); }
+    } catch { toast.error("Failed to update tier"); }
+    finally { setTierBusy(false); }
+  };
+
+  const handleDeleteTier = async (tierId: string, sold: number) => {
+    if (!event) return;
+    const msg = sold > 0
+      ? `This tier has ${sold} sold ticket(s), so it can't be permanently deleted — it will be deactivated (hidden from buyers) instead. Continue?`
+      : "Delete this ticket tier? This can't be undone.";
+    if (!window.confirm(msg)) return;
     try {
       const res = await adminFetch(`/api/v1/admin/events/${event.id}/ticket-tiers/${tierId}`, { method: "DELETE" });
-      if (res.ok) { toast.success("Ticket tier deleted"); loadEvent(); }
-      else { const d = await res.json().catch(() => ({})); toast.error(d?.error || "Failed to delete tier"); }
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) { toast.success(d?.message || "Ticket tier deleted"); loadEvent(); }
+      else { toast.error(d?.error || "Failed to delete tier"); }
     } catch { toast.error("Failed to delete tier"); }
   };
 
@@ -401,21 +436,58 @@ export default function AdminEventDetailPage() {
             <div className="space-y-3">
               {tiers.length === 0 && <p className="text-sm" style={{ color: "#64748b" }}>No ticket tiers yet — add one below.</p>}
               {tiers.map(tier => (
-                <div key={tier.id} className="flex items-center justify-between gap-3 p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate" style={{ color: "#f1f5f9" }}>{tier.name}</p>
-                    <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>
-                      {fmtMoney(tier.price)}
-                      {typeof tier.available === "number" && <> · {fmt(tier.available)} available</>}
-                      {tier.sale_status && <> · {tier.sale_status}</>}
-                    </p>
+                editingTierId === tier.id ? (
+                  <div key={tier.id} className="p-3 rounded-xl space-y-3" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(245,158,11,0.3)" }}>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className={lbl}>Tier Name</label>
+                        <input className={inpC} style={inpS} value={editTier.name} onChange={e => setEditTier(t => ({ ...t, name: e.target.value }))} />
+                      </div>
+                      <div>
+                        <label className={lbl}>Price (₦)</label>
+                        <input type="number" min="0" className={inpC} style={inpS} value={editTier.price} onChange={e => setEditTier(t => ({ ...t, price: e.target.value }))} />
+                      </div>
+                      <div>
+                        <label className={lbl}>Total quantity{tier.sold ? ` (min ${tier.sold} — already sold)` : ""}</label>
+                        <input type="number" min={tier.sold || 0} className={inpC} style={inpS} value={editTier.quota} onChange={e => setEditTier(t => ({ ...t, quota: e.target.value }))} />
+                      </div>
+                      <div>
+                        <label className={lbl}>Max per order (optional)</label>
+                        <input type="number" min="1" className={inpC} style={inpS} placeholder="leave blank to keep" value={editTier.maxPerOrder} onChange={e => setEditTier(t => ({ ...t, maxPerOrder: e.target.value }))} />
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button onClick={() => setEditingTierId(null)} className="px-3 py-1.5 rounded-lg text-xs font-semibold" style={{ background: "rgba(255,255,255,0.06)", color: "#94a3b8" }}>Cancel</button>
+                      <button onClick={() => handleUpdateTier(tier.id)} disabled={tierBusy} className="px-4 py-1.5 rounded-lg text-xs font-bold disabled:opacity-60" style={{ background: "#F59E0B", color: "#0f1729" }}>
+                        {tierBusy ? "Saving..." : "Save changes"}
+                      </button>
+                    </div>
                   </div>
-                  <button onClick={() => handleDeleteTier(tier.id)}
-                    className="flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold"
-                    style={{ background: "rgba(239,68,68,0.1)", color: "#f87171", border: "1px solid rgba(239,68,68,0.2)" }}>
-                    Delete
-                  </button>
-                </div>
+                ) : (
+                  <div key={tier.id} className="flex items-center justify-between gap-3 p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate" style={{ color: "#f1f5f9" }}>{tier.name}</p>
+                      <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>
+                        {fmtMoney(tier.price)}
+                        {typeof tier.available === "number" && <> · {fmt(tier.available)} available</>}
+                        {typeof tier.sold === "number" && <> · {fmt(tier.sold)} sold</>}
+                        {tier.sale_status && <> · {tier.sale_status}</>}
+                      </p>
+                    </div>
+                    <div className="flex-shrink-0 flex items-center gap-2">
+                      <button onClick={() => startEditTier(tier)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold"
+                        style={{ background: "rgba(245,158,11,0.1)", color: "#F59E0B", border: "1px solid rgba(245,158,11,0.2)" }}>
+                        Edit
+                      </button>
+                      <button onClick={() => handleDeleteTier(tier.id, tier.sold || 0)}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold"
+                        style={{ background: "rgba(239,68,68,0.1)", color: "#f87171", border: "1px solid rgba(239,68,68,0.2)" }}>
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                )
               ))}
             </div>
           </div>

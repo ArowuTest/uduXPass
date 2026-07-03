@@ -212,7 +212,9 @@ async function verifyAdminScannerManagementUi(page: Page, runId: string, eventNa
   await page.getByLabel("Username", { exact: true }).fill(username);
   await page.getByLabel("Password", { exact: true }).fill("Scanner@123");
   await page.getByLabel("Email", { exact: true }).fill(`${username}@example.com`);
-  await page.locator("select").selectOption("scanner_operator");
+  // Scope to the modal form — the Scanners page now also has Status/Role filter
+  // selects outside any <form>, so a bare page.locator("select") is ambiguous.
+  await page.locator("form select").selectOption("scanner_operator");
   await page.getByRole("button", { name: /^Create$/i }).click();
   // Use a cell-scoped locator to avoid strict-mode violation when the success
   // toast ("Scanner @username created") is also present in the DOM at the same
