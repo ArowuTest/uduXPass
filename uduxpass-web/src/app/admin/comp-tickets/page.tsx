@@ -13,9 +13,16 @@ interface AllocResult {
   results: { phone: string; status: string; message?: string }[];
 }
 
+const fmtEventDate = (s?: string) =>
+  !s ? "" : new Date(s).toLocaleDateString("en-NG", { year: "numeric", month: "short", day: "numeric" });
+
 export default function CompTicketsPage() {
-  const [events, setEvents] = useState<any[]>([]);
   const [eventId, setEventId] = useState("");
+  const [eventLabel, setEventLabel] = useState("");   // selected event display text
+  const [eventQuery, setEventQuery] = useState("");   // search box text
+  const [eventResults, setEventResults] = useState<any[]>([]);
+  const [eventOpen, setEventOpen] = useState(false);
+  const [eventLoading, setEventLoading] = useState(false);
   const [tiers, setTiers] = useState<any[]>([]);
   const [tierId, setTierId] = useState("");
   const [numbersText, setNumbersText] = useState("");
@@ -23,15 +30,26 @@ export default function CompTicketsPage() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AllocResult | null>(null);
 
+  // Server-side event search (scales past a single page). Debounced; runs on mount
+  // with an empty query to show the most recent events before the admin types.
   useEffect(() => {
-    adminApi
-      .getEvents({ limit: 100 })
-      .then((res) => {
+    let active = true;
+    const t = setTimeout(async () => {
+      setEventLoading(true);
+      try {
+        const q = eventQuery.trim();
+        const res = await adminApi.getEvents(q ? { search: q, limit: 20 } : { limit: 20 });
+        if (!active) return;
         const d = res.data?.data;
-        setEvents(Array.isArray(d) ? d : d?.events ?? d?.items ?? []);
-      })
-      .catch(() => toast.error("Failed to load events"));
-  }, []);
+        setEventResults(Array.isArray(d) ? d : d?.events ?? d?.items ?? []);
+      } catch {
+        if (active) setEventResults([]);
+      } finally {
+        if (active) setEventLoading(false);
+      }
+    }, 300);
+    return () => { active = false; clearTimeout(t); };
+  }, [eventQuery]);
 
   useEffect(() => {
     if (!eventId) {
@@ -104,18 +122,44 @@ export default function CompTicketsPage() {
       <div className="space-y-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-1)] p-5">
         <div>
           <label className="block text-sm font-medium mb-1.5">Event</label>
-          <select
-            value={eventId}
-            onChange={(e) => setEventId(e.target.value)}
-            className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2.5 text-sm"
-          >
-            <option value="">Select an event…</option>
-            {events.map((ev) => (
-              <option key={ev.id} value={ev.id}>
-                {ev.name ?? ev.title}
-              </option>
-            ))}
-          </select>
+          <div className="relative">
+            <input
+              value={eventOpen ? eventQuery : eventLabel}
+              onChange={(e) => { setEventQuery(e.target.value); setEventOpen(true); }}
+              onFocus={() => { setEventOpen(true); setEventQuery(""); }}
+              placeholder="Search event by name, venue or city…"
+              className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2.5 text-sm"
+            />
+            {eventOpen && (
+              <>
+                {/* click-away backdrop */}
+                <div className="fixed inset-0 z-10" onClick={() => setEventOpen(false)} />
+                <div className="absolute z-20 mt-1 w-full max-h-72 overflow-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-1)] shadow-xl">
+                  {eventLoading ? (
+                    <div className="px-3 py-3 text-sm text-[var(--color-text-muted)]">Searching…</div>
+                  ) : eventResults.length === 0 ? (
+                    <div className="px-3 py-3 text-sm text-[var(--color-text-muted)]">No events found</div>
+                  ) : eventResults.map((ev) => (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => {
+                        setEventId(String(ev.id));
+                        setEventLabel(ev.name ?? ev.title ?? "Event");
+                        setEventOpen(false);
+                      }}
+                      className="w-full text-left px-3 py-2.5 hover:bg-[var(--color-surface-2)] border-b border-[var(--color-border)]/40 last:border-0"
+                    >
+                      <div className="text-sm font-medium">{ev.name ?? ev.title}</div>
+                      <div className="text-xs text-[var(--color-text-muted)]">
+                        {[fmtEventDate(ev.event_date), ev.venue_name, ev.venue_city].filter(Boolean).join(" · ") || "—"}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
         <div>

@@ -151,6 +151,14 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 			Limit: limit,
 		},
 	}
+	// Server-side search (name/venue/city) so pickers scale past a single page of events.
+	if search := c.Query("search"); search != "" {
+		filter.Search = search
+	}
+	if statusStr := c.Query("status"); statusStr != "" {
+		status := entities.EventStatus(statusStr)
+		filter.Status = &status
+	}
 	eventList, pagination, err := h.eventRepo.List(ctx, filter)
 	if err != nil {
 		handleError(c, err)
