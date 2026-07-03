@@ -73,6 +73,7 @@ type AllocateRequest struct {
 	TicketTierID uuid.UUID
 	PhoneNumbers []string
 	Note         string
+	AdminID      uuid.UUID // issuing admin — recorded on each comp order for audit
 }
 
 // PhoneResult is the per-MSISDN outcome.
@@ -128,7 +129,7 @@ func (s *CompService) AllocateFreeTickets(ctx context.Context, req *AllocateRequ
 	eventCode := deriveEventCode(req.EventID)
 
 	for _, phone := range phones {
-		status, msg := s.allocateOne(ctx, event, req.TicketTierID, eventCode, phone, req.Note)
+		status, msg := s.allocateOne(ctx, event, req.TicketTierID, eventCode, phone, req.Note, req.AdminID)
 		resp.Results = append(resp.Results, PhoneResult{Phone: phone, Status: status, Message: msg})
 		switch status {
 		case "issued":
@@ -144,7 +145,7 @@ func (s *CompService) AllocateFreeTickets(ctx context.Context, req *AllocateRequ
 }
 
 // allocateOne issues a single comp ticket inside its own transaction.
-func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, tierID uuid.UUID, eventCode, phone, note string) (string, string) {
+func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, tierID uuid.UUID, eventCode, phone, note string, adminID uuid.UUID) (string, string) {
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {
 		return "failed", "could not start transaction"
@@ -200,6 +201,10 @@ func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, ti
 	order.MetaInfo["comp_source"] = "admin_allocation"
 	if note != "" {
 		order.MetaInfo["comp_note"] = note
+	}
+	// Record the issuing admin for audit — surfaced in the admin order detail view.
+	if adminID != uuid.Nil {
+		order.MetaInfo["comp_issued_by"] = adminID.String()
 	}
 	if err := tx.Orders().Create(txc, order); err != nil {
 		return "failed", "could not create order"

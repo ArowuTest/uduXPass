@@ -2095,11 +2095,20 @@ func (s *Server) handleAdminAllocateFreeTickets(c *gin.Context) {
 		return
 	}
 
+	// Record the issuing admin for audit (shown in the order detail view).
+	var issuingAdmin uuid.UUID
+	if v, ok := c.Get("admin_id"); ok {
+		if id, ok2 := v.(uuid.UUID); ok2 {
+			issuingAdmin = id
+		}
+	}
+
 	resp, err := s.compService.AllocateFreeTickets(c.Request.Context(), &comps.AllocateRequest{
 		EventID:      eventID,
 		TicketTierID: tierID,
 		PhoneNumbers: body.PhoneNumbers,
 		Note:         body.Note,
+		AdminID:      issuingAdmin,
 	})
 	if err != nil {
 		statusCode := http.StatusInternalServerError

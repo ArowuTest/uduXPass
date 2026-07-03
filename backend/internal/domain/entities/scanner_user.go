@@ -54,6 +54,10 @@ type ScannerUser struct {
 	CreatedBy          *uuid.UUID    `json:"created_by,omitempty" db:"created_by"`
 	CreatedAt          time.Time     `json:"created_at" db:"created_at"`
 	UpdatedAt          time.Time     `json:"updated_at" db:"updated_at"`
+
+	// AssignedEvents is populated by List for admin display (event roster per scanner).
+	// Not a DB column — hydrated from scanner_event_assignments.
+	AssignedEvents []*ScannerAssignedEvent `json:"assigned_events,omitempty" db:"-"`
 }
 
 // ScannerEventAssignment represents the assignment of a scanner to an event

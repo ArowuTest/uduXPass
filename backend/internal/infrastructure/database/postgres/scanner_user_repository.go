@@ -371,6 +371,15 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 		scanners = []*entities.ScannerUser{}
 	}
 
+	// Hydrate each scanner's assigned-event roster so the admin list can show the real
+	// event count/names (the base query only selects scanner_users columns). Without this
+	// every row rendered "0 events" even when assignments existed.
+	for _, sc := range scanners {
+		if events, aErr := r.GetAssignedEvents(ctx, sc.ID); aErr == nil {
+			sc.AssignedEvents = events
+		}
+	}
+
 	pagination := repositories.NewPaginationResult(filter.Page, filter.Limit, total)
 
 	return scanners, pagination, nil
