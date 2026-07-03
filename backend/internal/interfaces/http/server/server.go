@@ -2096,10 +2096,18 @@ func (s *Server) handleAdminAllocateFreeTickets(c *gin.Context) {
 	}
 
 	// Record the issuing admin for audit (shown in the order detail view).
+	// admin_id may be stored as either a uuid.UUID or a string depending on which
+	// admin middleware ran (adminAuthMiddleware sets claims.UserID as a string),
+	// so accept both — a bare uuid.UUID type assertion silently missed the string.
 	var issuingAdmin uuid.UUID
 	if v, ok := c.Get("admin_id"); ok {
-		if id, ok2 := v.(uuid.UUID); ok2 {
+		switch id := v.(type) {
+		case uuid.UUID:
 			issuingAdmin = id
+		case string:
+			if parsed, perr := uuid.Parse(id); perr == nil {
+				issuingAdmin = parsed
+			}
 		}
 	}
 
