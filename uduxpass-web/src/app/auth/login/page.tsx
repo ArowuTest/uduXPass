@@ -5,17 +5,21 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Mail, Lock, Eye, EyeOff, Ticket } from "lucide-react";
-import { Button, Input, Card, ErrorMessage, Divider } from "@/components/ui";
+import { Mail, Lock, Eye, EyeOff, Ticket, Phone, ArrowRight } from "lucide-react";
+import { Button, Input, Card, ErrorMessage } from "@/components/ui";
 import { ROUTES } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { authApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
 
+type Method = "phone" | "email";
+
 export default function LoginPage() {
   const router = useRouter();
   const { setTokens } = useAuthStore();
+  // Phone/OTP is the default, lower-friction path; email+password is the fallback tab.
+  const [method, setMethod] = useState<Method>("phone");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
@@ -24,11 +28,18 @@ export default function LoginPage() {
 
   // Honor a ?redirect= target (e.g. the checkout the buyer came from). Only allow
   // same-site relative paths to avoid open-redirects.
-  const postLoginTarget = (): string => {
-    if (typeof window === "undefined") return ROUTES.DASHBOARD;
+  const redirectParam = (): string | null => {
+    if (typeof window === "undefined") return null;
     const r = new URLSearchParams(window.location.search).get("redirect");
-    if (r && r.startsWith("/") && !r.startsWith("//")) return r;
-    return ROUTES.DASHBOARD;
+    return r && r.startsWith("/") && !r.startsWith("//") ? r : null;
+  };
+  const postLoginTarget = (): string => redirectParam() ?? ROUTES.DASHBOARD;
+
+  const goToPhoneOtp = () => {
+    // Carry the ?redirect= target through the phone-OTP path so the buyer returns to
+    // checkout after verifying, instead of dropping to the dashboard.
+    const r = redirectParam();
+    router.push(r ? `${ROUTES.VERIFY_OTP}?redirect=${encodeURIComponent(r)}` : ROUTES.VERIFY_OTP);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -80,59 +91,79 @@ export default function LoginPage() {
 
         <motion.div variants={staggerItem}>
           <Card className="shadow-2xl shadow-black/30">
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <Input
-                label="Email Address"
-                type="email"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                leftIcon={<Mail className="w-4 h-4" />}
-                autoComplete="email"
-                required
-              />
-
-              <Input
-                label="Password"
-                type={showPw ? "text" : "password"}
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                placeholder="••••••••"
-                leftIcon={<Lock className="w-4 h-4" />}
-                rightIcon={
-                  <button type="button" onClick={() => setShowPw(!showPw)}>
-                    {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                }
-                autoComplete="current-password"
-                required
-              />
-
-              {error && <ErrorMessage message={error} />}
-
-              <Button type="submit" variant="primary" className="w-full" loading={loading}>
-                Sign In
-              </Button>
-            </form>
-
-            <div className="mt-5">
-              <Divider label="or continue with phone" />
+            {/* Method tabs — Phone default */}
+            <div className="flex gap-1 p-1 rounded-xl bg-[var(--color-surface-2)] mb-5">
+              {([
+                { key: "phone", label: "Phone", icon: Phone },
+                { key: "email", label: "Email", icon: Mail },
+              ] as const).map(t => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => { setMethod(t.key); setError(""); }}
+                  className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    method === t.key
+                      ? "bg-[var(--color-primary)] text-[var(--color-primary-fg)] shadow"
+                      : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                  }`}
+                >
+                  <t.icon className="w-4 h-4" /> {t.label}
+                </button>
+              ))}
             </div>
 
-            <Button
-              variant="outline"
-              className="w-full mt-4"
-              onClick={() => {
-                // Carry the ?redirect= target through the phone-OTP path so the buyer
-                // returns to checkout after verifying, instead of dropping to the dashboard.
-                const r = typeof window !== "undefined"
-                  ? new URLSearchParams(window.location.search).get("redirect")
-                  : null;
-                router.push(r ? `${ROUTES.VERIFY_OTP}?redirect=${encodeURIComponent(r)}` : ROUTES.VERIFY_OTP);
-              }}
-            >
-              📱 Phone Number & OTP
-            </Button>
+            {method === "phone" ? (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]/40 p-4 text-center">
+                  <div className="w-11 h-11 rounded-full bg-[var(--color-primary)]/15 flex items-center justify-center mx-auto mb-3">
+                    <Phone className="w-5 h-5 text-[var(--color-primary)]" />
+                  </div>
+                  <p className="text-sm font-semibold">Sign in with your phone</p>
+                  <p className="text-xs text-[var(--color-text-muted)] mt-1">
+                    We&apos;ll text you a one-time code — no password needed.
+                  </p>
+                </div>
+                <Button type="button" variant="primary" className="w-full" onClick={goToPhoneOtp}>
+                  Continue with phone <ArrowRight className="w-4 h-4 ml-1.5" />
+                </Button>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <Input
+                  label="Email Address"
+                  type="email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  leftIcon={<Mail className="w-4 h-4" />}
+                  autoComplete="email"
+                  required
+                />
+
+                <Input
+                  label="Password"
+                  type={showPw ? "text" : "password"}
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  leftIcon={<Lock className="w-4 h-4" />}
+                  rightIcon={
+                    <button type="button" onClick={() => setShowPw(!showPw)}>
+                      {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  }
+                  autoComplete="current-password"
+                  required
+                />
+
+                {error && <ErrorMessage message={error} />}
+
+                <Button type="submit" variant="primary" className="w-full" loading={loading}>
+                  Sign In
+                </Button>
+              </form>
+            )}
+            {method === "phone" && error && <div className="mt-4"><ErrorMessage message={error} /></div>}
           </Card>
         </motion.div>
 
