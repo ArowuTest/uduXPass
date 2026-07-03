@@ -1,11 +1,10 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { LayoutDashboard, CalendarDays, Ticket, Users, Settings, LogOut, Download, Search, TrendingUp, RefreshCw } from "lucide-react";
+import { CalendarDays, Ticket, Users, Download, Search, TrendingUp, RefreshCw } from "lucide-react";
 import { Button, Input, Card, Badge } from "@/components/ui";
-import { ROUTES, formatCurrency } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { toast } from "sonner";
@@ -30,20 +29,11 @@ const statusBadge: Record<string, "success" | "warning" | "error" | "default"> =
   paid: "success", completed: "success", pending: "warning", failed: "error", cancelled: "error", refunded: "default",
 };
 
-const navItems = [
-  { icon: LayoutDashboard, label: "Dashboard", active: true },
-  { icon: CalendarDays, label: "Events" },
-  { icon: Ticket, label: "Orders" },
-  { icon: Users, label: "Users" },
-  { icon: Settings, label: "Settings" },
-];
-
-const fmt = (n?: number) => new Intl.NumberFormat().format(n || 0);
+const fmt =(n?: number) => new Intl.NumberFormat().format(n || 0);
 const fmtMoney = (n?: number) => new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", minimumFractionDigits: 0 }).format(n || 0);
 const fmtDate = (s?: string) => !s ? "" : new Date(s).toLocaleString("en-NG", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export default function AdminDashboardPage() {
-  const router = useRouter();
   const [search, setSearch] = useState("");
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -66,15 +56,6 @@ export default function AdminDashboardPage() {
 
   useEffect(() => { fetchStats(); }, []);
 
-  const handleLogout = () => {
-    // Fix #8: clear Zustand memory + cookie (no localStorage)
-    import("@/store/auth").then(({ useAuthStore }) => useAuthStore.getState().clearAdmin());
-    if (typeof document !== "undefined") {
-      document.cookie = "admin_access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict; Secure";
-    }
-    router.push(ROUTES.ADMIN_LOGIN);
-  };
-
   const statCards = [
     { label: "Total Revenue", value: fmtMoney(stats?.total_revenue), change: `${fmtMoney(stats?.revenue_this_month)} this month`, icon: TrendingUp },
     { label: "Tickets Sold", value: fmt(stats?.total_tickets_sold), change: `${fmt(stats?.total_tickets_scanned)} scanned`, icon: Ticket },
@@ -89,35 +70,9 @@ export default function AdminDashboardPage() {
   );
 
   return (
-    <div className="min-h-screen bg-[var(--color-background)] flex">
-      {/* Sidebar */}
-      <aside className="fixed left-0 top-0 bottom-0 w-56 bg-[var(--color-surface-1)] border-r border-[var(--color-border)] z-40 flex flex-col">
-        <div className="p-4 border-b border-[var(--color-border)]">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-[var(--color-primary)] flex items-center justify-center">
-              <Ticket className="w-3.5 h-3.5 text-[var(--color-primary-fg)]" />
-            </div>
-            <span className="font-bold text-sm">uduXPass <span className="text-[var(--color-primary)]">Admin</span></span>
-          </div>
-        </div>
-        <nav className="flex-1 p-3 space-y-0.5">
-          {navItems.map(item => (
-            <button key={item.label}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${item.active ? "bg-[var(--color-primary)]/15 text-[var(--color-primary)] font-medium" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)]"}`}>
-              <item.icon className="w-4 h-4" />{item.label}
-            </button>
-          ))}
-        </nav>
-        <div className="p-3 border-t border-[var(--color-border)]">
-          <button onClick={handleLogout}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors">
-            <LogOut className="w-4 h-4" /> Sign Out
-          </button>
-        </div>
-      </aside>
-
-      {/* Main content */}
-      <main className="ml-56 flex-1 p-8">
+    <div>
+      {/* Renders inside the shared admin layout (sidebar + header live there). */}
+      <div>
         <motion.div variants={staggerContainer} initial="hidden" animate="visible">
           {/* Header */}
           <motion.div variants={staggerItem} className="flex items-center justify-between mb-8">
@@ -246,7 +201,7 @@ export default function AdminDashboardPage() {
             </Card>
           </motion.div>
         </motion.div>
-      </main>
+      </div>
     </div>
   );
 }
