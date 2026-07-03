@@ -143,6 +143,9 @@ export const authApi = {
     api.post("/auth/email/login", { email, password }),
   loginEmail:    (email: string, password: string) =>
     api.post("/auth/email/login", { email, password }),
+  // Google Sign-In — exchange a Google ID token (credential) for our session
+  google:        (credential: string) =>
+    api.post("/auth/google", { credential }),
   // phone OTP flow
   sendOTP:       (phone: string) =>
     api.post("/auth/momo/initiate", { phone }),

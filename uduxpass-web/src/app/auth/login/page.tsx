@@ -1,7 +1,7 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { useState } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
@@ -15,6 +15,8 @@ import { toast } from "sonner";
 
 type Method = "phone" | "email";
 
+const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+
 export default function LoginPage() {
   const router = useRouter();
   const { setTokens } = useAuthStore();
@@ -25,6 +27,7 @@ export default function LoginPage() {
   const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const googleBtnRef = useRef<HTMLDivElement | null>(null);
 
   // Honor a ?redirect= target (e.g. the checkout the buyer came from). Only allow
   // same-site relative paths to avoid open-redirects.
@@ -42,6 +45,64 @@ export default function LoginPage() {
     router.push(r ? `${ROUTES.VERIFY_OTP}?redirect=${encodeURIComponent(r)}` : ROUTES.VERIFY_OTP);
   };
 
+  // Persist the session the same way for every login method: Zustand store + the
+  // access_token cookie the Edge Middleware reads to protect dashboard/checkout routes.
+  // SameSite=Lax (not Strict) so the cookie survives the top-level return from Paystack.
+  const finishSession = useCallback((accessToken: string, refreshToken: string) => {
+    setTokens(accessToken, refreshToken);
+    const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
+    document.cookie = `access_token=${accessToken}; path=/; max-age=${maxAge}; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
+  }, [setTokens]);
+
+  const handleGoogleCredential = useCallback(async (credential: string) => {
+    setError("");
+    setLoading(true);
+    try {
+      const res = await authApi.google(credential);
+      const { access_token, refresh_token } = res.data.data;
+      finishSession(access_token, refresh_token);
+      toast.success("Welcome!");
+      const r = redirectParam();
+      router.push(r ?? ROUTES.DASHBOARD);
+    } catch (err: any) {
+      setError(err?.response?.data?.message ?? "Google sign-in failed");
+    } finally {
+      setLoading(false);
+    }
+  }, [finishSession, router]);
+
+  // Load Google Identity Services and render the official button. No-op when the
+  // client id isn't configured, so the phone/email flows are unaffected.
+  useEffect(() => {
+    if (!GOOGLE_CLIENT_ID || typeof window === "undefined") return;
+    const SCRIPT_SRC = "https://accounts.google.com/gsi/client";
+
+    const init = () => {
+      const g = (window as any).google;
+      if (!g?.accounts?.id || !googleBtnRef.current) return;
+      g.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: (resp: any) => { if (resp?.credential) void handleGoogleCredential(resp.credential); },
+      });
+      googleBtnRef.current.innerHTML = "";
+      g.accounts.id.renderButton(googleBtnRef.current, {
+        theme: "outline", size: "large", text: "continue_with", shape: "pill", width: 320,
+      });
+    };
+
+    if ((window as any).google?.accounts?.id) { init(); return; }
+    let script = document.querySelector<HTMLScriptElement>(`script[src="${SCRIPT_SRC}"]`);
+    if (!script) {
+      script = document.createElement("script");
+      script.src = SCRIPT_SRC;
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+    script.addEventListener("load", init);
+    return () => script?.removeEventListener("load", init);
+  }, [handleGoogleCredential]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -49,13 +110,7 @@ export default function LoginPage() {
     try {
       const res = await authApi.login(email, password);
       const { access_token, refresh_token } = res.data.data;
-      setTokens(access_token, refresh_token);
-      // GAP-4 (user): Write access_token cookie so Edge Middleware can protect
-      // /dashboard, /orders, /tickets, /checkout routes (mirrors admin login).
-      const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
-      // SameSite=Lax (not Strict) so the cookie is sent on the top-level navigation back
-      // from external payment (Paystack) — Strict drops it and bounces the buyer to login.
-      document.cookie = `access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
+      finishSession(access_token, refresh_token);
       toast.success("Welcome back!");
       router.push(postLoginTarget());
     } catch (err: any) {
@@ -91,6 +146,18 @@ export default function LoginPage() {
 
         <motion.div variants={staggerItem}>
           <Card className="shadow-2xl shadow-black/30">
+            {/* Google Sign-In (renders only when configured) */}
+            {GOOGLE_CLIENT_ID && (
+              <div className="mb-5">
+                <div ref={googleBtnRef} className="flex justify-center min-h-[40px]" />
+                <div className="flex items-center gap-3 mt-5">
+                  <div className="h-px flex-1" style={{ background: "var(--color-border)" }} />
+                  <span className="text-xs text-[var(--color-text-muted)]">or</span>
+                  <div className="h-px flex-1" style={{ background: "var(--color-border)" }} />
+                </div>
+              </div>
+            )}
+
             {/* Method tabs — Phone default */}
             <div className="flex gap-1 p-1 rounded-xl bg-[var(--color-surface-2)] mb-5">
               {([
