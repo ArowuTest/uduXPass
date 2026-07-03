@@ -5,6 +5,9 @@
 import { useState, useEffect } from "react";
 import { Building, Search, RefreshCw, Mail, Globe, CheckCircle, XCircle, Calendar } from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
+import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
+
+const inpS: React.CSSProperties = { background: "#141e35", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9", outline: "none" };
 
 interface Organizer {
   id: string; name: string; slug: string; email: string;
@@ -19,6 +22,7 @@ export default function AdminOrganizersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
 
   const fetchOrganizers = async () => {
     setLoading(true); setError(null);
@@ -37,8 +41,11 @@ export default function AdminOrganizersPage() {
 
   const filtered = organizers.filter(o => {
     const lower = search.toLowerCase();
-    return !search || o.name.toLowerCase().includes(lower) || o.email.toLowerCase().includes(lower) || o.slug.toLowerCase().includes(lower);
+    const matchSearch = !search || o.name.toLowerCase().includes(lower) || o.email.toLowerCase().includes(lower) || o.slug.toLowerCase().includes(lower);
+    const matchStatus = statusFilter === "all" || (statusFilter === "active" ? o.is_active : !o.is_active);
+    return matchSearch && matchStatus;
   });
+  const pg = usePagination(filtered, 15);
 
   const active = organizers.filter(o => o.is_active).length;
   const inactive = organizers.filter(o => !o.is_active).length;
@@ -70,11 +77,19 @@ export default function AdminOrganizersPage() {
         ))}
       </div>
 
-      <div className="relative">
-        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#475569" }} />
-        <input className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border"
-          style={{ background: "#141e35", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9", outline: "none" }}
-          placeholder="Search organizers..." value={search} onChange={e => setSearch(e.target.value)} />
+      <div className="flex flex-wrap gap-3">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#475569" }} />
+          <input className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border"
+            style={inpS}
+            placeholder="Search organizers..." value={search} onChange={e => setSearch(e.target.value)} />
+        </div>
+        <select className="px-3 py-2.5 text-sm rounded-xl border" style={inpS}
+          value={statusFilter} onChange={e => setStatusFilter(e.target.value as "all" | "active" | "inactive")}>
+          <option value="all">All statuses</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
       </div>
 
       {error && <div className="p-3 rounded-xl text-sm" style={{ background: "rgba(239,68,68,0.1)", color: "#f87171" }}>{error}</div>}
@@ -92,7 +107,7 @@ export default function AdminOrganizersPage() {
           </div>
         ) : (
           <div className="space-y-3">
-            {filtered.map(org => (
+            {pg.pageItems.map(org => (
               <div key={org.id} className="flex items-start justify-between p-4 rounded-xl hover:bg-white/[0.02] transition-colors"
                 style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)" }}>
                 <div className="flex items-start gap-3">
@@ -118,6 +133,7 @@ export default function AdminOrganizersPage() {
                 </div>
               </div>
             ))}
+            <AdminPagination page={pg.page} totalPages={pg.totalPages} total={pg.total} pageSize={pg.pageSize} onPage={pg.setPage} />
           </div>
         )}
       </div>
