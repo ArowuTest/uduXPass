@@ -9,7 +9,7 @@
  *   GET /admin/tickets?event_id&status&page — paginated ticket list
  */
 import { useState, useEffect, useCallback } from "react";
-import { CheckCircle2, Clock, XCircle, Users, Ticket, ScanLine } from "lucide-react";
+import { CheckCircle2, Clock, XCircle, Users, Ticket, ScanLine, Search } from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
 
 const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16, padding: 20 };
@@ -31,7 +31,10 @@ const STATUS_TABS: { key: string; label: string }[] = [
   { key: "", label: "All" },
   { key: "redeemed", label: "Scanned in" },
   { key: "active", label: "Not scanned" },
+  { key: "voided", label: "Voided" },
 ];
+
+interface TierLite { id: string; name: string }
 
 export default function AdminScanOpsPage() {
   const [events, setEvents] = useState<EventLite[]>([]);
@@ -40,6 +43,10 @@ export default function AdminScanOpsPage() {
   const [scan, setScan] = useState<ScanStats | null>(null);
   const [tickets, setTickets] = useState<TicketRow[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
+  const [tierId, setTierId] = useState("");
+  const [tiers, setTiers] = useState<TierLite[]>([]);
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
@@ -72,6 +79,8 @@ export default function AdminScanOpsPage() {
     setLoading(true);
     const qs = new URLSearchParams({ event_id: eventId, page: String(page), limit: "20" });
     if (statusFilter) qs.set("status", statusFilter);
+    if (tierId) qs.set("ticket_tier_id", tierId);
+    if (search) qs.set("search", search);
     adminFetch(`/api/v1/admin/tickets?${qs.toString()}`)
       .then(r => r.json())
       .then(d => {
@@ -83,12 +92,31 @@ export default function AdminScanOpsPage() {
       })
       .catch(() => setTickets([]))
       .finally(() => setLoading(false));
-  }, [eventId, page, statusFilter]);
+  }, [eventId, page, statusFilter, tierId, search]);
+
+  // Load the event's tiers for the tier filter; reset the selected tier on event change.
+  useEffect(() => {
+    setTierId("");
+    if (!eventId) { setTiers([]); return; }
+    adminFetch(`/api/v1/admin/events/${eventId}/ticket-tiers`)
+      .then(r => r.json())
+      .then(d => {
+        const items = d?.data ?? [];
+        setTiers(Array.isArray(items) ? items.map((t: TierLite) => ({ id: t.id, name: t.name })) : []);
+      })
+      .catch(() => setTiers([]));
+  }, [eventId]);
+
+  // Debounce the search box so we don't fire a request per keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(searchInput.trim()), 400);
+    return () => clearTimeout(t);
+  }, [searchInput]);
 
   useEffect(() => { loadStats(); }, [loadStats]);
   useEffect(() => { loadTickets(); }, [loadTickets]);
-  // Reset to page 1 when the event or status filter changes.
-  useEffect(() => { setPage(1); }, [eventId, statusFilter]);
+  // Reset to page 1 when the event or any filter changes.
+  useEffect(() => { setPage(1); }, [eventId, statusFilter, tierId, search]);
 
   const scannedIn = stats?.redeemed_tickets ?? 0;
   const sold = stats?.sold_tickets ?? 0;
@@ -170,7 +198,7 @@ export default function AdminScanOpsPage() {
 
       {/* Ticket list */}
       <div style={card}>
-        <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+        <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
           <h3 className="font-semibold text-sm" style={{ color: "#f1f5f9" }}>Tickets ({fmt(total)})</h3>
           <div className="flex gap-1 p-1 rounded-xl" style={{ background: "#0f1729" }}>
             {STATUS_TABS.map(t => (
@@ -181,6 +209,20 @@ export default function AdminScanOpsPage() {
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Search + tier filter */}
+        <div className="flex flex-wrap gap-3 mb-4">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#475569" }} />
+            <input className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border" style={inpS}
+              placeholder="Search serial, holder or email..." value={searchInput} onChange={e => setSearchInput(e.target.value)} />
+          </div>
+          <select className="px-3 py-2.5 text-sm rounded-xl border" style={inpS}
+            value={tierId} onChange={e => setTierId(e.target.value)}>
+            <option value="">All tiers</option>
+            {tiers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
         </div>
 
         <div className="overflow-x-auto">

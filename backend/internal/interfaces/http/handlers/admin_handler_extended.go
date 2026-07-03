@@ -701,6 +701,13 @@ func (h *AdminHandlerExtended) GetTickets(c *gin.Context) {
 		}
 	}
 
+	// Apply ticket-tier filter (used by Scan Ops to slice by tier)
+	if tierIDStr := c.Query("ticket_tier_id"); tierIDStr != "" {
+		if tierID, err := uuid.Parse(tierIDStr); err == nil {
+			filter.TicketTierID = &tierID
+		}
+	}
+
 	// Apply user filter
 	if userIDStr := c.Query("user_id"); userIDStr != "" {
 		if userID, err := uuid.Parse(userIDStr); err == nil {
