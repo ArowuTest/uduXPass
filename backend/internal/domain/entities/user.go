@@ -15,6 +15,9 @@ const (
 	// AuthProviderPhone is a generic mobile-number + OTP identity, independent of
 	// any payment rail. A phone user may still pay via MoMo, card, etc.
 	AuthProviderPhone AuthProvider = "phone"
+	// AuthProviderGoogle is a Google Sign-In identity (email verified by Google,
+	// password-less). The account is keyed by the Google-verified email.
+	AuthProviderGoogle AuthProvider = "google"
 )
 
 // User represents a unified user management entity for all authentication types
@@ -52,6 +55,25 @@ func NewEmailUser(email, firstName, lastName string) *User {
 		LastName:      &lastName,
 		AuthProvider:  AuthProviderEmail,
 		EmailVerified: false,
+		PhoneVerified: false,
+		IsActive:      true,
+		Settings:      make(map[string]interface{}),
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+}
+
+// NewGoogleUser creates a password-less user authenticated via Google Sign-In.
+// The email is already verified by Google, so EmailVerified is true.
+func NewGoogleUser(email, firstName, lastName string) *User {
+	now := time.Now()
+	return &User{
+		ID:            uuid.New(),
+		Email:         &email,
+		FirstName:     &firstName,
+		LastName:      &lastName,
+		AuthProvider:  AuthProviderGoogle,
+		EmailVerified: true,
 		PhoneVerified: false,
 		IsActive:      true,
 		Settings:      make(map[string]interface{}),

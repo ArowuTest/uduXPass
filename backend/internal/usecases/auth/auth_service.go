@@ -35,6 +35,7 @@ type AuthService struct {
 	smsSender    SMSSender
 	emailService services.EmailService // verification codes + security alerts (may be nil)
 	cfg          *config.Service       // admin-managed OTP params
+	googleClientID string              // OAuth client id used to validate Google ID tokens (empty = disabled)
 }
 
 // NewAuthService creates a new auth service. smsSender and emailService may be nil,
@@ -48,16 +49,18 @@ func NewAuthService(
 	smsSender SMSSender,
 	emailService services.EmailService,
 	cfg *config.Service,
+	googleClientID string,
 ) *AuthService {
 	return &AuthService{
-		userRepo:     userRepo,
-		otpRepo:      otpRepo,
-		jwtService:   jwtService,
-		passwordSvc:  passwordSvc,
-		otpService:   security.NewOTPService(),
-		smsSender:    smsSender,
-		emailService: emailService,
-		cfg:          cfg,
+		userRepo:       userRepo,
+		otpRepo:        otpRepo,
+		jwtService:     jwtService,
+		passwordSvc:    passwordSvc,
+		otpService:     security.NewOTPService(),
+		smsSender:      smsSender,
+		emailService:   emailService,
+		cfg:            cfg,
+		googleClientID: googleClientID,
 	}
 }
 

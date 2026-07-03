@@ -136,6 +136,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		nil,
 		emailService,
 		cfg,
+		getEnv("GOOGLE_CLIENT_ID", ""),
 	)
 
 	totpIssuer := getEnv("TOTP_ISSUER", "uduXPass")
@@ -471,6 +472,10 @@ func (s *Server) setupRoutes() {
 				phone.POST("/initiate", s.authHandler.InitiatePhoneAuth)
 				phone.POST("/verify", s.authHandler.VerifyPhoneAuth)
 			}
+
+			// Google Sign-In — verifies a Google ID token (credential) and returns
+			// an authenticated session (find-or-create by verified email).
+			auth.POST("/google", s.authHandler.GoogleAuth)
 
 			// MoMo authentication — backwards-compatible aliases for the phone flow
 			// so existing clients keep working.

@@ -154,6 +154,33 @@ func (h *AuthHandler) InitiateMoMoAuth(c *gin.Context) { h.InitiatePhoneAuth(c) 
 // VerifyMoMoOTP is a backwards-compatible alias for VerifyPhoneAuth.
 func (h *AuthHandler) VerifyMoMoOTP(c *gin.Context) { h.VerifyPhoneAuth(c) }
 
+// GoogleAuth verifies a Google ID token (credential) from Google Identity Services,
+// finds-or-creates the user by the Google-verified email, and returns an authenticated
+// session — same response shape as email/phone login.
+func (h *AuthHandler) GoogleAuth(c *gin.Context) {
+	var req struct {
+		Credential string `json:"credential"`
+		IDToken    string `json:"id_token"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
+		return
+	}
+	token := req.Credential
+	if token == "" {
+		token = req.IDToken
+	}
+
+	response, err := h.authService.LoginWithGoogle(c.Request.Context(), token)
+	if err != nil {
+		handleError(c, err)
+		return
+	}
+
+	setRefreshTokenCookie(c, response.RefreshToken)
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
+}
+
 // RefreshToken handles token refresh.
 // GAP-2: accepts refresh token from HttpOnly cookie (Next.js web) OR JSON body (mobile/scanner).
 func (h *AuthHandler) RefreshToken(c *gin.Context) {
