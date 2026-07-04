@@ -1,17 +1,20 @@
 "use client";
 /**
- * Admin Events Page — ported from frontend/src/pages/admin/AdminEventsPage.tsx
- * All features preserved: search, status filter, event cards, API integration
+ * Admin Events Page — tabbed review queue (All / Live / Draft / Organizer Drafts /
+ * Past) with search + organizer filter + pagination, so the list stays usable as the
+ * organizer self-service portal adds submitted-but-unpublished events.
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { adminFetch } from "@/lib/adminFetch";
 import {
-  Calendar, MapPin, Plus, Search, Eye, Edit, RefreshCw,
+  Calendar, MapPin, Plus, Search, Eye, Edit, RefreshCw, Sparkles,
 } from "lucide-react";
+import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
 
 interface Event {
   id: string;
+  organizer_id?: string;
   title?: string;
   name?: string;
   event_date?: string;
@@ -20,18 +23,33 @@ interface Event {
   venue_name?: string;
   venue_city?: string;
   status: string;
+  created_by_role?: string;
   ticketsSold?: number;
   capacity?: number;
   revenue?: number;
 }
 
+interface OrganizerLite { id: string; name: string }
+
 const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
   published: { bg: "rgba(16,185,129,0.15)", text: "#10b981" },
+  on_sale:   { bg: "rgba(16,185,129,0.15)", text: "#10b981" },
   draft:     { bg: "rgba(100,116,139,0.15)", text: "#94a3b8" },
   upcoming:  { bg: "rgba(245,158,11,0.15)", text: "#F59E0B" },
   completed: { bg: "rgba(139,92,246,0.15)", text: "#a78bfa" },
   cancelled: { bg: "rgba(239,68,68,0.15)", text: "#f87171" },
 };
+
+const LIVE_STATUSES = new Set(["published", "on_sale"]);
+
+type TabKey = "all" | "live" | "draft" | "organizer_drafts" | "past";
+const TABS: { key: TabKey; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "live", label: "Live" },
+  { key: "draft", label: "Draft" },
+  { key: "organizer_drafts", label: "Organizer Drafts" },
+  { key: "past", label: "Past" },
+];
 
 function getVenueText(ev: Event): string {
   if (ev.venue_name) return `${ev.venue_name}${ev.venue_city ? `, ${ev.venue_city}` : ""}`;
@@ -64,22 +82,25 @@ const card: React.CSSProperties = {
   borderRadius: 16,
   padding: 20,
 };
+const inpS: React.CSSProperties = { background: "#141e35", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9" };
 
 export default function AdminEventsPage() {
   const router = useRouter();
   const [events, setEvents] = useState<Event[]>([]);
+  const [organizers, setOrganizers] = useState<OrganizerLite[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [page, setPage] = useState(1);
-  const PAGE_SIZE = 12;
+  const [tab, setTab] = useState<TabKey>("all");
+  const [organizerFilter, setOrganizerFilter] = useState("all");
 
   const fetchEvents = async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await adminFetch("/api/v1/admin/events?limit=100");
+      // Fetch the full set once and filter/paginate client-side — matches the
+      // Users/Orders/Organizers pattern so search covers every event, not one page.
+      const res = await adminFetch("/api/v1/admin/events?limit=1000");
       if (res.ok) {
         const result = await res.json();
         setEvents(result.data?.events || result.data || []);
@@ -93,22 +114,42 @@ export default function AdminEventsPage() {
     }
   };
 
-  useEffect(() => { fetchEvents(); }, []);
+  useEffect(() => {
+    fetchEvents();
+    adminFetch("/api/v1/admin/organizers")
+      .then(r => r.json())
+      .then(d => {
+        const list = d?.data?.organizers ?? d?.data ?? [];
+        setOrganizers(Array.isArray(list) ? list.map((o: OrganizerLite) => ({ id: o.id, name: o.name })) : []);
+      })
+      .catch(() => setOrganizers([]));
+  }, []);
+
+  const now = useMemo(() => Date.now(), []);
 
   const filtered = events.filter(ev => {
     const name = (ev.title || ev.name || "").toLowerCase();
     const venue = getVenueText(ev).toLowerCase();
     const matchSearch = !search || name.includes(search.toLowerCase()) || venue.includes(search.toLowerCase());
-    const matchStatus = statusFilter === "all" || ev.status === statusFilter;
-    return matchSearch && matchStatus;
+    const matchOrganizer = organizerFilter === "all" || ev.organizer_id === organizerFilter;
+
+    let matchTab = true;
+    const eventTime = ev.event_date || ev.startDate ? new Date(ev.event_date || ev.startDate || "").getTime() : NaN;
+    switch (tab) {
+      case "live": matchTab = LIVE_STATUSES.has(ev.status); break;
+      case "draft": matchTab = ev.status === "draft"; break;
+      case "organizer_drafts": matchTab = ev.status === "draft" && ev.created_by_role === "organizer"; break;
+      case "past": matchTab = !isNaN(eventTime) && eventTime < now; break;
+      default: matchTab = true;
+    }
+    return matchSearch && matchOrganizer && matchTab;
   });
 
-  // Reset to page 1 whenever the filters change.
-  useEffect(() => { setPage(1); }, [search, statusFilter]);
+  const pg = usePagination(filtered, 12);
+  // Reset to page 1 whenever a filter changes.
+  useEffect(() => { pg.setPage(1); }, [search, tab, organizerFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const pageClamped = Math.min(page, totalPages);
-  const paged = filtered.slice((pageClamped - 1) * PAGE_SIZE, pageClamped * PAGE_SIZE);
+  const organizerDraftCount = events.filter(e => e.status === "draft" && e.created_by_role === "organizer").length;
 
   return (
     <div className="space-y-6">
@@ -132,7 +173,7 @@ export default function AdminEventsPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         {[
           { label: "Total", value: fmt(events.length) },
-          { label: "Published", value: fmt(events.filter(e => e.status === "published").length) },
+          { label: "Live", value: fmt(events.filter(e => LIVE_STATUSES.has(e.status)).length) },
           { label: "Draft", value: fmt(events.filter(e => e.status === "draft").length) },
           { label: "Revenue", value: fmtMoney(events.reduce((s, e) => s + (e.revenue || 0), 0)) },
         ].map(s => (
@@ -143,30 +184,40 @@ export default function AdminEventsPage() {
         ))}
       </div>
 
+      {/* Tabs */}
+      <div className="flex gap-1 p-1 rounded-xl w-fit flex-wrap" style={{ background: "#141e35" }}>
+        {TABS.map(t => (
+          <button key={t.key} onClick={() => setTab(t.key)}
+            className="px-3.5 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5"
+            style={{ background: tab === t.key ? "#F59E0B" : "transparent", color: tab === t.key ? "#0f1729" : "#64748b" }}>
+            {t.key === "organizer_drafts" && <Sparkles size={12} />}
+            {t.label}
+            {t.key === "organizer_drafts" && organizerDraftCount > 0 && (
+              <span className="text-[10px] font-bold px-1.5 rounded-full"
+                style={{ background: tab === t.key ? "rgba(15,23,41,0.2)" : "rgba(245,158,11,0.2)", color: tab === t.key ? "#0f1729" : "#F59E0B" }}>
+                {organizerDraftCount}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
       {/* Filters */}
       <div className="flex flex-wrap gap-3">
         <div className="relative flex-1 min-w-[200px]">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#475569" }} />
           <input
             className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border"
-            style={{ background: "#141e35", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9", outline: "none" }}
+            style={{ ...inpS, outline: "none" }}
             placeholder="Search events..."
             value={search}
             onChange={e => setSearch(e.target.value)}
           />
         </div>
-        <select
-          className="px-3 py-2.5 text-sm rounded-xl border"
-          style={{ background: "#141e35", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9" }}
-          value={statusFilter}
-          onChange={e => setStatusFilter(e.target.value)}
-        >
-          <option value="all">All Status</option>
-          <option value="published">Published</option>
-          <option value="draft">Draft</option>
-          <option value="upcoming">Upcoming</option>
-          <option value="completed">Completed</option>
-          <option value="cancelled">Cancelled</option>
+        <select className="px-3 py-2.5 text-sm rounded-xl border" style={inpS}
+          value={organizerFilter} onChange={e => setOrganizerFilter(e.target.value)}>
+          <option value="all">All organizers</option>
+          {organizers.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
         <button onClick={fetchEvents} className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm border"
           style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
@@ -189,9 +240,9 @@ export default function AdminEventsPage() {
         <div className="text-center py-16">
           <Calendar size={40} className="mx-auto mb-3" style={{ color: "#334155" }} />
           <p className="text-sm" style={{ color: "#64748b" }}>
-            {search || statusFilter !== "all" ? "No events match your filters" : "No events yet"}
+            {search || tab !== "all" || organizerFilter !== "all" ? "No events match your filters" : "No events yet"}
           </p>
-          {!search && statusFilter === "all" && (
+          {!search && tab === "all" && organizerFilter === "all" && (
             <button onClick={() => router.push("/admin/events/create")} className="mt-4 px-4 py-2 rounded-xl text-sm font-bold"
               style={{ background: "#F59E0B", color: "#0f1729" }}>
               Create First Event
@@ -200,7 +251,7 @@ export default function AdminEventsPage() {
         </div>
       ) : (
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {paged.map(ev => (
+          {pg.pageItems.map(ev => (
             <div key={ev.id} style={card} className="hover:border-[rgba(245,158,11,0.3)] transition-colors">
               <div className="flex items-start justify-between mb-3">
                 <div className="flex-1 min-w-0 mr-2">
@@ -210,7 +261,15 @@ export default function AdminEventsPage() {
                     {fmtDate(ev.event_date || ev.startDate)}
                   </p>
                 </div>
-                <StatusBadge status={ev.status} />
+                <div className="flex flex-col items-end gap-1">
+                  <StatusBadge status={ev.status} />
+                  {ev.created_by_role === "organizer" && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1"
+                      style={{ background: "rgba(245,158,11,0.12)", color: "#F59E0B" }}>
+                      <Sparkles size={9} /> Organizer submission
+                    </span>
+                  )}
+                </div>
               </div>
 
               <p className="text-xs flex items-center gap-1 mb-4" style={{ color: "#475569" }}>
@@ -253,21 +312,8 @@ export default function AdminEventsPage() {
         </div>
       )}
 
-      {/* Pagination — appears when more than one page of results */}
-      {!loading && totalPages > 1 && (
-        <div className="flex items-center justify-center gap-3 pt-2">
-          <button disabled={pageClamped <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}
-            className="px-3 py-2 rounded-xl text-sm border disabled:opacity-40 disabled:cursor-not-allowed"
-            style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
-            Previous
-          </button>
-          <span className="text-xs" style={{ color: "#64748b" }}>Page {pageClamped} of {totalPages}</span>
-          <button disabled={pageClamped >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-            className="px-3 py-2 rounded-xl text-sm border disabled:opacity-40 disabled:cursor-not-allowed"
-            style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
-            Next
-          </button>
-        </div>
+      {!loading && filtered.length > 0 && (
+        <AdminPagination page={pg.page} totalPages={pg.totalPages} total={pg.total} pageSize={pg.pageSize} onPage={pg.setPage} />
       )}
     </div>
   );

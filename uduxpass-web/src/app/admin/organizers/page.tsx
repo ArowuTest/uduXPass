@@ -1,18 +1,28 @@
 "use client";
 /**
- * Admin Organizers Page — ported from frontend/src/pages/admin/AdminOrganizersPage.tsx
+ * Admin Organizers Page — brand records + their organizer-portal login accounts.
+ * Admin-created only (no self-registration): creating an organizer here also creates
+ * its first login, mirroring the Scanners page create/edit/reset-password/status UX.
  */
 import { useState, useEffect } from "react";
-import { Building, Search, RefreshCw, Mail, Globe, CheckCircle, XCircle, Calendar } from "lucide-react";
+import {
+  Building, Search, RefreshCw, Mail, Globe, CheckCircle, XCircle, Calendar,
+  Plus, Edit2, KeyRound, Power, X,
+} from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
+import { Button, Input, ErrorMessage } from "@/components/ui";
 import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
+import { toast } from "sonner";
 
 const inpS: React.CSSProperties = { background: "#141e35", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9", outline: "none" };
 
 interface Organizer {
   id: string; name: string; slug: string; email: string;
+  phone?: string | null; website?: string | null;
   description: string; is_active: boolean; created_at: string;
 }
+
+type ModalType = "create" | "edit" | "reset-pw" | null;
 
 const fmtDate = (s: string) => new Date(s).toLocaleDateString("en-NG", { year: "numeric", month: "short", day: "numeric" });
 const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16 };
@@ -23,6 +33,15 @@ export default function AdminOrganizersPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
+
+  const [modal, setModal] = useState<ModalType>(null);
+  const [selected, setSelected] = useState<Organizer | null>(null);
+  const [modalLoading, setModalLoading] = useState(false);
+  const [modalError, setModalError] = useState("");
+
+  const [createForm, setCreateForm] = useState({ name: "", slug: "", email: "", password: "" });
+  const [editForm, setEditForm] = useState({ name: "", email: "", phone: "", website: "", description: "" });
+  const [newPw, setNewPw] = useState("");
 
   const fetchOrganizers = async () => {
     setLoading(true); setError(null);
@@ -50,6 +69,88 @@ export default function AdminOrganizersPage() {
   const active = organizers.filter(o => o.is_active).length;
   const inactive = organizers.filter(o => !o.is_active).length;
 
+  const openModal = (type: ModalType, org?: Organizer) => {
+    setModalError("");
+    setSelected(org ?? null);
+    if (type === "create") {
+      setCreateForm({ name: "", slug: "", email: "", password: "" });
+    } else if (type === "edit" && org) {
+      setEditForm({ name: org.name, email: org.email, phone: org.phone || "", website: org.website || "", description: org.description || "" });
+    } else if (type === "reset-pw") {
+      setNewPw("");
+    }
+    setModal(type);
+  };
+  const closeModal = () => { setModal(null); setModalError(""); };
+
+  const slugify = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!createForm.name || !createForm.slug || !createForm.email || createForm.password.length < 8) {
+      setModalError("Name, slug, email and a password (min 8 chars) are required");
+      return;
+    }
+    setModalLoading(true);
+    try {
+      const res = await adminFetch("/api/v1/admin/organizers", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(createForm),
+      });
+      if (res.ok) {
+        toast.success(`Organizer "${createForm.name}" created`);
+        closeModal();
+        fetchOrganizers();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setModalError(d?.error || "Failed to create organizer");
+      }
+    } catch { setModalError("Failed to create organizer"); }
+    finally { setModalLoading(false); }
+  };
+
+  const handleEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected) return;
+    setModalLoading(true);
+    try {
+      const res = await adminFetch(`/api/v1/admin/organizers/${selected.id}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(editForm),
+      });
+      if (res.ok) { toast.success("Organizer updated"); closeModal(); fetchOrganizers(); }
+      else { const d = await res.json().catch(() => ({})); setModalError(d?.error || "Update failed"); }
+    } catch { setModalError("Update failed"); }
+    finally { setModalLoading(false); }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || newPw.length < 8) { setModalError("Password must be at least 8 characters"); return; }
+    setModalLoading(true);
+    try {
+      const res = await adminFetch(`/api/v1/admin/organizers/${selected.id}/reset-password`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: newPw }),
+      });
+      if (res.ok) { toast.success("Password reset — they'll be asked to change it at next login"); closeModal(); }
+      else { const d = await res.json().catch(() => ({})); setModalError(d?.error || "Failed to reset password"); }
+    } catch { setModalError("Failed to reset password"); }
+    finally { setModalLoading(false); }
+  };
+
+  const handleToggleStatus = async (org: Organizer) => {
+    const next = !org.is_active;
+    setOrganizers(prev => prev.map(o => o.id === org.id ? { ...o, is_active: next } : o));
+    try {
+      const res = await adminFetch(`/api/v1/admin/organizers/${org.id}/status`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_active: next }),
+      });
+      if (res.ok) toast.success(next ? "Organizer enabled" : "Organizer disabled");
+      else throw new Error();
+    } catch {
+      setOrganizers(prev => prev.map(o => o.id === org.id ? { ...o, is_active: org.is_active } : o));
+      toast.error("Status update failed");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -57,10 +158,15 @@ export default function AdminOrganizersPage() {
           <p className="text-xs font-semibold tracking-widest uppercase mb-1" style={{ color: "#F59E0B" }}>Management</p>
           <h1 className="text-2xl font-bold" style={{ color: "#f1f5f9" }}>Organizer Management</h1>
         </div>
-        <button onClick={fetchOrganizers} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
-          style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
-          <RefreshCw size={14} /> Refresh
-        </button>
+        <div className="flex gap-2">
+          <button onClick={fetchOrganizers} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
+            style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
+            <RefreshCw size={14} /> Refresh
+          </button>
+          <Button variant="primary" onClick={() => openModal("create")}>
+            <Plus className="w-4 h-4 mr-1.5" /> New Organizer
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-3 gap-4">
@@ -131,12 +237,104 @@ export default function AdminOrganizersPage() {
                     </div>
                   </div>
                 </div>
+                <div className="flex items-center gap-1 flex-shrink-0">
+                  <button title="Edit" onClick={() => openModal("edit", org)}
+                    className="p-1.5 rounded-lg transition-colors hover:bg-white/5" style={{ color: "#94a3b8" }}>
+                    <Edit2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button title="Reset password" onClick={() => openModal("reset-pw", org)}
+                    className="p-1.5 rounded-lg transition-colors hover:bg-white/5" style={{ color: "#94a3b8" }}>
+                    <KeyRound className="w-3.5 h-3.5" />
+                  </button>
+                  <button title={org.is_active ? "Disable" : "Enable"} onClick={() => handleToggleStatus(org)}
+                    className="p-1.5 rounded-lg transition-colors"
+                    style={{ color: org.is_active ? "#f87171" : "#10b981" }}>
+                    <Power className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
             <AdminPagination page={pg.page} totalPages={pg.totalPages} total={pg.total} pageSize={pg.pageSize} onPage={pg.setPage} />
           </div>
         )}
       </div>
+
+      {/* ── Modals ── */}
+      {modal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(0,0,0,0.7)" }}
+          onClick={closeModal}>
+          <div className="w-full max-w-md rounded-2xl p-6 space-y-4" style={{ background: "#141e35", border: "1px solid rgba(255,255,255,0.1)" }}
+            onClick={e => e.stopPropagation()}>
+
+            {modal === "create" && (
+              <>
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-black" style={{ color: "#f1f5f9" }}>New Organizer</h2>
+                  <button onClick={closeModal}><X className="w-5 h-5" style={{ color: "#64748b" }} /></button>
+                </div>
+                <p className="text-xs" style={{ color: "#64748b" }}>
+                  Creates the organizer brand record plus its first portal login. They&apos;ll be asked to change this password on first sign-in.
+                </p>
+                <form onSubmit={handleCreate} className="space-y-3">
+                  <Input label="Organizer / Brand Name" value={createForm.name}
+                    onChange={e => setCreateForm(f => ({ ...f, name: e.target.value, slug: f.slug || slugify(e.target.value) }))} required />
+                  <Input label="Slug" value={createForm.slug} onChange={e => setCreateForm(f => ({ ...f, slug: slugify(e.target.value) }))} required />
+                  <Input label="Login Email" type="email" value={createForm.email} onChange={e => setCreateForm(f => ({ ...f, email: e.target.value }))} required />
+                  <Input label="Initial Password" type="password" value={createForm.password} placeholder="Min 8 characters"
+                    onChange={e => setCreateForm(f => ({ ...f, password: e.target.value }))} required />
+                  {modalError && <ErrorMessage message={modalError} />}
+                  <div className="flex gap-2 pt-2">
+                    <Button type="button" variant="outline" className="flex-1" onClick={closeModal}>Cancel</Button>
+                    <Button type="submit" variant="primary" className="flex-1" loading={modalLoading}>Create</Button>
+                  </div>
+                </form>
+              </>
+            )}
+
+            {modal === "edit" && selected && (
+              <>
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-black" style={{ color: "#f1f5f9" }}>Edit {selected.name}</h2>
+                  <button onClick={closeModal}><X className="w-5 h-5" style={{ color: "#64748b" }} /></button>
+                </div>
+                <form onSubmit={handleEdit} className="space-y-3">
+                  <Input label="Organizer / Brand Name" value={editForm.name} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))} required />
+                  <Input label="Contact Email" type="email" value={editForm.email} onChange={e => setEditForm(f => ({ ...f, email: e.target.value }))} required />
+                  <Input label="Phone (optional)" value={editForm.phone} onChange={e => setEditForm(f => ({ ...f, phone: e.target.value }))} />
+                  <Input label="Website (optional)" value={editForm.website} onChange={e => setEditForm(f => ({ ...f, website: e.target.value }))} />
+                  {modalError && <ErrorMessage message={modalError} />}
+                  <div className="flex gap-2 pt-2">
+                    <Button type="button" variant="outline" className="flex-1" onClick={closeModal}>Cancel</Button>
+                    <Button type="submit" variant="primary" className="flex-1" loading={modalLoading}>Save</Button>
+                  </div>
+                </form>
+              </>
+            )}
+
+            {modal === "reset-pw" && selected && (
+              <>
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-black" style={{ color: "#f1f5f9" }}>Reset Password</h2>
+                  <button onClick={closeModal}><X className="w-5 h-5" style={{ color: "#64748b" }} /></button>
+                </div>
+                <p className="text-sm" style={{ color: "#94a3b8" }}>
+                  Set a new password for <strong style={{ color: "#f1f5f9" }}>{selected.name}</strong>&apos;s portal login.
+                  They&apos;ll need to use this next time and will be asked to change it.
+                </p>
+                <form onSubmit={handleResetPassword} className="space-y-3">
+                  <Input label="New Password" type="password" value={newPw} placeholder="Min 8 characters"
+                    onChange={e => setNewPw(e.target.value)} required />
+                  {modalError && <ErrorMessage message={modalError} />}
+                  <div className="flex gap-2 pt-2">
+                    <Button type="button" variant="outline" className="flex-1" onClick={closeModal}>Cancel</Button>
+                    <Button type="submit" variant="primary" className="flex-1" loading={modalLoading}>Reset</Button>
+                  </div>
+                </form>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
