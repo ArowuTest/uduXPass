@@ -50,8 +50,9 @@ export default function NewOrganizerEventPage() {
       });
       if (res.ok) {
         const d = await res.json();
-        toast.success("Event created as a draft — add ticket tiers, then it's ready for admin review.");
-        router.push(`/organizer/events/${d.data.id}`);
+        toast.success("Step 1 done! Now add a ticket tier so buyers can actually purchase.");
+        // Go straight to the Tickets tab, not Overview — this is the step people miss.
+        router.push(`/organizer/events/${d.data.id}?tab=tickets`);
       } else {
         const d = await res.json().catch(() => ({}));
         setError(d?.error || "Failed to create event");
@@ -76,7 +77,8 @@ export default function NewOrganizerEventPage() {
       </div>
 
       <div className="p-3 rounded-xl text-sm" style={{ background: "rgba(245,158,11,0.08)", color: "#F59E0B" }}>
-        Your event will be created as a <strong>draft</strong> — it stays invisible to buyers until a uduXPass admin reviews and publishes it.
+        <strong>Step 1 of 2.</strong> This creates the event as a <strong>draft</strong> (invisible to buyers). Next you&apos;ll add at
+        least one ticket tier — after that, it&apos;s automatically ready for a uduXPass admin to review and publish.
       </div>
 
       <form onSubmit={handleSubmit} style={card} className="space-y-4">
@@ -95,23 +97,24 @@ export default function NewOrganizerEventPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className={lbl}>Venue Name</label>
-            <input className={inpC} style={inpS} value={form.venueName} onChange={set("venueName")} required />
+            <input className={inpC} style={inpS} value={form.venueName} onChange={set("venueName")} placeholder="e.g. Eko Convention Centre" required />
           </div>
           <div>
             <label className={lbl}>Capacity (optional)</label>
-            <input type="number" min="1" className={inpC} style={inpS} value={form.venueCapacity} onChange={set("venueCapacity")} />
+            <input type="number" min="1" className={inpC} style={inpS} value={form.venueCapacity} onChange={set("venueCapacity")} placeholder="e.g. 500" />
+            <p className="text-[11px] mt-1" style={{ color: "#475569" }}>Just for reference on your dashboard — not a hard ticket limit.</p>
           </div>
           <div className="sm:col-span-2">
             <label className={lbl}>Venue Address</label>
-            <input className={inpC} style={inpS} value={form.venueAddress} onChange={set("venueAddress")} required />
+            <input className={inpC} style={inpS} value={form.venueAddress} onChange={set("venueAddress")} placeholder="e.g. 4 Ahmadu Bello Way" required />
           </div>
           <div>
             <label className={lbl}>City</label>
-            <input className={inpC} style={inpS} value={form.venueCity} onChange={set("venueCity")} required />
+            <input className={inpC} style={inpS} value={form.venueCity} onChange={set("venueCity")} placeholder="e.g. Lagos" required />
           </div>
           <div>
             <label className={lbl}>State (optional)</label>
-            <input className={inpC} style={inpS} value={form.venueState} onChange={set("venueState")} />
+            <input className={inpC} style={inpS} value={form.venueState} onChange={set("venueState")} placeholder="e.g. Lagos State" />
           </div>
           <div>
             <label className={lbl}>Country</label>
@@ -121,6 +124,7 @@ export default function NewOrganizerEventPage() {
         <div>
           <label className={lbl}>Event Image URL (optional)</label>
           <input className={inpC} style={inpS} value={form.eventImageUrl} onChange={set("eventImageUrl")} placeholder="https://…" />
+          <p className="text-[11px] mt-1" style={{ color: "#475569" }}>The cover photo buyers see on your event page. You can add this later.</p>
         </div>
         <div>
           <label className={lbl}>Promo Video URL (optional)</label>
@@ -133,7 +137,7 @@ export default function NewOrganizerEventPage() {
           <button type="submit" disabled={saving}
             className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
             style={{ background: "#F59E0B", color: "#0f1729" }}>
-            <Save size={14} />{saving ? "Creating..." : "Create Draft Event"}
+            <Save size={14} />{saving ? "Creating..." : "Continue to Ticket Setup"}
           </button>
         </div>
       </form>

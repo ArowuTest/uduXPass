@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Save, Lock, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Save, Lock, Plus, Trash2, Ticket as TicketIcon } from "lucide-react";
 import { organizerFetch } from "@/lib/organizerFetch";
 import { toast } from "sonner";
 
@@ -38,7 +38,14 @@ const fmtMoney = (n: number) => new Intl.NumberFormat("en-NG", { style: "currenc
 export default function OrganizerEventDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const [tab, setTab] = useState<"overview" | "tickets">("overview");
+  // Supports ?tab=tickets so the create-event flow can land directly on ticket setup
+  // (the step people otherwise miss) instead of defaulting to Overview. Read directly
+  // from window.location rather than useSearchParams() to avoid the Suspense-boundary
+  // requirement that hook imposes (matches the pattern used elsewhere in this app).
+  const [tab, setTab] = useState<"overview" | "tickets">(() => {
+    if (typeof window === "undefined") return "overview";
+    return new URLSearchParams(window.location.search).get("tab") === "tickets" ? "tickets" : "overview";
+  });
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [tiers, setTiers] = useState<Tier[]>([]);
   const [loading, setLoading] = useState(true);
@@ -152,6 +159,11 @@ export default function OrganizerEventDetailPage() {
               {event.status}
             </span>
           </div>
+          {event.status === "draft" && (
+            <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>
+              {tiers.length === 0 ? "Needs at least one ticket tier before it's ready for review" : "Ready — waiting on a uduXPass admin to review and publish"}
+            </p>
+          )}
         </div>
       </div>
 
@@ -213,6 +225,17 @@ export default function OrganizerEventDetailPage() {
 
       {tab === "tickets" && (
         <div className="space-y-4">
+          {editable && tiers.length === 0 && (
+            <div className="flex items-start gap-3 p-4 rounded-xl" style={{ background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.2)" }}>
+              <TicketIcon size={18} className="mt-0.5 flex-shrink-0" style={{ color: "#F59E0B" }} />
+              <div>
+                <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Almost there — add your first ticket tier below</p>
+                <p className="text-xs mt-0.5" style={{ color: "#94a3b8" }}>
+                  Without at least one tier, buyers have nothing to purchase. Once you&apos;ve added one, your event is ready — no separate &quot;submit&quot; step needed.
+                </p>
+              </div>
+            </div>
+          )}
           <div style={card}>
             <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Ticket Tiers ({tiers.length})</h3>
             <div className="space-y-3">
