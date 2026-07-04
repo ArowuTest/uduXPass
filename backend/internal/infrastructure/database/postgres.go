@@ -29,6 +29,7 @@ type DatabaseManager struct {
 	inventoryHoldRepo repositories.InventoryHoldRepository
 	otpTokenRepo      repositories.OTPTokenRepository
 	scannerUserRepo   repositories.ScannerUserRepository
+	organizerUserRepo repositories.OrganizerUserRepository
 	categoryRepo      repositories.CategoryRepository
 	analyticsRepo     repositories.AnalyticsRepository
 	settingsRepo      repositories.SystemSettingsRepository
@@ -88,6 +89,7 @@ func NewDatabaseManager(databaseURL string) (*DatabaseManager, error) {
 		inventoryHoldRepo: postgres.NewInventoryHoldRepository(db),
 		otpTokenRepo:      postgres.NewOTPTokenRepository(db),
 		scannerUserRepo:   postgres.NewScannerUserRepository(db),
+		organizerUserRepo: postgres.NewOrganizerUserRepository(db),
 		categoryRepo:      postgres.NewCategoryRepository(db),
 		analyticsRepo:     postgres.NewAnalyticsRepository(db),
 		settingsRepo:      postgres.NewSystemSettingsRepository(db),
@@ -161,6 +163,10 @@ func (dm *DatabaseManager) BeginTx(ctx context.Context) (*sqlx.Tx, error) {
 
 func (dm *DatabaseManager) ScannerUsers() repositories.ScannerUserRepository {
 	return dm.scannerUserRepo
+}
+
+func (dm *DatabaseManager) OrganizerUsers() repositories.OrganizerUserRepository {
+	return dm.organizerUserRepo
 }
 
 func (dm *DatabaseManager) Categories() repositories.CategoryRepository {

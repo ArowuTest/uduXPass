@@ -83,6 +83,9 @@ var Registry = []Setting{
 	// ── Platform ───────────────────────────────────────────────────────
 	{Key: "support_email", Kind: KindString, Default: "support@uduxpass.com", Group: "Platform", Label: "Support email", Help: "Customer support contact address."},
 	{Key: "maintenance_mode", Kind: KindBool, Default: "false", Group: "Platform", Label: "Maintenance mode", Help: "When on, the storefront can show a maintenance notice."},
+
+	// ── Organizer self-service portal ──────────────────────────────────
+	{Key: "organizer_auto_publish", Kind: KindBool, Default: "false", Group: "Organizers", Label: "Auto-publish organizer events", Help: "When off (default), events created via the organizer portal stay in draft until an admin reviews and publishes them. When on, they publish immediately."},
 }
 
 var registryByKey = func() map[string]Setting {

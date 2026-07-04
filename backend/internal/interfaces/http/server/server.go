@@ -34,6 +34,7 @@ import (
 	"github.com/uduxpass/backend/internal/usecases/comps"
 	"github.com/uduxpass/backend/internal/usecases/events"
 	"github.com/uduxpass/backend/internal/usecases/orders"
+	organizerusecase "github.com/uduxpass/backend/internal/usecases/organizer"
 	paymentservice "github.com/uduxpass/backend/internal/usecases/payments"
 	"github.com/uduxpass/backend/internal/usecases/scanner"
 	"github.com/uduxpass/backend/internal/usecases/waitingroom"
@@ -60,29 +61,33 @@ type Server struct {
 	dbManager  *database.DatabaseManager
 
 	// Services
-	jwtService         jwt.Service
-	adminJWTService    jwt.Service // Fix: admin tokens carry audience=uduxpass:admin
-	scannerJWTService  jwt.Service // Fix: scanner tokens carry audience=uduxpass:scanner
-	passwordService    security.PasswordService
-	authService        *auth.AuthService
-	adminAuthService   *adminusecase.AdminAuthService
-	eventService       *events.EventService
-	orderService       *orders.OrderService
-	paymentService     *paymentservice.PaymentService
-	scannerAuthService *scanner.ScannerAuthService
-	compService        *comps.CompService
-	cfg                *appconfig.Service
-	waitingRoom        *waitingroom.Service
+	jwtService           jwt.Service
+	adminJWTService      jwt.Service // Fix: admin tokens carry audience=uduxpass:admin
+	scannerJWTService    jwt.Service // Fix: scanner tokens carry audience=uduxpass:scanner
+	organizerJWTService  jwt.Service // organizer tokens carry audience=uduxpass:organizer
+	passwordService      security.PasswordService
+	authService          *auth.AuthService
+	adminAuthService     *adminusecase.AdminAuthService
+	eventService         *events.EventService
+	orderService         *orders.OrderService
+	paymentService       *paymentservice.PaymentService
+	scannerAuthService   *scanner.ScannerAuthService
+	organizerAuthService *organizerusecase.AuthService
+	compService          *comps.CompService
+	cfg                  *appconfig.Service
+	waitingRoom          *waitingroom.Service
 
 	// Middleware
-	rbacMiddleware *middleware.AdminAuthMiddleware
+	rbacMiddleware          *middleware.AdminAuthMiddleware
+	organizerAuthMiddleware *middleware.OrganizerAuthMiddleware
 
 	// Handlers
-	authHandler    *handlers.AuthHandler
-	adminHandler   *handlers.AdminHandlerExtended
-	scannerHandler *handlers.ScannerHandler
-	orderHandler   *handlers.OrderHandler
-	uploadHandler  *handlers.UploadHandler
+	authHandler      *handlers.AuthHandler
+	adminHandler     *handlers.AdminHandlerExtended
+	scannerHandler   *handlers.ScannerHandler
+	organizerHandler *handlers.OrganizerHandler
+	orderHandler     *handlers.OrderHandler
+	uploadHandler    *handlers.UploadHandler
 }
 
 // NewServer creates a new HTTP server with proper dependency injection
@@ -110,6 +115,13 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
 		"uduxpass",
 		jwt.AudienceScanner,
+	)
+	organizerJWTService := jwt.NewJWTServiceWithAudience(
+		config.JWTSecret,
+		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
+		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
+		"uduxpass",
+		jwt.AudienceOrganizer,
 	)
 
 	passwordService := security.NewBcryptPasswordService(security.BcryptConfig{
@@ -234,6 +246,11 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		cfg, // admin-managed scanner lockout thresholds
 	)
 
+	organizerAuthService := organizerusecase.NewAuthService(
+		dbManager.OrganizerUsers(),
+		organizerJWTService, // organizer tokens carry audience=uduxpass:organizer
+	)
+
 	// Initialize handlers
 	authHandler := handlers.NewAuthHandler(authService)
 	adminHandler := handlers.NewAdminHandlerExtended(
@@ -244,6 +261,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Tickets(),
 		dbManager.ScannerUsers(),
 		dbManager.Organizers(),
+		dbManager.OrganizerUsers(),
 		dbManager.Events(),
 		dbManager.AdminUsers(),
 		dbManager.TicketTiers(),
@@ -254,6 +272,16 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	scannerHandler := handlers.NewScannerHandler(
 		scannerAuthService,
 		dbManager,
+	)
+	organizerHandler := handlers.NewOrganizerHandler(
+		organizerAuthService,
+		dbManager.Organizers(),
+		dbManager.OrganizerUsers(),
+		dbManager.Events(),
+		dbManager.TicketTiers(),
+		dbManager.Orders(),
+		dbManager.Analytics(),
+		cfg,
 	)
 
 	// Complimentary (free) ticket allocation for partner events (e.g. MTN).
@@ -290,28 +318,32 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	waitingRoomSvc.StartWorker(context.Background())
 
 	server := &Server{
-		config:             config,
-		router:             gin.New(),
-		dbManager:          dbManager,
-		jwtService:         jwtService,
-		adminJWTService:    adminJWTService,
-		scannerJWTService:  scannerJWTService,
-		passwordService:    passwordService,
-		authService:        authService,
-		adminAuthService:   adminAuthService,
-		eventService:       eventService,
-		orderService:       orderService,
-		paymentService:     paymentService,
-		scannerAuthService: scannerAuthService,
-		compService:        compService,
-		cfg:                cfg,
-		waitingRoom:        waitingRoomSvc,
-		rbacMiddleware:     middleware.NewAdminAuthMiddleware(adminJWTService, dbManager.AdminUsers()),
-		authHandler:        authHandler,
-		adminHandler:       adminHandler,
-		scannerHandler:     scannerHandler,
-		orderHandler:       handlers.NewOrderHandler(orderService, paymentService, dbManager.Tickets()),
-		uploadHandler:      handlers.NewUploadHandler(mediaStore),
+		config:                  config,
+		router:                  gin.New(),
+		dbManager:               dbManager,
+		jwtService:              jwtService,
+		adminJWTService:         adminJWTService,
+		scannerJWTService:       scannerJWTService,
+		organizerJWTService:     organizerJWTService,
+		passwordService:         passwordService,
+		authService:             authService,
+		adminAuthService:        adminAuthService,
+		eventService:            eventService,
+		orderService:            orderService,
+		paymentService:          paymentService,
+		scannerAuthService:      scannerAuthService,
+		organizerAuthService:    organizerAuthService,
+		compService:             compService,
+		cfg:                     cfg,
+		waitingRoom:             waitingRoomSvc,
+		rbacMiddleware:          middleware.NewAdminAuthMiddleware(adminJWTService, dbManager.AdminUsers()),
+		organizerAuthMiddleware: middleware.NewOrganizerAuthMiddleware(organizerJWTService, dbManager.OrganizerUsers()),
+		authHandler:             authHandler,
+		adminHandler:            adminHandler,
+		scannerHandler:          scannerHandler,
+		organizerHandler:        organizerHandler,
+		orderHandler:            handlers.NewOrderHandler(orderService, paymentService, dbManager.Tickets()),
+		uploadHandler:           handlers.NewUploadHandler(mediaStore),
 	}
 
 	server.setupMiddleware()
@@ -585,6 +617,46 @@ func (s *Server) setupRoutes() {
 			}
 		}
 
+		// Organizer self-service portal routes. Organizers only ever act on their own
+		// events/tiers/orders — no RBAC matrix, just ownership checks inside the handler
+		// (see loadOwnEvent in organizer_handler.go).
+		organizer := v1.Group("/organizer")
+		{
+			organizerAuth := organizer.Group("/auth")
+			organizerAuth.Use(middleware.AuthRateLimit())
+			{
+				organizerAuth.POST("/login", s.organizerHandler.Login)
+				organizerAuth.POST("/refresh", s.organizerHandler.RefreshToken)
+			}
+
+			organizerProtected := organizer.Group("")
+			organizerProtected.Use(s.organizerAuthMiddleware.RequireAuth())
+			{
+				// Password change is allowed even before the forced first-login reset
+				// completes — it's how that reset happens.
+				organizerProtected.POST("/auth/change-password", s.organizerHandler.ChangePassword)
+
+				organizerGated := organizerProtected.Group("")
+				organizerGated.Use(s.organizerAuthMiddleware.RequirePasswordChanged())
+				{
+					organizerGated.GET("/profile", s.organizerHandler.GetProfile)
+					organizerGated.GET("/dashboard", s.organizerHandler.GetDashboard)
+
+					organizerGated.GET("/events", s.organizerHandler.ListEvents)
+					organizerGated.POST("/events", s.organizerHandler.CreateEvent)
+					organizerGated.GET("/events/:id", s.organizerHandler.GetEvent)
+					organizerGated.PATCH("/events/:id", s.organizerHandler.UpdateEvent)
+
+					organizerGated.GET("/events/:id/ticket-tiers", s.organizerHandler.ListTicketTiers)
+					organizerGated.POST("/events/:id/ticket-tiers", s.organizerHandler.CreateTicketTier)
+					organizerGated.PATCH("/events/:id/ticket-tiers/:tier_id", s.organizerHandler.UpdateTicketTier)
+					organizerGated.DELETE("/events/:id/ticket-tiers/:tier_id", s.organizerHandler.DeleteTicketTier)
+
+					organizerGated.GET("/orders", s.organizerHandler.ListOrders)
+				}
+			}
+		}
+
 		// Admin routes
 		admin := v1.Group("/admin")
 		{
@@ -744,6 +816,10 @@ func (s *Server) setupRoutes() {
 				))
 				{
 					orgGroup.GET("/organizers", s.adminHandler.GetOrganizers)
+					orgGroup.POST("/organizers", s.adminHandler.CreateOrganizer)
+					orgGroup.PATCH("/organizers/:id", s.adminHandler.UpdateOrganizer)
+					orgGroup.PATCH("/organizers/:id/status", s.adminHandler.UpdateOrganizerStatus)
+					orgGroup.POST("/organizers/:id/reset-password", s.adminHandler.ResetOrganizerPassword)
 				}
 
 				// ── Settings ──────────────────────────────────────────────────────

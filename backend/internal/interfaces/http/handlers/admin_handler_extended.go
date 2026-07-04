@@ -21,19 +21,20 @@ import (
 // AdminHandlerExtended handles all admin-related HTTP requests.
 // It depends only on repository interfaces and usecase services — no direct DB access.
 type AdminHandlerExtended struct {
-	adminAuthService *admin.AdminAuthService
-	eventService     *events.EventService
-	userRepo         repositories.UserRepository
-	orderRepo        repositories.OrderRepository
-	ticketRepo       repositories.TicketRepository
-	scannerUserRepo  repositories.ScannerUserRepository
-	organizerRepo    repositories.OrganizerRepository
-	eventRepo        repositories.EventRepository
-	adminUserRepo    repositories.AdminUserRepository
-	ticketTierRepo   repositories.TicketTierRepository
-	tourRepo         repositories.TourRepository
-	analyticsRepo    repositories.AnalyticsRepository
-	settingsRepo     repositories.SystemSettingsRepository
+	adminAuthService  *admin.AdminAuthService
+	eventService      *events.EventService
+	userRepo          repositories.UserRepository
+	orderRepo         repositories.OrderRepository
+	ticketRepo        repositories.TicketRepository
+	scannerUserRepo   repositories.ScannerUserRepository
+	organizerRepo     repositories.OrganizerRepository
+	organizerUserRepo repositories.OrganizerUserRepository
+	eventRepo         repositories.EventRepository
+	adminUserRepo     repositories.AdminUserRepository
+	ticketTierRepo    repositories.TicketTierRepository
+	tourRepo          repositories.TourRepository
+	analyticsRepo     repositories.AnalyticsRepository
+	settingsRepo      repositories.SystemSettingsRepository
 	// dashboardCache holds the last assembled dashboard payload for up to 15 seconds.
 	// This eliminates 3 DB round-trips on repeated admin dashboard loads.
 	dashboardCache *ttlcache.Cache
@@ -48,6 +49,7 @@ func NewAdminHandlerExtended(
 	ticketRepo repositories.TicketRepository,
 	scannerUserRepo repositories.ScannerUserRepository,
 	organizerRepo repositories.OrganizerRepository,
+	organizerUserRepo repositories.OrganizerUserRepository,
 	eventRepo repositories.EventRepository,
 	adminUserRepo repositories.AdminUserRepository,
 	ticketTierRepo repositories.TicketTierRepository,
@@ -56,20 +58,21 @@ func NewAdminHandlerExtended(
 	settingsRepo repositories.SystemSettingsRepository,
 ) *AdminHandlerExtended {
 	return &AdminHandlerExtended{
-		adminAuthService: adminAuthService,
-		eventService:     eventService,
-		userRepo:         userRepo,
-		orderRepo:        orderRepo,
-		ticketRepo:       ticketRepo,
-		scannerUserRepo:  scannerUserRepo,
-		organizerRepo:    organizerRepo,
-		eventRepo:        eventRepo,
-		adminUserRepo:    adminUserRepo,
-		ticketTierRepo:   ticketTierRepo,
-		tourRepo:         tourRepo,
-		analyticsRepo:    analyticsRepo,
-		settingsRepo:     settingsRepo,
-		dashboardCache:   ttlcache.New(15 * time.Second),
+		adminAuthService:  adminAuthService,
+		eventService:      eventService,
+		userRepo:          userRepo,
+		orderRepo:         orderRepo,
+		ticketRepo:        ticketRepo,
+		scannerUserRepo:   scannerUserRepo,
+		organizerRepo:     organizerRepo,
+		organizerUserRepo: organizerUserRepo,
+		eventRepo:         eventRepo,
+		adminUserRepo:     adminUserRepo,
+		ticketTierRepo:    ticketTierRepo,
+		tourRepo:          tourRepo,
+		analyticsRepo:     analyticsRepo,
+		settingsRepo:      settingsRepo,
+		dashboardCache:    ttlcache.New(15 * time.Second),
 	}
 }
 
@@ -140,7 +143,9 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 	if page < 1 {
 		page = 1
 	}
-	if limit < 1 || limit > 100 {
+	// Cap raised to 1000 (was 100) — the admin Events page fetches the full filtered set
+	// once and paginates client-side via usePagination, matching Users/Orders/Organizers.
+	if limit < 1 || limit > 1000 {
 		limit = 20
 	}
 
@@ -159,6 +164,25 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 		status := entities.EventStatus(statusStr)
 		filter.Status = &status
 	}
+	if orgIDStr := c.Query("organizer_id"); orgIDStr != "" {
+		if orgID, err := uuid.Parse(orgIDStr); err == nil {
+			filter.OrganizerID = &orgID
+		}
+	}
+	// "admin" | "organizer" — powers the admin "Organizer Drafts" review tab.
+	if createdByRole := c.Query("created_by_role"); createdByRole != "" {
+		filter.CreatedByRole = createdByRole
+	}
+	if from := c.Query("event_date_from"); from != "" {
+		if t, err := time.Parse("2006-01-02", from); err == nil {
+			filter.EventDateFrom = &t
+		}
+	}
+	if to := c.Query("event_date_to"); to != "" {
+		if t, err := time.Parse("2006-01-02", to); err == nil {
+			filter.EventDateTo = &t
+		}
+	}
 	eventList, pagination, err := h.eventRepo.List(ctx, filter)
 	if err != nil {
 		handleError(c, err)
@@ -175,6 +199,7 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 	// Build enriched event list
 	type adminEventItem struct {
 		ID            interface{} `json:"id"`
+		OrganizerID   interface{} `json:"organizer_id,omitempty"`
 		Name          string      `json:"name"`
 		Slug          string      `json:"slug"`
 		Description   interface{} `json:"description,omitempty"`
@@ -186,6 +211,7 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 		VenueCapacity interface{} `json:"venue_capacity,omitempty"`
 		EventImageURL interface{} `json:"event_image_url,omitempty"`
 		Status        interface{} `json:"status"`
+		CreatedByRole string      `json:"created_by_role"`
 		SaleStart     interface{} `json:"sale_start,omitempty"`
 		SaleEnd       interface{} `json:"sale_end,omitempty"`
 		CreatedAt     interface{} `json:"created_at"`
@@ -204,6 +230,7 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 		}
 		enrichedEvents = append(enrichedEvents, adminEventItem{
 			ID:            ev.ID,
+			OrganizerID:   ev.OrganizerID,
 			Name:          ev.Name,
 			Slug:          ev.Slug,
 			Description:   ev.Description,
@@ -215,6 +242,7 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 			VenueCapacity: ev.VenueCapacity,
 			EventImageURL: ev.EventImageURL,
 			Status:        ev.Status,
+			CreatedByRole: ev.CreatedByRole,
 			SaleStart:     ev.SaleStart,
 			SaleEnd:       ev.SaleEnd,
 			CreatedAt:     ev.CreatedAt,
@@ -305,22 +333,22 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Name           *string `json:"name,omitempty"`
-		Description    *string `json:"description,omitempty"`
-		VenueName      *string `json:"venue_name,omitempty"`
-		VenueAddress   *string `json:"venue_address,omitempty"`
-		VenueCity      *string `json:"venue_city,omitempty"`
-		VenueState     *string `json:"venue_state,omitempty"`
-		VenueCountry   *string `json:"venue_country,omitempty"`
-		VenueCapacity  *int    `json:"venue_capacity,omitempty"`
-		EventImageURL  *string `json:"event_image_url,omitempty"`
-		PromoVideoURL  *string `json:"promo_video_url,omitempty"`
-		CategoryID     *string `json:"category_id,omitempty"`
-		Status         *string `json:"status,omitempty"`
-		EnableMomo     *bool   `json:"enable_momo,omitempty"`
-		EnablePaystack *bool   `json:"enable_paystack,omitempty"`
-		HasLivestream  *bool   `json:"has_livestream,omitempty"`
-		LivestreamURL  *string `json:"livestream_url,omitempty"`
+		Name           *string    `json:"name,omitempty"`
+		Description    *string    `json:"description,omitempty"`
+		VenueName      *string    `json:"venue_name,omitempty"`
+		VenueAddress   *string    `json:"venue_address,omitempty"`
+		VenueCity      *string    `json:"venue_city,omitempty"`
+		VenueState     *string    `json:"venue_state,omitempty"`
+		VenueCountry   *string    `json:"venue_country,omitempty"`
+		VenueCapacity  *int       `json:"venue_capacity,omitempty"`
+		EventImageURL  *string    `json:"event_image_url,omitempty"`
+		PromoVideoURL  *string    `json:"promo_video_url,omitempty"`
+		CategoryID     *string    `json:"category_id,omitempty"`
+		Status         *string    `json:"status,omitempty"`
+		EnableMomo     *bool      `json:"enable_momo,omitempty"`
+		EnablePaystack *bool      `json:"enable_paystack,omitempty"`
+		HasLivestream  *bool      `json:"has_livestream,omitempty"`
+		LivestreamURL  *string    `json:"livestream_url,omitempty"`
 		EventDate      *time.Time `json:"event_date,omitempty"`
 		DoorsOpen      *time.Time `json:"doors_open,omitempty"`
 		SaleStart      *time.Time `json:"sale_start,omitempty"`
@@ -1582,6 +1610,191 @@ func (h *AdminHandlerExtended) GetOrganizers(c *gin.Context) {
 		"success": true,
 		"data":    organizers,
 	})
+}
+
+// CreateOrganizer handles POST /admin/organizers. Creates the Organizer (tenant/brand)
+// record AND its first organizer-portal login account in one call, mirroring the
+// existing "create scanner" UX: the admin sets an initial password directly and the
+// account is forced to change it on first login.
+func (h *AdminHandlerExtended) CreateOrganizer(c *gin.Context) {
+	var req struct {
+		Name        string  `json:"name" binding:"required"`
+		Slug        string  `json:"slug" binding:"required"`
+		Email       string  `json:"email" binding:"required"`
+		Password    string  `json:"password" binding:"required,min=8"`
+		ContactName string  `json:"contact_name"`
+		Phone       *string `json:"phone,omitempty"`
+		Website     *string `json:"website,omitempty"`
+		Description *string `json:"description,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name, slug, email and password (min 8 chars) are required"})
+		return
+	}
+
+	ctx := c.Request.Context()
+	if exists, _ := h.organizerRepo.ExistsBySlug(ctx, req.Slug); exists {
+		c.JSON(http.StatusConflict, gin.H{"error": "An organizer with this slug already exists"})
+		return
+	}
+	if exists, _ := h.organizerRepo.ExistsByEmail(ctx, req.Email); exists {
+		c.JSON(http.StatusConflict, gin.H{"error": "An organizer with this email already exists"})
+		return
+	}
+
+	org := entities.NewOrganizer(req.Name, req.Slug, req.Email)
+	org.Phone = req.Phone
+	org.Website = req.Website
+	org.Description = req.Description
+	if err := org.Validate(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.organizerRepo.Create(ctx, org); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create organizer"})
+		return
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
+		return
+	}
+	contactName := req.ContactName
+	if contactName == "" {
+		contactName = req.Name
+	}
+	var createdBy uuid.UUID
+	if v, ok := c.Get("admin_id"); ok {
+		switch id := v.(type) {
+		case uuid.UUID:
+			createdBy = id
+		case string:
+			if parsed, perr := uuid.Parse(id); perr == nil {
+				createdBy = parsed
+			}
+		}
+	}
+	ou := entities.NewOrganizerUser(org.ID, req.Email, string(hash), contactName, createdBy)
+	if err := h.organizerUserRepo.Create(ctx, ou); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Organizer created, but failed to create its login account"})
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{"success": true, "data": gin.H{"organizer": org, "login": gin.H{"email": ou.Email}}})
+}
+
+// UpdateOrganizer handles PATCH /admin/organizers/:id — edits the brand record only
+// (not its login credentials; see ResetOrganizerPassword for that).
+func (h *AdminHandlerExtended) UpdateOrganizer(c *gin.Context) {
+	orgID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid organizer ID"})
+		return
+	}
+	ctx := c.Request.Context()
+	org, err := h.organizerRepo.GetByID(ctx, orgID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Organizer not found"})
+		return
+	}
+	var req struct {
+		Name        *string `json:"name,omitempty"`
+		Email       *string `json:"email,omitempty"`
+		Phone       *string `json:"phone,omitempty"`
+		Website     *string `json:"website,omitempty"`
+		Description *string `json:"description,omitempty"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
+		return
+	}
+	if req.Name != nil {
+		org.Name = *req.Name
+	}
+	if req.Email != nil {
+		org.Email = *req.Email
+	}
+	if req.Phone != nil {
+		org.Phone = req.Phone
+	}
+	if req.Website != nil {
+		org.Website = req.Website
+	}
+	if req.Description != nil {
+		org.Description = req.Description
+	}
+	if err := h.organizerRepo.Update(ctx, org); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update organizer"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": org})
+}
+
+// UpdateOrganizerStatus handles PATCH /admin/organizers/:id/status — enable/disable the
+// brand record (mirrors the existing is_active toggle used elsewhere in admin).
+func (h *AdminHandlerExtended) UpdateOrganizerStatus(c *gin.Context) {
+	orgID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid organizer ID"})
+		return
+	}
+	var req struct {
+		IsActive bool `json:"is_active"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
+		return
+	}
+	ctx := c.Request.Context()
+	org, err := h.organizerRepo.GetByID(ctx, orgID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Organizer not found"})
+		return
+	}
+	org.IsActive = req.IsActive
+	if err := h.organizerRepo.Update(ctx, org); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update organizer status"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": org})
+}
+
+// ResetOrganizerPassword handles POST /admin/organizers/:id/reset-password. Resets the
+// password on the organizer's first/primary login account and forces a change on next
+// sign-in — mirrors the scanner reset-password flow.
+func (h *AdminHandlerExtended) ResetOrganizerPassword(c *gin.Context) {
+	orgID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid organizer ID"})
+		return
+	}
+	var req struct {
+		Password string `json:"password" binding:"required,min=8"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "password (min 8 chars) is required"})
+		return
+	}
+	ctx := c.Request.Context()
+	logins, err := h.organizerUserRepo.List(ctx, &orgID)
+	if err != nil || len(logins) == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "No login account found for this organizer"})
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
+		return
+	}
+	ou := logins[0]
+	ou.PasswordHash = string(hash)
+	ou.MustChangePassword = true
+	if err := h.organizerUserRepo.Update(ctx, ou); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset password"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Password reset successfully"})
 }
 
 // GetProfile handles GET /admin/auth/me - returns the current admin's profile

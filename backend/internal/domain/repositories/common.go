@@ -127,6 +127,9 @@ type RepositoryManager interface {
 	// ScannerUsers returns the scanner user repository
 	ScannerUsers() ScannerUserRepository
 
+	// OrganizerUsers returns the organizer-portal login repository
+	OrganizerUsers() OrganizerUserRepository
+
 	// Close closes all repository connections
 	Close() error
 }

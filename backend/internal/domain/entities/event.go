@@ -20,38 +20,42 @@ const (
 
 // Event represents an individual ticketed occasion
 type Event struct {
-	ID              uuid.UUID   `json:"id" db:"id"`
-	OrganizerID     *uuid.UUID  `json:"organizer_id,omitempty" db:"organizer_id"`
-	CategoryID      *uuid.UUID  `json:"category_id,omitempty" db:"category_id"`
-	Name            string      `json:"name" db:"name"`
-	Slug            string      `json:"slug" db:"slug"`
-	Description     *string     `json:"description,omitempty" db:"description"`
-	EventDate       time.Time   `json:"event_date" db:"event_date"`
-	DoorsOpen       *time.Time  `json:"doors_open,omitempty" db:"doors_open"`
-	VenueName       string      `json:"venue_name" db:"venue_name"`
-	VenueAddress    string      `json:"venue_address" db:"venue_address"`
-	VenueCity       string      `json:"venue_city" db:"venue_city"`
-	VenueState      *string     `json:"venue_state,omitempty" db:"venue_state"`
-	VenueCountry    *string     `json:"venue_country,omitempty" db:"venue_country"`
-	VenueCapacity   *int        `json:"venue_capacity,omitempty" db:"venue_capacity"`
-	EventImageURL   *string     `json:"event_image_url,omitempty" db:"event_image_url"`
-	ThumbnailURL    *string     `json:"thumbnail_url,omitempty" db:"thumbnail_url"`
-	PromoVideoURL   *string     `json:"promo_video_url,omitempty" db:"promo_video_url"`
-	GalleryImages   JSONBArray  `json:"gallery_images,omitempty" db:"gallery_images"`
-	Status          EventStatus `json:"status" db:"status"`
-	SaleStart       *time.Time  `json:"sale_start,omitempty" db:"sale_start"`
-	SaleEnd         *time.Time  `json:"sale_end,omitempty" db:"sale_end"`
-	Settings        JSONB       `json:"settings" db:"settings"`
-	EnableMomo      bool        `json:"enable_momo" db:"enable_momo"`
-	EnablePaystack  bool        `json:"enable_paystack" db:"enable_paystack"`
-	HasLivestream   bool        `json:"has_livestream" db:"has_livestream"`
-	LivestreamURL   *string     `json:"livestream_url,omitempty" db:"livestream_url"`
-	SeatingChartURL *string     `json:"seating_chart_url,omitempty" db:"seating_chart_url"`
-	CreatedAt       time.Time   `json:"created_at" db:"created_at"`
-	UpdatedAt       time.Time   `json:"updated_at" db:"updated_at"`
-	IsActive        bool        `json:"is_active" db:"is_active"`
-	MinPrice        *float64    `json:"min_price,omitempty" db:"min_price"`
-	MaxPrice        *float64    `json:"max_price,omitempty" db:"max_price"`
+	ID            uuid.UUID   `json:"id" db:"id"`
+	OrganizerID   *uuid.UUID  `json:"organizer_id,omitempty" db:"organizer_id"`
+	CategoryID    *uuid.UUID  `json:"category_id,omitempty" db:"category_id"`
+	Name          string      `json:"name" db:"name"`
+	Slug          string      `json:"slug" db:"slug"`
+	Description   *string     `json:"description,omitempty" db:"description"`
+	EventDate     time.Time   `json:"event_date" db:"event_date"`
+	DoorsOpen     *time.Time  `json:"doors_open,omitempty" db:"doors_open"`
+	VenueName     string      `json:"venue_name" db:"venue_name"`
+	VenueAddress  string      `json:"venue_address" db:"venue_address"`
+	VenueCity     string      `json:"venue_city" db:"venue_city"`
+	VenueState    *string     `json:"venue_state,omitempty" db:"venue_state"`
+	VenueCountry  *string     `json:"venue_country,omitempty" db:"venue_country"`
+	VenueCapacity *int        `json:"venue_capacity,omitempty" db:"venue_capacity"`
+	EventImageURL *string     `json:"event_image_url,omitempty" db:"event_image_url"`
+	ThumbnailURL  *string     `json:"thumbnail_url,omitempty" db:"thumbnail_url"`
+	PromoVideoURL *string     `json:"promo_video_url,omitempty" db:"promo_video_url"`
+	GalleryImages JSONBArray  `json:"gallery_images,omitempty" db:"gallery_images"`
+	Status        EventStatus `json:"status" db:"status"`
+	// CreatedByRole records whether this event was created via the admin console or the
+	// organizer self-service portal ("admin" | "organizer"). Plain string column (not an
+	// enum) — see migration 045. Drives the "Organizer submission" badge/filter in admin.
+	CreatedByRole   string     `json:"created_by_role" db:"created_by_role"`
+	SaleStart       *time.Time `json:"sale_start,omitempty" db:"sale_start"`
+	SaleEnd         *time.Time `json:"sale_end,omitempty" db:"sale_end"`
+	Settings        JSONB      `json:"settings" db:"settings"`
+	EnableMomo      bool       `json:"enable_momo" db:"enable_momo"`
+	EnablePaystack  bool       `json:"enable_paystack" db:"enable_paystack"`
+	HasLivestream   bool       `json:"has_livestream" db:"has_livestream"`
+	LivestreamURL   *string    `json:"livestream_url,omitempty" db:"livestream_url"`
+	SeatingChartURL *string    `json:"seating_chart_url,omitempty" db:"seating_chart_url"`
+	CreatedAt       time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at" db:"updated_at"`
+	IsActive        bool       `json:"is_active" db:"is_active"`
+	MinPrice        *float64   `json:"min_price,omitempty" db:"min_price"`
+	MaxPrice        *float64   `json:"max_price,omitempty" db:"max_price"`
 
 	// Relations
 	Organizer   *Organizer   `json:"organizer,omitempty"`
@@ -76,6 +80,7 @@ func NewEvent(organizerID uuid.UUID, name, slug string, eventDate time.Time, ven
 		VenueCity:      venueCity,
 		VenueCountry:   &vcountry,
 		Status:         EventStatusDraft,
+		CreatedByRole:  "admin",
 		Settings:       make(map[string]interface{}),
 		EnableMomo:     true,  // Enable MoMo by default
 		EnablePaystack: true,  // Enable Paystack by default

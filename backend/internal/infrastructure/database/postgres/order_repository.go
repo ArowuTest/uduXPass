@@ -313,6 +313,12 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 		argIndex++
 	}
 
+	if filter.OrganizerID != nil {
+		whereConditions = append(whereConditions, fmt.Sprintf("e.organizer_id = $%d", argIndex))
+		args = append(args, *filter.OrganizerID)
+		argIndex++
+	}
+
 	if filter.UserID != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("o.user_id = $%d", argIndex))
 		args = append(args, *filter.UserID)

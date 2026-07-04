@@ -34,17 +34,17 @@ func NewEventRepositoryWithTx(tx *sqlx.Tx) repositories.EventRepository {
 func (r *eventRepository) Create(ctx context.Context, event *entities.Event) error {
 	query := `
 			INSERT INTO events (
-				id, organizer_id, category_id, name, slug, description, 
-				event_date, doors_open, venue_name, venue_address, 
-				venue_city, venue_state, venue_country, venue_capacity, 
-				event_image_url, thumbnail_url, promo_video_url, gallery_images, status, sale_start, sale_end,
+				id, organizer_id, category_id, name, slug, description,
+				event_date, doors_open, venue_name, venue_address,
+				venue_city, venue_state, venue_country, venue_capacity,
+				event_image_url, thumbnail_url, promo_video_url, gallery_images, status, created_by_role, sale_start, sale_end,
 				enable_momo, enable_paystack, livestream_url, seating_chart_url,
 				settings, is_active, created_at, updated_at
 			) VALUES (
 				:id, :organizer_id, :category_id, :name, :slug, :description,
 				:event_date, :doors_open, :venue_name, :venue_address,
 				:venue_city, :venue_state, :venue_country, :venue_capacity,
-				:event_image_url, :thumbnail_url, :promo_video_url, :gallery_images, :status, :sale_start, :sale_end,
+				:event_image_url, :thumbnail_url, :promo_video_url, :gallery_images, :status, :created_by_role, :sale_start, :sale_end,
 				:enable_momo, :enable_paystack, :livestream_url, :seating_chart_url,
 				:settings, :is_active, :created_at, :updated_at
 			)`
@@ -78,9 +78,9 @@ func (r *eventRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.
 	var event entities.Event
 	query := `
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
-			   e.event_date, e.doors_open, e.venue_name, e.venue_address, 
+			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
-			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end,
+			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.created_by_role, e.sale_start, e.sale_end,
 			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.id = $1 AND e.is_active = true`
@@ -168,6 +168,12 @@ func (r *eventRepository) buildEventQuery(baseQuery string, filter repositories.
 		argIndex++
 	}
 
+	if filter.CreatedByRole != "" {
+		query += fmt.Sprintf(" AND e.created_by_role = $%d", argIndex)
+		args = append(args, filter.CreatedByRole)
+		argIndex++
+	}
+
 	if filter.City != "" {
 		query += fmt.Sprintf(" AND e.venue_city ILIKE $%d", argIndex)
 		args = append(args, "%"+filter.City+"%")
@@ -206,9 +212,9 @@ func (r *eventRepository) List(ctx context.Context, filter repositories.EventFil
 
 	baseQuery := `
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
-			   e.event_date, e.doors_open, e.venue_name, e.venue_address, 
+			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
-			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end,
+			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.created_by_role, e.sale_start, e.sale_end,
 			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e`
 

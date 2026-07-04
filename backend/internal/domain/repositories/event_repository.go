@@ -76,6 +76,9 @@ type EventFilter struct {
 	IsActive    *bool
 	Search      string   // Search in name, venue_name, venue_city
 	Tags        []string // Filter by tags
+	// CreatedByRole filters to events created via a specific surface ("admin" | "organizer").
+	// Powers the admin "Organizer Drafts" review tab.
+	CreatedByRole string
 
 	// Date filtering
 	EventDateFrom *time.Time

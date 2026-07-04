@@ -76,8 +76,11 @@ type OrderFilter struct {
 	BaseFilter
 
 	// Filtering
-	UserID        *uuid.UUID
-	EventID       *uuid.UUID
+	UserID  *uuid.UUID
+	EventID *uuid.UUID
+	// OrganizerID scopes to orders whose event belongs to this organizer (JOIN events).
+	// Used by the organizer portal — organizers only ever see their own orders.
+	OrganizerID   *uuid.UUID
 	Status        *entities.OrderStatus
 	PaymentMethod *entities.PaymentMethod
 	Email         string

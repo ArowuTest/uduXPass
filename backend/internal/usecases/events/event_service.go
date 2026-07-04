@@ -79,34 +79,38 @@ type SeatLayoutRequest struct {
 
 // CreateEventRequest represents the request to create an event
 type CreateEventRequest struct {
-	OrganizerID     uuid.UUID            `json:"organizer_id" validate:"required"`
-	TourID          *uuid.UUID           `json:"tour_id,omitempty"`
-	Name            string               `json:"name" validate:"required"`
-	Slug            string               `json:"slug"`             // Auto-generated from Name if omitted
-	Status          entities.EventStatus `json:"status,omitempty"` // e.g. "published", "on_sale"; defaults to "draft"
-	Description     *string              `json:"description,omitempty"`
-	EventDate       time.Time            `json:"event_date" validate:"required"`
-	DoorsOpen       *time.Time           `json:"doors_open,omitempty"`
-	VenueName       string               `json:"venue_name" validate:"required"`
-	VenueAddress    string               `json:"venue_address" validate:"required"`
-	VenueCity       string               `json:"venue_city" validate:"required"`
-	VenueState      *string              `json:"venue_state,omitempty"`
-	VenueCountry    string               `json:"venue_country" validate:"required"`
-	VenueCapacity   *int                 `json:"venue_capacity,omitempty"`
-	VenueLatitude   *float64             `json:"venue_latitude,omitempty"`
-	VenueLongitude  *float64             `json:"venue_longitude,omitempty"`
-	EventImageURL   *string              `json:"event_image_url,omitempty"`
-	ThumbnailURL    *string              `json:"thumbnail_url,omitempty"`
-	PromoVideoURL   *string              `json:"promo_video_url,omitempty"`
-	GalleryImages   []string             `json:"gallery_images,omitempty"`
-	SaleStart       *time.Time           `json:"sale_start,omitempty"`
-	SaleEnd         *time.Time           `json:"sale_end,omitempty"`
-	TicketTiers     []TicketTierRequest  `json:"ticket_tiers,omitempty"`
-	EnableMomo      *bool                `json:"enable_momo,omitempty"`
-	EnablePaystack  *bool                `json:"enable_paystack,omitempty"`
-	HasLivestream   *bool                `json:"has_livestream,omitempty"`
-	LivestreamURL   *string              `json:"livestream_url,omitempty"`
-	SeatingChartURL *string              `json:"seating_chart_url,omitempty"`
+	OrganizerID uuid.UUID            `json:"organizer_id" validate:"required"`
+	TourID      *uuid.UUID           `json:"tour_id,omitempty"`
+	Name        string               `json:"name" validate:"required"`
+	Slug        string               `json:"slug"`             // Auto-generated from Name if omitted
+	Status      entities.EventStatus `json:"status,omitempty"` // e.g. "published", "on_sale"; defaults to "draft"
+	// CreatedByRole is set server-side only (never bound from client JSON) — the admin
+	// handler leaves it empty (defaults to "admin" in NewEvent), the organizer handler
+	// sets it to "organizer".
+	CreatedByRole   string              `json:"-"`
+	Description     *string             `json:"description,omitempty"`
+	EventDate       time.Time           `json:"event_date" validate:"required"`
+	DoorsOpen       *time.Time          `json:"doors_open,omitempty"`
+	VenueName       string              `json:"venue_name" validate:"required"`
+	VenueAddress    string              `json:"venue_address" validate:"required"`
+	VenueCity       string              `json:"venue_city" validate:"required"`
+	VenueState      *string             `json:"venue_state,omitempty"`
+	VenueCountry    string              `json:"venue_country" validate:"required"`
+	VenueCapacity   *int                `json:"venue_capacity,omitempty"`
+	VenueLatitude   *float64            `json:"venue_latitude,omitempty"`
+	VenueLongitude  *float64            `json:"venue_longitude,omitempty"`
+	EventImageURL   *string             `json:"event_image_url,omitempty"`
+	ThumbnailURL    *string             `json:"thumbnail_url,omitempty"`
+	PromoVideoURL   *string             `json:"promo_video_url,omitempty"`
+	GalleryImages   []string            `json:"gallery_images,omitempty"`
+	SaleStart       *time.Time          `json:"sale_start,omitempty"`
+	SaleEnd         *time.Time          `json:"sale_end,omitempty"`
+	TicketTiers     []TicketTierRequest `json:"ticket_tiers,omitempty"`
+	EnableMomo      *bool               `json:"enable_momo,omitempty"`
+	EnablePaystack  *bool               `json:"enable_paystack,omitempty"`
+	HasLivestream   *bool               `json:"has_livestream,omitempty"`
+	LivestreamURL   *string             `json:"livestream_url,omitempty"`
+	SeatingChartURL *string             `json:"seating_chart_url,omitempty"`
 }
 
 // CreateEventResponse represents the response from event creation
@@ -161,6 +165,9 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 		req.VenueCity,
 		req.VenueCountry,
 	)
+	if req.CreatedByRole != "" {
+		event.CreatedByRole = req.CreatedByRole
+	}
 
 	// Set optional fields
 	// TourID removed from schema

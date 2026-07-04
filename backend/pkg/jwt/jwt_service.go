@@ -12,9 +12,10 @@ import (
 // a user token cannot be replayed as an admin token even if the same secret is used.
 // Fix #6: JWT audience separation.
 const (
-	AudienceUser    = "uduxpass:user"
-	AudienceAdmin   = "uduxpass:admin"
-	AudienceScanner = "uduxpass:scanner"
+	AudienceUser      = "uduxpass:user"
+	AudienceAdmin     = "uduxpass:admin"
+	AudienceScanner   = "uduxpass:scanner"
+	AudienceOrganizer = "uduxpass:organizer"
 )
 
 // Service interface defines JWT operations
@@ -33,19 +34,19 @@ type Service interface {
 
 // JWTService implements the Service interface
 type JWTService struct {
-	secretKey        []byte
-	accessTokenTTL   time.Duration
-	refreshTokenTTL  time.Duration
-	issuer           string
-	audience         string // expected audience claim for this service instance
+	secretKey       []byte
+	accessTokenTTL  time.Duration
+	refreshTokenTTL time.Duration
+	issuer          string
+	audience        string // expected audience claim for this service instance
 }
 
 // Claims represents JWT claims with all required fields
 type Claims struct {
-	UserID     string `json:"user_id"`     // Changed to string to match middleware expectations
+	UserID     string `json:"user_id"` // Changed to string to match middleware expectations
 	Role       string `json:"role"`
-	Type       string `json:"type"`        // "access" or "refresh"
-	Identifier string `json:"identifier"`  // Added missing field
+	Type       string `json:"type"`       // "access" or "refresh"
+	Identifier string `json:"identifier"` // Added missing field
 	jwt.RegisteredClaims
 }
 
@@ -206,4 +207,3 @@ func (j *JWTService) GetRoleFromToken(tokenString string) (string, error) {
 func (j *JWTService) AccessTokenTTL() time.Duration {
 	return j.accessTokenTTL
 }
-
