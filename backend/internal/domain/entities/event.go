@@ -42,20 +42,24 @@ type Event struct {
 	// CreatedByRole records whether this event was created via the admin console or the
 	// organizer self-service portal ("admin" | "organizer"). Plain string column (not an
 	// enum) — see migration 045. Drives the "Organizer submission" badge/filter in admin.
-	CreatedByRole   string     `json:"created_by_role" db:"created_by_role"`
-	SaleStart       *time.Time `json:"sale_start,omitempty" db:"sale_start"`
-	SaleEnd         *time.Time `json:"sale_end,omitempty" db:"sale_end"`
-	Settings        JSONB      `json:"settings" db:"settings"`
-	EnableMomo      bool       `json:"enable_momo" db:"enable_momo"`
-	EnablePaystack  bool       `json:"enable_paystack" db:"enable_paystack"`
-	HasLivestream   bool       `json:"has_livestream" db:"has_livestream"`
-	LivestreamURL   *string    `json:"livestream_url,omitempty" db:"livestream_url"`
-	SeatingChartURL *string    `json:"seating_chart_url,omitempty" db:"seating_chart_url"`
-	CreatedAt       time.Time  `json:"created_at" db:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at" db:"updated_at"`
-	IsActive        bool       `json:"is_active" db:"is_active"`
-	MinPrice        *float64   `json:"min_price,omitempty" db:"min_price"`
-	MaxPrice        *float64   `json:"max_price,omitempty" db:"max_price"`
+	CreatedByRole string `json:"created_by_role" db:"created_by_role"`
+	// SubmittedForReviewAt is set when an organizer explicitly submits this event for
+	// admin review (nil until then). Admin's own events never set this — it's part of
+	// the organizer-portal two-stage submit flow, not a general workflow gate.
+	SubmittedForReviewAt *time.Time `json:"submitted_for_review_at,omitempty" db:"submitted_for_review_at"`
+	SaleStart            *time.Time `json:"sale_start,omitempty" db:"sale_start"`
+	SaleEnd              *time.Time `json:"sale_end,omitempty" db:"sale_end"`
+	Settings             JSONB      `json:"settings" db:"settings"`
+	EnableMomo           bool       `json:"enable_momo" db:"enable_momo"`
+	EnablePaystack       bool       `json:"enable_paystack" db:"enable_paystack"`
+	HasLivestream        bool       `json:"has_livestream" db:"has_livestream"`
+	LivestreamURL        *string    `json:"livestream_url,omitempty" db:"livestream_url"`
+	SeatingChartURL      *string    `json:"seating_chart_url,omitempty" db:"seating_chart_url"`
+	CreatedAt            time.Time  `json:"created_at" db:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at" db:"updated_at"`
+	IsActive             bool       `json:"is_active" db:"is_active"`
+	MinPrice             *float64   `json:"min_price,omitempty" db:"min_price"`
+	MaxPrice             *float64   `json:"max_price,omitempty" db:"max_price"`
 
 	// Relations
 	Organizer   *Organizer   `json:"organizer,omitempty"`
@@ -110,9 +114,32 @@ func (e *Event) IsOnSale() bool {
 	return true
 }
 
-// CanBeEdited checks if the event can be edited
+// CanBeEdited checks if the event can be edited. Organizer-submitted events lock as
+// soon as they're submitted for review — not just once admin publishes — so admin
+// isn't reviewing a moving target; admin's own edits never go through this check.
 func (e *Event) CanBeEdited() bool {
-	return e.Status == EventStatusDraft
+	return e.Status == EventStatusDraft && e.SubmittedForReviewAt == nil
+}
+
+// IsSubmittedForReview reports whether an organizer has submitted this event for
+// admin review (as opposed to still being worked on in draft).
+func (e *Event) IsSubmittedForReview() bool {
+	return e.SubmittedForReviewAt != nil
+}
+
+// SubmitForReview marks a draft event as ready for admin review. Only the organizer
+// portal calls this — admin-created events are already visible to admin by definition.
+func (e *Event) SubmitForReview() error {
+	if e.Status != EventStatusDraft {
+		return NewBusinessRuleError("business_rule", "only draft events can be submitted for review", nil)
+	}
+	if e.SubmittedForReviewAt != nil {
+		return NewBusinessRuleError("business_rule", "event has already been submitted for review", nil)
+	}
+	now := time.Now()
+	e.SubmittedForReviewAt = &now
+	e.UpdatedAt = now
+	return nil
 }
 
 // Publish changes the event status to published

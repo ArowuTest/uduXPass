@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
+	"github.com/uduxpass/backend/internal/domain/services"
 	"github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/internal/usecases/events"
 	"github.com/uduxpass/backend/pkg/ttlcache"
@@ -35,6 +38,7 @@ type AdminHandlerExtended struct {
 	tourRepo          repositories.TourRepository
 	analyticsRepo     repositories.AnalyticsRepository
 	settingsRepo      repositories.SystemSettingsRepository
+	emailService      services.EmailService
 	// dashboardCache holds the last assembled dashboard payload for up to 15 seconds.
 	// This eliminates 3 DB round-trips on repeated admin dashboard loads.
 	dashboardCache *ttlcache.Cache
@@ -56,6 +60,7 @@ func NewAdminHandlerExtended(
 	tourRepo repositories.TourRepository,
 	analyticsRepo repositories.AnalyticsRepository,
 	settingsRepo repositories.SystemSettingsRepository,
+	emailService services.EmailService,
 ) *AdminHandlerExtended {
 	return &AdminHandlerExtended{
 		adminAuthService:  adminAuthService,
@@ -72,6 +77,7 @@ func NewAdminHandlerExtended(
 		tourRepo:          tourRepo,
 		analyticsRepo:     analyticsRepo,
 		settingsRepo:      settingsRepo,
+		emailService:      emailService,
 		dashboardCache:    ttlcache.New(15 * time.Second),
 	}
 }
@@ -173,6 +179,12 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 	if createdByRole := c.Query("created_by_role"); createdByRole != "" {
 		filter.CreatedByRole = createdByRole
 	}
+	// "true" | "false" — gates the two-stage organizer submit flow: only genuinely
+	// submitted events should be treated as the admin's actionable review queue.
+	if submitted := c.Query("submitted_for_review"); submitted != "" {
+		val := submitted == "true"
+		filter.SubmittedForReview = &val
+	}
 	if from := c.Query("event_date_from"); from != "" {
 		if t, err := time.Parse("2006-01-02", from); err == nil {
 			filter.EventDateFrom = &t
@@ -198,27 +210,28 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 
 	// Build enriched event list
 	type adminEventItem struct {
-		ID            interface{} `json:"id"`
-		OrganizerID   interface{} `json:"organizer_id,omitempty"`
-		Name          string      `json:"name"`
-		Slug          string      `json:"slug"`
-		Description   interface{} `json:"description,omitempty"`
-		EventDate     interface{} `json:"event_date"`
-		VenueName     string      `json:"venue_name"`
-		VenueCity     string      `json:"venue_city"`
-		VenueState    interface{} `json:"venue_state,omitempty"`
-		VenueCountry  interface{} `json:"venue_country,omitempty"`
-		VenueCapacity interface{} `json:"venue_capacity,omitempty"`
-		EventImageURL interface{} `json:"event_image_url,omitempty"`
-		Status        interface{} `json:"status"`
-		CreatedByRole string      `json:"created_by_role"`
-		SaleStart     interface{} `json:"sale_start,omitempty"`
-		SaleEnd       interface{} `json:"sale_end,omitempty"`
-		CreatedAt     interface{} `json:"created_at"`
-		UpdatedAt     interface{} `json:"updated_at"`
-		TicketsSold   int         `json:"ticketsSold"`
-		Revenue       float64     `json:"revenue"`
-		Capacity      int         `json:"capacity"`
+		ID                   interface{} `json:"id"`
+		OrganizerID          interface{} `json:"organizer_id,omitempty"`
+		Name                 string      `json:"name"`
+		Slug                 string      `json:"slug"`
+		Description          interface{} `json:"description,omitempty"`
+		EventDate            interface{} `json:"event_date"`
+		VenueName            string      `json:"venue_name"`
+		VenueCity            string      `json:"venue_city"`
+		VenueState           interface{} `json:"venue_state,omitempty"`
+		VenueCountry         interface{} `json:"venue_country,omitempty"`
+		VenueCapacity        interface{} `json:"venue_capacity,omitempty"`
+		EventImageURL        interface{} `json:"event_image_url,omitempty"`
+		Status               interface{} `json:"status"`
+		CreatedByRole        string      `json:"created_by_role"`
+		SubmittedForReviewAt interface{} `json:"submitted_for_review_at,omitempty"`
+		SaleStart            interface{} `json:"sale_start,omitempty"`
+		SaleEnd              interface{} `json:"sale_end,omitempty"`
+		CreatedAt            interface{} `json:"created_at"`
+		UpdatedAt            interface{} `json:"updated_at"`
+		TicketsSold          int         `json:"ticketsSold"`
+		Revenue              float64     `json:"revenue"`
+		Capacity             int         `json:"capacity"`
 	}
 
 	enrichedEvents := make([]adminEventItem, 0, len(eventList))
@@ -229,27 +242,28 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 			cap = *ev.VenueCapacity
 		}
 		enrichedEvents = append(enrichedEvents, adminEventItem{
-			ID:            ev.ID,
-			OrganizerID:   ev.OrganizerID,
-			Name:          ev.Name,
-			Slug:          ev.Slug,
-			Description:   ev.Description,
-			EventDate:     ev.EventDate,
-			VenueName:     ev.VenueName,
-			VenueCity:     ev.VenueCity,
-			VenueState:    ev.VenueState,
-			VenueCountry:  ev.VenueCountry,
-			VenueCapacity: ev.VenueCapacity,
-			EventImageURL: ev.EventImageURL,
-			Status:        ev.Status,
-			CreatedByRole: ev.CreatedByRole,
-			SaleStart:     ev.SaleStart,
-			SaleEnd:       ev.SaleEnd,
-			CreatedAt:     ev.CreatedAt,
-			UpdatedAt:     ev.UpdatedAt,
-			TicketsSold:   row.TicketsSold,
-			Revenue:       row.Revenue,
-			Capacity:      cap,
+			ID:                   ev.ID,
+			OrganizerID:          ev.OrganizerID,
+			Name:                 ev.Name,
+			Slug:                 ev.Slug,
+			Description:          ev.Description,
+			EventDate:            ev.EventDate,
+			VenueName:            ev.VenueName,
+			VenueCity:            ev.VenueCity,
+			VenueState:           ev.VenueState,
+			VenueCountry:         ev.VenueCountry,
+			VenueCapacity:        ev.VenueCapacity,
+			EventImageURL:        ev.EventImageURL,
+			Status:               ev.Status,
+			CreatedByRole:        ev.CreatedByRole,
+			SubmittedForReviewAt: ev.SubmittedForReviewAt,
+			SaleStart:            ev.SaleStart,
+			SaleEnd:              ev.SaleEnd,
+			CreatedAt:            ev.CreatedAt,
+			UpdatedAt:            ev.UpdatedAt,
+			TicketsSold:          row.TicketsSold,
+			Revenue:              row.Revenue,
+			Capacity:             cap,
 		})
 	}
 
@@ -1679,6 +1693,13 @@ func (h *AdminHandlerExtended) CreateOrganizer(c *gin.Context) {
 	if err := h.organizerUserRepo.Create(ctx, ou); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Organizer created, but failed to create its login account"})
 		return
+	}
+
+	if h.emailService != nil {
+		loginURL := fmt.Sprintf("%s/organizer/login", strings.TrimRight(os.Getenv("FRONTEND_URL"), "/"))
+		if err := h.emailService.SendOrganizerWelcomeEmail(ctx, ou.Email, contactName, org.Name, loginURL); err != nil {
+			log.Printf("failed to send organizer welcome email to %s: %v", ou.Email, err)
+		}
 	}
 
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": gin.H{"organizer": org, "login": gin.H{"email": ou.Email}}})

@@ -3,6 +3,8 @@ package events
 import (
 	"context"
 	"fmt"
+	"log"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
+	"github.com/uduxpass/backend/internal/domain/services"
 )
 
 // generateSlug creates a URL-safe slug from a name string.
@@ -31,6 +34,7 @@ type EventService struct {
 	organizerRepo  repositories.OrganizerRepository
 	ticketTierRepo repositories.TicketTierRepository
 	unitOfWork     repositories.UnitOfWork
+	emailService   services.EmailService
 }
 
 // NewEventService creates a new event service
@@ -40,6 +44,7 @@ func NewEventService(
 	organizerRepo repositories.OrganizerRepository,
 	ticketTierRepo repositories.TicketTierRepository,
 	unitOfWork repositories.UnitOfWork,
+	emailService services.EmailService,
 ) *EventService {
 	return &EventService{
 		eventRepo:      eventRepo,
@@ -47,6 +52,7 @@ func NewEventService(
 		organizerRepo:  organizerRepo,
 		ticketTierRepo: ticketTierRepo,
 		unitOfWork:     unitOfWork,
+		emailService:   emailService,
 	}
 }
 
@@ -460,6 +466,17 @@ func (s *EventService) PublishEvent(ctx context.Context, req *PublishEventReques
 	// Update event
 	if err := s.eventRepo.Update(ctx, event); err != nil {
 		return nil, fmt.Errorf("failed to update event: %w", err)
+	}
+
+	// Best-effort notification — an organizer-submitted event going live is the
+	// moment they've been waiting for since submit. Never fails the publish call.
+	if s.emailService != nil && event.CreatedByRole == "organizer" && event.OrganizerID != nil {
+		if org, orgErr := s.organizerRepo.GetByID(ctx, *event.OrganizerID); orgErr == nil && org.Email != "" {
+			eventURL := fmt.Sprintf("%s/events/%s", strings.TrimRight(os.Getenv("FRONTEND_URL"), "/"), event.Slug)
+			if err := s.emailService.SendEventPublishedEmail(ctx, org.Email, org.Name, event.Name, eventURL); err != nil {
+				log.Printf("failed to send event-published email for event %s: %v", event.ID, err)
+			}
+		}
 	}
 
 	return &PublishEventResponse{

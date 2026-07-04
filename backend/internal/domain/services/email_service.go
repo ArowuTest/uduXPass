@@ -30,4 +30,13 @@ type EmailService interface {
 	// SendSecurityAlert notifies a previously-trusted contact that a sensitive
 	// account change occurred, so a legitimate owner can react to a takeover attempt.
 	SendSecurityAlert(ctx context.Context, to, subject, message string) error
+
+	// SendOrganizerWelcomeEmail notifies a newly created organizer-portal login of
+	// their account. Deliberately does NOT include the password — the admin who set
+	// it communicates that out-of-band, same as today's manual process.
+	SendOrganizerWelcomeEmail(ctx context.Context, to, contactName, organizerName, loginURL string) error
+
+	// SendEventPublishedEmail notifies an organizer that their submitted event has
+	// been reviewed and published by an admin.
+	SendEventPublishedEmail(ctx context.Context, to, contactName, eventName, eventURL string) error
 }

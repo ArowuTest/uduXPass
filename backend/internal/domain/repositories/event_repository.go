@@ -79,6 +79,10 @@ type EventFilter struct {
 	// CreatedByRole filters to events created via a specific surface ("admin" | "organizer").
 	// Powers the admin "Organizer Drafts" review tab.
 	CreatedByRole string
+	// SubmittedForReview filters on whether an organizer has explicitly submitted the
+	// event for review (nil = don't filter). Combined with CreatedByRole="organizer" it
+	// is what actually gates admin's "Organizer Drafts" queue (two-stage submit).
+	SubmittedForReview *bool
 
 	// Date filtering
 	EventDateFrom *time.Time

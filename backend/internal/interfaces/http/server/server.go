@@ -166,6 +166,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Organizers(),
 		dbManager.TicketTiers(),
 		dbManager.UnitOfWork(),
+		emailService,
 	)
 
 	orderService := orders.NewOrderService(
@@ -268,6 +269,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Tours(),
 		dbManager.Analytics(),
 		dbManager.SystemSettings(),
+		emailService,
 	)
 	scannerHandler := handlers.NewScannerHandler(
 		scannerAuthService,
@@ -646,6 +648,7 @@ func (s *Server) setupRoutes() {
 					organizerGated.POST("/events", s.organizerHandler.CreateEvent)
 					organizerGated.GET("/events/:id", s.organizerHandler.GetEvent)
 					organizerGated.PATCH("/events/:id", s.organizerHandler.UpdateEvent)
+					organizerGated.POST("/events/:id/submit", s.organizerHandler.SubmitEventForReview)
 
 					organizerGated.GET("/events/:id/ticket-tiers", s.organizerHandler.ListTicketTiers)
 					organizerGated.POST("/events/:id/ticket-tiers", s.organizerHandler.CreateTicketTier)

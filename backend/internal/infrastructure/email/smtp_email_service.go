@@ -231,6 +231,50 @@ func (s *SMTPEmailService) SendSecurityAlert(ctx context.Context, to, subject, m
 	return s.sendEmail(to, subject, body)
 }
 
+// SendOrganizerWelcomeEmail notifies a newly created organizer-portal login. Best-effort,
+// same fallback pattern as SendVerificationCode/SendSecurityAlert: never blocks the
+// calling flow, just logs when SMTP isn't configured.
+func (s *SMTPEmailService) SendOrganizerWelcomeEmail(ctx context.Context, to, contactName, organizerName, loginURL string) error {
+	subject := "Your uduXPass Organizer account is ready"
+	body := fmt.Sprintf(`<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111827">`+
+		`<h2 style="margin:0 0 12px">Welcome to uduXPass, %s</h2>`+
+		`<p style="margin:0 0 16px;color:#4b5563">An organizer portal account has been created for <strong>%s</strong> with the login email <strong>%s</strong>.</p>`+
+		`<p style="margin:0 0 16px;color:#4b5563">Your uduXPass contact will share your initial password separately. You'll be asked to choose a new one the first time you sign in.</p>`+
+		`<a href="%s" style="display:inline-block;background:#F59E0B;color:#0f1729;font-weight:700;text-decoration:none;padding:12px 20px;border-radius:10px">Sign in to the Organizer Portal</a>`+
+		`<p style="margin:16px 0 0;color:#6b7280;font-size:13px">If you weren't expecting this, contact support@uduxpass.com.</p>`+
+		`</div>`, html.EscapeString(contactName), html.EscapeString(organizerName), html.EscapeString(to), loginURL)
+
+	configured, err := s.validateSendConfig(to)
+	if err != nil {
+		return err
+	}
+	if !configured {
+		log.Printf("[EMAIL-ORGANIZER-WELCOME-FALLBACK] to=%s organizer=%s (SMTP not configured)", to, organizerName)
+		return nil
+	}
+	return s.sendEmail(to, subject, body)
+}
+
+// SendEventPublishedEmail notifies an organizer that their submitted event is now live.
+func (s *SMTPEmailService) SendEventPublishedEmail(ctx context.Context, to, contactName, eventName, eventURL string) error {
+	subject := fmt.Sprintf("Your event \"%s\" is now live", eventName)
+	body := fmt.Sprintf(`<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111827">`+
+		`<h2 style="margin:0 0 12px">Good news, %s!</h2>`+
+		`<p style="margin:0 0 16px;color:#4b5563">A uduXPass admin has reviewed and published <strong>%s</strong> — it's now visible to buyers.</p>`+
+		`<a href="%s" style="display:inline-block;background:#F59E0B;color:#0f1729;font-weight:700;text-decoration:none;padding:12px 20px;border-radius:10px">View your event</a>`+
+		`</div>`, html.EscapeString(contactName), html.EscapeString(eventName), eventURL)
+
+	configured, err := s.validateSendConfig(to)
+	if err != nil {
+		return err
+	}
+	if !configured {
+		log.Printf("[EMAIL-EVENT-PUBLISHED-FALLBACK] to=%s event=%s (SMTP not configured)", to, eventName)
+		return nil
+	}
+	return s.sendEmail(to, subject, body)
+}
+
 // sendEmail sends an email using SMTP
 func (s *SMTPEmailService) sendEmail(to, subject, body string) error {
 	configured, err := s.validateSendConfig(to)

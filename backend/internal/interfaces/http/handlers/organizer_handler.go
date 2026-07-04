@@ -412,6 +412,36 @@ func (h *OrganizerHandler) UpdateEvent(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": event})
 }
 
+// SubmitEventForReview marks a draft event as ready for admin review. Before this call,
+// the event is fully invisible to admin's "Organizer Drafts" queue (two-stage submit) —
+// the organizer can keep editing freely. Requires at least one ticket tier, since a
+// buyer-facing event with nothing to sell isn't actually ready.
+func (h *OrganizerHandler) SubmitEventForReview(c *gin.Context) {
+	event, ok := h.loadOwnEvent(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	tiers, err := h.ticketTierRepo.GetByEvent(ctx, event.ID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check ticket tiers"})
+		return
+	}
+	if len(tiers) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Add at least one ticket tier before submitting for review"})
+		return
+	}
+	if err := event.SubmitForReview(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.eventRepo.Update(ctx, event); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to submit event for review"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": event})
+}
+
 // ── Ticket tiers ─────────────────────────────────────────────────────────────
 
 func (h *OrganizerHandler) ListTicketTiers(c *gin.Context) {
