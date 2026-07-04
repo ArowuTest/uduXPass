@@ -7,7 +7,7 @@
 import { useState, useEffect } from "react";
 import {
   Building, Search, RefreshCw, Mail, Globe, CheckCircle, XCircle, Calendar,
-  Plus, Edit2, KeyRound, Power, X,
+  Plus, Edit2, KeyRound, Power, X, Eye, EyeOff,
 } from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
 import { Button, Input, ErrorMessage } from "@/components/ui";
@@ -39,9 +39,13 @@ export default function AdminOrganizersPage() {
   const [modalLoading, setModalLoading] = useState(false);
   const [modalError, setModalError] = useState("");
 
-  const [createForm, setCreateForm] = useState({ name: "", slug: "", email: "", password: "" });
+  const [createForm, setCreateForm] = useState({ name: "", slug: "", email: "", password: "", confirmPassword: "", phone: "", website: "", description: "" });
   const [editForm, setEditForm] = useState({ name: "", email: "", phone: "", website: "", description: "" });
   const [newPw, setNewPw] = useState("");
+  const [confirmNewPw, setConfirmNewPw] = useState("");
+  const [showCreatePw, setShowCreatePw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
+  const [showResetPw, setShowResetPw] = useState(false);
 
   const fetchOrganizers = async () => {
     setLoading(true); setError(null);
@@ -73,11 +77,12 @@ export default function AdminOrganizersPage() {
     setModalError("");
     setSelected(org ?? null);
     if (type === "create") {
-      setCreateForm({ name: "", slug: "", email: "", password: "" });
+      setCreateForm({ name: "", slug: "", email: "", password: "", confirmPassword: "", phone: "", website: "", description: "" });
+      setShowCreatePw(false); setShowConfirmPw(false);
     } else if (type === "edit" && org) {
       setEditForm({ name: org.name, email: org.email, phone: org.phone || "", website: org.website || "", description: org.description || "" });
     } else if (type === "reset-pw") {
-      setNewPw("");
+      setNewPw(""); setConfirmNewPw(""); setShowResetPw(false);
     }
     setModal(type);
   };
@@ -91,10 +96,15 @@ export default function AdminOrganizersPage() {
       setModalError("Name, slug, email and a password (min 8 chars) are required");
       return;
     }
+    if (createForm.password !== createForm.confirmPassword) {
+      setModalError("Passwords do not match");
+      return;
+    }
     setModalLoading(true);
     try {
+      const { confirmPassword: _confirmPassword, ...payload } = createForm;
       const res = await adminFetch("/api/v1/admin/organizers", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(createForm),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       if (res.ok) {
         toast.success(`Organizer "${createForm.name}" created`);
@@ -125,6 +135,7 @@ export default function AdminOrganizersPage() {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected || newPw.length < 8) { setModalError("Password must be at least 8 characters"); return; }
+    if (newPw !== confirmNewPw) { setModalError("Passwords do not match"); return; }
     setModalLoading(true);
     try {
       const res = await adminFetch(`/api/v1/admin/organizers/${selected.id}/reset-password`, {
@@ -278,10 +289,33 @@ export default function AdminOrganizersPage() {
                 <form onSubmit={handleCreate} className="space-y-3">
                   <Input label="Organizer / Brand Name" value={createForm.name}
                     onChange={e => setCreateForm(f => ({ ...f, name: e.target.value, slug: f.slug || slugify(e.target.value) }))} required />
-                  <Input label="Slug" value={createForm.slug} onChange={e => setCreateForm(f => ({ ...f, slug: slugify(e.target.value) }))} required />
-                  <Input label="Login Email" type="email" value={createForm.email} onChange={e => setCreateForm(f => ({ ...f, email: e.target.value }))} required />
-                  <Input label="Initial Password" type="password" value={createForm.password} placeholder="Min 8 characters"
-                    onChange={e => setCreateForm(f => ({ ...f, password: e.target.value }))} required />
+                  <Input label="Web Address ID (Slug)" hint="A unique, URL-safe identifier for this organizer — auto-filled from the name above. Only change it if you have a specific reason to."
+                    value={createForm.slug} onChange={e => setCreateForm(f => ({ ...f, slug: slugify(e.target.value) }))} required />
+                  <Input label="Login Email" type="email" value={createForm.email} hint="Also used as the organizer's public contact email — this can be changed separately later."
+                    onChange={e => setCreateForm(f => ({ ...f, email: e.target.value }))} required />
+                  <Input label="Initial Password" type={showCreatePw ? "text" : "password"} value={createForm.password} placeholder="Min 8 characters"
+                    onChange={e => setCreateForm(f => ({ ...f, password: e.target.value }))} required
+                    rightIcon={
+                      <button type="button" tabIndex={-1} onClick={() => setShowCreatePw(v => !v)} aria-label={showCreatePw ? "Hide password" : "Show password"}>
+                        {showCreatePw ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    } />
+                  <Input label="Confirm Password" type={showConfirmPw ? "text" : "password"} value={createForm.confirmPassword} placeholder="Re-enter the password above"
+                    onChange={e => setCreateForm(f => ({ ...f, confirmPassword: e.target.value }))} required
+                    rightIcon={
+                      <button type="button" tabIndex={-1} onClick={() => setShowConfirmPw(v => !v)} aria-label={showConfirmPw ? "Hide password" : "Show password"}>
+                        {showConfirmPw ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    } />
+                  <div className="pt-1 border-t" style={{ borderColor: "rgba(255,255,255,0.07)" }}>
+                    <p className="text-xs font-semibold pt-3 pb-1" style={{ color: "#94a3b8" }}>Brand details (optional — can be added now or later)</p>
+                  </div>
+                  <Input label="Phone" value={createForm.phone} placeholder="e.g. +234 801 234 5678"
+                    onChange={e => setCreateForm(f => ({ ...f, phone: e.target.value }))} />
+                  <Input label="Website" value={createForm.website} placeholder="https://…"
+                    onChange={e => setCreateForm(f => ({ ...f, website: e.target.value }))} />
+                  <Input label="Description" value={createForm.description} placeholder="Short blurb shown on their public organizer profile"
+                    onChange={e => setCreateForm(f => ({ ...f, description: e.target.value }))} />
                   {modalError && <ErrorMessage message={modalError} />}
                   <div className="flex gap-2 pt-2">
                     <Button type="button" variant="outline" className="flex-1" onClick={closeModal}>Cancel</Button>
@@ -322,8 +356,15 @@ export default function AdminOrganizersPage() {
                   They&apos;ll need to use this next time and will be asked to change it.
                 </p>
                 <form onSubmit={handleResetPassword} className="space-y-3">
-                  <Input label="New Password" type="password" value={newPw} placeholder="Min 8 characters"
-                    onChange={e => setNewPw(e.target.value)} required />
+                  <Input label="New Password" type={showResetPw ? "text" : "password"} value={newPw} placeholder="Min 8 characters"
+                    onChange={e => setNewPw(e.target.value)} required
+                    rightIcon={
+                      <button type="button" tabIndex={-1} onClick={() => setShowResetPw(v => !v)} aria-label={showResetPw ? "Hide password" : "Show password"}>
+                        {showResetPw ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    } />
+                  <Input label="Confirm New Password" type={showResetPw ? "text" : "password"} value={confirmNewPw} placeholder="Re-enter the password above"
+                    onChange={e => setConfirmNewPw(e.target.value)} required />
                   {modalError && <ErrorMessage message={modalError} />}
                   <div className="flex gap-2 pt-2">
                     <Button type="button" variant="outline" className="flex-1" onClick={closeModal}>Cancel</Button>
