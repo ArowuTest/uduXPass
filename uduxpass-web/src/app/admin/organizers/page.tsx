@@ -274,7 +274,7 @@ export default function AdminOrganizersPage() {
       {modal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(0,0,0,0.7)" }}
           onClick={closeModal}>
-          <div className="w-full max-w-md rounded-2xl p-6 space-y-4" style={{ background: "#141e35", border: "1px solid rgba(255,255,255,0.1)" }}
+          <div className="w-full max-w-md rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto" style={{ background: "#141e35", border: "1px solid rgba(255,255,255,0.1)" }}
             onClick={e => e.stopPropagation()}>
 
             {modal === "create" && (
