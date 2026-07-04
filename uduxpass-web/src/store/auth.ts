@@ -13,17 +13,21 @@ interface AuthState {
   user:           User | null;
   adminToken:     string | null;   // admin sessions also memory-only
   scannerToken:   string | null;   // scanner sessions memory-only
+  organizerToken: string | null;   // organizer portal sessions also memory-only
 
   setAccessToken: (token: string) => void;
   setUser:        (user: User) => void;
   setAdminToken:  (token: string) => void;
   setScannerToken:(token: string) => void;
+  setOrganizerToken:(token: string) => void;
   clear:          () => void;
   clearAdmin:     () => void;
   clearScanner:   () => void;
+  clearOrganizer: () => void;
   isAuthenticated: () => boolean;
   isAdminAuth:    () => boolean;
   isScannerAuth:  () => boolean;
+  isOrganizerAuth: () => boolean;
   // convenience aliases used by auth pages
   setTokens:      (access: string, refresh?: string) => void;
   clearTokens:    () => void;
@@ -51,15 +55,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   // The request interceptor falls back to the access_token cookie for user API calls.)
   adminToken:   readCookie("admin_access_token"),
   scannerToken: null,
+  // Same rationale as adminToken above — hydrate from cookie so a hard refresh of
+  // /organizer/* doesn't bounce the organizer back to login before rehydration runs.
+  organizerToken: readCookie("organizer_access_token"),
 
   setAccessToken:  (token) => set({ accessToken: token }),
   setUser:         (user)  => set({ user }),
   setAdminToken:   (token) => set({ adminToken: token }),
   setScannerToken: (token) => set({ scannerToken: token }),
+  setOrganizerToken: (token) => set({ organizerToken: token }),
 
   clear: () => set({ accessToken: null, user: null }),
   clearAdmin:   () => set({ adminToken: null }),
   clearScanner: () => set({ scannerToken: null }),
+  clearOrganizer: () => set({ organizerToken: null }),
 
   // convenience aliases
   setTokens:   (access) => set({ accessToken: access }),
@@ -68,4 +77,5 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isAuthenticated: () => Boolean(get().accessToken),
   isAdminAuth:     () => Boolean(get().adminToken),
   isScannerAuth:   () => Boolean(get().scannerToken),
+  isOrganizerAuth: () => Boolean(get().organizerToken),
 }));

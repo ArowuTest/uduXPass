@@ -50,6 +50,7 @@ function cookieToken(name: string): string | null {
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const url = config.url ?? "";
   const isAdminRoute = url.startsWith("/admin/") || url === "/admin";
+  const isOrganizerRoute = url.startsWith("/organizer/") || url === "/organizer";
   if (isAdminRoute) {
     // Prefer the in-memory token; on a full page load / hard refresh the store is
     // empty, so fall back to the admin_access_token cookie (and backfill the store).
@@ -62,6 +63,17 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
     }
     if (adminToken) {
       config.headers.Authorization = `Bearer ${adminToken}`;
+    }
+  } else if (isOrganizerRoute) {
+    // Same pattern for the organizer portal — without this branch, /organizer/* calls
+    // would fall through to the buyer accessToken below and 401 immediately.
+    let organizerToken = useAuthStore.getState().organizerToken;
+    if (!organizerToken) {
+      organizerToken = cookieToken("organizer_access_token");
+      if (organizerToken) useAuthStore.getState().setOrganizerToken(organizerToken);
+    }
+    if (organizerToken) {
+      config.headers.Authorization = `Bearer ${organizerToken}`;
     }
   } else {
     // Same fallback for user routes so a refreshed user page authenticates immediately
@@ -122,12 +134,15 @@ api.interceptors.response.use(
       processQueue(null, refreshError);
       useAuthStore.getState().clear();
       if (typeof window !== "undefined") {
-        // Admin routes should redirect to admin login, not user login
+        // Admin/organizer routes should redirect to their own login, not user login
         const failedUrl = original?.url ?? "";
         const isAdminRoute = failedUrl.startsWith("/admin/") || failedUrl === "/admin";
+        const isOrganizerRoute = failedUrl.startsWith("/organizer/") || failedUrl === "/organizer";
         window.location.href = isAdminRoute
           ? "/admin/login?session=expired"
-          : "/auth/login?session=expired";
+          : isOrganizerRoute
+            ? "/organizer/login?session=expired"
+            : "/auth/login?session=expired";
       }
       return Promise.reject(refreshError);
     } finally {
@@ -338,6 +353,51 @@ export const adminApi = {
   // Bulk-allocate free tickets to a list of MSISDNs for a partner event.
   allocateCompTickets: (eventId: string, data: { ticket_tier_id: string; phone_numbers: string[]; note?: string }) =>
     api.post(`/admin/events/${eventId}/comp-tickets`, data),
+
+  // ── Organizer account management (create the brand record + first login) ──
+  createOrganizer: (data: { name: string; slug: string; email: string; password: string; contact_name?: string; phone?: string; website?: string; description?: string }) =>
+    api.post("/admin/organizers", data),
+  updateOrganizer: (id: string, data: Partial<{ name: string; email: string; phone: string; website: string; description: string }>) =>
+    api.patch(`/admin/organizers/${id}`, data),
+  updateOrganizerStatus: (id: string, is_active: boolean) =>
+    api.patch(`/admin/organizers/${id}/status`, { is_active }),
+  resetOrganizerPassword: (id: string, password: string) =>
+    api.post(`/admin/organizers/${id}/reset-password`, { password }),
+};
+
+/* ── Organizer self-service portal endpoints ───────────────────────────── */
+export const organizerApi = {
+  login: (email: string, password: string) =>
+    api.post("/organizer/auth/login", { email, password }),
+  refreshToken: (refresh_token: string) =>
+    api.post("/organizer/auth/refresh", { refresh_token }),
+  changePassword: (current_password: string, new_password: string) =>
+    api.post("/organizer/auth/change-password", { current_password, new_password }),
+  getProfile: () =>
+    api.get("/organizer/profile"),
+  getDashboard: () =>
+    api.get("/organizer/dashboard"),
+
+  getEvents: (params?: Record<string, string | number>) =>
+    api.get("/organizer/events", { params }),
+  getEvent: (id: string) =>
+    api.get(`/organizer/events/${id}`),
+  createEvent: (data: Record<string, unknown>) =>
+    api.post("/organizer/events", data),
+  updateEvent: (id: string, data: Record<string, unknown>) =>
+    api.patch(`/organizer/events/${id}`, data),
+
+  getEventTiers: (eventId: string) =>
+    api.get(`/organizer/events/${eventId}/ticket-tiers`),
+  createTicketTier: (eventId: string, data: Record<string, unknown>) =>
+    api.post(`/organizer/events/${eventId}/ticket-tiers`, data),
+  updateTicketTier: (eventId: string, tierId: string, data: Record<string, unknown>) =>
+    api.patch(`/organizer/events/${eventId}/ticket-tiers/${tierId}`, data),
+  deleteTicketTier: (eventId: string, tierId: string) =>
+    api.delete(`/organizer/events/${eventId}/ticket-tiers/${tierId}`),
+
+  getOrders: (params?: Record<string, string | number>) =>
+    api.get("/organizer/orders", { params }),
 };
 
 /* ── Scanner endpoints ──────────────────────────────────────────────────── */

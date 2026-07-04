@@ -22,10 +22,12 @@ import { NextRequest, NextResponse } from "next/server";
 
 // ── Route pattern constants ────────────────────────────────────────────────
 const ADMIN_ROUTES = /^\/admin(?!\/login)/;
+const ORGANIZER_ROUTES = /^\/organizer(?!\/login)/;
 const USER_ROUTES  = /^\/(dashboard|orders|tickets|checkout)(\/|$)/;
 
 // ── Cookie name constants ─────────────────────────────────────────────────
 const COOKIE_ADMIN = "admin_access_token";
+const COOKIE_ORGANIZER = "organizer_access_token";
 const COOKIE_USER  = "access_token";
 
 /** Rudimentary JWT shape check — three base64url segments separated by dots. */
@@ -45,6 +47,19 @@ export function middleware(request: NextRequest): NextResponse {
     const token = request.cookies.get(COOKIE_ADMIN)?.value ?? "";
     if (!token || !looksLikeJWT(token)) {
       const dest = new URL("/admin/login", request.url);
+      dest.searchParams.set("redirect", fullPath);
+      if (token && !looksLikeJWT(token)) {
+        dest.searchParams.set("reason", "invalid_token");
+      }
+      return addSecurityHeaders(NextResponse.redirect(dest));
+    }
+  }
+
+  // ── Organizer portal route guard ─────────────────────────────────────────
+  if (ORGANIZER_ROUTES.test(pathname)) {
+    const token = request.cookies.get(COOKIE_ORGANIZER)?.value ?? "";
+    if (!token || !looksLikeJWT(token)) {
+      const dest = new URL("/organizer/login", request.url);
       dest.searchParams.set("redirect", fullPath);
       if (token && !looksLikeJWT(token)) {
         dest.searchParams.set("reason", "invalid_token");
