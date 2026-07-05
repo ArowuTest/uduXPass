@@ -2,7 +2,7 @@
 # Simple, reliable single-stage build for Render free tier.
 # For local dev with hot-reload, use docker-compose.yml which targets 'development'.
 
-FROM golang:1.23-alpine
+FROM golang:1.25-alpine
 
 WORKDIR /app
 
