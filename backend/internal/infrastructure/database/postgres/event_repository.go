@@ -37,14 +37,14 @@ func (r *eventRepository) Create(ctx context.Context, event *entities.Event) err
 				id, organizer_id, category_id, name, slug, description,
 				event_date, doors_open, venue_name, venue_address,
 				venue_city, venue_state, venue_country, venue_capacity,
-				event_image_url, thumbnail_url, promo_video_url, gallery_images, status, created_by_role, submitted_for_review_at, sale_start, sale_end,
+				event_image_url, thumbnail_url, promo_video_url, gallery_images, status, created_by_role, submitted_for_review_at, event_end_date, sale_start, sale_end,
 				enable_momo, enable_paystack, livestream_url, seating_chart_url,
 				settings, is_active, created_at, updated_at
 			) VALUES (
 				:id, :organizer_id, :category_id, :name, :slug, :description,
 				:event_date, :doors_open, :venue_name, :venue_address,
 				:venue_city, :venue_state, :venue_country, :venue_capacity,
-				:event_image_url, :thumbnail_url, :promo_video_url, :gallery_images, :status, :created_by_role, :submitted_for_review_at, :sale_start, :sale_end,
+				:event_image_url, :thumbnail_url, :promo_video_url, :gallery_images, :status, :created_by_role, :submitted_for_review_at, :event_end_date, :sale_start, :sale_end,
 				:enable_momo, :enable_paystack, :livestream_url, :seating_chart_url,
 				:settings, :is_active, :created_at, :updated_at
 			)`
@@ -80,7 +80,7 @@ func (r *eventRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
-			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.created_by_role, e.submitted_for_review_at, e.sale_start, e.sale_end,
+			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.created_by_role, e.submitted_for_review_at, e.event_end_date, e.sale_start, e.sale_end,
 			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.id = $1 AND e.is_active = true`
@@ -102,7 +102,7 @@ func (r *eventRepository) GetBySlug(ctx context.Context, organizerID uuid.UUID, 
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
-			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end,
+			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.event_end_date, e.sale_start, e.sale_end,
 			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.organizer_id = $1 AND e.slug = $2 AND e.is_active = true`
@@ -127,7 +127,7 @@ func (r *eventRepository) GetBySlugAny(ctx context.Context, slug string) (*entit
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images,
-			   e.status, e.sale_start, e.sale_end,
+			   e.status, e.event_end_date, e.sale_start, e.sale_end,
 			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.slug = $1 AND e.is_active = true
@@ -222,7 +222,7 @@ func (r *eventRepository) List(ctx context.Context, filter repositories.EventFil
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
-			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.created_by_role, e.submitted_for_review_at, e.sale_start, e.sale_end,
+			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.created_by_role, e.submitted_for_review_at, e.event_end_date, e.sale_start, e.sale_end,
 			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e`
 
@@ -281,6 +281,25 @@ func (r *eventRepository) List(ctx context.Context, filter repositories.EventFil
 	return events, pagination, nil
 }
 
+// publicEventDateWindowClause builds the SQL fragment (and its args) that scopes
+// ListPublic to the "live" or "completed" date window, based on each event's
+// effective end date (event_end_date if set, else event_date). Shared between the
+// main query and the count query so both stay in sync — see PublicEventFilter.When.
+func publicEventDateWindowClause(filter repositories.PublicEventFilter, argIndex int) (string, []interface{}, int) {
+	if filter.When == "completed" {
+		clause := " AND COALESCE(e.event_end_date, e.event_date) < NOW()"
+		args := []interface{}{}
+		if filter.CompletedWindowStart != nil {
+			clause += fmt.Sprintf(" AND COALESCE(e.event_end_date, e.event_date) >= $%d", argIndex)
+			args = append(args, *filter.CompletedWindowStart)
+			argIndex++
+		}
+		return clause, args, argIndex
+	}
+	// Default ("live"): effective end hasn't passed yet.
+	return " AND COALESCE(e.event_end_date, e.event_date) >= NOW()", nil, argIndex
+}
+
 func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.PublicEventFilter) ([]*entities.Event, *repositories.PaginationResult, error) {
 	var events []*entities.Event
 
@@ -288,7 +307,7 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address, 
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
-			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.sale_start, e.sale_end,
+			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.event_end_date, e.sale_start, e.sale_end,
 			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active,
 			   (
 				   SELECT MIN(tt.price)
@@ -309,6 +328,10 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 
 	args := []interface{}{}
 	argIndex := 1
+
+	var dateWindowClause string
+	dateWindowClause, args, argIndex = publicEventDateWindowClause(filter, argIndex)
+	query += dateWindowClause
 
 	if filter.City != "" {
 		query += fmt.Sprintf(" AND e.venue_city ILIKE $%d", argIndex)
@@ -332,6 +355,10 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 	countQuery := "SELECT COUNT(*) FROM events e WHERE e.is_active = true AND e.status IN ('published', 'on_sale')"
 	countArgs := []interface{}{}
 	countArgIndex := 1
+
+	var countDateWindowClause string
+	countDateWindowClause, countArgs, countArgIndex = publicEventDateWindowClause(filter, countArgIndex)
+	countQuery += countDateWindowClause
 
 	if filter.City != "" {
 		countQuery += fmt.Sprintf(" AND e.venue_city ILIKE $%d", countArgIndex)
@@ -357,8 +384,13 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 		return nil, nil, fmt.Errorf("failed to count public events: %w", err)
 	}
 
-	// Add ordering and pagination
-	query += " ORDER BY e.event_date ASC"
+	// Add ordering and pagination — "completed" shows most-recently-ended first,
+	// "live" (default) shows soonest-upcoming first.
+	if filter.When == "completed" {
+		query += " ORDER BY e.event_date DESC"
+	} else {
+		query += " ORDER BY e.event_date ASC"
+	}
 
 	if filter.Limit > 0 {
 		query += fmt.Sprintf(" LIMIT $%d", len(args)+1)
@@ -428,6 +460,7 @@ func (r *eventRepository) Update(ctx context.Context, event *entities.Event) err
 			gallery_images = :gallery_images,
 			status = :status,
 			submitted_for_review_at = :submitted_for_review_at,
+			event_end_date = :event_end_date,
 			sale_start = :sale_start,
 			sale_end = :sale_end,
 			enable_momo = :enable_momo,

@@ -1268,6 +1268,19 @@ func (s *Server) handleGetEvents(c *gin.Context) {
 		City:   city,
 	}
 
+	// when=completed switches to the "ended, not yet archived" view — buyers can
+	// still see these events (read-only) but they no longer show in the default
+	// "live" listing. The archive cutoff is admin-configurable.
+	if c.Query("when") == "completed" {
+		req.When = "completed"
+		archiveDays := 30
+		if s.cfg != nil {
+			archiveDays = s.cfg.GetInt(ctx, "event_archive_after_days")
+		}
+		cutoff := time.Now().UTC().AddDate(0, 0, -archiveDays)
+		req.CompletedWindowStart = &cutoff
+	}
+
 	response, err := s.eventService.GetPublicEvents(ctx, req)
 	if err != nil {
 		log.Printf("[events] GetPublicEvents error: %v", err)
@@ -1308,6 +1321,19 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
 			return
 		}
+	}
+
+	// Archived events (ended long enough ago per the admin-configured window) are
+	// hidden from this public endpoint entirely — same 404 as a bad slug, no new
+	// error shape. Admin's own event-detail fetch is a separate authenticated
+	// endpoint and is untouched, so archived events stay fully visible there.
+	archiveDays := 30
+	if s.cfg != nil {
+		archiveDays = s.cfg.GetInt(ctx, "event_archive_after_days")
+	}
+	if time.Now().UTC().After(dbEvent.EffectiveEndDate().AddDate(0, 0, archiveDays)) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+		return
 	}
 
 	// Fetch active ticket tiers for this event

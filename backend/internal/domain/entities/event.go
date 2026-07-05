@@ -20,13 +20,17 @@ const (
 
 // Event represents an individual ticketed occasion
 type Event struct {
-	ID            uuid.UUID   `json:"id" db:"id"`
-	OrganizerID   *uuid.UUID  `json:"organizer_id,omitempty" db:"organizer_id"`
-	CategoryID    *uuid.UUID  `json:"category_id,omitempty" db:"category_id"`
-	Name          string      `json:"name" db:"name"`
-	Slug          string      `json:"slug" db:"slug"`
-	Description   *string     `json:"description,omitempty" db:"description"`
-	EventDate     time.Time   `json:"event_date" db:"event_date"`
+	ID          uuid.UUID  `json:"id" db:"id"`
+	OrganizerID *uuid.UUID `json:"organizer_id,omitempty" db:"organizer_id"`
+	CategoryID  *uuid.UUID `json:"category_id,omitempty" db:"category_id"`
+	Name        string     `json:"name" db:"name"`
+	Slug        string     `json:"slug" db:"slug"`
+	Description *string    `json:"description,omitempty" db:"description"`
+	EventDate   time.Time  `json:"event_date" db:"event_date"`
+	// EventEndDate is optional — set explicitly for multi-day events (e.g. a 3-day
+	// festival) so past-event/archival logic doesn't mistake day 1 ending for the
+	// whole event being over. When nil, EffectiveEndDate() falls back to EventDate.
+	EventEndDate  *time.Time  `json:"event_end_date,omitempty" db:"event_end_date"`
 	DoorsOpen     *time.Time  `json:"doors_open,omitempty" db:"doors_open"`
 	VenueName     string      `json:"venue_name" db:"venue_name"`
 	VenueAddress  string      `json:"venue_address" db:"venue_address"`
@@ -226,7 +230,22 @@ func (e *Event) Validate() error {
 		return NewValidationError("event_date", "event date cannot be in the past")
 	}
 
+	if e.EventEndDate != nil && e.EventEndDate.Before(e.EventDate) {
+		return NewValidationError("event_end_date", "event end date cannot be before the event start date")
+	}
+
 	return nil
+}
+
+// EffectiveEndDate returns EventEndDate when explicitly set (multi-day events), else
+// EventDate — the single-point occasion this event already behaves as today. Every
+// past-event/archival comparison should go through this method, never raw EventDate,
+// so a still-running multi-day event is never mistaken for one that's already over.
+func (e *Event) EffectiveEndDate() time.Time {
+	if e.EventEndDate != nil {
+		return *e.EventEndDate
+	}
+	return e.EventDate
 }
 
 // GetAvailableTickets returns the total number of available tickets

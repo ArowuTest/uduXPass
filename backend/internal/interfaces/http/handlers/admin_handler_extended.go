@@ -370,6 +370,7 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 		HasLivestream  *bool      `json:"has_livestream,omitempty"`
 		LivestreamURL  *string    `json:"livestream_url,omitempty"`
 		EventDate      *time.Time `json:"event_date,omitempty"`
+		EventEndDate   *time.Time `json:"event_end_date,omitempty"`
 		DoorsOpen      *time.Time `json:"doors_open,omitempty"`
 		SaleStart      *time.Time `json:"sale_start,omitempty"`
 		SaleEnd        *time.Time `json:"sale_end,omitempty"`
@@ -380,6 +381,9 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 	}
 	if req.EventDate != nil {
 		event.EventDate = *req.EventDate
+	}
+	if req.EventEndDate != nil {
+		event.EventEndDate = req.EventEndDate
 	}
 	if req.DoorsOpen != nil {
 		event.DoorsOpen = req.DoorsOpen

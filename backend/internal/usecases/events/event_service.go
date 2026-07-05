@@ -96,6 +96,7 @@ type CreateEventRequest struct {
 	CreatedByRole   string              `json:"-"`
 	Description     *string             `json:"description,omitempty"`
 	EventDate       time.Time           `json:"event_date" validate:"required"`
+	EventEndDate    *time.Time          `json:"event_end_date,omitempty"`
 	DoorsOpen       *time.Time          `json:"doors_open,omitempty"`
 	VenueName       string              `json:"venue_name" validate:"required"`
 	VenueAddress    string              `json:"venue_address" validate:"required"`
@@ -182,6 +183,9 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	// }
 	if req.Description != nil {
 		event.Description = req.Description
+	}
+	if req.EventEndDate != nil {
+		event.EventEndDate = req.EventEndDate
 	}
 	if req.DoorsOpen != nil {
 		event.DoorsOpen = req.DoorsOpen
@@ -346,6 +350,12 @@ type GetPublicEventsRequest struct {
 	Limit         int        `json:"limit"`
 	SortBy        string     `json:"sort_by"`
 	SortOrder     string     `json:"sort_order"`
+	// When selects the date-window: "" (default)=live, "completed"=ended but not
+	// yet archived. CompletedWindowStart is required alongside "completed" — the
+	// handler computes it from the event_archive_after_days config value (the
+	// service layer doesn't read config itself).
+	When                 string     `json:"-"`
+	CompletedWindowStart *time.Time `json:"-"`
 }
 
 // GetPublicEventsResponse represents the response from getting public events
@@ -363,15 +373,17 @@ func (s *EventService) GetPublicEvents(ctx context.Context, req *GetPublicEvents
 			SortBy:    req.SortBy,
 			SortOrder: repositories.SortOrder(req.SortOrder),
 		},
-		City:               req.City,
-		Country:            req.Country,
-		TourID:             req.TourID,
-		Search:             req.Search,
-		EventDateFrom:      req.EventDateFrom,
-		EventDateTo:        req.EventDateTo,
-		IncludeTour:        true,
-		IncludeTicketTiers: true,
-		IncludeMinMaxPrice: true,
+		City:                 req.City,
+		Country:              req.Country,
+		TourID:               req.TourID,
+		Search:               req.Search,
+		EventDateFrom:        req.EventDateFrom,
+		EventDateTo:          req.EventDateTo,
+		When:                 req.When,
+		CompletedWindowStart: req.CompletedWindowStart,
+		IncludeTour:          true,
+		IncludeTicketTiers:   true,
+		IncludeMinMaxPrice:   true,
 	}
 
 	// Validate filter

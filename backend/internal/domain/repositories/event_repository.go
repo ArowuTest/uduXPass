@@ -111,6 +111,20 @@ type PublicEventFilter struct {
 	EventDateFrom *time.Time
 	EventDateTo   *time.Time
 
+	// When selects which date-window of events to return, based on each event's
+	// EffectiveEndDate() (event_end_date if set, else event_date):
+	//   ""          (default) — "live": effective end hasn't passed yet.
+	//   "completed" — effective end has passed, but is still within the
+	//                 admin-configured archive window (CompletedWindowStart..now).
+	// Archived events (effective end older than CompletedWindowStart) are never
+	// returned by either value — that's the implicit third state.
+	When string
+	// CompletedWindowStart is the earliest effective-end timestamp still shown in
+	// the "completed" window (now - event_archive_after_days config value).
+	// Required when When == "completed"; computed by the caller (repositories
+	// don't read config themselves).
+	CompletedWindowStart *time.Time
+
 	// Include related data
 	IncludeTour        bool
 	IncludeTicketTiers bool

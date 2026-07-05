@@ -277,6 +277,7 @@ func (h *OrganizerHandler) CreateEvent(c *gin.Context) {
 		Name          string     `json:"name" binding:"required"`
 		Description   *string    `json:"description,omitempty"`
 		EventDate     time.Time  `json:"event_date" binding:"required"`
+		EventEndDate  *time.Time `json:"event_end_date,omitempty"`
 		DoorsOpen     *time.Time `json:"doors_open,omitempty"`
 		VenueName     string     `json:"venue_name" binding:"required"`
 		VenueAddress  string     `json:"venue_address" binding:"required"`
@@ -295,6 +296,7 @@ func (h *OrganizerHandler) CreateEvent(c *gin.Context) {
 	event := entities.NewEvent(organizerID, req.Name, "", req.EventDate, req.VenueName, req.VenueAddress, req.VenueCity, req.VenueCountry)
 	event.CreatedByRole = "organizer" // never trust client input for provenance
 	event.Description = req.Description
+	event.EventEndDate = req.EventEndDate
 	event.DoorsOpen = req.DoorsOpen
 	event.VenueState = req.VenueState
 	event.VenueCapacity = req.VenueCapacity
@@ -344,6 +346,7 @@ func (h *OrganizerHandler) UpdateEvent(c *gin.Context) {
 		Name          *string    `json:"name,omitempty"`
 		Description   *string    `json:"description,omitempty"`
 		EventDate     *time.Time `json:"event_date,omitempty"`
+		EventEndDate  *time.Time `json:"event_end_date,omitempty"`
 		DoorsOpen     *time.Time `json:"doors_open,omitempty"`
 		VenueName     *string    `json:"venue_name,omitempty"`
 		VenueAddress  *string    `json:"venue_address,omitempty"`
@@ -366,6 +369,9 @@ func (h *OrganizerHandler) UpdateEvent(c *gin.Context) {
 	}
 	if req.Description != nil {
 		event.Description = req.Description
+	}
+	if req.EventEndDate != nil {
+		event.EventEndDate = req.EventEndDate
 	}
 	if req.EventDate != nil {
 		event.EventDate = *req.EventDate
@@ -404,6 +410,11 @@ func (h *OrganizerHandler) UpdateEvent(c *gin.Context) {
 		event.SaleEnd = req.SaleEnd
 	}
 	event.UpdatedAt = time.Now()
+
+	if event.EventEndDate != nil && event.EventEndDate.Before(event.EventDate) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "event end date cannot be before the event start date"})
+		return
+	}
 
 	if err := h.eventRepo.Update(c.Request.Context(), event); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update event"})

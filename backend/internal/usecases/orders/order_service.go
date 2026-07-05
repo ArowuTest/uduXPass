@@ -173,6 +173,13 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		return nil, entities.ErrEventExpired
 	}
 
+	// Backstop: block checkout once the event itself has ended, independent of
+	// SaleEnd — an event with no SaleEnd configured previously had no guard at all
+	// against buying a ticket for something that already happened.
+	if time.Now().UTC().After(event.EffectiveEndDate()) {
+		return nil, entities.ErrEventExpired
+	}
+
 	// Create order
 	customerEmail := ""
 	if req.CustomerInfo != nil && req.CustomerInfo.Email != "" {
