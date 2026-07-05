@@ -1,11 +1,39 @@
 package payments
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
 )
+
+// ─── translatePaymentCreateError (idempotency-lock translation) ─────────────
+
+func TestTranslatePaymentCreateError_TranslatesAlreadyInProgress(t *testing.T) {
+	err := translatePaymentCreateError(entities.ErrPaymentAlreadyInProgress)
+	if err == nil {
+		t.Fatal("expected a translated business error, got nil")
+	}
+	if errors.Is(err, entities.ErrPaymentAlreadyInProgress) {
+		t.Fatal("expected the translated error to be a clean business error, not the raw sentinel")
+	}
+}
+
+func TestTranslatePaymentCreateError_SeesThroughWrappedError(t *testing.T) {
+	wrapped := fmt.Errorf("driver: %w", entities.ErrPaymentAlreadyInProgress)
+
+	if err := translatePaymentCreateError(wrapped); err == nil {
+		t.Fatal("expected translation to see through a %w-wrapped ErrPaymentAlreadyInProgress")
+	}
+}
+
+func TestTranslatePaymentCreateError_NilForUnrelatedError(t *testing.T) {
+	if err := translatePaymentCreateError(errors.New("connection refused")); err != nil {
+		t.Fatalf("expected nil (unclassified) for an unrelated error, got %v", err)
+	}
+}
 
 func TestApplyProviderTerminalStatusMarksFailedPayments(t *testing.T) {
 	payment := entities.NewPayment(uuid.New(), entities.PaymentMethodPaystack, 2500, "NGN")

@@ -182,7 +182,7 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 
 	// Create payment record
 	if err := tx.Payments().Create(tx.Context(), payment); err != nil {
-		if errors.Is(err, entities.ErrPaymentAlreadyInProgress) {
+		if translated := translatePaymentCreateError(err); translated != nil {
 			// The DB unique constraint caught a concurrent double-initiate that
 			// raced past the Redis guard above (or Redis wasn't configured) —
 			// same clean response as that guard, not a generic 500.
@@ -191,11 +191,7 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 					log.Printf("warn: failed to release redis lock key=%s err=%v", redisLockKey, delErr)
 				}
 			}
-			return nil, entities.NewBusinessRuleError(
-				"payment_in_progress",
-				"a payment is already being initiated for this order, please wait a moment and try again",
-				nil,
-			)
+			return nil, translated
 		}
 		return nil, fmt.Errorf("failed to create payment: %w", err)
 	}
@@ -850,6 +846,21 @@ func (s *PaymentService) handlePaystackWebhook(ctx context.Context, req *Webhook
 		Status:  "success",
 		Message: "Webhook processed successfully",
 	}, nil
+}
+
+// translatePaymentCreateError maps the DB unique-constraint idempotency guard
+// (entities.ErrPaymentAlreadyInProgress) to a clean, user-facing business error.
+// Returns nil for any other error, signaling the caller should treat it as
+// unclassified (wrap in fmt.Errorf and surface as an internal failure).
+func translatePaymentCreateError(err error) error {
+	if !errors.Is(err, entities.ErrPaymentAlreadyInProgress) {
+		return nil
+	}
+	return entities.NewBusinessRuleError(
+		"payment_in_progress",
+		"a payment is already being initiated for this order, please wait a moment and try again",
+		nil,
+	)
 }
 
 func applyProviderTerminalStatus(payment *entities.Payment, event string, status string) error {
