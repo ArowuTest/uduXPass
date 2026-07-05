@@ -1399,6 +1399,8 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 		"description":       dbEvent.Description,
 		"event_date":        dbEvent.EventDate,
 		"starts_at":         dbEvent.EventDate, // EventDetailClient uses starts_at
+		"event_end_date":    dbEvent.EventEndDate,
+		"ends_at":           dbEvent.EffectiveEndDate(), // EventDetailClient uses ends_at — always resolved (falls back to event_date)
 		"doors_open":        dbEvent.DoorsOpen,
 		"venue_name":        dbEvent.VenueName,
 		"venue_address":     dbEvent.VenueAddress,

@@ -326,11 +326,8 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 		FROM events e
 		WHERE e.is_active = true AND e.status IN ('published', 'on_sale')`
 
-	args := []interface{}{}
 	argIndex := 1
-
-	var dateWindowClause string
-	dateWindowClause, args, argIndex = publicEventDateWindowClause(filter, argIndex)
+	dateWindowClause, args, argIndex := publicEventDateWindowClause(filter, argIndex)
 	query += dateWindowClause
 
 	if filter.City != "" {
@@ -353,11 +350,8 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 
 	// Count total records with same filters
 	countQuery := "SELECT COUNT(*) FROM events e WHERE e.is_active = true AND e.status IN ('published', 'on_sale')"
-	countArgs := []interface{}{}
 	countArgIndex := 1
-
-	var countDateWindowClause string
-	countDateWindowClause, countArgs, countArgIndex = publicEventDateWindowClause(filter, countArgIndex)
+	countDateWindowClause, countArgs, countArgIndex := publicEventDateWindowClause(filter, countArgIndex)
 	countQuery += countDateWindowClause
 
 	if filter.City != "" {

@@ -222,6 +222,7 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 		Slug                 string      `json:"slug"`
 		Description          interface{} `json:"description,omitempty"`
 		EventDate            interface{} `json:"event_date"`
+		EventEndDate         interface{} `json:"event_end_date,omitempty"`
 		VenueName            string      `json:"venue_name"`
 		VenueCity            string      `json:"venue_city"`
 		VenueState           interface{} `json:"venue_state,omitempty"`
@@ -254,6 +255,7 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 			Slug:                 ev.Slug,
 			Description:          ev.Description,
 			EventDate:            ev.EventDate,
+			EventEndDate:         ev.EventEndDate,
 			VenueName:            ev.VenueName,
 			VenueCity:            ev.VenueCity,
 			VenueState:           ev.VenueState,
