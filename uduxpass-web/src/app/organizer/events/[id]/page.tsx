@@ -12,7 +12,7 @@ const lbl = "block text-xs font-medium mb-1.5 text-slate-300";
 
 interface EventDetail {
   id: string; name: string; description?: string | null;
-  event_date: string; venue_name: string; venue_address: string; venue_city: string;
+  event_date: string; event_end_date?: string | null; venue_name: string; venue_address: string; venue_city: string;
   venue_state?: string | null; venue_country?: string | null; venue_capacity?: number | null;
   event_image_url?: string | null; promo_video_url?: string | null;
   status: string; created_by_role?: string; submitted_for_review_at?: string | null;
@@ -52,7 +52,7 @@ export default function OrganizerEventDetailPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState({
-    name: "", description: "", eventDate: "", venueName: "", venueAddress: "",
+    name: "", description: "", eventDate: "", eventEndDate: "", venueName: "", venueAddress: "",
     venueCity: "", venueState: "", venueCountry: "", venueCapacity: "", eventImageUrl: "", promoVideoUrl: "",
   });
   const [newTier, setNewTier] = useState({ name: "", description: "", price: "", quota: "" });
@@ -81,6 +81,7 @@ export default function OrganizerEventDetailPage() {
           setTiers(d?.data?.ticket_tiers ?? []);
           setForm({
             name: ev.name || "", description: ev.description || "", eventDate: toLocalInput(ev.event_date),
+            eventEndDate: toLocalInput(ev.event_end_date || undefined),
             venueName: ev.venue_name || "", venueAddress: ev.venue_address || "", venueCity: ev.venue_city || "",
             venueState: ev.venue_state || "", venueCountry: ev.venue_country || "", venueCapacity: String(ev.venue_capacity ?? ""),
             eventImageUrl: ev.event_image_url || "", promoVideoUrl: ev.promo_video_url || "",
@@ -104,6 +105,7 @@ export default function OrganizerEventDetailPage() {
       const body: Record<string, unknown> = {
         name: form.name, description: form.description || undefined,
         event_date: form.eventDate ? new Date(form.eventDate).toISOString() : undefined,
+        event_end_date: form.eventEndDate ? new Date(form.eventEndDate).toISOString() : undefined,
         venue_name: form.venueName, venue_address: form.venueAddress, venue_city: form.venueCity,
         venue_state: form.venueState || undefined, venue_country: form.venueCountry || undefined,
         venue_capacity: form.venueCapacity ? parseInt(form.venueCapacity, 10) : undefined,
@@ -229,6 +231,10 @@ export default function OrganizerEventDetailPage() {
           <div>
             <label className={lbl}>Event Date & Time</label>
             <input type="datetime-local" className={inpC} style={inpS} value={form.eventDate} onChange={set("eventDate")} disabled={!editable} />
+          </div>
+          <div>
+            <label className={lbl}>End Date & Time (optional — for multi-day events)</label>
+            <input type="datetime-local" className={inpC} style={inpS} value={form.eventEndDate} onChange={set("eventEndDate")} disabled={!editable} />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label className={lbl}>Venue Name</label><input className={inpC} style={inpS} value={form.venueName} onChange={set("venueName")} disabled={!editable} /></div>

@@ -56,7 +56,7 @@ export default function AdminEventDetailPage() {
   const [savingLivestream, setSavingLivestream] = useState(false);
   // Editable core event details (the overview tab was previously read-only).
   const [details, setDetails] = useState({
-    name: "", description: "", eventDate: "", venueName: "", venueCity: "", venueAddress: "",
+    name: "", description: "", eventDate: "", eventEndDate: "", venueName: "", venueCity: "", venueAddress: "",
     capacity: "", categoryId: "", imageUrl: "", promoVideoUrl: "",
   });
   const [savingDetails, setSavingDetails] = useState(false);
@@ -113,6 +113,7 @@ export default function AdminEventDetailPage() {
             name: raw.name || "",
             description: raw.description || "",
             eventDate: toLocalInput(raw.event_date),
+            eventEndDate: toLocalInput(raw.event_end_date),
             venueName: raw.venue_name || "",
             venueCity: raw.venue_city || "",
             venueAddress: raw.venue_address || "",
@@ -220,6 +221,7 @@ export default function AdminEventDetailPage() {
         promo_video_url: details.promoVideoUrl,
       };
       if (details.eventDate) body.event_date = new Date(details.eventDate).toISOString();
+      body.event_end_date = details.eventEndDate ? new Date(details.eventEndDate).toISOString() : null;
       if (details.capacity !== "") body.venue_capacity = parseInt(details.capacity, 10) || 0;
       if (details.categoryId) body.category_id = details.categoryId;
       const res = await adminFetch(`/api/v1/admin/events/${event.id}`, {
@@ -362,6 +364,11 @@ export default function AdminEventDetailPage() {
             <div>
               <label className={lbl}>Event Date &amp; Time</label>
               <input type="datetime-local" className={inpC} style={inpS} value={details.eventDate} onChange={e => setDetails(d => ({ ...d, eventDate: e.target.value }))} />
+            </div>
+            <div>
+              <label className={lbl}>End Date &amp; Time</label>
+              <input type="datetime-local" className={inpC} style={inpS} value={details.eventEndDate} onChange={e => setDetails(d => ({ ...d, eventEndDate: e.target.value }))} />
+              <p className="text-[11px] mt-1" style={{ color: "#475569" }}>Set this for multi-day events — used to decide when the event moves from &quot;Live&quot; to &quot;Completed&quot; in buyer listings.</p>
             </div>
           </div>
 

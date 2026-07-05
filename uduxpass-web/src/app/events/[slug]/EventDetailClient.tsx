@@ -291,6 +291,10 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
 
   if (!event) return null;
 
+  // ends_at is always resolved server-side (falls back to starts_at for
+  // single-day events) — see handleGetEvent's "ends_at" mapping.
+  const hasEnded = !!event.ends_at && new Date(event.ends_at).getTime() < Date.now();
+
   const availabilityPct = (tier: TicketTier) =>
     Math.round(((tier.capacity - tier.available) / tier.capacity) * 100);
 
@@ -431,7 +435,25 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
               </motion.div>
             )}
 
-            {/* Ticket Tiers — FE-011 badges wired to real available/capacity */}
+            {/* Ticket Tiers — FE-011 badges wired to real available/capacity.
+             * Hidden once the event has ended (hasEnded) — buyers can still read
+             * every other section of this page, they just can't buy tickets for
+             * something that already happened. */}
+            {hasEnded ? (
+              <motion.div variants={staggerItem}>
+                <Card>
+                  <div className="flex items-start gap-3">
+                    <Clock className="w-5 h-5 mt-0.5 flex-shrink-0 text-[var(--color-text-muted)]" />
+                    <div>
+                      <h2 className="font-bold text-lg mb-1">This event has ended</h2>
+                      <p className="text-sm text-[var(--color-text-muted)]">
+                        Ticket sales are closed for {event.name}. You can still see event details above.
+                      </p>
+                    </div>
+                  </div>
+                </Card>
+              </motion.div>
+            ) : (
             <motion.div variants={staggerItem}>
               <h2 className="font-bold text-lg mb-4">Select Tickets</h2>
               <div className="space-y-4">
@@ -503,13 +525,16 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                 })}
               </div>
             </motion.div>
+            )}
           </div>
 
           {/* Right — sticky order summary.
            * On mobile (single-column stack) this must sit immediately after the
            * ticket picker and BEFORE the venue map, so it's the 2nd grid child.
            * On desktop it's the sticky right sidebar; the venue map (3rd child,
-           * col-span-2) wraps to the next row under the ticket content. */}
+           * col-span-2) wraps to the next row under the ticket content.
+           * Hidden entirely once the event has ended — nothing to check out. */}
+          {!hasEnded && (
           <motion.div variants={staggerItem} className="lg:sticky lg:top-24 space-y-4 h-fit">
             <Card glow>
               <h2 className="font-bold mb-4">Order Summary</h2>
@@ -550,6 +575,7 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
               </div>
             </Card>
           </motion.div>
+          )}
 
           {/* FE-009: Venue Map — 3rd grid child so it renders below the ticket
            * content on desktop (col-span-2, next row) and after the order summary

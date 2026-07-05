@@ -18,6 +18,7 @@ interface Event {
   title?: string;
   name?: string;
   event_date?: string;
+  event_end_date?: string | null;
   startDate?: string;
   venue?: { name: string; city: string } | string | null;
   venue_name?: string;
@@ -135,7 +136,10 @@ export default function AdminEventsPage() {
     const matchOrganizer = organizerFilter === "all" || ev.organizer_id === organizerFilter;
 
     let matchTab = true;
-    const eventTime = ev.event_date || ev.startDate ? new Date(ev.event_date || ev.startDate || "").getTime() : NaN;
+    // Effective end = event_end_date if set (multi-day events), else the start date —
+    // a 3-day festival shouldn't show as "Past" the moment day 1's date has elapsed.
+    const effectiveEndSource = ev.event_end_date || ev.event_date || ev.startDate;
+    const eventTime = effectiveEndSource ? new Date(effectiveEndSource).getTime() : NaN;
     switch (tab) {
       case "live": matchTab = LIVE_STATUSES.has(ev.status); break;
       case "draft": matchTab = ev.status === "draft"; break;

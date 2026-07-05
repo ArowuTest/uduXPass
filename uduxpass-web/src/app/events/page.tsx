@@ -16,7 +16,7 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-async function getEvents(search?: string, city?: string) {
+async function getEvents(search?: string, city?: string, when?: string) {
   try {
     // search/city are forwarded to the backend so filtering runs across the full
     // catalog — previously only the first 100 events (backend's hard max per
@@ -25,6 +25,7 @@ async function getEvents(search?: string, city?: string) {
     const qs = new URLSearchParams({ status: "on_sale,published", limit: "100" });
     if (search) qs.set("search", search);
     if (city && city !== "All") qs.set("city", city);
+    if (when === "completed") qs.set("when", "completed");
     const res = await fetch(
       apiV1(`/events?${qs.toString()}`),
       { cache: "no-store" }
@@ -100,13 +101,14 @@ const PAGE_SIZE = 12;
 export default async function EventsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; city?: string; category?: string; page?: string }>;
+  searchParams: Promise<{ q?: string; city?: string; category?: string; page?: string; when?: string }>;
 }) {
   const params = await searchParams;
   const query = (params.q ?? "").trim();
   const activeCity = (params.city ?? "").trim() || "All";
   const activeCategory = (params.category ?? "").trim().toLowerCase();
-  const events = await getEvents(query, activeCity);
+  const activeWhen = params.when === "completed" ? "completed" : "live";
+  const events = await getEvents(query, activeCity, activeWhen);
   const categoryMap = await getCategoryMap();
 
   // Category list in display order; the active one (if any) + the resolver used to
@@ -146,14 +148,16 @@ export default async function EventsPage({
 
   // Builds an /events URL that preserves the active search + city + category across
   // links (chips, pagination). Pass overrides to change one dimension at a time.
-  const buildQS = (overrides: { q?: string; city?: string; category?: string; page?: string }) => {
+  const buildQS = (overrides: { q?: string; city?: string; category?: string; page?: string; when?: string }) => {
     const sp = new URLSearchParams();
     const q = overrides.q !== undefined ? overrides.q : query;
     const c = overrides.city !== undefined ? overrides.city : (activeCity === "All" ? "" : activeCity);
     const cat = overrides.category !== undefined ? overrides.category : activeCategory;
+    const w = overrides.when !== undefined ? overrides.when : activeWhen;
     if (q) sp.set("q", q);
     if (c) sp.set("city", c);
     if (cat) sp.set("category", cat);
+    if (w === "completed") sp.set("when", "completed");
     if (overrides.page && overrides.page !== "1") sp.set("page", overrides.page);
     const s = sp.toString();
     return s ? `/events?${s}` : "/events";
@@ -166,14 +170,42 @@ export default async function EventsPage({
       <div className="pt-16">
         {/* Page header */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
-          <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-2">Live &amp; On Sale</p>
+          <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-2">
+            {activeWhen === "completed" ? "Completed" : "Live & On Sale"}
+          </p>
           <h1 className="text-4xl sm:text-5xl font-black tracking-tight mb-2">
             {query
               ? <>Results for <span className="ux-gradient-text">&ldquo;{query}&rdquo;</span></>
               : activeCat
                 ? <>{activeCat.icon ? `${activeCat.icon} ` : ""}<span className="ux-gradient-text">{activeCat.name}</span> Events</>
-                : "All Events"}
+                : activeWhen === "completed" ? "Completed Events" : "All Events"}
           </h1>
+
+          {/* Live / Completed toggle — Completed events are view-only (no ticket
+              purchase, see the event detail page) and roll off entirely after the
+              admin-configured archive window. */}
+          <div className="flex gap-2 mb-4">
+            <Link
+              href={buildQS({ when: "live", page: "1" })}
+              className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
+                activeWhen === "live"
+                  ? "bg-[var(--color-brand-500)] text-[var(--color-text-on-brand)]"
+                  : "bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-primary)]"
+              }`}
+            >
+              Live
+            </Link>
+            <Link
+              href={buildQS({ when: "completed", page: "1" })}
+              className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors ${
+                activeWhen === "completed"
+                  ? "bg-[var(--color-brand-500)] text-[var(--color-text-on-brand)]"
+                  : "bg-[var(--color-bg-secondary)] border border-[var(--color-border-secondary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-border-primary)]"
+              }`}
+            >
+              Completed
+            </Link>
+          </div>
           {(query || activeCity !== "All" || activeCategory) && (
             <p className="text-sm text-[var(--color-text-secondary)] mb-6">
               {matching.length} {matching.length === 1 ? "event" : "events"}

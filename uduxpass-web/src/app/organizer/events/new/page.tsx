@@ -15,7 +15,7 @@ export default function NewOrganizerEventPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState({
-    name: "", description: "", eventDate: "", venueName: "", venueAddress: "",
+    name: "", description: "", eventDate: "", eventEndDate: "", venueName: "", venueAddress: "",
     venueCity: "", venueState: "", venueCountry: "Nigeria", venueCapacity: "",
     eventImageUrl: "", promoVideoUrl: "",
   });
@@ -36,6 +36,7 @@ export default function NewOrganizerEventPage() {
         name: form.name,
         description: form.description || undefined,
         event_date: new Date(form.eventDate).toISOString(),
+        event_end_date: form.eventEndDate ? new Date(form.eventEndDate).toISOString() : undefined,
         venue_name: form.venueName,
         venue_address: form.venueAddress,
         venue_city: form.venueCity,
@@ -93,6 +94,11 @@ export default function NewOrganizerEventPage() {
         <div>
           <label className={lbl}>Event Date & Time</label>
           <input type="datetime-local" className={inpC} style={inpS} value={form.eventDate} onChange={set("eventDate")} required />
+        </div>
+        <div>
+          <label className={lbl}>End Date & Time (optional — for multi-day events)</label>
+          <input type="datetime-local" className={inpC} style={inpS} value={form.eventEndDate} onChange={set("eventEndDate")} />
+          <p className="text-[11px] mt-1" style={{ color: "#475569" }}>Leave blank for a single-day event. Set this if your event runs across multiple days (e.g. a 3-day festival).</p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>

@@ -114,6 +114,9 @@ export default function AdminEventCreatePage() {
         slug: eventData.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Date.now().toString(36),
         description: eventData.description || undefined,
         event_date: new Date(eventData.startDate).toISOString(),
+        // Was captured in form state but never actually sent — silently discarded
+        // on every submit until now.
+        event_end_date: eventData.endDate ? new Date(eventData.endDate).toISOString() : undefined,
         venue_name: eventData.venueName,
         venue_address: eventData.venueAddress || eventData.venueName,
         venue_city: eventData.venueCity,
