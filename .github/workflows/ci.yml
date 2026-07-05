@@ -36,7 +36,7 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v7
         with:
-          version: v2.1.6          # golangci-lint v2 requires action v7+
+          version: v2.12.2         # golangci-lint v2 requires action v7+; must be built with Go >= our go.mod version (1.25.11)
           working-directory: backend
           args: --timeout=5m
 

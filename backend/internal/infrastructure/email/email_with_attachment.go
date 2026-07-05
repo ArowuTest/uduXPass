@@ -45,7 +45,7 @@ func (s *SMTPEmailService) sendEmailWithAttachments(to, subject, htmlBody string
 	// Build header string
 	var headerStr strings.Builder
 	for k, v := range headers {
-		headerStr.WriteString(fmt.Sprintf("%s: %s\r\n", k, v))
+		fmt.Fprintf(&headerStr, "%s: %s\r\n", k, v)
 	}
 	headerStr.WriteString("\r\n")
 
