@@ -21,6 +21,12 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// adminManagedAccountBcryptCost — OWASP 2023 recommends a bcrypt cost of at least 12.
+// This mirrors the cost already configured for the buyer/admin passwordService in
+// server.go; scanner and organizer accounts created here were previously hashed at
+// bcrypt.DefaultCost (10), a weaker standard than the rest of the system.
+const adminManagedAccountBcryptCost = 12
+
 // AdminHandlerExtended handles all admin-related HTTP requests.
 // It depends only on repository interfaces and usecase services — no direct DB access.
 type AdminHandlerExtended struct {
@@ -1017,7 +1023,7 @@ func (h *AdminHandlerExtended) CreateScannerUser(c *gin.Context) {
 	}
 
 	// Hash password
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), adminManagedAccountBcryptCost)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
 		return
@@ -1308,7 +1314,7 @@ func (h *AdminHandlerExtended) ResetScannerUserPassword(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "new_password is required"})
 		return
 	}
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), adminManagedAccountBcryptCost)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
 		return
@@ -1461,7 +1467,10 @@ func (h *AdminHandlerExtended) ExportTickets(c *gin.Context) {
 		return
 	}
 
-	tickets, _, err := h.ticketRepo.GetByEvent(ctx, eventID, repositories.TicketFilter{})
+	// An empty filter previously left Limit at its List()-applied default of 100,
+	// silently truncating the CSV for any event that sold more than 100 tickets.
+	// Explicit high limit, matching ExportUsers' pattern below.
+	tickets, _, err := h.ticketRepo.GetByEvent(ctx, eventID, repositories.TicketFilter{BaseFilter: repositories.BaseFilter{Limit: 100000}})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch tickets"})
 		return
@@ -1669,7 +1678,7 @@ func (h *AdminHandlerExtended) CreateOrganizer(c *gin.Context) {
 		return
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), adminManagedAccountBcryptCost)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
 		return
@@ -1803,7 +1812,7 @@ func (h *AdminHandlerExtended) ResetOrganizerPassword(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "No login account found for this organizer"})
 		return
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), adminManagedAccountBcryptCost)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
 		return

@@ -380,6 +380,7 @@ func (s *Server) setupMiddleware() {
 
 		// Determine if origin is allowed
 		allowOrigin := ""
+		wildcardConfigured := false
 		if s.config.CORSAllowedOrigins != "" {
 			// Explicit whitelist from env var (comma-separated)
 			// A single "*" entry means allow all origins (useful for public APIs)
@@ -387,7 +388,10 @@ func (s *Server) setupMiddleware() {
 			for _, allowed := range allowedOrigins {
 				trimmed := strings.TrimSpace(allowed)
 				if trimmed == "*" {
-					// Wildcard: reflect the request origin (enables credentials support)
+					wildcardConfigured = true
+					// Wildcard: reflect the request origin so the response is still
+					// usable cross-origin, but credentials are never allowed for a
+					// literal "*" config — see the Allow-Credentials check below.
 					if origin != "" {
 						allowOrigin = origin
 					} else {
@@ -432,8 +436,10 @@ func (s *Server) setupMiddleware() {
 			if c.Request.Header.Get("Access-Control-Request-Private-Network") == "true" {
 				c.Writer.Header().Set("Access-Control-Allow-Private-Network", "true")
 			}
-			// Allow-Credentials: only when a specific origin is reflected (not raw *)
-			if allowOrigin != "*" {
+			// Allow-Credentials: never when the config literally contains "*" (even
+			// though a specific origin gets reflected in that case for usability) —
+			// a wildcard CORS config should never also grant credentialed access.
+			if allowOrigin != "*" && !wildcardConfigured {
 				c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
 			}
 		}
@@ -560,7 +566,7 @@ func (s *Server) setupRoutes() {
 		orders := v1.Group("/orders")
 		orders.Use(s.authMiddleware())
 		{
-			orders.POST("", s.handleCreateOrder)
+			orders.POST("", middleware.CheckoutRateLimit(), s.handleCreateOrder)
 			orders.GET("/:id", s.handleGetOrder)
 			orders.POST("/:id/cancel", s.handleCancelOrder)
 			orders.GET("/:id/tickets", s.handleGetOrderTickets)
@@ -578,12 +584,15 @@ func (s *Server) setupRoutes() {
 		payments := v1.Group("/payments")
 		payments.Use(s.authMiddleware())
 		{
-			payments.POST("/initiate", s.handleInitiatePayment)
+			payments.POST("/initiate", middleware.CheckoutRateLimit(), s.handleInitiatePayment)
 			payments.GET("/:id/verify", s.handleVerifyPayment)
 		}
 
-		// Webhook routes (no auth required)
+		// Webhook routes (no auth required — signature-verified instead). RateLimit()
+		// here is a backstop against a flood of malformed/forged requests; legitimate
+		// provider traffic (Paystack/MoMo) is nowhere near its 100/min ceiling.
 		webhooks := v1.Group("/webhooks")
+		webhooks.Use(middleware.RateLimit())
 		{
 			webhooks.POST("/momo", s.handleMomoWebhook)
 			webhooks.POST("/paystack", s.handlePaystackWebhook)

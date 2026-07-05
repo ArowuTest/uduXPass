@@ -222,15 +222,23 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	var orderLines []*entities.OrderLine
 	var totalAmount float64
 
+	// Batch-fetch every tier for this event once, instead of one GetByID call per
+	// line item — a multi-tier cart previously meant a serialized round-trip per
+	// line inside this transaction, which matters most exactly when checkout is
+	// under the most concurrent load (a popular on-sale moment).
+	eventTiers, err := tx.TicketTiers().GetByEvent(tx.Context(), req.EventID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get ticket tiers: %w", err)
+	}
+	tiersByID := make(map[uuid.UUID]*entities.TicketTier, len(eventTiers))
+	for _, t := range eventTiers {
+		tiersByID[t.ID] = t
+	}
+
 	// Process each order line
 	for _, lineItem := range lines {
-		// Get ticket tier
-		// Fetch tier price
-		ticketTier, err := tx.TicketTiers().GetByID(tx.Context(), lineItem.TicketTierID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get ticket tier: %w", err)
-		}
-		if ticketTier.EventID != req.EventID {
+		ticketTier, ok := tiersByID[lineItem.TicketTierID]
+		if !ok {
 			return nil, entities.NewValidationError("ticket_tier_id", "all ticket tiers must belong to the selected event")
 		}
 

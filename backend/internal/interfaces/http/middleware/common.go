@@ -138,6 +138,30 @@ func AuthRateLimit() gin.HandlerFunc {
 	}
 }
 
+// checkoutLimiters is the per-IP registry for order-creation/payment-initiation.
+// 30 requests/minute per IP, burst 40 — generous enough for a legitimate buyer
+// clicking through checkout/retrying a failed step, but bounds a retry storm or
+// bot hammering a popular on-sale, which previously had zero throttling at all.
+var checkoutLimiters = newIPRateLimiters(5 * time.Minute)
+
+// CheckoutRateLimit applies per-IP rate limiting to order-creation and
+// payment-initiation endpoints.
+func CheckoutRateLimit() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ip := extractClientIP(c)
+		limiter := checkoutLimiters.get(ip, rate.Every(time.Minute/30), 40)
+		if !limiter.Allow() {
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"error":       "Too many requests. Please slow down and try again shortly.",
+				"retry_after": "60s",
+			})
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
 // extractClientIP returns the real client IP, respecting X-Forwarded-For
 // and X-Real-IP headers set by trusted proxies/load balancers.
 func extractClientIP(c *gin.Context) string {

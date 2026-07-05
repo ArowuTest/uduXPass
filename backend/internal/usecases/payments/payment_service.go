@@ -19,6 +19,14 @@ import (
 	"github.com/uduxpass/backend/pkg/ticketjwt"
 )
 
+// ticketEmailDispatchSem bounds how many ticket-PDF-email jobs run their DB reads
+// and SMTP send concurrently. Each confirmed payment spawns its own goroutine (kept,
+// since goroutines are cheap and this must never block the payment response), but a
+// burst of near-simultaneous confirmations during a sales spike previously meant
+// unbounded concurrent DB reads + SMTP dispatch all competing at once. Goroutines
+// beyond this limit simply wait on the semaphore rather than all firing together.
+var ticketEmailDispatchSem = make(chan struct{}, 20)
+
 // PaymentService handles payment processing use cases
 type PaymentService struct {
 	paymentRepo       repositories.PaymentRepository
@@ -646,6 +654,9 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 				log.Printf("error: panic in ticket PDF email goroutine order=%s recover=%v", orderCopy.Code, r)
 			}
 		}()
+
+		ticketEmailDispatchSem <- struct{}{}
+		defer func() { <-ticketEmailDispatchSem }()
 
 		eventUUID, err := uuid.Parse(orderCopy.EventID)
 		if err != nil {

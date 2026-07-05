@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 	"fmt"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -11,6 +13,20 @@ import (
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/infrastructure/database/postgres"
 )
+
+// envInt reads a positive integer from an env var, falling back to def if unset,
+// empty, or invalid.
+func envInt(key string, def int) int {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
+}
 
 type DatabaseManager struct {
 	db *sqlx.DB
@@ -62,15 +78,16 @@ func NewDatabaseManager(databaseURL string) (*DatabaseManager, error) {
 		}
 	}
 
-	// Configure connection pool for high-concurrency workloads.
-	// MaxOpenConns: 50 allows ~50 simultaneous DB operations per instance.
-	// On Render's starter tier the DB accepts ~97 connections total;
-	// with two API instances this stays safely within limits.
-	// MaxIdleConns: keep 10 warm connections to avoid reconnect overhead on bursts.
+	// Configure connection pool for high-concurrency workloads. Defaults match the
+	// prior hardcoded values (sized for Render's starter-tier ~97-connection cap
+	// split across two API instances) but are now env-overridable — replica count
+	// or DB plan can change without a code change.
+	// DB_MAX_OPEN_CONNS: simultaneous DB operations per instance (default 50).
+	// DB_MAX_IDLE_CONNS: warm connections kept to avoid reconnect overhead (default 10).
 	// ConnMaxLifetime: recycle connections every 5 min to avoid stale TCP issues.
 	// ConnMaxIdleTime: close connections idle for 2 min to free DB-side resources.
-	db.SetMaxOpenConns(50)
-	db.SetMaxIdleConns(10)
+	db.SetMaxOpenConns(envInt("DB_MAX_OPEN_CONNS", 50))
+	db.SetMaxIdleConns(envInt("DB_MAX_IDLE_CONNS", 10))
 	db.SetConnMaxLifetime(5 * time.Minute)
 	db.SetConnMaxIdleTime(2 * time.Minute)
 

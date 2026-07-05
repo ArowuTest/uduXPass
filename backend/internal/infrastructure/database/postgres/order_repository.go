@@ -403,13 +403,18 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 		return nil, nil, fmt.Errorf("failed to list orders: %w", err)
 	}
 
-	// Load order lines for each order
+	// Load order lines for every order in this page with one batched query instead
+	// of one query per order.
+	orderIDs := make([]uuid.UUID, len(orders))
+	for i, order := range orders {
+		orderIDs[i] = order.ID
+	}
+	linesByOrder, err := r.getOrderLinesBatch(ctx, orderIDs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to load order lines: %w", err)
+	}
 	for _, order := range orders {
-		lines, err := r.getOrderLines(ctx, order.ID)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to load order lines: %w", err)
-		}
-		// Convert []*entities.OrderLine to []entities.OrderLine
+		lines := linesByOrder[order.ID]
 		order.OrderLines = make([]entities.OrderLine, len(lines))
 		for i, line := range lines {
 			order.OrderLines[i] = *line
@@ -498,13 +503,18 @@ func (r *orderRepository) GetExpired(ctx context.Context, filter repositories.Or
 		return nil, nil, fmt.Errorf("failed to list expired orders: %w", err)
 	}
 
-	// Load order lines for each order
+	// Load order lines for every order in this page with one batched query instead
+	// of one query per order.
+	orderIDs := make([]uuid.UUID, len(orders))
+	for i, order := range orders {
+		orderIDs[i] = order.ID
+	}
+	linesByOrder, err := r.getOrderLinesBatch(ctx, orderIDs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to load order lines: %w", err)
+	}
 	for _, order := range orders {
-		lines, err := r.getOrderLines(ctx, order.ID)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to load order lines: %w", err)
-		}
-		// Convert []*entities.OrderLine to []entities.OrderLine
+		lines := linesByOrder[order.ID]
 		order.OrderLines = make([]entities.OrderLine, len(lines))
 		for i, line := range lines {
 			order.OrderLines[i] = *line
@@ -625,7 +635,7 @@ func (r *orderRepository) getOrderLines(ctx context.Context, orderID uuid.UUID) 
 	var lines []*entities.OrderLine
 
 	query := `
-		SELECT ol.id, ol.order_id, ol.ticket_tier_id, ol.quantity, 
+		SELECT ol.id, ol.order_id, ol.ticket_tier_id, ol.quantity,
 			   ol.unit_price, ol.subtotal, ol.created_at, ol.updated_at
 		FROM order_lines ol
 		WHERE ol.order_id = $1
@@ -637,6 +647,34 @@ func (r *orderRepository) getOrderLines(ctx context.Context, orderID uuid.UUID) 
 	}
 
 	return lines, nil
+}
+
+// getOrderLinesBatch loads order lines for many orders in a single query instead of
+// one query per order — used by List/GetExpired, which previously called getOrderLines
+// in a per-row loop (an N+1 that scales with page size).
+func (r *orderRepository) getOrderLinesBatch(ctx context.Context, orderIDs []uuid.UUID) (map[uuid.UUID][]*entities.OrderLine, error) {
+	result := make(map[uuid.UUID][]*entities.OrderLine, len(orderIDs))
+	if len(orderIDs) == 0 {
+		return result, nil
+	}
+
+	var lines []*entities.OrderLine
+	query := `
+		SELECT ol.id, ol.order_id, ol.ticket_tier_id, ol.quantity,
+			   ol.unit_price, ol.subtotal, ol.created_at, ol.updated_at
+		FROM order_lines ol
+		WHERE ol.order_id = ANY($1)
+		ORDER BY ol.created_at ASC`
+
+	err := r.db.SelectContext(ctx, &lines, query, pq.Array(orderIDs))
+	if err != nil {
+		return nil, fmt.Errorf("failed to get order lines: %w", err)
+	}
+
+	for _, line := range lines {
+		result[line.OrderID] = append(result[line.OrderID], line)
+	}
+	return result, nil
 }
 
 // GetByEventID retrieves orders by event ID (simplified version of GetByEvent)
@@ -681,6 +719,12 @@ func (r *orderRepository) GetByUserID(ctx context.Context, userID uuid.UUID, lim
 	return orders, nil
 }
 
+// expiredOrdersBatchSize bounds GetExpiredOrders so a single tick of the background
+// expiry job (every 1 minute, see ProcessExpiredOrders) can't fetch an unbounded
+// number of rows as the orders table grows. Any orders past this batch are simply
+// picked up on the next tick a minute later.
+const expiredOrdersBatchSize = 1000
+
 // GetExpiredOrders retrieves expired orders (simplified version of GetExpired)
 func (r *orderRepository) GetExpiredOrders(ctx context.Context) ([]*entities.Order, error) {
 	var orders []*entities.Order
@@ -689,11 +733,12 @@ func (r *orderRepository) GetExpiredOrders(ctx context.Context) ([]*entities.Ord
 			   customer_first_name, customer_last_name, customer_email, customer_phone,
 			   status, total_amount, currency, payment_method, payment_id, notes, confirmed_at, cancelled_at,
 			   expires_at, secret, locale, comment, meta_info, created_at, updated_at
-		FROM orders 
+		FROM orders
 		WHERE status = 'pending' AND expires_at <= NOW() AND is_active = true
-		ORDER BY expires_at ASC`
+		ORDER BY expires_at ASC
+		LIMIT $1`
 
-	err := r.db.SelectContext(ctx, &orders, query)
+	err := r.db.SelectContext(ctx, &orders, query, expiredOrdersBatchSize)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get expired orders: %w", err)
 	}

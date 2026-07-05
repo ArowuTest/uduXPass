@@ -148,7 +148,10 @@ func (j *JWTService) validateToken(tokenString, expectedType string) (*Claims, e
 		return nil, errors.New("invalid token type")
 	}
 
-	// Fix #6: enforce audience separation — reject tokens issued for a different principal
+	// Enforce audience separation — reject tokens issued for a different principal.
+	// Every token this service issues always sets Audience (see GenerateAccessToken/
+	// GenerateRefreshToken below), so a token with no audience claim at all is never
+	// legitimate — it must be rejected, not waved through.
 	if j.audience != "" {
 		hasAudience := false
 		for _, aud := range claims.Audience {
@@ -157,10 +160,7 @@ func (j *JWTService) validateToken(tokenString, expectedType string) (*Claims, e
 				break
 			}
 		}
-		// Allow tokens with no audience claim for backward compatibility with existing tokens
-		// that were issued before this fix. Once all tokens have rotated (TTL elapsed) this
-		// backward-compat branch can be removed.
-		if !hasAudience && len(claims.Audience) > 0 {
+		if !hasAudience {
 			return nil, errors.New("token audience mismatch")
 		}
 	}
