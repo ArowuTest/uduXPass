@@ -520,7 +520,15 @@ func (s *OrderService) CancelOrder(ctx context.Context, orderID uuid.UUID, reaso
 	return tx.Commit()
 }
 
-// ExpireOrder expires an order and releases inventory holds
+// ExpireOrder expires an order and releases inventory holds.
+//
+// Safe under concurrent callers (e.g. two Render instances both running the
+// expiry sweep against the same batch of expired order IDs): GetByIDForUpdate
+// takes a real `SELECT ... FOR UPDATE` row lock, so a second caller racing on
+// the same order blocks until the first commits, then re-reads the row (now
+// status=expired) and bails out on the status check below before it ever
+// reaches ReleaseCapacity. No distributed lock needed on top of this — the
+// row lock plus post-lock status recheck is the whole guarantee.
 func (s *OrderService) ExpireOrder(ctx context.Context, orderID uuid.UUID) error {
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {

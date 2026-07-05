@@ -12,8 +12,41 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/uduxpass/backend/pkg/redisclient"
 	"golang.org/x/time/rate"
 )
+
+// sharedRedis backs per-IP rate limiting when configured, so the effective
+// limit is shared fleet-wide instead of multiplying with instance count (each
+// Render instance previously kept its own independent in-memory counter per
+// IP — found during the Jul 2026 concurrency/load-readiness audit). Set once
+// at server startup via Init; nil means "Redis not configured," in which case
+// every limiter below transparently falls back to the original in-memory
+// per-instance behavior — unchanged from before this fix.
+var sharedRedis *redisclient.Client
+
+// Init wires the shared Redis client used for distributed rate limiting.
+// Call once during server startup, before any request is served. Passing nil
+// (Redis unset) is the expected single-instance/local-dev case.
+func Init(rc *redisclient.Client) {
+	sharedRedis = rc
+}
+
+// allow checks the rate limit for key using Redis (if configured) or falls
+// back to the given in-memory limiter. On a transient Redis error, it falls
+// back to the in-memory limiter rather than fail-closed — rate limiting is
+// defense-in-depth here, not a correctness guarantee like payment idempotency,
+// so a Redis hiccup should degrade gracefully, not lock everyone out.
+func allow(ctx context.Context, redisKey string, limit int, window time.Duration, mem *rate.Limiter) bool {
+	if sharedRedis != nil {
+		count, err := sharedRedis.IncrWithExpire(ctx, redisKey, window)
+		if err == nil {
+			return count <= int64(limit)
+		}
+		log.Printf("warn: redis rate limit check failed, falling back to in-memory: %v", err)
+	}
+	return mem.Allow()
+}
 
 // Logger creates a custom logger middleware
 func Logger() gin.HandlerFunc {
@@ -126,7 +159,7 @@ func AuthRateLimit() gin.HandlerFunc {
 		// Extract real client IP (handles proxied requests)
 		ip := extractClientIP(c)
 		limiter := authLimiters.get(ip, rate.Every(time.Minute/10), 15)
-		if !limiter.Allow() {
+		if !allow(c.Request.Context(), "ratelimit:auth:"+ip, 15, time.Minute, limiter) {
 			c.JSON(http.StatusTooManyRequests, gin.H{
 				"error":       "Too many authentication attempts. Please try again in a minute.",
 				"retry_after": "60s",
@@ -150,7 +183,7 @@ func CheckoutRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ip := extractClientIP(c)
 		limiter := checkoutLimiters.get(ip, rate.Every(time.Minute/30), 40)
-		if !limiter.Allow() {
+		if !allow(c.Request.Context(), "ratelimit:checkout:"+ip, 40, time.Minute, limiter) {
 			c.JSON(http.StatusTooManyRequests, gin.H{
 				"error":       "Too many requests. Please slow down and try again shortly.",
 				"retry_after": "60s",

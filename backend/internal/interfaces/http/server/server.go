@@ -213,6 +213,9 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	} else {
 		log.Println("INFO: Redis connected — payment idempotency SET NX guard active")
 	}
+	// Same client backs distributed per-IP rate limiting — nil is fine (each
+	// call site falls back to its existing per-instance in-memory limiter).
+	middleware.Init(redisClient)
 
 	// Load RSA key pair for ticket JWT signing (RS256)
 	// Private key: backend payment service only (signs tickets)
@@ -2255,11 +2258,21 @@ func (s *Server) handleAdminAllocateFreeTickets(c *gin.Context) {
 // handleAdminGetSettings returns the full settings registry (metadata + current
 // effective values) so the admin UI can render an editable, grouped form.
 func (s *Server) handleAdminGetSettings(c *gin.Context) {
+	// waiting_room_backend_mode isn't itself an editable setting — it's diagnostic
+	// info so an admin who flips waiting_room_enabled=true sees, right there in
+	// the same response, whether that's actually safe on this deployment
+	// (Redis-backed = multi-instance safe; memory = single instance only,
+	// silently diverges if Render ever scales out to 2+ instances).
+	waitingRoomBackend := "unavailable"
+	if s.waitingRoom != nil {
+		waitingRoomBackend = s.waitingRoom.BackendMode()
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"registry": appconfig.Registry,
-			"values":   s.cfg.Snapshot(c.Request.Context()),
+			"registry":                  appconfig.Registry,
+			"values":                    s.cfg.Snapshot(c.Request.Context()),
+			"waiting_room_backend_mode": waitingRoomBackend,
 		},
 	})
 }

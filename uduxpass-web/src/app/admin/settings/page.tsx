@@ -50,6 +50,7 @@ export default function AdminSettingsPage() {
 
   const [registry, setRegistry] = useState<Setting[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [waitingRoomBackend, setWaitingRoomBackend] = useState<string>("unavailable");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -66,6 +67,7 @@ export default function AdminSettingsPage() {
       if (res.ok && r.data) {
         setRegistry(r.data.registry ?? []);
         setValues(r.data.values ?? {});
+        setWaitingRoomBackend(r.data.waiting_room_backend_mode ?? "unavailable");
       } else {
         toast.error(r.error || "Failed to load settings");
       }
@@ -158,9 +160,21 @@ export default function AdminSettingsPage() {
         </div>
       </div>
 
-      {groups.map((g) => (
+      {groups.map((g) => {
+        const hasWaitingRoomSetting = g.items.some((s) => s.key === "waiting_room_enabled");
+        const waitingRoomOn = values["waiting_room_enabled"] === "true" || values["waiting_room_enabled"] === "1";
+        const showWaitingRoomWarning = hasWaitingRoomSetting && waitingRoomOn && waitingRoomBackend === "memory";
+        return (
         <div key={g.name} style={card}>
           <h2 className="text-sm font-bold uppercase tracking-wider mb-4" style={{ color: "#94a3b8" }}>{g.name}</h2>
+          {showWaitingRoomWarning && (
+            <div className="mb-4 p-3 rounded-xl text-xs" style={{ background: "rgba(239,68,68,0.1)", color: "#f87171", border: "1px solid rgba(239,68,68,0.25)" }}>
+              <strong>Waiting room is running on the in-memory backend</strong> — safe only while exactly one API
+              instance is running. If this deployment ever scales to 2+ instances without Redis configured, each
+              instance keeps its own separate queue and admitted users will see stale/incorrect positions. Configure
+              REDIS_URL to make the waiting room safe across multiple instances.
+            </div>
+          )}
           <div className="space-y-4">
             {g.items.map((s) => {
               const val = values[s.key] ?? s.default;
@@ -193,7 +207,8 @@ export default function AdminSettingsPage() {
             })}
           </div>
         </div>
-      ))}
+        );
+      })}
 
       {/* ── Two-Factor Authentication (TOTP) ─────────────────────────────── */}
       <div style={card}>

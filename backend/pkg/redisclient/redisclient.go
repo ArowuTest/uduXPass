@@ -63,6 +63,32 @@ func (c *Client) Del(ctx context.Context, key string) error {
 	return c.rdb.Del(ctx, key).Err()
 }
 
+// incrWithExpireScript atomically increments a counter and sets its expiry only
+// on the first increment (the window's start) — a fixed-window rate-limit
+// counter shared across every instance hitting the same Redis. Doing INCR then
+// EXPIRE as two separate calls would leave a key with no expiry forever if the
+// process died between them; the script makes it one atomic op.
+var incrWithExpireScript = redis.NewScript(`
+	local current = redis.call("INCR", KEYS[1])
+	if current == 1 then
+		redis.call("EXPIRE", KEYS[1], ARGV[1])
+	end
+	return current
+`)
+
+// IncrWithExpire increments key and returns the new count, setting the key to
+// expire after window on its first increment (starting a new fixed window).
+// Used for distributed per-IP rate limiting: shared across every instance, so
+// (unlike an in-memory limiter) the effective limit doesn't multiply with
+// instance count.
+func (c *Client) IncrWithExpire(ctx context.Context, key string, window time.Duration) (int64, error) {
+	result, err := incrWithExpireScript.Run(ctx, c.rdb, []string{key}, int(window.Seconds())).Int64()
+	if err != nil {
+		return 0, fmt.Errorf("redisclient.IncrWithExpire(%q): %w", key, err)
+	}
+	return result, nil
+}
+
 // Close closes the underlying Redis connection pool.
 func (c *Client) Close() error {
 	return c.rdb.Close()

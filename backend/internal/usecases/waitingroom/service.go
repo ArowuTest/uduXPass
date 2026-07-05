@@ -36,9 +36,22 @@ type Status struct {
 
 // Service is the waiting-room use case.
 type Service struct {
-	store  Store
-	cfg    *config.Service
-	secret []byte
+	store       Store
+	cfg         *config.Service
+	secret      []byte
+	redisBacked bool
+}
+
+// BackendMode reports "redis" (multi-instance safe) or "memory" (correct only
+// when exactly one instance is running — queue state is per-process). Surfaced
+// in the admin settings response so enabling waiting_room_enabled without Redis
+// configured is a visible warning, not just a line in server logs an admin
+// scaling out Render later would never see.
+func (s *Service) BackendMode() string {
+	if s.redisBacked {
+		return "redis"
+	}
+	return "memory"
 }
 
 // New builds the service. When rdb is non-nil the multi-instance Redis backend is used;
@@ -47,7 +60,8 @@ type Service struct {
 // tokens stay valid across instances and restarts; a random one is generated if empty.
 func New(rc *redisclient.Client, cfg *config.Service, secret string) *Service {
 	var store Store
-	if rc != nil && rc.Raw() != nil {
+	redisBacked := rc != nil && rc.Raw() != nil
+	if redisBacked {
 		store = newRedisStore(rc.Raw())
 		log.Println("INFO: waiting room using Redis backend (multi-instance safe)")
 	} else {
@@ -60,7 +74,7 @@ func New(rc *redisclient.Client, cfg *config.Service, secret string) *Service {
 		_, _ = rand.Read(b)
 		log.Println("WARNING: waiting room entry-token secret not set — using an ephemeral key (tokens won't survive restart/scale-out)")
 	}
-	return &Service{store: store, cfg: cfg, secret: b}
+	return &Service{store: store, cfg: cfg, secret: b, redisBacked: redisBacked}
 }
 
 func (s *Service) rate(ctx context.Context) int64 {
