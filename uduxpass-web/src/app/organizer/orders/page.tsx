@@ -15,7 +15,10 @@ interface Order {
   total_amount: number; status: string; created_at: string;
 }
 
-const STATUS_OPTIONS = ["pending", "confirmed", "paid", "completed", "expired", "cancelled", "refunded", "failed"];
+// "failed" isn't a valid order_status value (payment failures leave an order
+// "pending" or "expired", never a distinct order-level "failed") — omitted so this
+// never matches, was previously a dead filter option, same fix as admin's Orders page.
+const STATUS_OPTIONS = ["pending", "confirmed", "paid", "completed", "expired", "cancelled", "refunded"];
 
 const STATUS_C: Record<string, { bg: string; text: string }> = {
   pending:   { bg: "rgba(245,158,11,0.15)", text: "#F59E0B" },

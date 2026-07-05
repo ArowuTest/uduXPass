@@ -38,8 +38,11 @@ const STATUS_C: Record<string, { bg: string; text: string }> = {
 };
 
 // Statuses the order table can filter by (must include every status the API emits,
-// e.g. "expired", or those rows become invisible to the filter).
-const STATUS_OPTIONS = ["pending", "confirmed", "paid", "completed", "expired", "cancelled", "refunded", "failed"];
+// e.g. "expired", or those rows become invisible to the filter). "failed" removed —
+// it isn't a valid order_status value (payment failures leave an order "pending" or
+// "expired", never a distinct order-level "failed"); it was a dead filter option that
+// could never match a real row.
+const STATUS_OPTIONS = ["pending", "confirmed", "paid", "completed", "expired", "cancelled", "refunded"];
 
 function Badge({ status }: { status: string }) {
   const c = STATUS_C[status] || { bg: "rgba(255,255,255,0.1)", text: "#94a3b8" };
