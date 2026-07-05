@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"strings"
 	"time"
 
@@ -495,7 +496,64 @@ func (s *PaymentService) completeVerifiedPayment(ctx context.Context, paymentID 
 	if err := tx.Commit(); err != nil {
 		return nil, nil, false, fmt.Errorf("failed to commit payment completion transaction: %w", err)
 	}
+
+	// Email only AFTER the commit lands, so we never send ticket PDFs for tickets
+	// a rollback erased. Fire-and-forget: a failed email must not fail a paid order.
+	if ticketsGenerated {
+		s.dispatchTicketEmail(*order)
+	}
 	return payment, order, ticketsGenerated, nil
+}
+
+// dispatchTicketEmail sends the ticket-PDF email in a bounded background goroutine.
+// Everything it needs is re-fetched with the plain repos (not a transaction), and
+// the tickets are read back from the DB — so it emails exactly what was committed.
+func (s *PaymentService) dispatchTicketEmail(order entities.Order) {
+	go func() {
+		// Catch any panic so a bad email can never take down the server.
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("error: panic in ticket PDF email goroutine order=%s recover=%v", order.Code, r)
+			}
+		}()
+
+		ticketEmailDispatchSem <- struct{}{}
+		defer func() { <-ticketEmailDispatchSem }()
+
+		bg := context.Background()
+
+		tickets, err := s.ticketRepo.GetByOrder(bg, order.ID)
+		if err != nil {
+			log.Printf("[WARN] failed to fetch committed tickets for order %s: %v", order.Code, err)
+			return
+		}
+		if len(tickets) == 0 {
+			log.Printf("[WARN] no committed tickets found for order %s — skipping email", order.Code)
+			return
+		}
+
+		eventUUID, err := uuid.Parse(order.EventID)
+		if err != nil {
+			log.Printf("warn: invalid event ID order=%s err=%v", order.Code, err)
+			return
+		}
+		event, err := s.eventRepo.GetByID(bg, eventUUID)
+		if err != nil {
+			log.Printf("[WARN] failed to fetch event for order %s: %v", order.Code, err)
+			return
+		}
+		orderLines, err := s.orderLineRepo.GetByOrderID(bg, order.ID)
+		if err != nil {
+			log.Printf("[WARN] failed to fetch order lines for order %s: %v", order.Code, err)
+			return
+		}
+
+		if err := s.emailService.SendTicketPDFEmail(bg, &order, tickets, orderLines, event); err != nil {
+			log.Printf("[ERROR] failed to send ticket PDF email for order %s: %v", order.Code, err)
+		} else {
+			log.Printf("[INFO] ticket PDF email sent for order %s (%d ticket(s))", order.Code, len(tickets))
+		}
+	}()
 }
 
 func (s *PaymentService) confirmInventoryHolds(ctx context.Context, tx repositories.Transaction, orderID uuid.UUID) error {
@@ -559,7 +617,37 @@ func (s *PaymentService) verifyPaystackPayment(ctx context.Context, payment *ent
 		"verified_at":    time.Now(),
 	}
 
+	// A "success" status alone is not enough to mint tickets: the amount Paystack
+	// actually settled must equal what this payment record says the order costs.
+	// Without this, a partial capture (or any tampering with the initialize step)
+	// would still complete the order in full. MoMo is exempt: its status endpoint
+	// is a sandbox stub with no amount field.
+	if verified && !amountMatches(payment.Amount, payment.Currency, status.Amount, status.Currency) {
+		verified = false
+		response["amount_mismatch"] = true
+		response["expected_amount"] = payment.Amount
+		response["settled_amount"] = status.Amount
+		response["settled_currency"] = status.Currency
+		log.Printf("CRITICAL: paystack amount/currency mismatch payment=%s order=%s expected=%.2f %s settled=%.2f %s — refusing to complete",
+			payment.ID, payment.OrderID, payment.Amount, payment.Currency, status.Amount, status.Currency)
+	}
+
 	return verified, response, nil
+}
+
+// amountMatches reports whether a provider-settled amount/currency equals what
+// the order expects. Amounts are compared in integer kobo (both sides are
+// float64 naira; rounding to kobo makes the comparison exact and avoids float
+// drift). A blank settled currency is treated as "not reported" and skips the
+// currency check; a non-blank one must match case-insensitively.
+func amountMatches(expectedAmount float64, expectedCurrency string, settledAmount float64, settledCurrency string) bool {
+	if int64(math.Round(expectedAmount*100)) != int64(math.Round(settledAmount*100)) {
+		return false
+	}
+	if settledCurrency != "" && !strings.EqualFold(settledCurrency, expectedCurrency) {
+		return false
+	}
+	return true
 }
 
 // ticketJWTClaims — kept for reference; actual signing now uses pkg/ticketjwt (RS256).
@@ -653,49 +741,12 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 		}
 	}
 
-	// Send ticket PDF email to customer (async — don't fail if email fails)
-	// IMPORTANT: Use s.eventRepo and s.orderLineRepo (not the transaction) to avoid
-	// using a closed/committed transaction connection in the goroutine.
-	ticketsCopy := make([]*entities.Ticket, len(allTickets))
-	copy(ticketsCopy, allTickets)
-	orderCopy := *order // shallow copy — safe for read-only use in goroutine
-	go func() {
-		// EML-01: catch any panic inside the email goroutine so it never takes down the server.
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("error: panic in ticket PDF email goroutine order=%s recover=%v", orderCopy.Code, r)
-			}
-		}()
-
-		ticketEmailDispatchSem <- struct{}{}
-		defer func() { <-ticketEmailDispatchSem }()
-
-		eventUUID, err := uuid.Parse(orderCopy.EventID)
-		if err != nil {
-			log.Printf("warn: invalid event ID order=%s err=%v", orderCopy.Code, err)
-			return
-		}
-
-		event, err := s.eventRepo.GetByID(context.Background(), eventUUID)
-		if err != nil {
-			fmt.Printf("[WARN] failed to fetch event for order %s: %v\n", orderCopy.Code, err)
-			return
-		}
-
-		orderLinesForEmail, err := s.orderLineRepo.GetByOrderID(context.Background(), orderCopy.ID)
-		if err != nil {
-			fmt.Printf("[WARN] failed to fetch order lines for order %s: %v\n", orderCopy.Code, err)
-			return
-		}
-
-		if err := s.emailService.SendTicketPDFEmail(context.Background(), &orderCopy, ticketsCopy, orderLinesForEmail, event); err != nil {
-			// EML-01: surface the full error chain — previously swallowed silently
-			fmt.Printf("[ERROR] failed to send ticket PDF email for order %s: %v\n", orderCopy.Code, err)
-		} else {
-			fmt.Printf("[INFO] ticket PDF email sent for order %s (%d ticket(s))\n", orderCopy.Code, len(ticketsCopy))
-		}
-	}()
-
+	// NOTE: the ticket-PDF email is intentionally NOT dispatched here. This runs
+	// inside the payment-completion transaction; if a later step (e.g. confirming
+	// inventory holds) fails, the tx rolls back and these ticket rows never exist —
+	// but an email fired here would already have delivered PDFs for tickets the
+	// buyer can't see in their dashboard. dispatchTicketEmail is called by
+	// completeVerifiedPayment only after tx.Commit() succeeds.
 	return nil
 }
 

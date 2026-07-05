@@ -575,11 +575,24 @@ func runOrderExpiryJob(svc *orders.OrderService) {
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
 	for range ticker.C {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		if err := svc.ProcessExpiredOrders(ctx); err != nil {
-			log.Printf("[expiry-job] error processing expired orders: %v", err)
+		runExpirySweepOnce(svc)
+	}
+}
+
+// runExpirySweepOnce runs one sweep inside its own recover scope so a panic
+// (bad row, nil deref) logs and the ticker keeps firing, rather than killing
+// the goroutine and silently freezing expiry — which would strand held
+// inventory on abandoned orders forever while the HTTP server stays up.
+func runExpirySweepOnce(svc *orders.OrderService) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[expiry-job] recovered from panic: %v", r)
 		}
-		cancel()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := svc.ProcessExpiredOrders(ctx); err != nil {
+		log.Printf("[expiry-job] error processing expired orders: %v", err)
 	}
 }
 

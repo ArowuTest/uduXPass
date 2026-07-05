@@ -217,20 +217,34 @@ func (s *Service) StartWorker(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if s.cfg == nil || !s.cfg.GetBool(ctx, cfgEnabled) {
-					continue
-				}
-				rate := s.rate(ctx)
-				for _, id := range strings.Split(s.cfg.GetString(ctx, cfgEventIDs), ",") {
-					id = strings.TrimSpace(id)
-					if id == "" {
-						continue
-					}
-					c, cancel := context.WithTimeout(ctx, 2*time.Second)
-					_ = s.store.Advance(c, id, rate)
-					cancel()
-				}
+				// Each tick runs in its own recover scope: a panic in Advance
+				// (bad Redis reply, nil deref) must not kill this goroutine — if
+				// it did, admission would silently stop advancing and every
+				// waiting user would be stuck in the queue forever while the HTTP
+				// server kept happily serving. Log and continue to the next tick.
+				s.advanceTick(ctx)
 			}
 		}
 	}()
+}
+
+func (s *Service) advanceTick(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("error: panic in waiting-room admission worker recover=%v", r)
+		}
+	}()
+	if s.cfg == nil || !s.cfg.GetBool(ctx, cfgEnabled) {
+		return
+	}
+	rate := s.rate(ctx)
+	for _, id := range strings.Split(s.cfg.GetString(ctx, cfgEventIDs), ",") {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		c, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_ = s.store.Advance(c, id, rate)
+		cancel()
+	}
 }

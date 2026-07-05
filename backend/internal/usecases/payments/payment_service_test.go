@@ -35,6 +35,34 @@ func TestTranslatePaymentCreateError_NilForUnrelatedError(t *testing.T) {
 	}
 }
 
+// ─── amountMatches (webhook/verify amount-tampering guard) ──────────────────
+
+func TestAmountMatches(t *testing.T) {
+	cases := []struct {
+		name   string
+		expAmt float64
+		expCur string
+		setAmt float64
+		setCur string
+		want   bool
+	}{
+		{"exact match", 5000.00, "NGN", 5000.00, "NGN", true},
+		{"partial capture rejected", 5000.00, "NGN", 2500.00, "NGN", false},
+		{"overpay rejected", 5000.00, "NGN", 5000.01, "NGN", false},
+		{"currency mismatch rejected", 5000.00, "NGN", 5000.00, "USD", false},
+		{"blank settled currency tolerated", 5000.00, "NGN", 5000.00, "", true},
+		{"case-insensitive currency", 5000.00, "ngn", 5000.00, "NGN", true},
+		{"float drift within a kobo tolerated", 1999.99, "NGN", 1999.99, "NGN", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := amountMatches(c.expAmt, c.expCur, c.setAmt, c.setCur); got != c.want {
+				t.Errorf("amountMatches(%.2f %s, %.2f %s) = %v, want %v", c.expAmt, c.expCur, c.setAmt, c.setCur, got, c.want)
+			}
+		})
+	}
+}
+
 func TestApplyProviderTerminalStatusMarksFailedPayments(t *testing.T) {
 	payment := entities.NewPayment(uuid.New(), entities.PaymentMethodPaystack, 2500, "NGN")
 
