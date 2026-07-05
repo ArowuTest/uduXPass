@@ -144,7 +144,22 @@ func main() {
 	}()
 
 	<-quit
-	log.Println("Shutting down server...")
+	log.Println("Shutting down server — draining in-flight requests...")
+
+	// GCP autoscaling terminates instances constantly on scale-down, each via
+	// SIGTERM. Without a drain, an in-flight request (a payment webhook being
+	// processed, a checkout mid-transaction) is killed the instant the signal
+	// arrives. srv.Shutdown stops accepting new connections and waits for active
+	// handlers to finish, up to the deadline. 25s stays under Cloud Run's default
+	// 30s (and a typical GKE terminationGracePeriodSeconds) so the platform
+	// doesn't SIGKILL us mid-drain.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("graceful shutdown incomplete (forcing exit): %v", err)
+	} else {
+		log.Println("server drained cleanly")
+	}
 }
 
 // ── Auto-migration ─────────────────────────────────────────────────────────
@@ -402,6 +417,30 @@ func runMigrationsCtx(ctx context.Context, dsn string) error {
 		return fmt.Errorf("open: %w", err)
 	}
 	defer func() { _ = db.Close() }()
+
+	// Under GCP autoscaling, a scale-up boots several instances at once and each
+	// runs this migrator. A Postgres session-level advisory lock serializes them:
+	// the first instance to arrive migrates, the rest block here until it's done,
+	// then sail through with "all migrations already applied". Without this, two
+	// instances could execute the same ALTER concurrently and one crash-loops on a
+	// duplicate-object error (or worse, deadlock). The lock key is an arbitrary
+	// constant unique to this migration routine. Held on a dedicated connection so
+	// the pool can't hand the locking session to someone else; released explicitly
+	// (and on db.Close as a backstop).
+	const migrationLockKey = 774615123400
+	lockConn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire migration lock connection: %w", err)
+	}
+	defer func() { _ = lockConn.Close() }()
+	if _, err := lockConn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", migrationLockKey); err != nil {
+		return fmt.Errorf("acquire migration advisory lock: %w", err)
+	}
+	defer func() {
+		if _, unlockErr := lockConn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", migrationLockKey); unlockErr != nil {
+			log.Printf("[migrate] WARN failed to release advisory lock: %v", unlockErr)
+		}
+	}()
 
 	// Ensure migrations table exists
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
