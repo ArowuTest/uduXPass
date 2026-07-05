@@ -164,8 +164,12 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		return nil, entities.ErrEventNotActive
 	}
 
-	// Check if event sales are still open
-	if event.SaleEnd != nil && time.Now().After(*event.SaleEnd) {
+	// Check if event sales are still open. UTC explicitly, matching every other
+	// time comparison in this flow (e.g. the hold expiry a few lines below) —
+	// time.Time comparisons are zone-agnostic on the absolute instant either way,
+	// but staying consistent avoids confusion if SaleEnd is ever parsed elsewhere
+	// from a naive/local-clock value.
+	if event.SaleEnd != nil && time.Now().UTC().After(*event.SaleEnd) {
 		return nil, entities.ErrEventExpired
 	}
 

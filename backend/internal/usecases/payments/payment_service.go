@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -181,6 +182,21 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 
 	// Create payment record
 	if err := tx.Payments().Create(tx.Context(), payment); err != nil {
+		if errors.Is(err, entities.ErrPaymentAlreadyInProgress) {
+			// The DB unique constraint caught a concurrent double-initiate that
+			// raced past the Redis guard above (or Redis wasn't configured) —
+			// same clean response as that guard, not a generic 500.
+			if s.redisClient != nil && redisLockKey != "" {
+				if delErr := s.redisClient.Del(ctx, redisLockKey); delErr != nil {
+					log.Printf("warn: failed to release redis lock key=%s err=%v", redisLockKey, delErr)
+				}
+			}
+			return nil, entities.NewBusinessRuleError(
+				"payment_in_progress",
+				"a payment is already being initiated for this order, please wait a moment and try again",
+				nil,
+			)
+		}
 		return nil, fmt.Errorf("failed to create payment: %w", err)
 	}
 

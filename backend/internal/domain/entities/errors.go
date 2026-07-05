@@ -103,6 +103,11 @@ var (
 	ErrPaymentExpired         = errors.New("payment expired")
 	ErrInvalidPaymentMethod   = errors.New("invalid payment method")
 	ErrPaymentProcessingError = errors.New("payment processing error")
+	// ErrPaymentAlreadyInProgress mirrors the Redis idempotency-lock rejection —
+	// returned when the idx_payments_one_pending_per_order unique constraint is
+	// the one that actually catches a concurrent double-initiate (Redis absent,
+	// or the race won before the lock check).
+	ErrPaymentAlreadyInProgress = errors.New("a payment is already in progress for this order")
 
 	// Organizer errors
 	ErrOrganizerNotFound      = errors.New("organizer not found")
@@ -118,6 +123,7 @@ var (
 	ErrTicketTierNotFound  = errors.New("ticket tier not found")
 	ErrTicketTierSoldOut   = errors.New("ticket tier is sold out")
 	ErrTicketTierNotActive = errors.New("ticket tier is not active")
+	ErrInvalidQuantity     = errors.New("quantity must be greater than zero")
 
 	// OTP errors
 	ErrOTPNotFound      = errors.New("OTP not found")

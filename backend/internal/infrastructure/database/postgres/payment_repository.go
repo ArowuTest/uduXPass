@@ -54,6 +54,14 @@ func (r *paymentRepository) Create(ctx context.Context, payment *entities.Paymen
 				if strings.Contains(pqErr.Detail, "provider_transaction_id") {
 					return entities.ErrConflictError
 				}
+				if pqErr.Constraint == "idx_payments_one_pending_per_order" || strings.Contains(pqErr.Detail, "order_id") {
+					// Two concurrent InitiatePayment calls raced past the Redis
+					// SET NX guard (or Redis wasn't configured) — this unique
+					// partial index is the last line of defense. Translate it
+					// into the same business error the Redis guard returns,
+					// instead of a generic wrapped 500.
+					return entities.ErrPaymentAlreadyInProgress
+				}
 			case "23503": // foreign_key_violation
 				if strings.Contains(pqErr.Detail, "order_id") {
 					return entities.ErrOrderNotFound

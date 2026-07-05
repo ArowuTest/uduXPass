@@ -546,6 +546,9 @@ func (r *ticketTierRepository) GetAvailableQuantity(ctx context.Context, ticketT
 // IncrementSold atomically increments the sold count for a ticket tier by the given quantity.
 // Uses a single atomic UPDATE to prevent race conditions under concurrent load.
 func (r *ticketTierRepository) IncrementSold(ctx context.Context, tierID uuid.UUID, quantity int) error {
+	if quantity <= 0 {
+		return entities.ErrInvalidQuantity
+	}
 	query := `
 		UPDATE ticket_tiers
 		SET sold = sold + $1, updated_at = NOW()
@@ -586,6 +589,14 @@ func (r *ticketTierRepository) IncrementSold(ctx context.Context, tierID uuid.UU
 //   - ticket_tiers.sold       INT NOT NULL DEFAULT 0
 //   - ticket_tiers.quota      INT NOT NULL
 func (r *ticketTierRepository) AtomicClaimCapacity(ctx context.Context, tierID uuid.UUID, quantity int) error {
+	if quantity <= 0 {
+		// A zero/negative quantity would trivially satisfy the capacity WHERE
+		// clause below and, for negative values, actively *reduce* held_count —
+		// an uncontrolled capacity-release primitive if ever reachable. Callers
+		// already validate quantity > 0 (DTO binding + MinPurchase), but this is
+		// the last line of defense at the data-mutation boundary.
+		return entities.ErrInvalidQuantity
+	}
 	query := `
 		UPDATE ticket_tiers
 		SET    held_count = held_count + $1,
@@ -620,6 +631,9 @@ func (r *ticketTierRepository) AtomicClaimCapacity(ctx context.Context, tierID u
 // ReleaseCapacity decrements held_count when an order expires or is cancelled (PF-01 fix).
 // Uses GREATEST(held_count - qty, 0) as a safety floor so a double-release never goes negative.
 func (r *ticketTierRepository) ReleaseCapacity(ctx context.Context, tierID uuid.UUID, quantity int) error {
+	if quantity <= 0 {
+		return entities.ErrInvalidQuantity
+	}
 	query := `
 		UPDATE ticket_tiers
 		SET    held_count = GREATEST(held_count - $1, 0),
