@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Building, Mail, KeyRound, Globe, Phone } from "lucide-react";
+import { Building, Mail, KeyRound, Globe, Phone, User, Info } from "lucide-react";
 import { organizerFetch } from "@/lib/organizerFetch";
 
 interface Account { name: string; email: string; }
@@ -49,10 +49,17 @@ export default function OrganizerProfilePage() {
           </div>
         </div>
         <div className="space-y-2 pt-2 border-t" style={{ borderColor: "rgba(255,255,255,0.07)" }}>
+          <p className="text-xs flex items-center gap-2" style={{ color: "#94a3b8" }}><User size={13} />{account?.name || "—"}</p>
           <p className="text-xs flex items-center gap-2" style={{ color: "#94a3b8" }}><Mail size={13} />{account?.email}</p>
           {organizer?.phone && <p className="text-xs flex items-center gap-2" style={{ color: "#94a3b8" }}><Phone size={13} />{organizer.phone}</p>}
           {organizer?.website && <p className="text-xs flex items-center gap-2" style={{ color: "#94a3b8" }}><Globe size={13} />{organizer.website}</p>}
+          {organizer?.description && <p className="text-xs pt-1" style={{ color: "#64748b" }}>{organizer.description}</p>}
         </div>
+      </div>
+
+      <div className="flex items-start gap-2 p-3 rounded-xl text-xs" style={{ background: "rgba(100,116,139,0.1)", color: "#94a3b8" }}>
+        <Info size={14} className="mt-0.5 flex-shrink-0" />
+        <span>These organization details are managed by your uduXPass admin. Contact them if anything needs to change.</span>
       </div>
 
       <div style={card}>

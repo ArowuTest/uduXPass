@@ -24,6 +24,7 @@ interface Event {
   venue_city?: string;
   status: string;
   created_by_role?: string;
+  submitted_for_review_at?: string | null;
   ticketsSold?: number;
   capacity?: number;
   revenue?: number;
@@ -138,7 +139,10 @@ export default function AdminEventsPage() {
     switch (tab) {
       case "live": matchTab = LIVE_STATUSES.has(ev.status); break;
       case "draft": matchTab = ev.status === "draft"; break;
-      case "organizer_drafts": matchTab = ev.status === "draft" && ev.created_by_role === "organizer"; break;
+      // Two-stage submit: only events an organizer has actually submitted show up
+      // here — a not-yet-submitted organizer draft is still theirs to finish, not
+      // something admin needs to act on.
+      case "organizer_drafts": matchTab = ev.status === "draft" && ev.created_by_role === "organizer" && !!ev.submitted_for_review_at; break;
       case "past": matchTab = !isNaN(eventTime) && eventTime < now; break;
       default: matchTab = true;
     }
@@ -149,7 +153,7 @@ export default function AdminEventsPage() {
   // Reset to page 1 whenever a filter changes.
   useEffect(() => { pg.setPage(1); }, [search, tab, organizerFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const organizerDraftCount = events.filter(e => e.status === "draft" && e.created_by_role === "organizer").length;
+  const organizerDraftCount = events.filter(e => e.status === "draft" && e.created_by_role === "organizer" && !!e.submitted_for_review_at).length;
 
   return (
     <div className="space-y-6">
@@ -264,10 +268,17 @@ export default function AdminEventsPage() {
                 <div className="flex flex-col items-end gap-1">
                   <StatusBadge status={ev.status} />
                   {ev.created_by_role === "organizer" && (
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1"
-                      style={{ background: "rgba(245,158,11,0.12)", color: "#F59E0B" }}>
-                      <Sparkles size={9} /> Organizer submission
-                    </span>
+                    ev.submitted_for_review_at ? (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1"
+                        style={{ background: "rgba(245,158,11,0.12)", color: "#F59E0B" }}>
+                        <Sparkles size={9} /> Submitted for review
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1"
+                        style={{ background: "rgba(100,116,139,0.15)", color: "#94a3b8" }}>
+                        <Sparkles size={9} /> Organizer — in progress
+                      </span>
+                    )
                   )}
                 </div>
               </div>

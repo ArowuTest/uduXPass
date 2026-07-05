@@ -1,7 +1,7 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Save, Lock, Plus, Trash2, Ticket as TicketIcon } from "lucide-react";
+import { ArrowLeft, Save, Lock, Plus, Trash2, Ticket as TicketIcon, Send } from "lucide-react";
 import { organizerFetch } from "@/lib/organizerFetch";
 import { toast } from "sonner";
 
@@ -15,9 +15,9 @@ interface EventDetail {
   event_date: string; venue_name: string; venue_address: string; venue_city: string;
   venue_state?: string | null; venue_country?: string | null; venue_capacity?: number | null;
   event_image_url?: string | null; promo_video_url?: string | null;
-  status: string; created_by_role?: string;
+  status: string; created_by_role?: string; submitted_for_review_at?: string | null;
 }
-interface Tier { id: string; name: string; price: number; quota: number; sold: number; }
+interface Tier { id: string; name: string; description?: string | null; price: number; quota: number; sold: number; }
 
 const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
   published: { bg: "rgba(16,185,129,0.15)", text: "#10b981" },
@@ -55,10 +55,20 @@ export default function OrganizerEventDetailPage() {
     name: "", description: "", eventDate: "", venueName: "", venueAddress: "",
     venueCity: "", venueState: "", venueCountry: "", venueCapacity: "", eventImageUrl: "", promoVideoUrl: "",
   });
-  const [newTier, setNewTier] = useState({ name: "", price: "", quota: "" });
+  const [newTier, setNewTier] = useState({ name: "", description: "", price: "", quota: "" });
   const [tierBusy, setTierBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const arrivedOnTicketsTab = useRef(tab === "tickets");
 
-  const editable = event?.status === "draft";
+  const editable = event?.status === "draft" && !event?.submitted_for_review_at;
+  const isSubmitted = !!event?.submitted_for_review_at && event?.status === "draft";
+
+  useEffect(() => {
+    if (arrivedOnTicketsTab.current) {
+      toast("Step 2: add at least one ticket tier below, then submit for review.");
+      arrivedOnTicketsTab.current = false;
+    }
+  }, []);
 
   const load = useCallback(() => {
     if (!id) return;
@@ -115,12 +125,26 @@ export default function OrganizerEventDetailPage() {
     try {
       const res = await organizerFetch(`/api/v1/organizer/events/${id}/ticket-tiers`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newTier.name.trim(), price: parseFloat(newTier.price) || 0, quota: parseInt(newTier.quota, 10) || 0 }),
+        body: JSON.stringify({
+          name: newTier.name.trim(), description: newTier.description.trim() || undefined,
+          price: parseFloat(newTier.price) || 0, quota: parseInt(newTier.quota, 10) || 0,
+        }),
       });
-      if (res.ok) { toast.success("Ticket tier added"); setNewTier({ name: "", price: "", quota: "" }); load(); }
+      if (res.ok) { toast.success("Ticket tier added"); setNewTier({ name: "", description: "", price: "", quota: "" }); load(); }
       else { const d = await res.json().catch(() => ({})); toast.error(d?.error || "Failed to add tier"); }
     } catch { toast.error("Failed to add tier"); }
     finally { setTierBusy(false); }
+  };
+
+  const handleSubmitForReview = async () => {
+    setSubmitting(true);
+    try {
+      const res = await organizerFetch(`/api/v1/organizer/events/${id}/submit`, { method: "POST" });
+      const d = await res.json().catch(() => ({}));
+      if (res.ok) { toast.success("Submitted for admin review"); load(); }
+      else toast.error(d?.error || "Failed to submit for review");
+    } catch { toast.error("Failed to submit for review"); }
+    finally { setSubmitting(false); }
   };
 
   const handleDeleteTier = async (tierId: string) => {
@@ -161,7 +185,11 @@ export default function OrganizerEventDetailPage() {
           </div>
           {event.status === "draft" && (
             <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>
-              {tiers.length === 0 ? "Needs at least one ticket tier before it's ready for review" : "Ready — waiting on a uduXPass admin to review and publish"}
+              {isSubmitted
+                ? "Submitted — waiting on a uduXPass admin to review and publish"
+                : tiers.length === 0
+                  ? "Needs at least one ticket tier before you can submit for review"
+                  : "Ready to submit for review"}
             </p>
           )}
         </div>
@@ -170,7 +198,11 @@ export default function OrganizerEventDetailPage() {
       {!editable && (
         <div className="flex items-start gap-2 p-3 rounded-xl text-sm" style={{ background: "rgba(245,158,11,0.08)", color: "#F59E0B" }}>
           <Lock size={15} className="mt-0.5 flex-shrink-0" />
-          <span>This event is live — its details and ticket tiers are locked. Contact a uduXPass admin if you need to make changes.</span>
+          <span>
+            {isSubmitted
+              ? "Submitted for review — its details and ticket tiers are locked until a uduXPass admin publishes it. Contact an admin if you need changes before then."
+              : "This event is live — its details and ticket tiers are locked. Contact a uduXPass admin if you need to make changes."}
+          </span>
         </div>
       )}
 
@@ -185,7 +217,7 @@ export default function OrganizerEventDetailPage() {
       </div>
 
       {tab === "overview" && (
-        <form onSubmit={handleSave} style={card} className="space-y-4">
+        <form id="event-overview-form" onSubmit={handleSave} style={card} className="space-y-4">
           <div>
             <label className={lbl}>Event Name</label>
             <input className={inpC} style={inpS} value={form.name} onChange={set("name")} disabled={!editable} required />
@@ -210,16 +242,6 @@ export default function OrganizerEventDetailPage() {
           <div><label className={lbl}>Promo Video URL</label><input className={inpC} style={inpS} value={form.promoVideoUrl} onChange={set("promoVideoUrl")} disabled={!editable} /></div>
 
           {error && <div className="p-3 rounded-xl text-sm" style={{ background: "rgba(239,68,68,0.1)", color: "#f87171" }}>{error}</div>}
-
-          {editable && (
-            <div className="flex justify-end pt-2">
-              <button type="submit" disabled={saving}
-                className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
-                style={{ background: "#F59E0B", color: "#0f1729" }}>
-                <Save size={14} />{saving ? "Saving..." : "Save Changes"}
-              </button>
-            </div>
-          )}
         </form>
       )}
 
@@ -231,9 +253,24 @@ export default function OrganizerEventDetailPage() {
               <div>
                 <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Almost there — add your first ticket tier below</p>
                 <p className="text-xs mt-0.5" style={{ color: "#94a3b8" }}>
-                  Without at least one tier, buyers have nothing to purchase. Once you&apos;ve added one, your event is ready — no separate &quot;submit&quot; step needed.
+                  Without at least one tier, buyers have nothing to purchase. Once you&apos;ve added one, submit the event for admin review below.
                 </p>
               </div>
+            </div>
+          )}
+          {editable && tiers.length > 0 && (
+            <div className="flex items-start justify-between gap-3 p-4 rounded-xl" style={{ background: "rgba(16,185,129,0.08)", border: "1px solid rgba(16,185,129,0.2)" }}>
+              <div>
+                <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Ready to submit</p>
+                <p className="text-xs mt-0.5" style={{ color: "#94a3b8" }}>
+                  You can keep adding or editing tiers until you submit. Once submitted, everything locks until a uduXPass admin reviews it.
+                </p>
+              </div>
+              <button onClick={handleSubmitForReview} disabled={submitting}
+                className="flex-shrink-0 flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
+                style={{ background: "#10b981", color: "#0f1729" }}>
+                <Send size={14} />{submitting ? "Submitting..." : "Submit for Review"}
+              </button>
             </div>
           )}
           <div style={card}>
@@ -247,6 +284,7 @@ export default function OrganizerEventDetailPage() {
                     <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>
                       {fmtMoney(tier.price)} · {tier.quota} total · {tier.sold} sold
                     </p>
+                    {tier.description && <p className="text-xs mt-0.5 truncate" style={{ color: "#475569" }}>{tier.description}</p>}
                   </div>
                   {editable && (
                     <button onClick={() => handleDeleteTier(tier.id)}
@@ -276,6 +314,11 @@ export default function OrganizerEventDetailPage() {
                   <input type="number" min="1" className={inpC} style={inpS} placeholder="100" value={newTier.quota} onChange={e => setNewTier(t => ({ ...t, quota: e.target.value }))} />
                 </div>
               </div>
+              <div>
+                <label className={lbl}>Description (optional)</label>
+                <textarea className={inpC} style={inpS} rows={2} placeholder="What's included — e.g. seating area, perks, access level"
+                  value={newTier.description} onChange={e => setNewTier(t => ({ ...t, description: e.target.value }))} />
+              </div>
               <div className="flex justify-end">
                 <button type="submit" disabled={tierBusy}
                   className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
@@ -285,6 +328,20 @@ export default function OrganizerEventDetailPage() {
               </div>
             </form>
           )}
+        </div>
+      )}
+
+      {/* Persistent so Overview edits can be saved without switching back from the
+          Tickets tab — the visible fields live in the Overview form above (id
+          "event-overview-form"), this bar just supplies a reachable submit button. */}
+      {editable && (
+        <div className="flex items-center justify-between gap-3 sticky bottom-4 p-4 rounded-xl" style={{ background: "#141e35", border: "1px solid rgba(255,255,255,0.1)" }}>
+          <p className="text-xs" style={{ color: "#64748b" }}>Save your Overview changes</p>
+          <button form="event-overview-form" type="submit" disabled={saving}
+            className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
+            style={{ background: "#F59E0B", color: "#0f1729" }}>
+            <Save size={14} />{saving ? "Saving..." : "Save Changes"}
+          </button>
         </div>
       )}
     </div>

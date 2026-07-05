@@ -15,6 +15,8 @@ interface Order {
   total_amount: number; status: string; created_at: string;
 }
 
+const STATUS_OPTIONS = ["pending", "confirmed", "paid", "completed", "expired", "cancelled", "refunded", "failed"];
+
 const STATUS_C: Record<string, { bg: string; text: string }> = {
   pending:   { bg: "rgba(245,158,11,0.15)", text: "#F59E0B" },
   paid:      { bg: "rgba(16,185,129,0.15)", text: "#10b981" },
@@ -33,6 +35,7 @@ export default function OrganizerOrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
 
   useEffect(() => {
     organizerFetch("/api/v1/organizer/orders?limit=500")
@@ -45,9 +48,12 @@ export default function OrganizerOrdersPage() {
   const filtered = orders.filter(o => {
     const lower = search.toLowerCase();
     const name = `${o.customer_first_name || ""} ${o.customer_last_name || ""}`.trim();
-    return !search || o.code.toLowerCase().includes(lower) || name.toLowerCase().includes(lower) || (o.customer_email || "").toLowerCase().includes(lower);
+    const matchSearch = !search || o.code.toLowerCase().includes(lower) || name.toLowerCase().includes(lower) || (o.customer_email || "").toLowerCase().includes(lower);
+    const matchStatus = statusFilter === "all" || o.status === statusFilter;
+    return matchSearch && matchStatus;
   });
   const pg = usePagination(filtered, 15);
+  useEffect(() => { pg.setPage(1); }, [search, statusFilter]); // eslint-disable-line react-hooks/exhaustive-deps
   const totalRevenue = orders.filter(o => o.status === "paid" || o.status === "completed").reduce((s, o) => s + (o.total_amount || 0), 0);
 
   return (
@@ -58,10 +64,19 @@ export default function OrganizerOrdersPage() {
         <p className="text-sm mt-1" style={{ color: "#64748b" }}>{fmt(totalRevenue)} confirmed revenue across {orders.length} orders</p>
       </div>
 
-      <div className="relative max-w-md">
-        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#475569" }} />
-        <input className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border" style={inpS}
-          placeholder="Search orders..." value={search} onChange={e => setSearch(e.target.value)} />
+      <div className="flex flex-wrap gap-3">
+        <div className="relative flex-1 min-w-[200px] max-w-md">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#475569" }} />
+          <input className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border" style={inpS}
+            placeholder="Search orders..." value={search} onChange={e => setSearch(e.target.value)} />
+        </div>
+        <select className="px-3 py-2.5 text-sm rounded-xl border" style={inpS}
+          value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+          <option value="all">All Status</option>
+          {STATUS_OPTIONS.map(s => (
+            <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>
+          ))}
+        </select>
       </div>
 
       <div style={{ ...card, overflow: "hidden" }}>
