@@ -16,10 +16,17 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-async function getEvents() {
+async function getEvents(search?: string, city?: string) {
   try {
+    // search/city are forwarded to the backend so filtering runs across the full
+    // catalog — previously only the first 100 events (backend's hard max per
+    // request) were ever fetched, so a query matching an event past that window
+    // silently returned nothing even though it existed.
+    const qs = new URLSearchParams({ status: "on_sale,published", limit: "100" });
+    if (search) qs.set("search", search);
+    if (city && city !== "All") qs.set("city", city);
     const res = await fetch(
-      apiV1("/events?status=on_sale,published&limit=100"),
+      apiV1(`/events?${qs.toString()}`),
       { cache: "no-store" }
     );
     if (!res.ok) throw new Error("fetch failed");
@@ -96,11 +103,11 @@ export default async function EventsPage({
   searchParams: Promise<{ q?: string; city?: string; category?: string; page?: string }>;
 }) {
   const params = await searchParams;
-  const events = await getEvents();
-  const categoryMap = await getCategoryMap();
   const query = (params.q ?? "").trim();
   const activeCity = (params.city ?? "").trim() || "All";
   const activeCategory = (params.category ?? "").trim().toLowerCase();
+  const events = await getEvents(query, activeCity);
+  const categoryMap = await getCategoryMap();
 
   // Category list in display order; the active one (if any) + the resolver used to
   // read each event's category from its category_id.
