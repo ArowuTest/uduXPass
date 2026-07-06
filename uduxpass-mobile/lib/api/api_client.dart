@@ -354,6 +354,21 @@ class ApiClient {
       PaymentVerify.fromJson(
           await _request('GET', '/v1/payments/$idOrReference/verify'));
 
+  /// Advisory only — the discount is re-verified and applied authoritatively
+  /// server-side at payment-initiate time regardless of what this reports.
+  Future<(bool eligible, double discountPercent)> checkMomoEligibility(
+      String eventId, String phone) async {
+    final d = await _request('POST', '/v1/payments/momo/eligibility', body: {
+      'event_id': eventId,
+      'phone': phone,
+    });
+    final percent = d['discount_percent'];
+    final discountPercent = percent is num
+        ? percent.toDouble()
+        : double.tryParse('$percent') ?? 0.0;
+    return (d['eligible'] == true, discountPercent);
+  }
+
   /// Lists the buyer's orders (GET /v1/user/orders — envelope key "orders").
   /// Note: /v1/orders only has POST (create) and GET /:id — there is no bare
   /// list route there; the list lives under /v1/user/orders.

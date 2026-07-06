@@ -39,6 +39,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   String _method = 'paystack';
   final _momoPhoneCtrl = TextEditingController();
 
+  // Live MoMo-discount eligibility, mirroring the web checkout: advisory
+  // only — the backend re-verifies and applies the discount authoritatively
+  // at payment-initiate time regardless of what this shows.
+  double _momoDiscountPercent = 0;
+  bool _checkingMomoEligibility = false;
+  Timer? _eligibilityDebounce;
+
   Timer? _tick;
   Duration _remaining = Duration.zero;
 
@@ -72,8 +79,32 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   @override
   void dispose() {
     _tick?.cancel();
+    _eligibilityDebounce?.cancel();
     _momoPhoneCtrl.dispose();
     super.dispose();
+  }
+
+  void _onMomoPhoneChanged(String value) {
+    _eligibilityDebounce?.cancel();
+    setState(() => _momoDiscountPercent = 0);
+    final event = ref.read(cartProvider).event;
+    if (event == null || !event.momoDiscountEnabled) return;
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 10) return;
+    setState(() => _checkingMomoEligibility = true);
+    _eligibilityDebounce = Timer(const Duration(milliseconds: 500), () async {
+      try {
+        final api = ref.read(apiProvider);
+        final (eligible, percent) =
+            await api.checkMomoEligibility(event.id, value.trim());
+        if (!mounted) return;
+        setState(() => _momoDiscountPercent = eligible ? percent : 0);
+      } catch (_) {
+        if (mounted) setState(() => _momoDiscountPercent = 0);
+      } finally {
+        if (mounted) setState(() => _checkingMomoEligibility = false);
+      }
+    });
   }
 
   Future<void> _createOrder() async {
@@ -118,6 +149,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   bool get _expired =>
       _order?.expiresAt != null && _remaining == Duration.zero && _tick != null && !_tick!.isActive;
+
+  double get _momoDiscountAmount => _order == null || _momoDiscountPercent <= 0
+      ? 0
+      : _order!.totalAmount * (_momoDiscountPercent / 100);
+
+  double get _displayTotal =>
+      _order == null ? 0 : _order!.totalAmount - _momoDiscountAmount;
 
   Future<void> _pay() async {
     final order = _order;
@@ -278,6 +316,26 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                               ),
                             ),
                           Divider(color: c.border, height: 20),
+                          if (_momoDiscountAmount > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                        'MoMo discount (${_momoDiscountPercent.toStringAsFixed(_momoDiscountPercent % 1 == 0 ? 0 : 1)}%)',
+                                        style: TextStyle(
+                                            color: c.success,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600)),
+                                  ),
+                                  Text('−${formatMoney(_momoDiscountAmount)}',
+                                      style: TextStyle(
+                                          color: c.success,
+                                          fontWeight: FontWeight.w600)),
+                                ],
+                              ),
+                            ),
                           Row(
                             children: [
                               Expanded(
@@ -286,7 +344,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                                         color: c.textSecondary,
                                         fontSize: 13)),
                               ),
-                              Text(formatMoney(_order!.totalAmount),
+                              Text(formatMoney(_displayTotal),
                                   style: TextStyle(
                                       color: c.brand,
                                       fontWeight: FontWeight.w800,
@@ -332,11 +390,26 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                       TextField(
                         controller: _momoPhoneCtrl,
                         keyboardType: TextInputType.phone,
+                        onChanged: _onMomoPhoneChanged,
                         decoration: const InputDecoration(
                           hintText: 'MoMo phone number',
                           prefixIcon: Icon(AppIcons.phone, size: 18),
                         ),
                       ),
+                      if (_checkingMomoEligibility) ...[
+                        const SizedBox(height: 8),
+                        Text('Checking for a MoMo discount…',
+                            style: TextStyle(
+                                color: c.textTertiary, fontSize: 12)),
+                      ] else if (_momoDiscountPercent > 0) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                            '🎉 ${_momoDiscountPercent.toStringAsFixed(_momoDiscountPercent % 1 == 0 ? 0 : 1)}% MoMo discount applied',
+                            style: TextStyle(
+                                color: c.success,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600)),
+                      ],
                     ],
                     if (_error != null) ...[
                       const SizedBox(height: 14),
@@ -347,7 +420,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                     const SizedBox(height: 20),
                     BrandButton(
                       label:
-                          'Pay ${formatMoney(_order!.totalAmount)}',
+                          'Pay ${formatMoney(_displayTotal)}',
                       icon: AppIcons.lock,
                       loading: _initiating,
                       onPressed: _expired || _initiating ? null : _pay,

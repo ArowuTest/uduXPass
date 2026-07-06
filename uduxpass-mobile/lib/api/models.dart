@@ -99,6 +99,8 @@ class Event {
     this.status,
     this.hasLivestream = false,
     this.livestreamUrl,
+    this.momoDiscountEnabled = false,
+    this.momoDiscountPercent = 0,
     this.tiers = const [],
   });
 
@@ -119,6 +121,8 @@ class Event {
   final String? status;
   final bool hasLivestream;
   final String? livestreamUrl;
+  final bool momoDiscountEnabled;
+  final double momoDiscountPercent;
   final List<TicketTier> tiers;
 
   bool get hasEnded =>
@@ -149,6 +153,10 @@ class Event {
       status: j['status'] as String?,
       hasLivestream: j['has_livestream'] == true,
       livestreamUrl: j['livestream_url'] as String?,
+      momoDiscountEnabled: j['momo_discount_enabled'] == true,
+      momoDiscountPercent: j['momo_discount_percent'] == null
+          ? 0
+          : _num(j['momo_discount_percent']),
       tiers: rawTiers == null
           ? const []
           : rawTiers
