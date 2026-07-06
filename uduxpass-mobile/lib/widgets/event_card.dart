@@ -108,7 +108,10 @@ class EventCard extends StatelessWidget {
                           children: [
                             Dot(c.error, size: 6),
                             const SizedBox(width: 5),
-                            const Text('LIVE',
+                            // Spells out that this event *offers* a livestream
+                            // option (in addition to in-person tickets) —
+                            // "LIVE" alone reads as "happening right now".
+                            const Text('Livestream available',
                                 style: TextStyle(
                                     color: Colors.white,
                                     fontSize: 10,
