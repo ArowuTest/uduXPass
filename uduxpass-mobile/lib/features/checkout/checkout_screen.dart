@@ -16,11 +16,17 @@ import '../../widgets/money.dart';
 import '../../widgets/spinner.dart';
 import '../cart.dart';
 
-/// Review & Pay. Creates the order on entry (the inventory hold starts at
-/// order creation — same as web), shows the hold countdown, then initiates
-/// Paystack or MoMo.
+/// Review & Pay. Two entry points:
+///  - Normal checkout: creates a new order from the pending cart (the
+///    inventory hold starts at order creation — same as web).
+///  - Resume: [resumeOrderId] set (from the Orders tab's "Pay now" on an
+///    already-pending order) — fetches that existing order instead of
+///    creating a new one, so a buyer can finish paying for an order they
+///    started earlier without double-holding inventory.
+/// Either way, this then shows the hold countdown and initiates Paystack/MoMo.
 class CheckoutScreen extends ConsumerStatefulWidget {
-  const CheckoutScreen({super.key});
+  const CheckoutScreen({super.key, this.resumeOrderId});
+  final String? resumeOrderId;
 
   @override
   ConsumerState<CheckoutScreen> createState() => _CheckoutScreenState();
@@ -39,7 +45,28 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(_createOrder);
+    Future.microtask(
+        widget.resumeOrderId != null ? _resumeOrder : _createOrder);
+  }
+
+  Future<void> _resumeOrder() async {
+    try {
+      final api = ref.read(apiProvider);
+      final order = await api.order(widget.resumeOrderId!);
+      if (!mounted) return;
+      if (order.status != 'pending') {
+        setState(() => _error = order.status == 'paid' || order.status == 'confirmed'
+            ? 'This order is already paid.'
+            : 'This order can no longer be paid for (${order.status}).');
+        return;
+      }
+      setState(() => _order = order);
+      _startCountdown(order);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
   }
 
   @override
@@ -164,7 +191,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       body: _error != null && _order == null
           ? ErrorRetry(message: _error!, onRetry: () {
               setState(() => _error = null);
-              _createOrder();
+              widget.resumeOrderId != null ? _resumeOrder() : _createOrder();
             })
           : _order == null
               ? const Spinner()
@@ -211,31 +238,45 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(cart.event?.name ?? 'Your order',
+                          Text(
+                              cart.event?.name ??
+                                  _order!.eventName ??
+                                  'Your order',
                               style: TextStyle(
                                   color: c.textPrimary,
                                   fontWeight: FontWeight.w800,
                                   fontSize: 16)),
                           const SizedBox(height: 12),
-                          ...cart.lines.map(
-                            (l) => Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                        '${l.quantity} × ${l.tier.name}',
+                          if (cart.lines.isNotEmpty)
+                            ...cart.lines.map(
+                              (l) => Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                          '${l.quantity} × ${l.tier.name}',
+                                          style: TextStyle(
+                                              color: c.textSecondary)),
+                                    ),
+                                    Text(formatMoney(l.subtotal),
                                         style: TextStyle(
-                                            color: c.textSecondary)),
-                                  ),
-                                  Text(formatMoney(l.subtotal),
-                                      style: TextStyle(
-                                          color: c.textPrimary,
-                                          fontWeight: FontWeight.w600)),
-                                ],
+                                            color: c.textPrimary,
+                                            fontWeight: FontWeight.w600)),
+                                  ],
+                                ),
+                              ),
+                            )
+                          else
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                _order!.ticketCount != null
+                                    ? '${_order!.ticketCount} ticket(s)'
+                                    : 'Resuming your pending order',
+                                style: TextStyle(color: c.textSecondary),
                               ),
                             ),
-                          ),
                           Divider(color: c.border, height: 20),
                           Row(
                             children: [

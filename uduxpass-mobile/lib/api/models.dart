@@ -166,6 +166,8 @@ class UserProfile {
     this.phone,
     this.firstName,
     this.lastName,
+    this.emailVerified = false,
+    this.phoneVerified = false,
   });
 
   final String id;
@@ -173,6 +175,8 @@ class UserProfile {
   final String? phone;
   final String? firstName;
   final String? lastName;
+  final bool emailVerified;
+  final bool phoneVerified;
 
   String get displayName {
     final n = [firstName, lastName].whereType<String>().where((s) => s.isNotEmpty).join(' ');
@@ -186,6 +190,8 @@ class UserProfile {
         phone: j['phone'] as String?,
         firstName: (j['first_name'] ?? j['firstName']) as String?,
         lastName: (j['last_name'] ?? j['lastName']) as String?,
+        emailVerified: j['email_verified'] == true,
+        phoneVerified: j['phone_verified'] == true,
       );
 }
 
@@ -224,6 +230,12 @@ class Order {
     required this.currency,
     this.expiresAt,
     this.eventId,
+    this.eventName,
+    this.eventDate,
+    this.venueLabel,
+    this.paymentMethod,
+    this.paidAt,
+    this.ticketCount,
   });
 
   final String id;
@@ -234,14 +246,89 @@ class Order {
   final DateTime? expiresAt;
   final String? eventId;
 
-  factory Order.fromJson(Map<String, dynamic> j) => Order(
-        id: _str(j['id']),
-        code: _str(j['code'] ?? j['order_code']),
-        status: _str(j['status']),
-        totalAmount: _num(j['total_amount'] ?? j['totalAmount']),
-        currency: _str(j['currency']).isNotEmpty ? _str(j['currency']) : 'NGN',
-        expiresAt: _date(j['expires_at']),
-        eventId: (j['event_id'] ?? j['eventId']) as String?,
+  /// Display-only enrichment. GET /v1/orders/:id returns these at the top
+  /// level (event_name/event_date/event_venue); GET /v1/orders (list) returns
+  /// them on the raw Order entity as event_title/event_event_date/venue_name+
+  /// venue_city — both shapes are handled below.
+  final String? eventName;
+  final DateTime? eventDate;
+  final String? venueLabel;
+  final String? paymentMethod;
+  final DateTime? paidAt;
+  final int? ticketCount;
+
+  bool get isCancellable => status == 'pending';
+
+  factory Order.fromJson(Map<String, dynamic> j) {
+    // GET /v1/orders/:id nests the canonical order fields under "order" and
+    // puts display fields (event_name, etc.) at the top level; GET /v1/orders
+    // (list) and POST /v1/orders return the entity directly (optionally under
+    // "order"). Merge so either shape parses correctly.
+    final core = (j['order'] is Map<String, dynamic>)
+        ? j['order'] as Map<String, dynamic>
+        : j;
+
+    String? venue;
+    final flatVenue = j['event_venue'] as String?;
+    if (flatVenue != null && flatVenue.isNotEmpty) {
+      venue = flatVenue;
+    } else {
+      final parts = [core['venue_name'], core['venue_city']]
+          .whereType<String>()
+          .where((s) => s.isNotEmpty);
+      venue = parts.isEmpty ? null : parts.join(', ');
+    }
+
+    final ticketsRaw = j['tickets'];
+    final ticketCount = ticketsRaw is List ? ticketsRaw.length : null;
+
+    return Order(
+      id: _str(core['id']),
+      code: _str(core['code'] ?? core['order_code']),
+      status: _str(core['status']),
+      totalAmount: _num(core['total_amount'] ?? core['totalAmount']),
+      currency:
+          _str(core['currency']).isNotEmpty ? _str(core['currency']) : 'NGN',
+      expiresAt: _date(core['expires_at']),
+      eventId: (core['event_id'] ?? core['eventId']) as String?,
+      eventName: (j['event_name'] ?? core['event_title']) as String?,
+      eventDate: _date(j['event_date'] ?? core['event_event_date']),
+      venueLabel: venue,
+      paymentMethod: (j['payment_method'] ?? core['payment_method']) as String?,
+      paidAt: _date(j['paid_at'] ?? core['paid_at']),
+      ticketCount: ticketCount,
+    );
+  }
+}
+
+/// Waiting-room admission status, mirrors backend waitingroom.Status.
+class QueueStatus {
+  const QueueStatus({
+    required this.enabled,
+    required this.admitted,
+    required this.position,
+    required this.ahead,
+    required this.total,
+    required this.etaSeconds,
+    this.token,
+  });
+
+  final bool enabled;
+  final bool admitted;
+  final int position;
+  final int ahead;
+  final int total;
+  final int etaSeconds;
+  final String? token;
+
+  factory QueueStatus.fromJson(Map<String, dynamic> j) => QueueStatus(
+        enabled: j['enabled'] == true,
+        admitted: j['admitted'] == true,
+        position: _int(j['position']),
+        ahead: _int(j['ahead']),
+        total: _int(j['total']),
+        etaSeconds: _int(j['eta_seconds']),
+        token: j['token'] as String?,
       );
 }
 

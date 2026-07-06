@@ -60,8 +60,10 @@ GoRouter buildRouter() {
         ),
       ),
       GoRoute(
-          path: '/checkout',
-          builder: (_, _) => const CheckoutScreen()),
+        path: '/checkout',
+        builder: (_, s) => CheckoutScreen(
+            resumeOrderId: s.uri.queryParameters['resumeOrderId']),
+      ),
       GoRoute(
         path: '/pay',
         builder: (_, s) => PaymentScreen(

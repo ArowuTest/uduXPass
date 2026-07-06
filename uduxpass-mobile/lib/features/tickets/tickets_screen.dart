@@ -11,10 +11,11 @@ import '../../theme/tokens.dart';
 import '../../widgets/brand_button.dart';
 import '../../widgets/spinner.dart';
 import '../../widgets/status_badge.dart';
+import 'orders_screen.dart';
 import 'tickets_providers.dart';
 
-/// "My Tickets" tab: a list of the buyer's tickets; tap to open the full-screen
-/// QR. Prompts sign-in when logged out.
+/// "My Tickets" tab: a Tickets/Orders split (mirroring the web dashboard),
+/// with a shared sign-in prompt when logged out.
 class TicketsScreen extends ConsumerWidget {
   const TicketsScreen({super.key});
 
@@ -56,56 +57,77 @@ class TicketsScreen extends ConsumerWidget {
       );
     }
 
-    final tickets = ref.watch(myTicketsProvider);
-    return Scaffold(
-      appBar: AppBar(title: const Text('My Tickets')),
-      body: RefreshIndicator(
-        color: c.brand,
-        onRefresh: () => ref.refresh(myTicketsProvider.future),
-        child: tickets.when(
-          loading: () => const Spinner(),
-          error: (e, _) => ErrorRetry(
-              message: 'Could not load your tickets.\n$e',
-              onRetry: () => ref.invalidate(myTicketsProvider)),
-          data: (items) {
-            if (items.isEmpty) {
-              return ListView(
-                children: [
-                  const SizedBox(height: 120),
-                  Icon(AppIcons.ticket,
-                      size: 46, color: c.textTertiary),
-                  const SizedBox(height: 12),
-                  Center(
-                    child: Text('No tickets yet',
-                        style: TextStyle(
-                            color: c.textPrimary,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700)),
-                  ),
-                  const SizedBox(height: 6),
-                  Center(
-                    child: Text('Find an event and grab your first ticket.',
-                        style: TextStyle(color: c.textSecondary)),
-                  ),
-                  const SizedBox(height: 18),
-                  Center(
-                    child: BrandButton(
-                        label: 'Browse events',
-                        expand: false,
-                        onPressed: () => context.go('/')),
-                  ),
-                ],
-              );
-            }
-            return ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: items.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (context, i) =>
-                  _TicketRow(ticket: items[i]),
-            );
-          },
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('My Tickets'),
+          bottom: TabBar(
+            labelColor: c.brand,
+            unselectedLabelColor: c.textSecondary,
+            indicatorColor: c.brand,
+            tabs: const [Tab(text: 'Tickets'), Tab(text: 'Orders')],
+          ),
         ),
+        body: const TabBarView(
+          children: [_TicketsTab(), OrdersScreen()],
+        ),
+      ),
+    );
+  }
+}
+
+class _TicketsTab extends ConsumerWidget {
+  const _TicketsTab();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final tickets = ref.watch(myTicketsProvider);
+    return RefreshIndicator(
+      color: c.brand,
+      onRefresh: () => ref.refresh(myTicketsProvider.future),
+      child: tickets.when(
+        loading: () => const Spinner(),
+        error: (e, _) => ErrorRetry(
+            message: 'Could not load your tickets.\n$e',
+            onRetry: () => ref.invalidate(myTicketsProvider)),
+        data: (items) {
+          if (items.isEmpty) {
+            return ListView(
+              children: [
+                const SizedBox(height: 120),
+                Icon(AppIcons.ticket, size: 46, color: c.textTertiary),
+                const SizedBox(height: 12),
+                Center(
+                  child: Text('No tickets yet',
+                      style: TextStyle(
+                          color: c.textPrimary,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700)),
+                ),
+                const SizedBox(height: 6),
+                Center(
+                  child: Text('Find an event and grab your first ticket.',
+                      style: TextStyle(color: c.textSecondary)),
+                ),
+                const SizedBox(height: 18),
+                Center(
+                  child: BrandButton(
+                      label: 'Browse events',
+                      expand: false,
+                      onPressed: () => context.go('/')),
+                ),
+              ],
+            );
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.all(16),
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 12),
+            itemBuilder: (context, i) => _TicketRow(ticket: items[i]),
+          );
+        },
       ),
     );
   }

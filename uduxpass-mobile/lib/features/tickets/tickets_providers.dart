@@ -17,3 +17,10 @@ final ticketProvider =
   final api = ref.watch(apiProvider);
   return api.ticket(id);
 });
+
+/// The signed-in buyer's orders.
+final myOrdersProvider = FutureProvider.autoDispose<List<Order>>((ref) async {
+  ref.watch(authProvider);
+  final api = ref.watch(apiProvider);
+  return api.myOrders();
+});

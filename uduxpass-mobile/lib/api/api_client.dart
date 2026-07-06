@@ -125,8 +125,13 @@ class ApiClient {
     final body = res.data;
     if (body is Map<String, dynamic>) {
       if (res.statusCode != null && res.statusCode! >= 400) {
+        // Most handlers use {"error": "..."}; a few (e.g. order-cancel
+        // ownership/status checks) use {"message": "..."} instead — read
+        // both, matching the web client's errMsg fallback.
         throw ApiException(
-          (body['error'] as String?) ?? 'Request failed (${res.statusCode})',
+          (body['error'] as String?) ??
+              (body['message'] as String?) ??
+              'Request failed (${res.statusCode})',
           code: body['code'] as String?,
           statusCode: res.statusCode,
         );
@@ -148,6 +153,7 @@ class ApiClient {
     String path, {
     Map<String, dynamic>? query,
     Object? body,
+    Map<String, dynamic>? headers,
     bool auth = true,
     bool retried = false,
   }) async {
@@ -157,7 +163,7 @@ class ApiClient {
         path,
         queryParameters: query,
         data: body,
-        options: Options(method: method),
+        options: Options(method: method, headers: headers),
       );
     } on DioException catch (e) {
       throw ApiException(
@@ -172,10 +178,20 @@ class ApiClient {
       final ok = await refreshSession();
       if (ok) {
         return _request(method, path,
-            query: query, body: body, auth: auth, retried: true);
+            query: query, body: body, headers: headers, auth: auth, retried: true);
       }
     }
     return _envelope(res);
+  }
+
+  // ── Waiting room entry token ─────────────────────────────────────────
+  // Kept per-event in memory (mirrors the web's sessionStorage) and attached
+  // as X-Queue-Token on order creation so the backend's checkout gate accepts
+  // a buyer who was admitted through the queue.
+  final Map<String, String> _queueTokens = {};
+
+  void setQueueToken(String eventId, String? token) {
+    if (token != null && token.isNotEmpty) _queueTokens[eventId] = token;
   }
 
   List<dynamic> _asList(Map<String, dynamic> data, List<String> keys) {
@@ -295,10 +311,13 @@ class ApiClient {
   // ── Orders & payments ─────────────────────────────────────────────────
 
   Future<Order> createOrder(String eventId, List<OrderLine> lines) async {
-    final d = await _request('POST', '/v1/orders', body: {
-      'event_id': eventId,
-      'order_lines': lines.map((l) => l.toJson()).toList(),
-    });
+    final queueToken = _queueTokens[eventId];
+    final d = await _request('POST', '/v1/orders',
+        body: {
+          'event_id': eventId,
+          'order_lines': lines.map((l) => l.toJson()).toList(),
+        },
+        headers: queueToken != null ? {'X-Queue-Token': queueToken} : null);
     return Order.fromJson(d['order'] is Map<String, dynamic>
         ? d['order'] as Map<String, dynamic>
         : d);
@@ -325,11 +344,61 @@ class ApiClient {
       PaymentVerify.fromJson(
           await _request('GET', '/v1/payments/$idOrReference/verify'));
 
+  /// Lists the buyer's orders (GET /v1/user/orders — envelope key "orders").
+  /// Note: /v1/orders only has POST (create) and GET /:id — there is no bare
+  /// list route there; the list lives under /v1/user/orders.
+  Future<List<Order>> myOrders({int limit = 20, int offset = 0}) async {
+    final d = await _request('GET', '/v1/user/orders',
+        query: {'limit': limit, 'offset': offset});
+    return _asList(d, ['orders'])
+        .whereType<Map<String, dynamic>>()
+        .map(Order.fromJson)
+        .toList();
+  }
+
+  /// Cancels a pending (unpaid) order. [reason] is optional.
+  Future<void> cancelOrder(String orderId, {String? reason}) async {
+    await _request('POST', '/v1/orders/$orderId/cancel',
+        body: {if (reason != null && reason.isNotEmpty) 'reason': reason});
+  }
+
+  // ── Waiting room ──────────────────────────────────────────────────────
+
+  Future<QueueStatus> queueStatus(String eventId) async =>
+      QueueStatus.fromJson(await _request('GET', '/v1/queue/$eventId/status'));
+
+  Future<QueueStatus> joinQueue(String eventId) async =>
+      QueueStatus.fromJson(await _request('POST', '/v1/queue/$eventId/join'));
+
+  // ── Profile: OTP-verified email/phone change ─────────────────────────
+
+  Future<void> requestEmailChange(String email) async {
+    await _request('POST', '/v1/user/profile/email/request',
+        body: {'email': email});
+  }
+
+  Future<void> confirmEmailChange(String email, String otp) async {
+    await _request('POST', '/v1/user/profile/email/confirm',
+        body: {'email': email, 'otp': otp});
+  }
+
+  Future<void> requestPhoneChange(String phone) async {
+    await _request('POST', '/v1/user/profile/phone/request',
+        body: {'phone': phone});
+  }
+
+  Future<void> confirmPhoneChange(String phone, String otp) async {
+    await _request('POST', '/v1/user/profile/phone/confirm',
+        body: {'phone': phone, 'otp': otp});
+  }
+
   // ── Tickets ───────────────────────────────────────────────────────────
 
+  // GET /v1/user/tickets and GET /v1/orders/:id/tickets both envelope their
+  // list under "items" (data: {items: [...], total: N}), not "tickets".
   Future<List<Ticket>> myTickets() async {
     final d = await _request('GET', '/v1/user/tickets');
-    return _asList(d, ['tickets'])
+    return _asList(d, ['items'])
         .whereType<Map<String, dynamic>>()
         .map(Ticket.fromJson)
         .toList();
@@ -340,7 +409,7 @@ class ApiClient {
 
   Future<List<Ticket>> orderTickets(String orderId) async {
     final d = await _request('GET', '/v1/orders/$orderId/tickets');
-    return _asList(d, ['tickets'])
+    return _asList(d, ['items'])
         .whereType<Map<String, dynamic>>()
         .map(Ticket.fromJson)
         .toList();

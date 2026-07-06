@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../theme/icons.dart';
 
 import '../../api/models.dart';
@@ -15,6 +16,7 @@ import '../../widgets/spinner.dart';
 import '../../widgets/status_badge.dart';
 import '../cart.dart';
 import 'events_providers.dart';
+import 'waiting_room_screen.dart';
 
 /// Event detail: hero image, info, description, and a native bottom-sheet
 /// tier picker (the mobile counterpart of the web's sticky order summary).
@@ -105,10 +107,8 @@ class EventDetailScreen extends ConsumerWidget {
                             .join(', '),
                       ),
                       if (event.hasLivestream) ...[
-                        const SizedBox(height: 8),
-                        _InfoRow(
-                            icon: AppIcons.radio,
-                            text: 'Livestream available'),
+                        const SizedBox(height: 14),
+                        _LivestreamCard(url: event.livestreamUrl),
                       ],
                       if ((event.description ?? '').isNotEmpty) ...[
                         const SizedBox(height: 20),
@@ -154,8 +154,7 @@ class EventDetailScreen extends ConsumerWidget {
               child: BrandButton(
                 label: 'Get Tickets',
                 icon: AppIcons.ticket,
-                onPressed: () =>
-                    _openTierSheet(context, ref, event, tiers),
+                onPressed: () => _handleGetTickets(context, ref, event, tiers),
               ),
             ),
           );
@@ -163,6 +162,38 @@ class EventDetailScreen extends ConsumerWidget {
         orElse: () => null,
       ),
     );
+  }
+
+  /// Checks the waiting room before letting the buyer pick tiers. Most events
+  /// don't have it enabled, so this is a single fast status call in the
+  /// common case; only events an admin has actually gated show the queue UI.
+  Future<void> _handleGetTickets(BuildContext context, WidgetRef ref,
+      Event event, List<TicketTier> tiers) async {
+    try {
+      final api = ref.read(apiProvider);
+      final status = await api.queueStatus(event.id);
+      if (status.enabled && !status.admitted) {
+        if (!context.mounted) return;
+        final admitted = await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            builder: (_) =>
+                WaitingRoomScreen(eventId: event.id, eventName: event.name),
+          ),
+        );
+        if (admitted != true) return; // buyer backed out before admission
+      } else if (status.admitted) {
+        // Not gated, or already admitted from an earlier visit — capture the
+        // entry token either way so checkout can attach it (harmless no-op
+        // when the event isn't actually gated).
+        api.setQueueToken(event.id, status.token);
+      }
+    } catch (_) {
+      // Waiting-room status check failed (e.g. transient network error) —
+      // fail open to the tier sheet rather than blocking checkout entirely;
+      // the backend's own checkout guard is the authoritative gate.
+    }
+    if (!context.mounted) return;
+    _openTierSheet(context, ref, event, tiers);
   }
 
   void _openTierSheet(
@@ -184,6 +215,54 @@ class EventDetailScreen extends ConsumerWidget {
             context.push('/login?redirect=/checkout');
           }
         },
+      ),
+    );
+  }
+}
+
+class _LivestreamCard extends StatelessWidget {
+  const _LivestreamCard({required this.url});
+  final String? url;
+
+  Future<void> _open(BuildContext context) async {
+    final u = url;
+    if (u == null || u.isEmpty) return;
+    final uri = Uri.tryParse(u);
+    if (uri == null || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not open the livestream link.')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final hasUrl = url != null && url!.isNotEmpty;
+    return InkWell(
+      borderRadius: BorderRadius.circular(T.radiusLg),
+      onTap: hasUrl ? () => _open(context) : null,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: c.error.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(T.radiusLg),
+          border: Border.all(color: c.error.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          children: [
+            Dot(c.error, size: 8),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                hasUrl ? 'Watch livestream' : 'Livestream available',
+                style: TextStyle(color: c.textPrimary, fontWeight: FontWeight.w700),
+              ),
+            ),
+            if (hasUrl) Icon(AppIcons.radio, size: 16, color: c.error),
+          ],
+        ),
       ),
     );
   }
