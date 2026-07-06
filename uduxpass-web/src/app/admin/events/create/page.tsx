@@ -53,6 +53,7 @@ export default function AdminEventCreatePage() {
     seatingChartUrl: "",
     enableMomo: true, enablePaystack: true,
     hasLivestream: false, livestreamUrl: "",
+    momoDiscountEnabled: false, momoDiscountPercent: "",
   });
 
   useEffect(() => {
@@ -147,6 +148,8 @@ export default function AdminEventCreatePage() {
         enable_momo: eventData.enableMomo,
         enable_paystack: eventData.enablePaystack,
         has_livestream: eventData.hasLivestream,
+        momo_discount_enabled: eventData.momoDiscountEnabled,
+        momo_discount_percent: eventData.momoDiscountEnabled ? (parseFloat(eventData.momoDiscountPercent) || 0) : 0,
       };
       if (eventData.eventImageUrl) body.event_image_url = eventData.eventImageUrl;
       if (eventData.promoVideoUrl) body.promo_video_url = eventData.promoVideoUrl;
@@ -491,6 +494,38 @@ export default function AdminEventCreatePage() {
               <input type="url" className={iC} style={iS} placeholder="https://… venue seating map (shown to buyers for orientation)"
                 value={eventData.seatingChartUrl} onChange={e => setField("seatingChartUrl", e.target.value)} />
             </div>
+          </div>
+        </div>
+
+        {/* MoMo Discount */}
+        <div style={surfaceBorder}>
+          <div className="flex items-center gap-2 mb-5">
+            <CreditCard size={18} style={{ color: amberAccent }} />
+            <h2 className="text-base font-semibold" style={{ color: "#f1f5f9" }}>MoMo Discount</h2>
+          </div>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between p-4 rounded-xl border"
+              style={{ borderColor: eventData.momoDiscountEnabled ? "rgba(245,158,11,0.3)" : "rgba(255,255,255,0.07)", background: eventData.momoDiscountEnabled ? "rgba(245,158,11,0.05)" : "rgba(255,255,255,0.02)" }}>
+              <div>
+                <p className="text-sm font-medium" style={{ color: "#f1f5f9" }}>Offer a MoMo discount</p>
+                <p className="text-xs mt-0.5" style={{ color: "#64748b" }}>A percentage off the total for buyers who pay with MTN MoMo (only applied if their number has an active MoMo wallet)</p>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" className="sr-only" checked={eventData.momoDiscountEnabled} onChange={e => setField("momoDiscountEnabled", e.target.checked)} />
+                <div className="w-11 h-6 rounded-full relative transition-colors"
+                  style={{ background: eventData.momoDiscountEnabled ? amberAccent : "rgba(255,255,255,0.1)" }}>
+                  <div className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform"
+                    style={{ background: "#fff", transform: eventData.momoDiscountEnabled ? "translateX(20px)" : "translateX(0)" }} />
+                </div>
+              </label>
+            </div>
+            {eventData.momoDiscountEnabled && (
+              <div>
+                <label className={lC}>Discount percentage</label>
+                <input type="number" min="0" max="100" step="0.5" className={iC} style={iS} placeholder="e.g. 5"
+                  value={eventData.momoDiscountPercent} onChange={e => setField("momoDiscountPercent", e.target.value)} />
+              </div>
+            )}
           </div>
         </div>
 

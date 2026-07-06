@@ -206,6 +206,10 @@ export const paymentsApi = {
     }),
   verify: (reference: string) =>
     api.get(`/payments/${reference}/verify`),
+  // Advisory only — the discount is re-verified and applied authoritatively
+  // server-side at initiate time regardless of what this reports.
+  checkMomoEligibility: (eventId: string, phone: string) =>
+    api.post<{ data: { eligible: boolean; discount_percent: number } }>("/payments/momo/eligibility", { event_id: eventId, phone }),
 };
 
 /* ── Waiting room (high-demand on-sales) ──────────────────────────────────── */

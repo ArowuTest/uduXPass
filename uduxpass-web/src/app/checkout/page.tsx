@@ -57,6 +57,8 @@ function CheckoutPageInner() {
   const [orderTotal, setOrderTotal] = useState<number | null>(null);
   const [orderFee, setOrderFee] = useState<number>(0);
   const [orderExpiresAt, setOrderExpiresAt] = useState<number | null>(null);
+  const [momoDiscountPercent, setMomoDiscountPercent] = useState<number>(0);
+  const [checkingMomoEligibility, setCheckingMomoEligibility] = useState(false);
   const creatingRef = useRef(false);
   const { remaining, formatted, expired } = useCountdown(orderExpiresAt);
 
@@ -100,6 +102,24 @@ function CheckoutPageInner() {
       if (data?.enable_paystack === false && data?.enable_momo === true) setMethod("momo");
     }).catch(() => {});
   }, [eventId]);
+
+  // Live MoMo-discount eligibility check, debounced as the buyer types their
+  // number. Advisory only — the backend re-verifies and applies the discount
+  // authoritatively at payment-initiate time regardless of what this shows.
+  useEffect(() => {
+    setMomoDiscountPercent(0);
+    if (method !== "momo" || !eventData?.momo_discount_enabled) return;
+    const digits = phone.replace(/\D/g, "");
+    if (digits.length < 10) return;
+    setCheckingMomoEligibility(true);
+    const t = setTimeout(() => {
+      paymentsApi.checkMomoEligibility(eventId, phone.trim())
+        .then(res => setMomoDiscountPercent(res.data.data?.eligible ? (res.data.data.discount_percent ?? 0) : 0))
+        .catch(() => setMomoDiscountPercent(0))
+        .finally(() => setCheckingMomoEligibility(false));
+    }, 500);
+    return () => { clearTimeout(t); setCheckingMomoEligibility(false); };
+  }, [method, phone, eventId, eventData?.momo_discount_enabled]);
 
   const totalAmount = items.reduce((sum, item) => {
     const tier = eventData?.tiers?.find((t: any) => t.id === item.tier_id);
@@ -176,7 +196,9 @@ function CheckoutPageInner() {
     }
   };
 
-  const amountDue = orderTotal ?? totalAmount;
+  const preDiscountAmountDue = orderTotal ?? totalAmount;
+  const momoDiscountAmount = momoDiscountPercent > 0 ? preDiscountAmountDue * (momoDiscountPercent / 100) : 0;
+  const amountDue = preDiscountAmountDue - momoDiscountAmount;
   const bothMethods = eventData?.enable_paystack !== false && eventData?.enable_momo === true;
   const noMethods = eventData && eventData.enable_paystack === false && !eventData.enable_momo;
 
@@ -242,6 +264,11 @@ function CheckoutPageInner() {
                   <span>Booking fee</span><span>{formatCurrency(orderFee)}</span>
                 </div>
               )}
+              {momoDiscountAmount > 0 && (
+                <div className="flex justify-between text-sm text-emerald-600 font-medium">
+                  <span>MoMo discount ({momoDiscountPercent}%)</span><span>−{formatCurrency(momoDiscountAmount)}</span>
+                </div>
+              )}
               <div className="border-t border-[var(--color-border)] pt-3 flex justify-between items-center">
                 <span className="font-black">Total</span>
                 <span className="font-black text-[var(--color-primary)] text-lg">{formatCurrency(amountDue)}</span>
@@ -281,6 +308,12 @@ function CheckoutPageInner() {
                 <label className="block text-sm font-medium mb-1.5">MTN MoMo number</label>
                 <input type="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="08012345678"
                   className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2.5 text-sm focus:border-[var(--color-primary)] focus:outline-none" />
+                {checkingMomoEligibility && (
+                  <p className="text-xs text-[var(--color-text-muted)] mt-1.5">Checking for a MoMo discount…</p>
+                )}
+                {!checkingMomoEligibility && momoDiscountAmount > 0 && (
+                  <p className="text-xs text-emerald-600 font-medium mt-1.5">🎉 {momoDiscountPercent}% MoMo discount applied</p>
+                )}
               </div>
             )}
 

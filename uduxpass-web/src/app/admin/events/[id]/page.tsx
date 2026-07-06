@@ -54,6 +54,8 @@ export default function AdminEventDetailPage() {
   const [paySettings, setPaySettings] = useState({ cardPayments: true, bankTransfer: false, mobileMoney: true, paystackEnabled: true });
   const [livestream, setLivestream] = useState({ hasLivestream: false, livestreamUrl: "" });
   const [savingLivestream, setSavingLivestream] = useState(false);
+  const [momoDiscount, setMomoDiscount] = useState({ enabled: false, percent: "" });
+  const [savingMomoDiscount, setSavingMomoDiscount] = useState(false);
   // Editable core event details (the overview tab was previously read-only).
   const [details, setDetails] = useState({
     name: "", description: "", eventDate: "", eventEndDate: "", venueName: "", venueCity: "", venueAddress: "",
@@ -109,6 +111,10 @@ export default function AdminEventDetailPage() {
           });
           setTiers(rawTiers);
           setLivestream({ hasLivestream: !!raw.has_livestream, livestreamUrl: raw.livestream_url || "" });
+          setMomoDiscount({
+            enabled: !!raw.momo_discount_enabled,
+            percent: raw.momo_discount_percent ? String(raw.momo_discount_percent) : "",
+          });
           setDetails({
             name: raw.name || "",
             description: raw.description || "",
@@ -268,6 +274,23 @@ export default function AdminEventDetailPage() {
       toast.success("Livestream settings saved!");
     } catch { toast.error("Failed to save"); }
     finally { setSavingLivestream(false); }
+  };
+
+  const handleSaveMomoDiscount = async () => {
+    if (!event) return;
+    setSavingMomoDiscount(true);
+    try {
+      await adminFetch(`/api/v1/admin/events/${event.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          momo_discount_enabled: momoDiscount.enabled,
+          momo_discount_percent: momoDiscount.enabled ? (parseFloat(momoDiscount.percent) || 0) : 0,
+        }),
+      });
+      toast.success("MoMo discount settings saved!");
+    } catch { toast.error("Failed to save"); }
+    finally { setSavingMomoDiscount(false); }
   };
 
   const fmt = (n: number) => new Intl.NumberFormat().format(n || 0);
@@ -552,6 +575,29 @@ export default function AdminEventDetailPage() {
                 className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
                 style={{ background: "#F59E0B", color: "#0f1729" }}>
                 <Save size={14} />{savingLivestream ? "Saving..." : "Save Livestream Settings"}
+              </button>
+            </div>
+          </div>
+
+          <div style={card}>
+            <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>MoMo Discount</h3>
+            <Toggle label="MoMo Discount" desc="Offer a percentage discount to buyers who pay with MTN MoMo (only applied if their number has an active MoMo wallet)"
+              checked={momoDiscount.enabled} onChange={v => setMomoDiscount(p => ({ ...p, enabled: v }))} />
+            {momoDiscount.enabled && (
+              <div className="pt-3">
+                <label className="block text-sm font-medium mb-1.5" style={{ color: "#cbd5e1" }}>Discount percentage</label>
+                <input type="number" min="0" max="100" step="0.5" placeholder="e.g. 5"
+                  value={momoDiscount.percent}
+                  onChange={e => setMomoDiscount(p => ({ ...p, percent: e.target.value }))}
+                  className="w-full rounded-xl px-3 py-2.5 text-sm border focus:outline-none"
+                  style={{ background: "#0f1729", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9" }} />
+              </div>
+            )}
+            <div className="flex justify-end mt-4">
+              <button onClick={handleSaveMomoDiscount} disabled={savingMomoDiscount}
+                className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
+                style={{ background: "#F59E0B", color: "#0f1729" }}>
+                <Save size={14} />{savingMomoDiscount ? "Saving..." : "Save MoMo Discount Settings"}
               </button>
             </div>
           </div>
