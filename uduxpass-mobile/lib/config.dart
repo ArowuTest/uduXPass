@@ -15,9 +15,18 @@ class AppConfig {
   static const String currencyCode = 'NGN';
   static const String currencySymbol = '₦'; // ₦
 
-  /// Google OAuth client ID for "Continue with Google". Mirrors the web app's
-  /// NEXT_PUBLIC_GOOGLE_CLIENT_ID: optional, and the button is only shown when
-  /// it's actually configured (see uduxpass-web/src/app/auth/login/page.tsx).
+  /// Google OAuth client ID for "Continue with Google". This is deliberately
+  /// the SAME Web application client ID the Next.js app uses
+  /// (NEXT_PUBLIC_GOOGLE_CLIENT_ID) — do not create a separate one. The
+  /// backend verifies every Google ID token's `aud` claim against this one
+  /// client ID regardless of which app produced it; lib/auth/google_auth.dart
+  /// passes it as `serverClientId` on Android/iOS specifically so the token
+  /// audience matches this value even though the native sign-in itself is
+  /// launched via a separate Android/iOS OAuth client registration (Google
+  /// Cloud Console step, not a second value to configure here).
+  ///
+  /// Optional: the button is only shown when this is set (mirrors
+  /// uduxpass-web/src/app/auth/login/page.tsx's same behavior).
   static const String googleClientId =
       String.fromEnvironment('GOOGLE_CLIENT_ID', defaultValue: '');
   static bool get googleSignInEnabled => googleClientId.isNotEmpty;
