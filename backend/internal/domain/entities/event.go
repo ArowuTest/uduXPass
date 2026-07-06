@@ -59,11 +59,16 @@ type Event struct {
 	HasLivestream        bool       `json:"has_livestream" db:"has_livestream"`
 	LivestreamURL        *string    `json:"livestream_url,omitempty" db:"livestream_url"`
 	SeatingChartURL      *string    `json:"seating_chart_url,omitempty" db:"seating_chart_url"`
-	CreatedAt            time.Time  `json:"created_at" db:"created_at"`
-	UpdatedAt            time.Time  `json:"updated_at" db:"updated_at"`
-	IsActive             bool       `json:"is_active" db:"is_active"`
-	MinPrice             *float64   `json:"min_price,omitempty" db:"min_price"`
-	MaxPrice             *float64   `json:"max_price,omitempty" db:"max_price"`
+	// MoMoDiscountEnabled/MoMoDiscountPercent let an admin offer a percentage
+	// discount for buyers who pay via MTN MoMo (contingent on their MSISDN
+	// having an active MoMo wallet — see PaymentService.CheckMomoEligibility).
+	MoMoDiscountEnabled bool      `json:"momo_discount_enabled" db:"momo_discount_enabled"`
+	MoMoDiscountPercent float64   `json:"momo_discount_percent" db:"momo_discount_percent"`
+	CreatedAt           time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at" db:"updated_at"`
+	IsActive            bool      `json:"is_active" db:"is_active"`
+	MinPrice            *float64  `json:"min_price,omitempty" db:"min_price"`
+	MaxPrice            *float64  `json:"max_price,omitempty" db:"max_price"`
 
 	// Relations
 	Organizer   *Organizer   `json:"organizer,omitempty"`

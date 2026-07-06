@@ -355,27 +355,29 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Name           *string    `json:"name,omitempty"`
-		Description    *string    `json:"description,omitempty"`
-		VenueName      *string    `json:"venue_name,omitempty"`
-		VenueAddress   *string    `json:"venue_address,omitempty"`
-		VenueCity      *string    `json:"venue_city,omitempty"`
-		VenueState     *string    `json:"venue_state,omitempty"`
-		VenueCountry   *string    `json:"venue_country,omitempty"`
-		VenueCapacity  *int       `json:"venue_capacity,omitempty"`
-		EventImageURL  *string    `json:"event_image_url,omitempty"`
-		PromoVideoURL  *string    `json:"promo_video_url,omitempty"`
-		CategoryID     *string    `json:"category_id,omitempty"`
-		Status         *string    `json:"status,omitempty"`
-		EnableMomo     *bool      `json:"enable_momo,omitempty"`
-		EnablePaystack *bool      `json:"enable_paystack,omitempty"`
-		HasLivestream  *bool      `json:"has_livestream,omitempty"`
-		LivestreamURL  *string    `json:"livestream_url,omitempty"`
-		EventDate      *time.Time `json:"event_date,omitempty"`
-		EventEndDate   *time.Time `json:"event_end_date,omitempty"`
-		DoorsOpen      *time.Time `json:"doors_open,omitempty"`
-		SaleStart      *time.Time `json:"sale_start,omitempty"`
-		SaleEnd        *time.Time `json:"sale_end,omitempty"`
+		Name                *string    `json:"name,omitempty"`
+		Description         *string    `json:"description,omitempty"`
+		VenueName           *string    `json:"venue_name,omitempty"`
+		VenueAddress        *string    `json:"venue_address,omitempty"`
+		VenueCity           *string    `json:"venue_city,omitempty"`
+		VenueState          *string    `json:"venue_state,omitempty"`
+		VenueCountry        *string    `json:"venue_country,omitempty"`
+		VenueCapacity       *int       `json:"venue_capacity,omitempty"`
+		EventImageURL       *string    `json:"event_image_url,omitempty"`
+		PromoVideoURL       *string    `json:"promo_video_url,omitempty"`
+		CategoryID          *string    `json:"category_id,omitempty"`
+		Status              *string    `json:"status,omitempty"`
+		EnableMomo          *bool      `json:"enable_momo,omitempty"`
+		EnablePaystack      *bool      `json:"enable_paystack,omitempty"`
+		HasLivestream       *bool      `json:"has_livestream,omitempty"`
+		LivestreamURL       *string    `json:"livestream_url,omitempty"`
+		MoMoDiscountEnabled *bool      `json:"momo_discount_enabled,omitempty"`
+		MoMoDiscountPercent *float64   `json:"momo_discount_percent,omitempty"`
+		EventDate           *time.Time `json:"event_date,omitempty"`
+		EventEndDate        *time.Time `json:"event_end_date,omitempty"`
+		DoorsOpen           *time.Time `json:"doors_open,omitempty"`
+		SaleStart           *time.Time `json:"sale_start,omitempty"`
+		SaleEnd             *time.Time `json:"sale_end,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
@@ -445,6 +447,12 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 	}
 	if req.LivestreamURL != nil {
 		event.LivestreamURL = req.LivestreamURL
+	}
+	if req.MoMoDiscountEnabled != nil {
+		event.MoMoDiscountEnabled = *req.MoMoDiscountEnabled
+	}
+	if req.MoMoDiscountPercent != nil {
+		event.MoMoDiscountPercent = *req.MoMoDiscountPercent
 	}
 	event.UpdatedAt = time.Now()
 	if err := h.eventRepo.Update(ctx, event); err != nil {

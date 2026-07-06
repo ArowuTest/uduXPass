@@ -93,31 +93,33 @@ type CreateEventRequest struct {
 	// CreatedByRole is set server-side only (never bound from client JSON) — the admin
 	// handler leaves it empty (defaults to "admin" in NewEvent), the organizer handler
 	// sets it to "organizer".
-	CreatedByRole   string              `json:"-"`
-	Description     *string             `json:"description,omitempty"`
-	EventDate       time.Time           `json:"event_date" validate:"required"`
-	EventEndDate    *time.Time          `json:"event_end_date,omitempty"`
-	DoorsOpen       *time.Time          `json:"doors_open,omitempty"`
-	VenueName       string              `json:"venue_name" validate:"required"`
-	VenueAddress    string              `json:"venue_address" validate:"required"`
-	VenueCity       string              `json:"venue_city" validate:"required"`
-	VenueState      *string             `json:"venue_state,omitempty"`
-	VenueCountry    string              `json:"venue_country" validate:"required"`
-	VenueCapacity   *int                `json:"venue_capacity,omitempty"`
-	VenueLatitude   *float64            `json:"venue_latitude,omitempty"`
-	VenueLongitude  *float64            `json:"venue_longitude,omitempty"`
-	EventImageURL   *string             `json:"event_image_url,omitempty"`
-	ThumbnailURL    *string             `json:"thumbnail_url,omitempty"`
-	PromoVideoURL   *string             `json:"promo_video_url,omitempty"`
-	GalleryImages   []string            `json:"gallery_images,omitempty"`
-	SaleStart       *time.Time          `json:"sale_start,omitempty"`
-	SaleEnd         *time.Time          `json:"sale_end,omitempty"`
-	TicketTiers     []TicketTierRequest `json:"ticket_tiers,omitempty"`
-	EnableMomo      *bool               `json:"enable_momo,omitempty"`
-	EnablePaystack  *bool               `json:"enable_paystack,omitempty"`
-	HasLivestream   *bool               `json:"has_livestream,omitempty"`
-	LivestreamURL   *string             `json:"livestream_url,omitempty"`
-	SeatingChartURL *string             `json:"seating_chart_url,omitempty"`
+	CreatedByRole       string              `json:"-"`
+	Description         *string             `json:"description,omitempty"`
+	EventDate           time.Time           `json:"event_date" validate:"required"`
+	EventEndDate        *time.Time          `json:"event_end_date,omitempty"`
+	DoorsOpen           *time.Time          `json:"doors_open,omitempty"`
+	VenueName           string              `json:"venue_name" validate:"required"`
+	VenueAddress        string              `json:"venue_address" validate:"required"`
+	VenueCity           string              `json:"venue_city" validate:"required"`
+	VenueState          *string             `json:"venue_state,omitempty"`
+	VenueCountry        string              `json:"venue_country" validate:"required"`
+	VenueCapacity       *int                `json:"venue_capacity,omitempty"`
+	VenueLatitude       *float64            `json:"venue_latitude,omitempty"`
+	VenueLongitude      *float64            `json:"venue_longitude,omitempty"`
+	EventImageURL       *string             `json:"event_image_url,omitempty"`
+	ThumbnailURL        *string             `json:"thumbnail_url,omitempty"`
+	PromoVideoURL       *string             `json:"promo_video_url,omitempty"`
+	GalleryImages       []string            `json:"gallery_images,omitempty"`
+	SaleStart           *time.Time          `json:"sale_start,omitempty"`
+	SaleEnd             *time.Time          `json:"sale_end,omitempty"`
+	TicketTiers         []TicketTierRequest `json:"ticket_tiers,omitempty"`
+	EnableMomo          *bool               `json:"enable_momo,omitempty"`
+	EnablePaystack      *bool               `json:"enable_paystack,omitempty"`
+	HasLivestream       *bool               `json:"has_livestream,omitempty"`
+	LivestreamURL       *string             `json:"livestream_url,omitempty"`
+	SeatingChartURL     *string             `json:"seating_chart_url,omitempty"`
+	MoMoDiscountEnabled *bool               `json:"momo_discount_enabled,omitempty"`
+	MoMoDiscountPercent *float64            `json:"momo_discount_percent,omitempty"`
 }
 
 // CreateEventResponse represents the response from event creation
@@ -232,6 +234,12 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	}
 	if req.SeatingChartURL != nil {
 		event.SeatingChartURL = req.SeatingChartURL
+	}
+	if req.MoMoDiscountEnabled != nil {
+		event.MoMoDiscountEnabled = *req.MoMoDiscountEnabled
+	}
+	if req.MoMoDiscountPercent != nil {
+		event.MoMoDiscountPercent = *req.MoMoDiscountPercent
 	}
 
 	// Apply requested status (override default "draft" if caller specifies published/on_sale)

@@ -39,6 +39,7 @@ func (r *eventRepository) Create(ctx context.Context, event *entities.Event) err
 				venue_city, venue_state, venue_country, venue_capacity,
 				event_image_url, thumbnail_url, promo_video_url, gallery_images, status, created_by_role, submitted_for_review_at, event_end_date, sale_start, sale_end,
 				enable_momo, enable_paystack, livestream_url, seating_chart_url,
+				momo_discount_percent,
 				settings, is_active, created_at, updated_at
 			) VALUES (
 				:id, :organizer_id, :category_id, :name, :slug, :description,
@@ -46,6 +47,7 @@ func (r *eventRepository) Create(ctx context.Context, event *entities.Event) err
 				:venue_city, :venue_state, :venue_country, :venue_capacity,
 				:event_image_url, :thumbnail_url, :promo_video_url, :gallery_images, :status, :created_by_role, :submitted_for_review_at, :event_end_date, :sale_start, :sale_end,
 				:enable_momo, :enable_paystack, :livestream_url, :seating_chart_url,
+				:momo_discount_percent,
 				:settings, :is_active, :created_at, :updated_at
 			)`
 
@@ -65,8 +67,8 @@ func (r *eventRepository) Create(ctx context.Context, event *entities.Event) err
 	// Explicit positional UPDATE for toggle fields — safeguards against sqlx named-param
 	// binding issues with bool fields in mixed-type structs (JSONB + bool).
 	_, err = r.db.ExecContext(ctx,
-		`UPDATE events SET enable_momo = $1, enable_paystack = $2, has_livestream = $3 WHERE id = $4`,
-		event.EnableMomo, event.EnablePaystack, event.HasLivestream, event.ID)
+		`UPDATE events SET enable_momo = $1, enable_paystack = $2, has_livestream = $3, momo_discount_enabled = $4 WHERE id = $5`,
+		event.EnableMomo, event.EnablePaystack, event.HasLivestream, event.MoMoDiscountEnabled, event.ID)
 	if err != nil {
 		return fmt.Errorf("failed to set payment toggles: %w", err)
 	}
@@ -81,7 +83,7 @@ func (r *eventRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.created_by_role, e.submitted_for_review_at, e.event_end_date, e.sale_start, e.sale_end,
-			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
+			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.momo_discount_enabled, e.momo_discount_percent, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.id = $1 AND e.is_active = true`
 
@@ -103,7 +105,7 @@ func (r *eventRepository) GetBySlug(ctx context.Context, organizerID uuid.UUID, 
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.event_end_date, e.sale_start, e.sale_end,
-			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
+			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.momo_discount_enabled, e.momo_discount_percent, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.organizer_id = $1 AND e.slug = $2 AND e.is_active = true`
 
@@ -128,7 +130,7 @@ func (r *eventRepository) GetBySlugAny(ctx context.Context, slug string) (*entit
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images,
 			   e.status, e.event_end_date, e.sale_start, e.sale_end,
-			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
+			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.momo_discount_enabled, e.momo_discount_percent, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e
 		WHERE e.slug = $1 AND e.is_active = true
 		ORDER BY e.created_at DESC
@@ -223,7 +225,7 @@ func (r *eventRepository) List(ctx context.Context, filter repositories.EventFil
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.created_by_role, e.submitted_for_review_at, e.event_end_date, e.sale_start, e.sale_end,
-			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active
+			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.momo_discount_enabled, e.momo_discount_percent, e.settings, e.created_at, e.updated_at, e.is_active
 		FROM events e`
 
 	query, args := r.buildEventQuery(baseQuery, filter)
@@ -308,7 +310,7 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address, 
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
 			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.event_end_date, e.sale_start, e.sale_end,
-			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.settings, e.created_at, e.updated_at, e.is_active,
+			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.momo_discount_enabled, e.momo_discount_percent, e.settings, e.created_at, e.updated_at, e.is_active,
 			   (
 				   SELECT MIN(tt.price)
 				   FROM ticket_tiers tt
@@ -461,6 +463,7 @@ func (r *eventRepository) Update(ctx context.Context, event *entities.Event) err
 			enable_paystack = :enable_paystack,
 			livestream_url = :livestream_url,
 			seating_chart_url = :seating_chart_url,
+			momo_discount_percent = :momo_discount_percent,
 			settings = :settings,
 			updated_at = :updated_at
 		WHERE id = :id AND is_active = true`
@@ -489,8 +492,8 @@ func (r *eventRepository) Update(ctx context.Context, event *entities.Event) err
 
 	// Explicit positional UPDATE for toggle fields (same safeguard as Create).
 	_, err = r.db.ExecContext(ctx,
-		`UPDATE events SET enable_momo = $1, enable_paystack = $2, has_livestream = $3 WHERE id = $4`,
-		event.EnableMomo, event.EnablePaystack, event.HasLivestream, event.ID)
+		`UPDATE events SET enable_momo = $1, enable_paystack = $2, has_livestream = $3, momo_discount_enabled = $4 WHERE id = $5`,
+		event.EnableMomo, event.EnablePaystack, event.HasLivestream, event.MoMoDiscountEnabled, event.ID)
 	if err != nil {
 		return fmt.Errorf("failed to set payment toggles: %w", err)
 	}

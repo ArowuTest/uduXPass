@@ -38,7 +38,7 @@ type PaymentService struct {
 	inventoryHoldRepo repositories.InventoryHoldRepository
 	eventRepo         repositories.EventRepository
 	userRepo          repositories.UserRepository // needed for email verification gate
-	momoProvider      payments.MoMoProvider
+	momoProvider      *payments.MoMoProvider
 	paystackProvider  payments.PaystackProvider
 	unitOfWork        repositories.UnitOfWork
 	qrGenerator       *qrcode.Generator
@@ -59,7 +59,7 @@ func NewPaymentService(
 	inventoryHoldRepo repositories.InventoryHoldRepository,
 	eventRepo repositories.EventRepository,
 	userRepo repositories.UserRepository,
-	momoProvider payments.MoMoProvider,
+	momoProvider *payments.MoMoProvider,
 	paystackProvider payments.PaystackProvider,
 	unitOfWork repositories.UnitOfWork,
 	emailService services.EmailService,
@@ -212,7 +212,7 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	var response *InitiatePaymentResponse
 	switch req.PaymentMethod {
 	case entities.PaymentMethodMoMo:
-		response, err = s.initiateMoMoPayment(ctx, payment, order, req.CustomerInfo)
+		response, err = s.initiateMoMoPayment(ctx, payment, order, event, req.CustomerInfo)
 	case entities.PaymentMethodPaystack:
 		response, err = s.initiatePaystackPayment(ctx, payment, order, req.CustomerInfo, req.CallbackURL)
 	default:
@@ -241,8 +241,54 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	return response, nil
 }
 
-// initiateMoMoPayment initiates MoMo payment
-func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entities.Payment, order *entities.Order, customerInfo PaymentCustomerInfo) (*InitiatePaymentResponse, error) {
+// CheckMomoEligibility reports whether an MSISDN has an active MTN MoMo
+// wallet and, if the event has a MoMo discount configured, what percentage
+// discount the buyer would receive. This is advisory only, called live as the
+// buyer types their MoMo number at checkout — the discount is re-verified and
+// applied authoritatively at payment-initiate time regardless of what this
+// call reports.
+func (s *PaymentService) CheckMomoEligibility(ctx context.Context, eventID uuid.UUID, phone string) (bool, float64, error) {
+	event, err := s.eventRepo.GetByID(ctx, eventID)
+	if err != nil {
+		return false, 0, entities.NewNotFoundError("event", "event not found")
+	}
+	if !event.MoMoDiscountEnabled || event.MoMoDiscountPercent <= 0 {
+		return false, 0, nil
+	}
+
+	eligible, err := s.momoProvider.CheckAccountHolderActive(ctx, phone)
+	if err != nil {
+		if errors.Is(err, payments.ErrMoMoNotConfigured) {
+			return false, 0, nil
+		}
+		return false, 0, fmt.Errorf("momo eligibility check failed: %w", err)
+	}
+	if !eligible {
+		return false, 0, nil
+	}
+	return true, event.MoMoDiscountPercent, nil
+}
+
+// initiateMoMoPayment initiates MoMo payment. If the event has a MoMo
+// discount configured, the buyer's MSISDN eligibility is re-checked here
+// (never trusting a client-supplied "eligible" flag from a prior call to
+// CheckMomoEligibility) and, if eligible, the discount is applied to
+// payment.Amount — not order.TotalAmount. Payment rows are per-attempt, so a
+// buyer who abandons MoMo and retries with Paystack gets a fresh, undiscounted
+// Payment row; no reset/cleanup logic is needed.
+func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entities.Payment, order *entities.Order, event *entities.Event, customerInfo PaymentCustomerInfo) (*InitiatePaymentResponse, error) {
+	if event.MoMoDiscountEnabled && event.MoMoDiscountPercent > 0 {
+		eligible, err := s.momoProvider.CheckAccountHolderActive(ctx, customerInfo.Phone)
+		if err != nil {
+			// Don't block the payment over a failed eligibility re-check — the
+			// buyer just doesn't get the discount this time.
+			log.Printf("warn: momo eligibility re-check failed order=%s err=%v", order.ID, err)
+		} else if eligible {
+			discount := payment.Amount * event.MoMoDiscountPercent / 100
+			payment.Amount -= discount
+		}
+	}
+
 	// Convert to infrastructure type
 	momoReq := payments.MoMoPaymentRequest{
 		Amount:       payment.Amount,
@@ -576,7 +622,12 @@ func (s *PaymentService) confirmInventoryHolds(ctx context.Context, tx repositor
 	return nil
 }
 
-// verifyMoMoPayment verifies MoMo payment status
+// verifyMoMoPayment verifies MoMo payment status. Unlike the previous
+// sandbox-stub provider, the real MTN Collections status response includes an
+// amount/currency, so — same as Paystack — a status of "successful" alone is
+// not enough to mint tickets without also matching the amount this payment
+// record expects (payment.Amount already reflects any MoMo discount applied
+// at initiate time, so this compares against the correct, discounted figure).
 func (s *PaymentService) verifyMoMoPayment(ctx context.Context, payment *entities.Payment) (bool, map[string]interface{}, error) {
 	if payment.ProviderTransactionID == nil {
 		return false, nil, fmt.Errorf("no provider transaction ID")
@@ -593,6 +644,18 @@ func (s *PaymentService) verifyMoMoPayment(ctx context.Context, payment *entitie
 		"message":        status.Message,
 		"transaction_id": status.TransactionID,
 		"verified_at":    time.Now(),
+	}
+
+	// A zero amount means the status response didn't report one (e.g. still
+	// pending) — nothing to validate against yet.
+	if verified && status.Amount > 0 && !amountMatches(payment.Amount, payment.Currency, status.Amount, status.Currency) {
+		verified = false
+		response["amount_mismatch"] = true
+		response["expected_amount"] = payment.Amount
+		response["settled_amount"] = status.Amount
+		response["settled_currency"] = status.Currency
+		log.Printf("CRITICAL: momo amount/currency mismatch payment=%s order=%s expected=%.2f %s settled=%.2f %s — refusing to complete",
+			payment.ID, payment.OrderID, payment.Amount, payment.Currency, status.Amount, status.Currency)
 	}
 
 	return verified, response, nil

@@ -196,8 +196,8 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// and pointing to https://api.momo.com/v1 (not a real endpoint).
 	// Now uses proper MoMoConfig with environment-based URL selection.
 	momoProvider := payments.NewMoMoProvider(payments.MoMoConfig{
+		APIUser:         getEnv("MOMO_API_USER", ""),
 		APIKey:          getEnv("MOMO_API_KEY", ""),
-		APISecret:       getEnv("MOMO_API_SECRET", ""),
 		SubscriptionKey: getEnv("MOMO_SUBSCRIPTION_KEY", ""),
 		Environment:     getEnv("MOMO_ENVIRONMENT", "sandbox"),
 		CallbackURL:     getEnv("MOMO_CALLBACK_URL", frontendURL+"/api/v1/webhooks/momo"),
@@ -235,7 +235,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.InventoryHolds(),
 		dbManager.Events(),
 		dbManager.Users(), // ISSUE-014: userRepo for email verification gate
-		*momoProvider,
+		momoProvider,
 		*paystackProvider,
 		dbManager.UnitOfWork(),
 		emailService,
@@ -589,6 +589,8 @@ func (s *Server) setupRoutes() {
 		{
 			payments.POST("/initiate", middleware.CheckoutRateLimit(), s.handleInitiatePayment)
 			payments.GET("/:id/verify", s.handleVerifyPayment)
+			// MSISDN-probing endpoint — same rate limit tier as auth endpoints.
+			payments.POST("/momo/eligibility", middleware.AuthRateLimit(), s.handleMomoEligibility)
 		}
 
 		// Webhook routes (no auth required — signature-verified instead). RateLimit()
@@ -1396,39 +1398,41 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 	// both work. The canonical field is 'ticket_tiers'; 'tiers' is an alias for clients
 	// that use the EventDetailClient interface shape.
 	response := gin.H{
-		"id":                dbEvent.ID,
-		"name":              dbEvent.Name,
-		"slug":              dbEvent.Slug,
-		"description":       dbEvent.Description,
-		"event_date":        dbEvent.EventDate,
-		"starts_at":         dbEvent.EventDate, // EventDetailClient uses starts_at
-		"event_end_date":    dbEvent.EventEndDate,
-		"ends_at":           dbEvent.EffectiveEndDate(), // EventDetailClient uses ends_at — always resolved (falls back to event_date)
-		"doors_open":        dbEvent.DoorsOpen,
-		"venue_name":        dbEvent.VenueName,
-		"venue_address":     dbEvent.VenueAddress,
-		"venue_city":        dbEvent.VenueCity,
-		"city":              dbEvent.VenueCity, // EventDetailClient uses city
-		"venue_state":       dbEvent.VenueState,
-		"venue_country":     dbEvent.VenueCountry,
-		"country":           dbEvent.VenueCountry, // EventDetailClient uses country
-		"venue_capacity":    dbEvent.VenueCapacity,
-		"event_image_url":   dbEvent.EventImageURL,
-		"banner_url":        dbEvent.EventImageURL, // EventDetailClient uses banner_url
-		"status":            dbEvent.Status,
-		"sale_start":        dbEvent.SaleStart,
-		"sale_end":          dbEvent.SaleEnd,
-		"currency":          "NGN",
-		"has_livestream":    dbEvent.HasLivestream,
-		"livestream_url":    dbEvent.LivestreamURL,
-		"seating_chart_url": dbEvent.SeatingChartURL,
-		"category_id":       dbEvent.CategoryID,
-		"settings":          dbEvent.Settings,
-		"is_active":         dbEvent.IsActive,
-		"created_at":        dbEvent.CreatedAt,
-		"updated_at":        dbEvent.UpdatedAt,
-		"ticket_tiers":      tierList, // canonical field
-		"tiers":             tierList, // alias for EventDetailClient
+		"id":                    dbEvent.ID,
+		"name":                  dbEvent.Name,
+		"slug":                  dbEvent.Slug,
+		"description":           dbEvent.Description,
+		"event_date":            dbEvent.EventDate,
+		"starts_at":             dbEvent.EventDate, // EventDetailClient uses starts_at
+		"event_end_date":        dbEvent.EventEndDate,
+		"ends_at":               dbEvent.EffectiveEndDate(), // EventDetailClient uses ends_at — always resolved (falls back to event_date)
+		"doors_open":            dbEvent.DoorsOpen,
+		"venue_name":            dbEvent.VenueName,
+		"venue_address":         dbEvent.VenueAddress,
+		"venue_city":            dbEvent.VenueCity,
+		"city":                  dbEvent.VenueCity, // EventDetailClient uses city
+		"venue_state":           dbEvent.VenueState,
+		"venue_country":         dbEvent.VenueCountry,
+		"country":               dbEvent.VenueCountry, // EventDetailClient uses country
+		"venue_capacity":        dbEvent.VenueCapacity,
+		"event_image_url":       dbEvent.EventImageURL,
+		"banner_url":            dbEvent.EventImageURL, // EventDetailClient uses banner_url
+		"status":                dbEvent.Status,
+		"sale_start":            dbEvent.SaleStart,
+		"sale_end":              dbEvent.SaleEnd,
+		"currency":              "NGN",
+		"has_livestream":        dbEvent.HasLivestream,
+		"livestream_url":        dbEvent.LivestreamURL,
+		"seating_chart_url":     dbEvent.SeatingChartURL,
+		"momo_discount_enabled": dbEvent.MoMoDiscountEnabled,
+		"momo_discount_percent": dbEvent.MoMoDiscountPercent,
+		"category_id":           dbEvent.CategoryID,
+		"settings":              dbEvent.Settings,
+		"is_active":             dbEvent.IsActive,
+		"created_at":            dbEvent.CreatedAt,
+		"updated_at":            dbEvent.UpdatedAt,
+		"ticket_tiers":          tierList, // canonical field
+		"tiers":                 tierList, // alias for EventDetailClient
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -2045,6 +2049,45 @@ func (s *Server) handleVerifyPayment(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
+}
+
+// handleMomoEligibility checks whether an MSISDN has an active MTN MoMo wallet
+// and, if the event has a MoMo discount configured, reports the percentage the
+// buyer would receive by paying with MoMo. This is advisory only — the
+// discount is re-verified and applied authoritatively at payment-initiate
+// time, never trusted from a prior call to this endpoint.
+func (s *Server) handleMomoEligibility(c *gin.Context) {
+	var req struct {
+		EventID string `json:"event_id" binding:"required"`
+		Phone   string `json:"phone" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "event_id and phone are required"})
+		return
+	}
+	eventID, err := uuid.Parse(req.EventID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event_id"})
+		return
+	}
+
+	eligible, discountPercent, err := s.paymentService.CheckMomoEligibility(c.Request.Context(), eventID, req.Phone)
+	if err != nil {
+		statusCode := http.StatusInternalServerError
+		if isNotFoundError(err) {
+			statusCode = http.StatusNotFound
+		}
+		c.JSON(statusCode, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"eligible":         eligible,
+			"discount_percent": discountPercent,
+		},
+	})
 }
 
 func (s *Server) handleMomoWebhook(c *gin.Context) {
