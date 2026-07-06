@@ -40,8 +40,9 @@ class EventDetailScreen extends ConsumerWidget {
           final (event, tiers) = pair;
           final dateStr = event.startsAt == null
               ? 'Date TBA'
-              : DateFormat('EEEE, d MMMM yyyy • h:mm a')
-                  .format(event.startsAt!);
+              : DateFormat(
+                  'EEEE, d MMMM yyyy • h:mm a',
+                ).format(event.startsAt!);
 
           return CustomScrollView(
             slivers: [
@@ -54,11 +55,13 @@ class EventDetailScreen extends ConsumerWidget {
                     children: [
                       if (event.imageUrl != null)
                         CachedNetworkImage(
-                            imageUrl: event.imageUrl!, fit: BoxFit.cover)
+                          imageUrl: event.imageUrl!,
+                          fit: BoxFit.cover,
+                        )
                       else
                         const DecoratedBox(
-                            decoration:
-                                BoxDecoration(gradient: T.gradientBrand)),
+                          decoration: BoxDecoration(gradient: T.gradientBrand),
+                        ),
                       // Bottom scrim so the title/app bar stays legible.
                       DecoratedBox(
                         decoration: BoxDecoration(
@@ -85,8 +88,10 @@ class EventDetailScreen extends ConsumerWidget {
                       if (event.hasEnded)
                         const Padding(
                           padding: EdgeInsets.only(bottom: 10),
-                          child: StatusBadge('This event has ended',
-                              variant: BadgeVariant.neutral),
+                          child: StatusBadge(
+                            'This event has ended',
+                            variant: BadgeVariant.neutral,
+                          ),
                         ),
                       Text(
                         event.name,
@@ -102,9 +107,10 @@ class EventDetailScreen extends ConsumerWidget {
                       const SizedBox(height: 8),
                       _InfoRow(
                         icon: AppIcons.mapPin,
-                        text: [event.venueName, event.city]
-                            .where((s) => s.isNotEmpty)
-                            .join(', '),
+                        text: [
+                          event.venueName,
+                          event.city,
+                        ].where((s) => s.isNotEmpty).join(', '),
                       ),
                       if (event.hasLivestream) ...[
                         const SizedBox(height: 14),
@@ -112,28 +118,35 @@ class EventDetailScreen extends ConsumerWidget {
                       ],
                       if ((event.description ?? '').isNotEmpty) ...[
                         const SizedBox(height: 20),
-                        Text('About this event',
-                            style: TextStyle(
-                                color: c.textPrimary,
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700)),
+                        Text(
+                          'About this event',
+                          style: TextStyle(
+                            color: c.textPrimary,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                         const SizedBox(height: 8),
                         Text(
                           event.description!,
-                          style: TextStyle(
-                              color: c.textSecondary, height: 1.6),
+                          style: TextStyle(color: c.textSecondary, height: 1.6),
                         ),
                       ],
                       const SizedBox(height: 24),
-                      Text('Tickets',
-                          style: TextStyle(
-                              color: c.textPrimary,
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700)),
+                      Text(
+                        'Tickets',
+                        style: TextStyle(
+                          color: c.textPrimary,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                       const SizedBox(height: 10),
                       if (tiers.isEmpty)
-                        Text('Tickets are not on sale yet.',
-                            style: TextStyle(color: c.textSecondary))
+                        Text(
+                          'Tickets are not on sale yet.',
+                          style: TextStyle(color: c.textSecondary),
+                        )
                       else
                         ...tiers.map((t) => _TierRow(tier: t)),
                     ],
@@ -167,8 +180,12 @@ class EventDetailScreen extends ConsumerWidget {
   /// Checks the waiting room before letting the buyer pick tiers. Most events
   /// don't have it enabled, so this is a single fast status call in the
   /// common case; only events an admin has actually gated show the queue UI.
-  Future<void> _handleGetTickets(BuildContext context, WidgetRef ref,
-      Event event, List<TicketTier> tiers) async {
+  Future<void> _handleGetTickets(
+    BuildContext context,
+    WidgetRef ref,
+    Event event,
+    List<TicketTier> tiers,
+  ) async {
     try {
       final api = ref.read(apiProvider);
       final status = await api.queueStatus(event.id);
@@ -197,7 +214,11 @@ class EventDetailScreen extends ConsumerWidget {
   }
 
   void _openTierSheet(
-      BuildContext context, WidgetRef ref, Event event, List<TicketTier> tiers) {
+    BuildContext context,
+    WidgetRef ref,
+    Event event,
+    List<TicketTier> tiers,
+  ) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -228,10 +249,12 @@ class _LivestreamCard extends StatelessWidget {
     final u = url;
     if (u == null || u.isEmpty) return;
     final uri = Uri.tryParse(u);
-    if (uri == null || !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+    if (uri == null ||
+        !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not open the livestream link.')));
+          const SnackBar(content: Text('Could not open the livestream link.')),
+        );
       }
     }
   }
@@ -257,7 +280,10 @@ class _LivestreamCard extends StatelessWidget {
             Expanded(
               child: Text(
                 hasUrl ? 'Watch livestream' : 'Livestream available',
-                style: TextStyle(color: c.textPrimary, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  color: c.textPrimary,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             if (hasUrl) Icon(AppIcons.radio, size: 16, color: c.error),
@@ -281,8 +307,8 @@ class _InfoRow extends StatelessWidget {
         Icon(icon, size: 16, color: c.brand),
         const SizedBox(width: 10),
         Expanded(
-            child:
-                Text(text, style: TextStyle(color: c.textSecondary))),
+          child: Text(text, style: TextStyle(color: c.textSecondary)),
+        ),
       ],
     );
   }
@@ -308,17 +334,22 @@ class _TierRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(tier.name,
-                    style: TextStyle(
-                        color: c.textPrimary, fontWeight: FontWeight.w700)),
+                Text(
+                  tier.name,
+                  style: TextStyle(
+                    color: c.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
                 if ((tier.description ?? '').isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Text(tier.description!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            color: c.textTertiary, fontSize: 12.5)),
+                    child: Text(
+                      tier.description!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.textTertiary, fontSize: 12.5),
+                    ),
                   ),
               ],
             ),
@@ -330,7 +361,10 @@ class _TierRow extends StatelessWidget {
             Text(
               tier.isFree ? 'Free' : formatMoney(tier.price),
               style: TextStyle(
-                  color: c.brand, fontWeight: FontWeight.w800, fontSize: 16),
+                color: c.brand,
+                fontWeight: FontWeight.w800,
+                fontSize: 16,
+              ),
             ),
         ],
       ),
@@ -340,8 +374,11 @@ class _TierRow extends StatelessWidget {
 
 /// Bottom-sheet tier picker with quantity steppers and a running total.
 class _TierSheet extends StatefulWidget {
-  const _TierSheet(
-      {required this.event, required this.tiers, required this.onContinue});
+  const _TierSheet({
+    required this.event,
+    required this.tiers,
+    required this.onContinue,
+  });
   final Event event;
   final List<TicketTier> tiers;
   final void Function(Map<TicketTier, int> selection) onContinue;
@@ -381,8 +418,9 @@ class _TierSheetState extends State<_TierSheet> {
     return Container(
       decoration: BoxDecoration(
         color: c.overlay,
-        borderRadius:
-            const BorderRadius.vertical(top: Radius.circular(T.radius2xl)),
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(T.radius2xl),
+        ),
         border: Border.all(color: c.border),
       ),
       padding: EdgeInsets.only(
@@ -408,76 +446,97 @@ class _TierSheetState extends State<_TierSheet> {
                 ),
               ),
             ),
-            Text('Select tickets',
-                style: TextStyle(
-                    color: c.textPrimary,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800)),
-            const SizedBox(height: 12),
-            Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
-                itemCount: sellable.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 10),
-                itemBuilder: (context, i) {
-                  final t = sellable[i];
-                  final q = _qty[t] ?? 0;
-                  return Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: c.surface,
-                      borderRadius: BorderRadius.circular(T.radiusLg),
-                      border: Border.all(
-                          color: q > 0 ? c.brand : c.border,
-                          width: q > 0 ? 1.5 : 1),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(t.name,
-                                  style: TextStyle(
-                                      color: c.textPrimary,
-                                      fontWeight: FontWeight.w700)),
-                              const SizedBox(height: 2),
-                              Text(
-                                t.isFree ? 'Free' : formatMoney(t.price),
-                                style: TextStyle(
-                                    color: c.brand,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13.5),
-                              ),
-                            ],
-                          ),
-                        ),
-                        _Stepper(
-                          value: q,
-                          onMinus: q > 0 ? () => _bump(t, -1) : null,
-                          onPlus:
-                              q < _capFor(t) ? () => _bump(t, 1) : null,
-                        ),
-                      ],
-                    ),
-                  );
-                },
+            Text(
+              'Select tickets',
+              style: TextStyle(
+                color: c.textPrimary,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
               ),
             ),
+            const SizedBox(height: 12),
+            if (sellable.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Text(
+                  'All tickets for this event are sold out.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: c.textSecondary),
+                ),
+              )
+            else
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: sellable.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, i) {
+                    final t = sellable[i];
+                    final q = _qty[t] ?? 0;
+                    return Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: c.surface,
+                        borderRadius: BorderRadius.circular(T.radiusLg),
+                        border: Border.all(
+                          color: q > 0 ? c.brand : c.border,
+                          width: q > 0 ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  t.name,
+                                  style: TextStyle(
+                                    color: c.textPrimary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  t.isFree ? 'Free' : formatMoney(t.price),
+                                  style: TextStyle(
+                                    color: c.brand,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          _Stepper(
+                            value: q,
+                            onMinus: q > 0 ? () => _bump(t, -1) : null,
+                            onPlus: q < _capFor(t) ? () => _bump(t, 1) : null,
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
             const SizedBox(height: 14),
             Row(
               children: [
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('$_total ticket${_total == 1 ? '' : 's'}',
-                        style: TextStyle(
-                            color: c.textSecondary, fontSize: 12.5)),
-                    Text(formatMoney(_subtotal),
-                        style: TextStyle(
-                            color: c.textPrimary,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800)),
+                    Text(
+                      '$_total ticket${_total == 1 ? '' : 's'}',
+                      style: TextStyle(color: c.textSecondary, fontSize: 12.5),
+                    ),
+                    Text(
+                      formatMoney(_subtotal),
+                      style: TextStyle(
+                        color: c.textPrimary,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(width: 16),
@@ -487,8 +546,7 @@ class _TierSheetState extends State<_TierSheet> {
                     onPressed: _total == 0
                         ? null
                         : () {
-                            final selection =
-                                Map<TicketTier, int>.from(_qty);
+                            final selection = Map<TicketTier, int>.from(_qty);
                             Navigator.of(context).pop();
                             widget.onContinue(selection);
                           },
@@ -513,30 +571,36 @@ class _Stepper extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     Widget btn(IconData icon, VoidCallback? onTap) => InkWell(
+      borderRadius: BorderRadius.circular(T.radiusMd),
+      onTap: onTap,
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: onTap == null ? c.surface : c.surfaceElevated,
           borderRadius: BorderRadius.circular(T.radiusMd),
-          onTap: onTap,
-          child: Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: onTap == null ? c.surface : c.surfaceElevated,
-              borderRadius: BorderRadius.circular(T.radiusMd),
-              border: Border.all(color: c.border),
-            ),
-            child: Icon(icon,
-                size: 16,
-                color: onTap == null ? c.textTertiary : c.textPrimary),
-          ),
-        );
+          border: Border.all(color: c.border),
+        ),
+        child: Icon(
+          icon,
+          size: 16,
+          color: onTap == null ? c.textTertiary : c.textPrimary,
+        ),
+      ),
+    );
     return Row(
       children: [
         btn(Icons.remove, onMinus),
         SizedBox(
           width: 36,
           child: Center(
-            child: Text('$value',
-                style: TextStyle(
-                    color: c.textPrimary, fontWeight: FontWeight.w700)),
+            child: Text(
+              '$value',
+              style: TextStyle(
+                color: c.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ),
         ),
         btn(Icons.add, onPlus),

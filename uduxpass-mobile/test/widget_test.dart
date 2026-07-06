@@ -19,6 +19,7 @@ void main() {
       ProviderScope(
         overrides: [
           eventsProvider.overrideWith((ref) async => <Event>[]),
+          rawEventsProvider.overrideWith((ref) async => <Event>[]),
           categoriesProvider.overrideWith((ref) async => <String, String>{}),
         ],
         child: const UduxPassApp(),

@@ -49,6 +49,14 @@ class _EventsScreenState extends ConsumerState<EventsScreen> {
     final filter = ref.watch(eventsFilterProvider);
     final events = ref.watch(eventsProvider);
     final categories = ref.watch(categoriesProvider).value ?? const {};
+    // Only offer categories that actually have an event in the current
+    // (search/city/completed)-filtered batch, matching the web's
+    // presentCatIds behavior — an empty "Comedy" chip helps no one.
+    final rawEvents = ref.watch(rawEventsProvider).value ?? const [];
+    final presentCategoryIds = {
+      for (final e in rawEvents)
+        if (e.categoryId != null) e.categoryId!,
+    };
 
     return Scaffold(
       appBar: AppBar(title: const BrandWordmark()),
@@ -115,6 +123,36 @@ class _EventsScreenState extends ConsumerState<EventsScreen> {
                         },
                       ),
                     ),
+                    if (presentCategoryIds.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        height: 34,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: presentCategoryIds.length + 1,
+                          separatorBuilder: (_, _) => const SizedBox(width: 8),
+                          itemBuilder: (context, i) {
+                            if (i == 0) {
+                              return _ToggleChip(
+                                label: 'All categories',
+                                selected: filter.categoryId.isEmpty,
+                                onTap: () => ref
+                                    .read(eventsFilterProvider.notifier)
+                                    .setCategory(''),
+                              );
+                            }
+                            final id = presentCategoryIds.elementAt(i - 1);
+                            return _ToggleChip(
+                              label: categories[id] ?? 'Category',
+                              selected: filter.categoryId == id,
+                              onTap: () => ref
+                                  .read(eventsFilterProvider.notifier)
+                                  .setCategory(id),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

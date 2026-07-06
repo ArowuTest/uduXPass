@@ -67,14 +67,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     }
   }
 
-  void _goNext() {
-    final r = widget.redirect;
-    if (r != null && r.isNotEmpty) {
-      context.go(r);
-    } else {
-      context.go('/');
-    }
-  }
+  void _goNext() => context.go(safeRedirect(widget.redirect));
 
   Future<void> _sendOtp() => _run(() async {
         final phone = _phoneCtrl.text.trim();

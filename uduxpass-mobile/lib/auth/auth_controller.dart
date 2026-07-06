@@ -6,6 +6,18 @@ import '../api/models.dart';
 /// Global API client. One instance for the app's lifetime.
 final apiProvider = Provider<ApiClient>((ref) => ApiClient());
 
+/// Validates a post-login `redirect` query param before navigating to it.
+/// Mirrors the web's queue-page guard (`redirect.startsWith("/") &&
+/// !redirect.startsWith("//")`) — only same-app relative paths are followed;
+/// anything else (an absolute URL, or a "//host" protocol-relative one that
+/// browsers/some routers would treat as external) falls back to home.
+String safeRedirect(String? r) {
+  if (r != null && r.isNotEmpty && r.startsWith('/') && !r.startsWith('//')) {
+    return r;
+  }
+  return '/';
+}
+
 /// Authentication state: [initializing] is true only during the silent
 /// session-restore at app start; [user] is non-null when signed in.
 class AuthState {
