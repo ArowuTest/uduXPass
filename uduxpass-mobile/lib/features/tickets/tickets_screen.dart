@@ -9,7 +9,9 @@ import '../../auth/auth_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/brand_button.dart';
+import '../../widgets/money.dart';
 import '../../widgets/spinner.dart';
+import '../../widgets/stat_card.dart';
 import '../../widgets/status_badge.dart';
 import 'orders_screen.dart';
 import 'tickets_providers.dart';
@@ -121,13 +123,203 @@ class _TicketsTab extends ConsumerWidget {
               ],
             );
           }
-          return ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: items.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 12),
-            itemBuilder: (context, i) => _TicketRow(ticket: items[i]),
+
+          final now = DateTime.now();
+          final attended = items
+              .where((t) => t.eventDate != null && t.eventDate!.isBefore(now))
+              .length;
+          final upcomingTickets = items
+              .where((t) => t.eventDate != null && !t.eventDate!.isBefore(now))
+              .toList()
+            ..sort((a, b) => a.eventDate!.compareTo(b.eventDate!));
+          final totalSpent =
+              items.fold<double>(0, (sum, t) => sum + (t.price ?? 0));
+          final nextTicket =
+              upcomingTickets.isNotEmpty ? upcomingTickets.first : null;
+
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+            children: [
+              _GreetingHeader(user: ref.watch(authProvider).user),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  StatCard(value: '$attended', label: 'Attended'),
+                  const SizedBox(width: 10),
+                  StatCard(
+                      value: '${upcomingTickets.length}', label: 'Upcoming'),
+                  const SizedBox(width: 10),
+                  StatCard(
+                      value: formatMoney(totalSpent),
+                      label: 'Total Spent',
+                      accent: true),
+                ],
+              ),
+              if (nextTicket != null) ...[
+                const SizedBox(height: 20),
+                _SectionLabel('NEXT EVENT'),
+                const SizedBox(height: 10),
+                _NextEventCard(ticket: nextTicket),
+              ],
+              const SizedBox(height: 20),
+              _SectionLabel('YOUR TICKETS'),
+              const SizedBox(height: 10),
+              for (final t in items) ...[
+                _TicketRow(ticket: t),
+                if (t != items.last) const SizedBox(height: 12),
+              ],
+            ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _GreetingHeader extends StatelessWidget {
+  const _GreetingHeader({required this.user});
+  final UserProfile? user;
+
+  static String _initials(String name) {
+    final parts = name.trim().split(RegExp(r'\s+'));
+    if (parts.isEmpty || parts.first.isEmpty) return 'U';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return (parts.first[0] + parts.last[0]).toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final name = user?.displayName ?? 'there';
+    return Row(
+      children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: const BoxDecoration(
+              gradient: T.gradientBrand, shape: BoxShape.circle),
+          child: Center(
+            child: Text(
+              _initials(name),
+              style: const TextStyle(
+                  color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Welcome back',
+                  style: TextStyle(color: c.textTertiary, fontSize: 12)),
+              Text(name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      color: c.textPrimary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.label);
+  final String label;
+  @override
+  Widget build(BuildContext context) => Text(
+        label,
+        style: TextStyle(
+            color: context.colors.textTertiary,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.2),
+      );
+}
+
+/// Highlight card for the soonest-upcoming ticket. Deliberately has a single
+/// "View Ticket" action — the mockup's "Get Directions" would need venue
+/// coordinates the Ticket model doesn't carry, so it's omitted rather than
+/// wired to nothing.
+class _NextEventCard extends StatelessWidget {
+  const _NextEventCard({required this.ticket});
+  final Ticket ticket;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final days = ticket.eventDate!.difference(DateTime.now()).inDays;
+    final daysLabel = days <= 0
+        ? 'Today'
+        : days == 1
+            ? 'Tomorrow'
+            : '$days days away';
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(T.radiusXl),
+        border: Border.all(color: c.border),
+        boxShadow: T.shadowSm,
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: c.brand.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: c.brand.withValues(alpha: 0.4)),
+            ),
+            child: Text(daysLabel,
+                style: TextStyle(
+                    color: c.brand, fontSize: 11, fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(height: 10),
+          Text(ticket.eventName ?? 'Your event',
+              style: TextStyle(
+                  color: c.textPrimary,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Icon(AppIcons.calendarDays, size: 14, color: c.textTertiary),
+              const SizedBox(width: 6),
+              Text(
+                  DateFormat('EEE, d MMM yyyy • h:mm a')
+                      .format(ticket.eventDate!),
+                  style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
+            ],
+          ),
+          if (ticket.venueName != null) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Icon(AppIcons.mapPin, size: 14, color: c.textTertiary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(ticket.venueName!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 14),
+          BrandButton(
+            label: 'View Ticket',
+            icon: AppIcons.qrCode,
+            onPressed: () => context.push('/ticket/${ticket.id}'),
+          ),
+        ],
       ),
     );
   }
