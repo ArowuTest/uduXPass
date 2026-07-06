@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../theme/icons.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -24,12 +25,33 @@ class TicketDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _TicketDetailScreenState extends ConsumerState<TicketDetailScreen> {
+  // Mirrors the web ticket page's handleShare: title = event name, text =
+  // serial number (web falls back to clipboard-copy when the Web Share API
+  // isn't available; share_plus's native sheet always has a share surface,
+  // so no clipboard fallback is needed here).
+  Future<void> _share(Ticket t) async {
+    await SharePlus.instance.share(ShareParams(
+      subject: t.eventName ?? 'My uduXPass ticket',
+      text: 'Serial: ${t.serial}',
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final ticket = ref.watch(ticketProvider(widget.ticketId));
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Your ticket')),
+      appBar: AppBar(
+        title: const Text('Your ticket'),
+        actions: [
+          if (ticket.value != null)
+            IconButton(
+              icon: const Icon(Icons.share_outlined),
+              tooltip: 'Share',
+              onPressed: () => _share(ticket.value!),
+            ),
+        ],
+      ),
       body: ticket.when(
         loading: () => const Spinner(),
         error: (e, _) => ErrorRetry(
@@ -101,16 +123,22 @@ class _TicketBody extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
-          Align(
-            alignment: Alignment.center,
-            child: StatusBadge(
-              valid ? 'Valid' : (ticket.status == 'redeemed' ? 'Used' : 'Cancelled'),
-              variant: valid
-                  ? BadgeVariant.success
-                  : (ticket.status == 'redeemed'
-                      ? BadgeVariant.neutral
-                      : BadgeVariant.error),
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              StatusBadge(
+                valid ? 'Valid' : (ticket.status == 'redeemed' ? 'Used' : 'Cancelled'),
+                variant: valid
+                    ? BadgeVariant.success
+                    : (ticket.status == 'redeemed'
+                        ? BadgeVariant.neutral
+                        : BadgeVariant.error),
+              ),
+              if (ticket.isFree) ...[
+                const SizedBox(width: 8),
+                StatusBadge('🎟️ Free Ticket', variant: BadgeVariant.success),
+              ],
+            ],
           ),
           const SizedBox(height: 20),
 
@@ -137,6 +165,8 @@ class _TicketBody extends StatelessWidget {
                           .format(ticket.eventDate!)),
                 if (ticket.venueName != null)
                   _row(context, AppIcons.mapPin, 'Venue', ticket.venueName!),
+                if (ticket.holderName != null)
+                  _row(context, AppIcons.user, 'Holder', ticket.holderName!),
               ],
             ),
           ),

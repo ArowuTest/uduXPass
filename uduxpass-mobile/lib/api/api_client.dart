@@ -266,6 +266,16 @@ class ApiClient {
   Future<UserProfile> profile() async =>
       UserProfile.fromJson(await _request('GET', '/v1/user/profile'));
 
+  /// Name-only update — email/phone go through the OTP-verified flows above.
+  /// The response echoes back a partial shape (no email_verified/phone_verified),
+  /// so callers should follow up with [profile] (or [AuthController.reloadProfile])
+  /// for the canonical, fully-populated profile.
+  Future<void> updateProfile(
+      {required String firstName, required String lastName}) async {
+    await _request('PUT', '/v1/user/profile',
+        body: {'first_name': firstName, 'last_name': lastName});
+  }
+
   // ── Catalog ───────────────────────────────────────────────────────────
 
   Future<List<Event>> events({

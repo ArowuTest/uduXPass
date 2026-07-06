@@ -12,7 +12,12 @@ import '../../widgets/spinner.dart';
 import '../../widgets/status_badge.dart';
 import 'events_providers.dart';
 
-/// Home tab: search + Live/Completed toggle + event feed with pull-to-refresh.
+// Matches uduxpass-web's events page CITIES list — a fixed set of the cities
+// uduXPass currently operates in, not a dynamic backend-derived list.
+const _kCities = ['All', 'Lagos', 'Abuja', 'Port Harcourt', 'Kano', 'Ibadan', 'Accra'];
+
+/// Home tab: search + city filter + Live/Completed toggle + event feed with
+/// pull-to-refresh.
 class EventsScreen extends ConsumerStatefulWidget {
   const EventsScreen({super.key});
 
@@ -87,6 +92,28 @@ class _EventsScreenState extends ConsumerState<EventsScreen> {
                               .setCompleted(true),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 34,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _kCities.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (context, i) {
+                          final city = _kCities[i];
+                          final active =
+                              (filter.city.isEmpty && city == 'All') ||
+                                  filter.city == city;
+                          return _ToggleChip(
+                            label: city,
+                            selected: active,
+                            onTap: () => ref
+                                .read(eventsFilterProvider.notifier)
+                                .setCity(city == 'All' ? '' : city),
+                          );
+                        },
+                      ),
                     ),
                   ],
                 ),

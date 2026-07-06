@@ -19,11 +19,46 @@ enum _Field { email, phone }
 /// account). Presented as a bottom sheet here (native pattern) instead of the
 /// web's inline expanding row, but the request/confirm/resend/cancel steps
 /// and error handling match 1:1.
-class ProfileScreen extends ConsumerWidget {
+class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  bool _editingName = false;
+  bool _savingName = false;
+  final _firstCtrl = TextEditingController();
+  final _lastCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _firstCtrl.dispose();
+    _lastCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveName() async {
+    setState(() => _savingName = true);
+    try {
+      final api = ref.read(apiProvider);
+      await api.updateProfile(
+          firstName: _firstCtrl.text.trim(), lastName: _lastCtrl.text.trim());
+      await ref.read(authProvider.notifier).reloadProfile();
+      if (mounted) setState(() => _editingName = false);
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _savingName = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final c = context.colors;
     final auth = ref.watch(authProvider);
 
@@ -88,6 +123,89 @@ class ProfileScreen extends ConsumerWidget {
                     fontWeight: FontWeight.w800)),
           ),
           const SizedBox(height: 24),
+
+          // ── Your details (name edit) ───────────────────────────────
+          Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(T.radiusLg),
+              border: Border.all(color: c.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Your details',
+                        style: TextStyle(
+                            color: c.textPrimary,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15)),
+                    TextButton(
+                      onPressed: _savingName
+                          ? null
+                          : () {
+                              if (_editingName) {
+                                _saveName();
+                              } else {
+                                _firstCtrl.text = user.firstName ?? '';
+                                _lastCtrl.text = user.lastName ?? '';
+                                setState(() => _editingName = true);
+                              }
+                            },
+                      child: Text(
+                        _editingName
+                            ? (_savingName ? 'Saving…' : 'Save')
+                            : 'Edit',
+                        style: TextStyle(
+                            color: c.brand, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (_editingName)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _firstCtrl,
+                          decoration:
+                              const InputDecoration(hintText: 'First name'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _lastCtrl,
+                          decoration:
+                              const InputDecoration(hintText: 'Last name'),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _NameField(
+                            label: 'First name',
+                            value: user.firstName),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _NameField(
+                            label: 'Last name', value: user.lastName),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+
           _InfoTile(
             icon: AppIcons.mail,
             label: 'Email',
@@ -104,7 +222,9 @@ class ProfileScreen extends ConsumerWidget {
             actionLabel: user.phone != null ? 'Change' : 'Add phone',
             onEdit: () => _openChangeSheet(context, ref, field: _Field.phone),
           ),
-          const SizedBox(height: 28),
+          const SizedBox(height: 20),
+          const _LegalLinks(),
+          const SizedBox(height: 20),
           BrandButton(
             label: 'Log out',
             variant: BrandButtonVariant.outline,
@@ -133,6 +253,63 @@ class ProfileScreen extends ConsumerWidget {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _ChangeContactSheet(field: field, ref: ref),
+    );
+  }
+}
+
+class _NameField extends StatelessWidget {
+  const _NameField({required this.label, required this.value});
+  final String label;
+  final String? value;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(color: c.textTertiary, fontSize: 11.5)),
+        const SizedBox(height: 2),
+        Text(value?.isNotEmpty == true ? value! : '—',
+            style: TextStyle(color: c.textPrimary, fontWeight: FontWeight.w600)),
+      ],
+    );
+  }
+}
+
+// Filled in by _LegalLinks below (task: legal/static pages).
+class _LegalLinks extends StatelessWidget {
+  const _LegalLinks();
+
+  static const _pages = [
+    ('About', '/legal/about'),
+    ('Contact', '/legal/contact'),
+    ('Help', '/legal/help'),
+    ('Terms', '/legal/terms'),
+    ('Privacy', '/legal/privacy'),
+    ('Refunds', '/legal/refunds'),
+    ('Cookies', '/legal/cookies'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        for (final (label, route) in _pages)
+          TextButton(
+            onPressed: () => context.push(route),
+            style: TextButton.styleFrom(
+                minimumSize: Size.zero,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
+            child: Text(label,
+                style: TextStyle(color: c.textTertiary, fontSize: 12)),
+          ),
+      ],
     );
   }
 }

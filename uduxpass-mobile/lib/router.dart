@@ -9,6 +9,8 @@ import 'features/checkout/confirmation_screen.dart';
 import 'features/checkout/payment_screen.dart';
 import 'features/events/event_detail_screen.dart';
 import 'features/events/events_screen.dart';
+import 'features/legal/legal_content.dart';
+import 'features/legal/legal_page_screen.dart';
 import 'features/profile/profile_screen.dart';
 import 'features/tickets/ticket_detail_screen.dart';
 import 'features/tickets/tickets_screen.dart';
@@ -83,6 +85,29 @@ GoRouter buildRouter() {
         builder: (_, s) =>
             TicketDetailScreen(ticketId: s.pathParameters['id']!),
       ),
+
+      // ── Static/legal pages (Profile → About/Contact/Help/Terms/etc.) ──
+      GoRoute(
+          path: '/legal/about',
+          builder: (_, _) => const LegalPageScreen(page: aboutPage)),
+      GoRoute(
+          path: '/legal/contact',
+          builder: (_, _) => const LegalPageScreen(page: contactPage)),
+      GoRoute(
+          path: '/legal/help',
+          builder: (_, _) => const LegalPageScreen(page: helpPage)),
+      GoRoute(
+          path: '/legal/terms',
+          builder: (_, _) => const LegalPageScreen(page: termsPage)),
+      GoRoute(
+          path: '/legal/privacy',
+          builder: (_, _) => const LegalPageScreen(page: privacyPage)),
+      GoRoute(
+          path: '/legal/refunds',
+          builder: (_, _) => const LegalPageScreen(page: refundsPage)),
+      GoRoute(
+          path: '/legal/cookies',
+          builder: (_, _) => const LegalPageScreen(page: cookiesPage)),
     ],
   );
 }

@@ -393,6 +393,8 @@ class Ticket {
     this.eventDate,
     this.venueName,
     this.seatLabel,
+    this.price,
+    this.holderName,
   });
 
   final String id;
@@ -404,10 +406,31 @@ class Ticket {
   final DateTime? eventDate;
   final String? venueName;
   final String? seatLabel;
+  final double? price; // only present on the detail endpoint
+  final String? holderName; // only present on the detail endpoint (comp tickets)
+
+  bool get isFree => price != null && price == 0;
 
   factory Ticket.fromJson(Map<String, dynamic> j) {
     final event = j['event'] as Map<String, dynamic>?;
     final tier = j['ticket_tier'] as Map<String, dynamic>?;
+
+    // The list endpoint (GET /user/tickets) reports venue_name + venue_city
+    // separately; the single-ticket detail endpoint (GET /user/tickets/:id)
+    // combines them into one "event_venue" string instead.
+    String? venue;
+    final combined = j['event_venue'] as String?;
+    if (combined != null && combined.isNotEmpty) {
+      venue = combined;
+    } else {
+      final parts = [j['venue_name'], j['venue_city']]
+          .whereType<String>()
+          .where((s) => s.isNotEmpty);
+      venue = parts.isEmpty
+          ? (event?['venue_name'] as String?)
+          : parts.join(', ');
+    }
+
     return Ticket(
       id: _str(j['id']),
       serial: _str(j['serial_number'] ?? j['serial'] ?? j['code']),
@@ -416,8 +439,12 @@ class Ticket {
       eventName: (j['event_name'] ?? event?['name']) as String?,
       tierName: (j['tier_name'] ?? j['ticket_tier_name'] ?? tier?['name']) as String?,
       eventDate: _date(j['event_date'] ?? event?['event_date']),
-      venueName: (j['venue_name'] ?? event?['venue_name']) as String?,
+      venueName: venue,
       seatLabel: (j['seat_label'] ?? j['seat']) as String?,
+      price: j['price'] == null ? null : _num(j['price']),
+      holderName: (j['holder_name'] as String?)?.trim().isNotEmpty == true
+          ? (j['holder_name'] as String).trim()
+          : null,
     );
   }
 }
