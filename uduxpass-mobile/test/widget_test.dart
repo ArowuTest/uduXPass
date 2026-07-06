@@ -25,7 +25,9 @@ void main() {
         child: const UduxPassApp(),
       ),
     );
-    await tester.pump();
+    // The branded launch splash shows first; pump past its timer to reach
+    // the router-driven tab shell underneath.
+    await tester.pump(const Duration(milliseconds: 1500));
 
     // The three primary tabs render in the bottom navigation shell.
     expect(find.text('Discover'), findsOneWidget);
