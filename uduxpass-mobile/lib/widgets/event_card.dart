@@ -281,6 +281,31 @@ class FeaturedEventCard extends StatelessWidget {
                           ),
                         ),
                       ),
+                    if (event.hasLivestream)
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.6),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Dot(c.error, size: 5),
+                              const SizedBox(width: 4),
+                              const Text('Livestream',
+                                  style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800)),
+                            ],
+                          ),
+                        ),
+                      ),
                   ],
                 ),
                 Padding(
