@@ -11,13 +11,13 @@ import '../../widgets/event_card.dart';
 import '../../widgets/spinner.dart';
 import '../../widgets/status_badge.dart';
 import 'events_providers.dart';
+import 'filter_sheet.dart';
 
-// Matches uduxpass-web's events page CITIES list — a fixed set of the cities
-// uduXPass currently operates in, not a dynamic backend-derived list.
-const _kCities = ['All', 'Lagos', 'Abuja', 'Port Harcourt', 'Kano', 'Ibadan', 'Accra'];
-
-/// Home tab: search + city filter + Live/Completed toggle + event feed with
-/// pull-to-refresh.
+/// Home tab: search + category filter, a "Featured" carousel (default browse
+/// state only) above a denser "All Events" list, and pull-to-refresh. City
+/// and Live/Completed filters live in a sheet behind the app bar's filter
+/// icon (see filter_sheet.dart) — kept off this screen's permanently-visible
+/// area, matching the brand-handoff mobile mockup.
 class EventsScreen extends ConsumerStatefulWidget {
   const EventsScreen({super.key});
 
@@ -43,6 +43,15 @@ class _EventsScreenState extends ConsumerState<EventsScreen> {
     });
   }
 
+  void _openFilterSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const FilterSheet(),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -57,9 +66,34 @@ class _EventsScreenState extends ConsumerState<EventsScreen> {
       for (final e in rawEvents)
         if (e.categoryId != null) e.categoryId!,
     };
+    final filtersActive = filter.city.isNotEmpty || filter.completed;
+    // The Featured carousel is a curated highlight of the default browse
+    // list — it doesn't make sense layered on top of an active search or
+    // category filter, so it only shows in the unfiltered default state.
+    final showFeatured = filter.search.isEmpty && filter.categoryId.isEmpty;
 
     return Scaffold(
-      appBar: AppBar(title: const BrandWordmark()),
+      appBar: AppBar(
+        title: const BrandWordmark(),
+        actions: [
+          Stack(
+            children: [
+              IconButton(
+                icon: const Icon(AppIcons.filter),
+                onPressed: _openFilterSheet,
+                tooltip: 'Filters',
+              ),
+              if (filtersActive)
+                Positioned(
+                  top: 10,
+                  right: 10,
+                  child: Dot(c.brand, size: 8),
+                ),
+            ],
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
       body: RefreshIndicator(
         color: c.brand,
         onRefresh: () => ref.refresh(eventsProvider.future),
@@ -81,50 +115,8 @@ class _EventsScreenState extends ConsumerState<EventsScreen> {
                         prefixIcon: Icon(AppIcons.search, size: 18),
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        _ToggleChip(
-                          label: 'Live & On Sale',
-                          selected: !filter.completed,
-                          onTap: () => ref
-                              .read(eventsFilterProvider.notifier)
-                              .setCompleted(false),
-                        ),
-                        const SizedBox(width: 8),
-                        _ToggleChip(
-                          label: 'Completed',
-                          selected: filter.completed,
-                          onTap: () => ref
-                              .read(eventsFilterProvider.notifier)
-                              .setCompleted(true),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      height: 34,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: _kCities.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 8),
-                        itemBuilder: (context, i) {
-                          final city = _kCities[i];
-                          final active =
-                              (filter.city.isEmpty && city == 'All') ||
-                                  filter.city == city;
-                          return _ToggleChip(
-                            label: city,
-                            selected: active,
-                            onTap: () => ref
-                                .read(eventsFilterProvider.notifier)
-                                .setCity(city == 'All' ? '' : city),
-                          );
-                        },
-                      ),
-                    ),
                     if (presentCategoryIds.isNotEmpty) ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 12),
                       SizedBox(
                         height: 34,
                         child: ListView.separated(
@@ -189,22 +181,79 @@ class _EventsScreenState extends ConsumerState<EventsScreen> {
                     ),
                   );
                 }
-                return SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                  sliver: SliverList.separated(
-                    itemCount: items.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 14),
-                    itemBuilder: (context, i) {
-                      final ev = items[i];
-                      return EventCard(
-                        event: ev,
-                        categoryName: ev.categoryId == null
-                            ? null
-                            : categories[ev.categoryId],
-                        onTap: () => context.push('/event/${ev.slug}'),
-                      );
-                    },
-                  ),
+
+                final featured = showFeatured ? items.take(6).toList() : const [];
+
+                return SliverList(
+                  delegate: SliverChildListDelegate([
+                    if (showFeatured && featured.isNotEmpty) ...[
+                      Padding(
+                        padding:
+                            const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                        child: Text('🔥 Featured',
+                            style: TextStyle(
+                                color: c.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700)),
+                      ),
+                      SizedBox(
+                        height: 232,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          itemCount: featured.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(width: 12),
+                          itemBuilder: (context, i) {
+                            final ev = featured[i];
+                            return FeaturedEventCard(
+                              event: ev,
+                              categoryName: ev.categoryId == null
+                                  ? null
+                                  : categories[ev.categoryId],
+                              onTap: () => context.push('/event/${ev.slug}'),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(showFeatured ? 'All Events' : 'Results',
+                              style: TextStyle(
+                                  color: c.textPrimary,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700)),
+                          Text(
+                            '${items.length} event${items.length == 1 ? '' : 's'}',
+                            style: TextStyle(
+                                color: c.textTertiary, fontSize: 12.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                      child: Column(
+                        children: [
+                          for (final ev in items) ...[
+                            EventListTile(
+                              event: ev,
+                              categoryName: ev.categoryId == null
+                                  ? null
+                                  : categories[ev.categoryId],
+                              onTap: () => context.push('/event/${ev.slug}'),
+                            ),
+                            if (ev != items.last) const SizedBox(height: 10),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ]),
                 );
               },
             ),

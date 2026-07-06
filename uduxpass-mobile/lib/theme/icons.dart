@@ -18,6 +18,7 @@ class AppIcons {
   static const creditCard = Icons.credit_card;
   static const eye = Icons.visibility_outlined;
   static const eyeOff = Icons.visibility_off_outlined;
+  static const filter = Icons.tune_outlined;
   /// Google icon. Material has no official "G" glyph; the g_translate icon
   /// carries a recognizable "G" without misusing another brand's logo asset.
   static const g = Icons.g_mobiledata_outlined;
