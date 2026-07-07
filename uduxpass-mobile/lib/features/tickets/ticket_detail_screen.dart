@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../theme/icons.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -8,8 +9,10 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../api/models.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
+import '../../widgets/brand_button.dart';
 import '../../widgets/spinner.dart';
 import '../../widgets/status_badge.dart';
+import 'ticket_pdf.dart';
 import 'tickets_providers.dart';
 
 /// Full-screen ticket with the scannable QR. The QR encodes the same signed
@@ -25,6 +28,8 @@ class TicketDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _TicketDetailScreenState extends ConsumerState<TicketDetailScreen> {
+  bool _savingPdf = false;
+
   // Mirrors the web ticket page's handleShare: title = event name, text =
   // serial number (web falls back to clipboard-copy when the Web Share API
   // isn't available; share_plus's native sheet always has a share surface,
@@ -36,36 +41,60 @@ class _TicketDetailScreenState extends ConsumerState<TicketDetailScreen> {
     ));
   }
 
+  // Web's "Save PDF" is just `window.print()` (the browser's print-to-PDF
+  // dialog scoped to the ticket card). Mobile has no equivalent, so this
+  // generates a real PDF client-side and hands it to the OS share sheet —
+  // same end result (a saved ticket file), no server round-trip needed.
+  Future<void> _savePdf(Ticket t) async {
+    setState(() => _savingPdf = true);
+    try {
+      final bytes = await buildTicketPdf(t);
+      await Printing.sharePdf(
+          bytes: bytes, filename: 'uduxpass-ticket-${t.serial}.pdf');
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not generate the PDF. Please try again.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingPdf = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ticket = ref.watch(ticketProvider(widget.ticketId));
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Your ticket'),
-        actions: [
-          if (ticket.value != null)
-            IconButton(
-              icon: const Icon(Icons.share_outlined),
-              tooltip: 'Share',
-              onPressed: () => _share(ticket.value!),
-            ),
-        ],
-      ),
+      appBar: AppBar(title: const Text('Your ticket')),
       body: ticket.when(
         loading: () => const Spinner(),
         error: (e, _) => ErrorRetry(
             message: 'Could not load this ticket.\n$e',
             onRetry: () => ref.invalidate(ticketProvider(widget.ticketId))),
-        data: (t) => _TicketBody(ticket: t),
+        data: (t) => _TicketBody(
+          ticket: t,
+          savingPdf: _savingPdf,
+          onShare: () => _share(t),
+          onSavePdf: () => _savePdf(t),
+        ),
       ),
     );
   }
 }
 
 class _TicketBody extends StatelessWidget {
-  const _TicketBody({required this.ticket});
+  const _TicketBody({
+    required this.ticket,
+    required this.savingPdf,
+    required this.onShare,
+    required this.onSavePdf,
+  });
   final Ticket ticket;
+  final bool savingPdf;
+  final VoidCallback onShare;
+  final VoidCallback onSavePdf;
 
   @override
   Widget build(BuildContext context) {
@@ -169,6 +198,29 @@ class _TicketBody extends StatelessWidget {
                   _row(context, AppIcons.user, 'Holder', ticket.holderName!),
               ],
             ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: BrandButton(
+                  label: 'Share',
+                  icon: Icons.share_outlined,
+                  variant: BrandButtonVariant.outline,
+                  onPressed: onShare,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: BrandButton(
+                  label: 'Save PDF',
+                  icon: Icons.download_outlined,
+                  variant: BrandButtonVariant.outline,
+                  loading: savingPdf,
+                  onPressed: onSavePdf,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           Row(
