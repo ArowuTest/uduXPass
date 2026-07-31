@@ -16,13 +16,18 @@ const STORAGE_PREFIX = "uduxpass:pending-checkout:";
 const MAX_FUTURE_HOLD_MS = 60 * 60 * 1000;
 
 export function normalizeCheckoutItems(items: CheckoutItem[]): CheckoutItem[] {
-  return items
-    .filter((item) => typeof item.tier_id === "string" && item.tier_id.trim() !== "")
-    .map((item) => ({
-      tier_id: item.tier_id.trim(),
-      quantity: Number.isInteger(item.quantity) ? item.quantity : Number(item.quantity),
-    }))
-    .filter((item) => Number.isInteger(item.quantity) && item.quantity > 0 && item.quantity <= 100)
+  const quantities = new Map<string, number>();
+  for (const item of items) {
+    if (typeof item.tier_id !== "string" || item.tier_id.trim() === "") continue;
+    const tierId = item.tier_id.trim();
+    const quantity = Number(item.quantity);
+    if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 100) continue;
+    quantities.set(tierId, (quantities.get(tierId) ?? 0) + quantity);
+  }
+
+  return [...quantities.entries()]
+    .filter(([, quantity]) => quantity <= 100)
+    .map(([tier_id, quantity]) => ({ tier_id, quantity }))
     .sort((a, b) => a.tier_id.localeCompare(b.tier_id));
 }
 
@@ -32,7 +37,6 @@ export function checkoutFingerprint(eventId: string, items: CheckoutItem[]): str
 }
 
 function storageKey(fingerprint: string): string {
-  // encodeURIComponent keeps tier/event identifiers from altering the key namespace.
   return `${STORAGE_PREFIX}${encodeURIComponent(fingerprint)}`;
 }
 
@@ -76,8 +80,6 @@ export function readPendingCheckout(
       typeof candidate.expiresAt === "number" &&
       Number.isFinite(candidate.expiresAt) &&
       candidate.expiresAt > now &&
-      // Reject corrupted records that could suppress fresh checkout for an
-      // unreasonable period. The actual server expiry is still authoritative.
       candidate.expiresAt <= now + MAX_FUTURE_HOLD_MS;
 
     if (!valid) {
@@ -115,11 +117,6 @@ export interface ResumableOrderSnapshot {
   lines: CheckoutItem[];
 }
 
-/**
- * Convert the different create/get order response shapes into one strict,
- * client-side snapshot. Returning null means the response cannot be trusted
- * for checkout resume; it does not mean the order is absent server-side.
- */
 export function parseResumableOrder(payload: unknown): ResumableOrderSnapshot | null {
   if (!payload || typeof payload !== "object") return null;
   const top = payload as Record<string, unknown>;
@@ -160,7 +157,7 @@ export function parseResumableOrder(payload: unknown): ResumableOrderSnapshot | 
       ? Number(feeRaw)
       : 0;
 
-  if (!id || !status || !eventId || !Number.isFinite(expiresAt)) return null;
+  if (!id || !status || !eventId || !Number.isFinite(expiresAt) || lines.length === 0) return null;
   return { id, status, eventId, expiresAt, totalAmount, bookingFee, lines };
 }
 
