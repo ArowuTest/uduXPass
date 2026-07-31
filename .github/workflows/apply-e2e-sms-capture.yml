@@ -1,0 +1,102 @@
+name: Apply secure E2E SMS capture
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/hardening/apply_e2e_sms_capture.py
+      - .github/workflows/apply-e2e-sms-capture.yml
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: uduxpass_e2e
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d uduxpass_e2e"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Apply exact changes
+        run: python3 scripts/hardening/apply_e2e_sms_capture.py
+
+      - name: Validate SMS adapter
+        run: |
+          gofmt -w backend/internal/infrastructure/sms/capture.go backend/internal/infrastructure/sms/capture_test.go backend/e2e/e2e_test.go
+          git diff --check
+          cd backend
+          go test ./internal/infrastructure/sms
+          go vet ./internal/infrastructure/sms ./e2e
+
+      - name: Generate test ticket signing key
+        run: |
+          {
+            echo 'TICKET_JWT_PRIVATE_KEY_PEM<<EOF'
+            openssl genrsa 2048
+            echo EOF
+          } >> "$GITHUB_ENV"
+
+      - name: Start backend with capture adapter
+        working-directory: backend
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/uduxpass_e2e?sslmode=disable
+          ENV: test
+          HOST: 0.0.0.0
+          PORT: "8080"
+          JWT_SECRET: test-secret-do-not-use
+          SEED_DEMO_DATA: "true"
+          UDUXPASS_E2E_SEED: "YES"
+          ENABLE_SCHEMA_REPAIR: "true"
+          SMS_PROVIDER: capture
+          SMS_CAPTURE_FILE: /tmp/e2e-sms.jsonl
+        run: |
+          rm -f /tmp/e2e-sms.jsonl
+          go run ./cmd > /tmp/e2e-backend.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://localhost:8080/health > /dev/null; then echo "backend ready"; break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:8080/health > /dev/null || { cat /tmp/e2e-backend.log; exit 1; }
+
+      - name: Run full-stack E2E suite
+        working-directory: backend
+        env:
+          E2E_BASE: http://localhost:8080
+          E2E_SMS_CAPTURE: /tmp/e2e-sms.jsonl
+        run: go test -tags e2e -v ./e2e/...
+
+      - name: Backend log on failure
+        if: failure()
+        run: cat /tmp/e2e-backend.log || true
+
+      - name: Remove one-shot files and commit
+        run: |
+          rm -f scripts/hardening/apply_e2e_sms_capture.py .github/workflows/apply-e2e-sms-capture.yml
+          git config user.name "uduxpass-hardening-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "test(sms): use gated capture adapter for OTP E2E"
+          git push origin HEAD:${{ github.event.pull_request.head.ref }}
