@@ -1,18 +1,17 @@
-name: Apply endpoint validation batch 2
+name: Apply endpoint validation batch 3a
 
 on:
   pull_request:
     branches: [main]
     paths:
-      - "scripts/hardening/apply_endpoint_validation_batch2.py"
-      - "scripts/hardening/add_endpoint_validation_batch2_tests.py"
+      - "scripts/hardening/apply_endpoint_validation_batch3a.py"
       - ".github/workflows/apply-endpoint-validation-batch1.yml"
 
 permissions:
   contents: write
 
 concurrency:
-  group: endpoint-validation-batch2
+  group: endpoint-validation-batch3a
   cancel-in-progress: false
 
 jobs:
@@ -32,22 +31,27 @@ jobs:
           cache: true
           cache-dependency-path: backend/go.sum
 
-      - name: Apply scanner and organizer remediation
-        run: |
-          python3 scripts/hardening/apply_endpoint_validation_batch2.py
-          python3 scripts/hardening/add_endpoint_validation_batch2_tests.py
+      - name: Apply buyer and admin query remediation
+        run: python3 scripts/hardening/apply_endpoint_validation_batch3a.py
 
       - name: Format changed Go files
         run: |
           gofmt -w \
-            backend/internal/domain/entities/scanner_user.go \
             backend/internal/interfaces/http/handlers/common.go \
-            backend/internal/interfaces/http/handlers/scanner_handler.go \
-            backend/internal/interfaces/http/handlers/organizer_handler.go \
-            backend/internal/interfaces/http/handlers/semantic_validation_test.go
+            backend/internal/interfaces/http/handlers/admin_handler.go \
+            backend/internal/interfaces/http/handlers/admin_handler_extended.go \
+            backend/internal/interfaces/http/handlers/admin_query_validation_test.go \
+            backend/internal/interfaces/http/server/server.go
 
       - name: Enforce endpoint validation audit
         run: python3 scripts/security/audit_endpoint_validation.py --report endpoint-validation-report.md
+
+      - name: Require no unresolved warnings
+        run: |
+          if ! grep -q 'Review warnings: \*\*0\*\*' endpoint-validation-report.md; then
+            echo "Unresolved endpoint validation warnings remain" >&2
+            exit 1
+          fi
 
       - name: Vet backend
         working-directory: backend
@@ -67,16 +71,17 @@ jobs:
         working-directory: backend
         run: go build -o /dev/null ./cmd
 
-      - name: Commit validated semantic controls
+      - name: Commit validated query controls
         run: |
           git config user.name "uduxpass-hardening-bot"
           git config user.email "noreply@uduxpass.local"
           git add \
-            backend/internal/domain/entities/scanner_user.go \
             backend/internal/interfaces/http/handlers/common.go \
-            backend/internal/interfaces/http/handlers/scanner_handler.go \
-            backend/internal/interfaces/http/handlers/organizer_handler.go \
-            backend/internal/interfaces/http/handlers/semantic_validation_test.go
+            backend/internal/interfaces/http/handlers/admin_handler.go \
+            backend/internal/interfaces/http/handlers/admin_handler_extended.go \
+            backend/internal/interfaces/http/handlers/admin_query_validation_test.go \
+            backend/internal/interfaces/http/server/server.go \
+            scripts/security/audit_endpoint_validation.py
           git diff --cached --quiet && { echo "No source changes produced" >&2; exit 1; }
-          git commit -m "Validate scanner and organizer request semantics"
+          git commit -m "Validate buyer and admin query semantics"
           git push origin HEAD:work/full-endpoint-validation
