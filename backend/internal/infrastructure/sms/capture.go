@@ -28,19 +28,27 @@ type captureRecord struct {
 
 var captureFileMu sync.Mutex
 
+func defaultCaptureFile() string {
+	return filepath.Join(os.TempDir(), "uduxpass-e2e-sms.jsonl")
+}
+
 func init() {
 	RegisterProvider("capture", func(getenv EnvGetter) (Sender, error) {
-		if !strings.EqualFold(strings.TrimSpace(getenv("ENV")), "test") || strings.TrimSpace(getenv("UDUXPASS_E2E_SEED")) != "YES" {
+		if !isSeededE2E(getenv) {
 			return nil, errors.New("sms: capture provider is permitted only for explicitly seeded E2E tests")
 		}
-		return NewCaptureSender(getenv("SMS_CAPTURE_FILE"))
+		path := strings.TrimSpace(getenv("SMS_CAPTURE_FILE"))
+		if path == "" {
+			path = defaultCaptureFile()
+		}
+		return NewCaptureSender(path)
 	})
 }
 
 func NewCaptureSender(path string) (*CaptureSender, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return nil, errors.New("SMS_CAPTURE_FILE is required for the capture provider")
+		return nil, errors.New("SMS capture path is required")
 	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
