@@ -17,27 +17,24 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 async function getEvents(search?: string, city?: string, when?: string) {
-  try {
-    // search/city are forwarded to the backend so filtering runs across the full
-    // catalog — previously only the first 100 events (backend's hard max per
-    // request) were ever fetched, so a query matching an event past that window
-    // silently returned nothing even though it existed.
-    const qs = new URLSearchParams({ status: "on_sale,published", limit: "100" });
-    if (search) qs.set("search", search);
-    if (city && city !== "All") qs.set("city", city);
-    if (when === "completed") qs.set("when", "completed");
-    const res = await fetch(
-      apiV1(`/events?${qs.toString()}`),
-      { cache: "no-store" }
-    );
-    if (!res.ok) throw new Error("fetch failed");
-    const json = await res.json();
-    const items = Array.isArray(json.data) ? json.data : json.data?.events;
-    if (!Array.isArray(items)) return MOCK_EVENTS;
-    return items.map(normalizeEvent);
-  } catch {
-    return MOCK_EVENTS;
-  }
+  // Catalogue failure must never be disguised with synthetic, purchasable-looking
+  // events. Throwing here activates the route error boundary and gives the buyer
+  // an honest retry surface while preventing fake tier IDs reaching checkout.
+  const qs = new URLSearchParams({ status: "on_sale,published", limit: "100" });
+  if (search) qs.set("search", search);
+  if (city && city !== "All") qs.set("city", city);
+  if (when === "completed") qs.set("when", "completed");
+
+  const res = await fetch(
+    apiV1(`/events?${qs.toString()}`),
+    { cache: "no-store" }
+  );
+  if (!res.ok) throw new Error(`event catalogue request failed (${res.status})`);
+
+  const json = await res.json();
+  const items = Array.isArray(json.data) ? json.data : json.data?.events;
+  if (!Array.isArray(items)) throw new Error("event catalogue response was invalid");
+  return items.map(normalizeEvent);
 }
 
 function normalizeEvent(event: any) {
@@ -48,8 +45,6 @@ function normalizeEvent(event: any) {
     city: event.city ?? event.venue_city ?? "",
     venue: event.venue ?? event.venue_name ?? "Venue TBA",
     starts_at: event.starts_at ?? event.event_date ?? event.start_time,
-    // event_image_url is the admin-controlled field (create/edit forms only set
-    // this one); banner_url/thumbnail_url are seed-only. Prefer it so admin edits show.
     banner_url: event.event_image_url ?? event.banner_url ?? "",
     min_price: parseMoney(event.min_price ?? event.minPrice),
     max_price: parseMoney(event.max_price ?? event.maxPrice),
@@ -85,17 +80,7 @@ function lowestDisplayPrice(event: any): number | undefined {
   return prices.length > 0 ? Math.min(...prices) : undefined;
 }
 
-const MOCK_EVENTS = [
-  { id:"e1", name:"Afrobeats Night — Lagos",         slug:"afrobeats-night-lagos",   city:"Lagos",         venue:"Eko Convention Centre",          starts_at:"2026-06-14T20:00:00Z", currency:"NGN", status:"on_sale",   has_livestream:true, tiers:[{available:312,  price:15000, sold_count:2688, capacity:3000}] },
-  { id:"e2", name:"Gospel Praise Festival — Abuja",   slug:"gospel-praise-abuja",     city:"Abuja",         venue:"National Stadium",               starts_at:"2026-06-21T17:00:00Z", currency:"NGN", status:"on_sale",   tiers:[{available:1200, price:5000,  sold_count:800,  capacity:2000}] },
-  { id:"e3", name:"Comedy Night — Port Harcourt",     slug:"comedy-night-ph",         city:"Port Harcourt", venue:"Carnival Arena",                 starts_at:"2026-07-04T19:30:00Z", currency:"NGN", status:"on_sale",   tiers:[{available:320,  price:10000, sold_count:680,  capacity:1000}] },
-  { id:"e4", name:"Accra Music Festival 2026",         slug:"accra-music-fest-2026",   city:"Accra, Ghana",  venue:"Accra Sports Stadium",           starts_at:"2026-07-12T16:00:00Z", currency:"USD", status:"on_sale",   tiers:[{available:3000, price:40,    sold_count:0,    capacity:6000}] },
-  { id:"e5", name:"Udulife Rave — Ibadan",             slug:"udulife-rave-ibadan",     city:"Ibadan",        venue:"Lekan Salami Stadium",           starts_at:"2026-07-26T21:00:00Z", currency:"NGN", status:"on_sale",   tiers:[{available:0,    price:8000,  sold_count:4000, capacity:4000}] },
-  { id:"e6", name:"Tech & Music Fest — Kano",          slug:"tech-music-fest-kano",    city:"Kano",          venue:"Coronation Hall",                starts_at:"2026-08-08T18:00:00Z", currency:"NGN", status:"published", tiers:[{available:2500, price:7500,  sold_count:0,    capacity:2500}] },
-];
-
 const CITIES = ["All", "Lagos", "Abuja", "Port Harcourt", "Kano", "Ibadan", "Accra"];
-
 const PAGE_SIZE = 12;
 
 export default async function EventsPage({
@@ -111,18 +96,13 @@ export default async function EventsPage({
   const events = await getEvents(query, activeCity, activeWhen);
   const categoryMap = await getCategoryMap();
 
-  // Category list in display order; the active one (if any) + the resolver used to
-  // read each event's category from its category_id.
   const categories = Object.values(categoryMap);
   const activeCat = categories.find((c) => c.slug === activeCategory);
   const catOf = (e: any) => (e.category_id ? categoryMap[e.category_id] : undefined);
 
-  // Which categories actually have live events — used to offer alternatives when a
-  // chosen category is empty ("No Comedy events — try these instead").
   const presentCatIds = new Set(events.map((e: any) => e.category_id).filter(Boolean));
   const availableCategories = categories.filter((c) => presentCatIds.has(c.id));
 
-  // Free-text search (name / venue / city / description) + city + category, combined.
   let matching = events;
   if (query) {
     const ql = query.toLowerCase();
@@ -141,13 +121,10 @@ export default async function EventsPage({
     matching = matching.filter((e: any) => catOf(e)?.slug === activeCategory);
   }
 
-  // Pagination (12/page). Clamp the requested page into range.
   const totalPages = Math.max(1, Math.ceil(matching.length / PAGE_SIZE));
   const page = Math.min(Math.max(1, parseInt(params.page ?? "1", 10) || 1), totalPages);
   const filtered = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  // Builds an /events URL that preserves the active search + city + category across
-  // links (chips, pagination). Pass overrides to change one dimension at a time.
   const buildQS = (overrides: { q?: string; city?: string; category?: string; page?: string; when?: string }) => {
     const sp = new URLSearchParams();
     const q = overrides.q !== undefined ? overrides.q : query;
@@ -168,7 +145,6 @@ export default async function EventsPage({
       <Navbar />
 
       <div className="pt-16">
-        {/* Page header */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
           <p className="text-xs font-semibold text-[var(--color-brand-600)] uppercase tracking-widest mb-2">
             {activeWhen === "completed" ? "Completed" : "Live & On Sale"}
@@ -181,9 +157,6 @@ export default async function EventsPage({
                 : activeWhen === "completed" ? "Completed Events" : "All Events"}
           </h1>
 
-          {/* Live / Completed toggle — Completed events are view-only (no ticket
-              purchase, see the event detail page) and roll off entirely after the
-              admin-configured archive window. */}
           <div className="flex gap-2 mb-4">
             <Link
               href={buildQS({ when: "live", page: "1" })}
@@ -216,7 +189,6 @@ export default async function EventsPage({
             </p>
           )}
 
-          {/* On-page search — mirrors the landing search bar, lets users refine here */}
           <form action="/events" className="ux-search-bar mb-6 max-w-3xl">
             <div className="ux-search-field">
               <Search className="w-[18px] h-[18px] shrink-0 text-[var(--color-text-secondary)]" />
@@ -229,7 +201,6 @@ export default async function EventsPage({
             <button type="submit" className="ux-search-submit">Search</button>
           </form>
 
-          {/* Category filter — admin-assigned categories. Preserves search + city. */}
           {categories.length > 0 && (
             <div className="flex gap-2 flex-wrap mb-3">
               <Link
@@ -258,7 +229,6 @@ export default async function EventsPage({
             </div>
           )}
 
-          {/* City filter — preserves any active search query */}
           <div className="flex gap-2 flex-wrap">
             {CITIES.map((city) => (
               <Link
@@ -276,7 +246,6 @@ export default async function EventsPage({
           </div>
         </div>
 
-        {/* Events grid */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-24">
           <div className="ux-events-grid">
             {filtered.map((event: any) => {
@@ -284,9 +253,6 @@ export default async function EventsPage({
                 ?.filter((tier: any) => typeof tier.price === "number")
                 ?.sort((a: any, b: any) => a.price - b.price)[0];
               const displayPrice = lowestDisplayPrice(event);
-              // Prefer the event's authoritative status; only fall back to tier math when the
-              // tier counts are actually present (the list endpoint usually omits them, so
-              // inferring sold-out from missing data would wrongly mark every card sold out).
               const status: "available" | "low_stock" | "sold_out" =
                 event.status === "sold_out"
                   ? "sold_out"
@@ -357,7 +323,6 @@ export default async function EventsPage({
                   : <>Nothing matched{query ? <> &ldquo;{query}&rdquo;</> : " your search"}{activeCity !== "All" ? <> in {activeCity}</> : null}.</>}
               </p>
 
-              {/* Point people at categories that actually have live events */}
               {availableCategories.filter((c) => c.slug !== activeCategory).length > 0 && (
                 <div className="mt-6">
                   <p className="text-xs font-semibold text-[var(--color-text-tertiary)] uppercase tracking-widest mb-3">
@@ -383,8 +348,6 @@ export default async function EventsPage({
             </div>
           )}
 
-          {/* Pagination — only shows when there is more than one page. Preserves
-              the active search query + city via buildQS. */}
           {totalPages > 1 && (
             <div className="mt-10 flex items-center justify-center gap-3">
               {page > 1 ? (
