@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - scripts/hardening/apply_sms_provider_wiring.py
+      - scripts/hardening/fix_sms_wiring_output.py
       - .github/workflows/apply-sms-provider-wiring.yml
 
 permissions:
@@ -27,7 +28,9 @@ jobs:
           cache-dependency-path: backend/go.sum
 
       - name: Apply exact changes
-        run: python3 scripts/hardening/apply_sms_provider_wiring.py
+        run: |
+          python3 scripts/hardening/apply_sms_provider_wiring.py
+          python3 scripts/hardening/fix_sms_wiring_output.py
 
       - name: Format and validate
         run: |
@@ -38,12 +41,15 @@ jobs:
             backend/cmd/production_guard_test.go \
             backend/internal/infrastructure/sms/*.go
           cd backend
-          go test ./internal/infrastructure/sms ./internal/usecases/auth ./internal/interfaces/http/server ./cmd
-          go vet ./internal/infrastructure/sms ./internal/usecases/auth ./internal/interfaces/http/server ./cmd
+          go test ./internal/infrastructure/sms ./internal/usecases/auth ./internal/usecases/comps ./internal/interfaces/http/server ./cmd
+          go vet ./internal/infrastructure/sms ./internal/usecases/auth ./internal/usecases/comps ./internal/interfaces/http/server ./cmd
 
       - name: Remove one-shot files and commit
         run: |
-          rm -f scripts/hardening/apply_sms_provider_wiring.py .github/workflows/apply-sms-provider-wiring.yml
+          rm -f \
+            scripts/hardening/apply_sms_provider_wiring.py \
+            scripts/hardening/fix_sms_wiring_output.py \
+            .github/workflows/apply-sms-provider-wiring.yml
           git config user.name "uduxpass-hardening-bot"
           git config user.email "actions@users.noreply.github.com"
           git add -A
