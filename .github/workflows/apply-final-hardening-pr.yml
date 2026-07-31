@@ -64,7 +64,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .github/workflows/ci.yml backend/cmd/production_guard.go backend/internal/interfaces/http/handlers/upload_handler.go backend/internal/interfaces/http/server/server.go backend/internal/interfaces/http/server/jwt_rotation_config.go backend/internal/interfaces/http/server/jwt_rotation_config_test.go backend/pkg/jwt/jwt_service.go backend/pkg/jwt/key_rotation_test.go scripts/security/scan_runtime_logs.py uduxpass-web/package-lock.json uduxpass-scanner-app/package-lock.json
+          git add backend/cmd/production_guard.go backend/internal/interfaces/http/handlers/upload_handler.go backend/internal/interfaces/http/server/server.go backend/internal/interfaces/http/server/jwt_rotation_config.go backend/internal/interfaces/http/server/jwt_rotation_config_test.go backend/pkg/jwt/jwt_service.go backend/pkg/jwt/key_rotation_test.go scripts/security/scan_runtime_logs.py uduxpass-web/package-lock.json uduxpass-scanner-app/package-lock.json
           git diff --cached --quiet && { echo "No validated changes to commit"; exit 0; }
           git commit -m "Complete cryptographic validation and supply-chain hardening"
           git push origin HEAD:${{ github.event.pull_request.head.ref }}
