@@ -1,0 +1,59 @@
+name: Apply delivery outbox wiring
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/hardening/apply_delivery_outbox_wiring.py
+      - .github/workflows/apply-delivery-outbox-wiring.yml
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.12"
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Apply exact changes
+        run: python3 scripts/hardening/apply_delivery_outbox_wiring.py
+
+      - name: Format and validate backend
+        run: |
+          gofmt -w \
+            backend/cmd/main.go \
+            backend/cmd/production_guard.go \
+            backend/internal/domain/repositories/common.go \
+            backend/internal/infrastructure/database/postgres.go \
+            backend/internal/infrastructure/database/postgres/unit_of_work.go \
+            backend/internal/usecases/payments/payment_service.go
+          git diff --check
+          cd backend
+          go vet ./...
+          go test ./... -short -race -timeout=180s
+          go build -o /dev/null ./cmd
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+      - name: Remove one-shot files and commit
+        run: |
+          rm -f \
+            scripts/hardening/apply_delivery_outbox_wiring.py \
+            .github/workflows/apply-delivery-outbox-wiring.yml \
+            .github/workflows/outbox-design-diagnostic.yml
+          git config user.name "uduxpass-hardening-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "fix(delivery): wire durable ticket email outbox"
+          git push origin HEAD:${{ github.event.pull_request.head.ref }}
