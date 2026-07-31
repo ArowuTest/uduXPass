@@ -1,16 +1,17 @@
 /**
  * Offline Database (IndexedDB) for the uduXPass Scanner PWA.
  *
- * Stores the event manifest, local validation audit, pending reconciliation
- * queue and a durable conflict ledger for provisional admissions rejected by
- * the authoritative server.
+ * Stores the active event manifest, a staging manifest used for paged refreshes,
+ * local validation audit, pending reconciliation queue and a durable conflict
+ * ledger for provisional admissions rejected by the authoritative server.
  */
 
 const DB_NAME = 'uduxpass-scanner-offline';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 const STORES = {
   TICKETS: 'tickets',
+  MANIFEST_STAGING: 'manifest_staging',
   META: 'meta',
   VALIDATIONS: 'validations',
   SYNC_QUEUE: 'sync_queue',
@@ -54,7 +55,7 @@ export interface SyncQueueItem {
 }
 
 export interface SyncConflict {
-  id: string; // same client_validation_id as the local scan
+  id: string;
   ticket_id?: string;
   serial_number?: string;
   event_id: string;
@@ -70,8 +71,22 @@ export interface SyncConflict {
   operator_note?: string;
 }
 
-function createTicketStore(db: IDBDatabase): void {
-  const tickets = db.createObjectStore(STORES.TICKETS, { keyPath: 'ticket_id' });
+export interface ManifestMetadata {
+  eventId: string;
+  publicKeyPem: string;
+  manifestId: string;
+  totalTickets: number;
+  cachedAt: number;
+}
+
+type ManifestTicketInput = {
+  ticket_id: string;
+  serial_number: string;
+  status: string;
+};
+
+function createTicketStore(db: IDBDatabase, name: string): void {
+  const tickets = db.createObjectStore(name, { keyPath: 'ticket_id' });
   tickets.createIndex('serial_number', 'serial_number', { unique: false });
   tickets.createIndex('event_id', 'event_id', { unique: false });
   tickets.createIndex('status', 'status', { unique: false });
@@ -104,14 +119,17 @@ function openDB(): Promise<IDBDatabase> {
       const db = (event.target as IDBOpenDBRequest).result;
       const oldVersion = event.oldVersion;
 
-      // v1 used an unusable qr_code key and had no populated manifest. Rebuild
-      // those stores only for v1. Do not wipe v2 data when upgrading to v3.
+      // v1 used an unusable qr_code key. v4 adds a separate staging store so a
+      // failed paged refresh can never destroy the last complete active manifest.
       if (oldVersion < 2) {
         if (db.objectStoreNames.contains(STORES.TICKETS)) db.deleteObjectStore(STORES.TICKETS);
         if (db.objectStoreNames.contains(STORES.VALIDATIONS)) db.deleteObjectStore(STORES.VALIDATIONS);
       }
 
-      if (!db.objectStoreNames.contains(STORES.TICKETS)) createTicketStore(db);
+      if (!db.objectStoreNames.contains(STORES.TICKETS)) createTicketStore(db, STORES.TICKETS);
+      if (!db.objectStoreNames.contains(STORES.MANIFEST_STAGING)) {
+        createTicketStore(db, STORES.MANIFEST_STAGING);
+      }
       if (!db.objectStoreNames.contains(STORES.META)) {
         db.createObjectStore(STORES.META, { keyPath: 'key' });
       }
@@ -134,44 +152,146 @@ function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) 
   );
 }
 
+function toOfflineTicket(eventId: string, ticket: ManifestTicketInput, cachedAt: number): OfflineTicket {
+  return {
+    ticket_id: ticket.ticket_id,
+    serial_number: (ticket.serial_number || '').toUpperCase(),
+    event_id: eventId,
+    status: (ticket.status as OfflineTicketStatus) || 'active',
+    cached_at: cachedAt,
+  };
+}
+
 // ── Manifest ─────────────────────────────────────────────────────────────────
 
-export async function cacheEventManifest(
+/**
+ * Clear only the staging area. The currently active manifest remains usable
+ * throughout a multi-page download and after any network/storage failure.
+ */
+export async function beginEventManifestStage(): Promise<void> {
+  await tx(STORES.MANIFEST_STAGING, 'readwrite', (store) => store.clear());
+}
+
+/** Append one server page without retaining previous pages in JavaScript memory. */
+export async function appendEventManifestPage(
   eventId: string,
-  publicKeyPem: string,
-  tickets: Array<{ ticket_id: string; serial_number: string; status: string }>,
+  tickets: ManifestTicketInput[],
 ): Promise<void> {
+  if (tickets.length === 0) return;
   const db = await openDB();
   await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction([STORES.TICKETS, STORES.META], 'readwrite');
-    const ticketStore = transaction.objectStore(STORES.TICKETS);
-    const metaStore = transaction.objectStore(STORES.META);
+    const transaction = db.transaction([STORES.MANIFEST_STAGING], 'readwrite');
+    const store = transaction.objectStore(STORES.MANIFEST_STAGING);
     const now = Date.now();
+    for (const ticket of tickets) store.put(toOfflineTicket(eventId, ticket, now));
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('manifest page transaction aborted'));
+  });
+}
 
-    const cursorRequest = ticketStore.index('event_id').openCursor(IDBKeyRange.only(eventId));
-    cursorRequest.onsuccess = () => {
-      const cursor = cursorRequest.result;
+/**
+ * Atomically replace one event's active manifest after every page is present in
+ * staging. If this transaction fails, IndexedDB rolls it back and the previous
+ * active manifest remains available.
+ */
+export async function activateEventManifest(metadata: ManifestMetadata): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(
+      [STORES.TICKETS, STORES.MANIFEST_STAGING, STORES.META],
+      'readwrite',
+    );
+    const active = transaction.objectStore(STORES.TICKETS);
+    const staging = transaction.objectStore(STORES.MANIFEST_STAGING);
+    const meta = transaction.objectStore(STORES.META);
+
+    // Delete the previous manifest only for this event. Other assigned-event
+    // caches remain intact.
+    const deleteCursor = active.index('event_id').openCursor(IDBKeyRange.only(metadata.eventId));
+    deleteCursor.onerror = () => transaction.abort();
+    deleteCursor.onsuccess = () => {
+      const cursor = deleteCursor.result;
       if (cursor) {
         cursor.delete();
         cursor.continue();
         return;
       }
-      for (const ticket of tickets) {
-        ticketStore.put({
-          ticket_id: ticket.ticket_id,
-          serial_number: (ticket.serial_number || '').toUpperCase(),
-          event_id: eventId,
-          status: (ticket.status as OfflineTicketStatus) || 'active',
-          cached_at: now,
-        } as OfflineTicket);
-      }
+
+      // Copy the complete staged snapshot into the active store without loading
+      // it into an array. Staging contains only the current download.
+      const copyCursor = staging.openCursor();
+      copyCursor.onerror = () => transaction.abort();
+      copyCursor.onsuccess = () => {
+        const staged = copyCursor.result;
+        if (staged) {
+          active.put(staged.value as OfflineTicket);
+          staged.continue();
+          return;
+        }
+        meta.put({ key: 'public_key', value: metadata.publicKeyPem });
+        meta.put({ key: 'manifest_event', value: metadata.eventId });
+        meta.put({ key: 'manifest_id', value: metadata.manifestId });
+        meta.put({ key: 'manifest_total_tickets', value: metadata.totalTickets });
+        meta.put({ key: 'manifest_cached_at', value: metadata.cachedAt });
+        staging.clear();
+      };
     };
 
-    metaStore.put({ key: 'public_key', value: publicKeyPem });
-    metaStore.put({ key: 'manifest_event', value: eventId });
-    metaStore.put({ key: 'manifest_cached_at', value: now });
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('manifest activation aborted'));
+  });
+}
+
+/** Backwards-compatible one-shot helper for small manifests and tests. */
+export async function cacheEventManifest(
+  eventId: string,
+  publicKeyPem: string,
+  tickets: ManifestTicketInput[],
+): Promise<void> {
+  await beginEventManifestStage();
+  await appendEventManifestPage(eventId, tickets);
+  await activateEventManifest({
+    eventId,
+    publicKeyPem,
+    manifestId: `${eventId}:${Date.now()}`,
+    totalTickets: tickets.length,
+    cachedAt: Date.now(),
+  });
+}
+
+export async function getManifestMetadata(): Promise<ManifestMetadata | null> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORES.META], 'readonly');
+    const store = transaction.objectStore(STORES.META);
+    const keys = ['manifest_event', 'public_key', 'manifest_id', 'manifest_total_tickets', 'manifest_cached_at'];
+    const values = new Map<string, unknown>();
+    let remaining = keys.length;
+    for (const key of keys) {
+      const request = store.get(key);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        values.set(key, request.result?.value);
+        remaining--;
+        if (remaining !== 0) return;
+        const eventId = values.get('manifest_event');
+        const publicKeyPem = values.get('public_key');
+        const manifestId = values.get('manifest_id');
+        if (typeof eventId !== 'string' || typeof publicKeyPem !== 'string' || typeof manifestId !== 'string') {
+          resolve(null);
+          return;
+        }
+        resolve({
+          eventId,
+          publicKeyPem,
+          manifestId,
+          totalTickets: Number(values.get('manifest_total_tickets') ?? 0),
+          cachedAt: Number(values.get('manifest_cached_at') ?? 0),
+        });
+      };
+    }
   });
 }
 
@@ -232,7 +352,6 @@ export async function markValidationReconciled(
   await tx(STORES.VALIDATIONS, 'readwrite', (store) => store.put(existing));
 }
 
-// Backwards-compatible helper used by older callers.
 export async function markValidationSynced(id: string): Promise<void> {
   const existing = await getOfflineValidation(id);
   if (!existing) return;
