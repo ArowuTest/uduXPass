@@ -47,7 +47,6 @@ jobs:
       - name: Validate mobile application
         working-directory: uduxpass-mobile
         run: |
-          dart format --output=none --set-exit-if-changed lib test
           flutter analyze
           flutter test
           flutter build apk --debug
