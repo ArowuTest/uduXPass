@@ -45,6 +45,12 @@ func productionConfigErrors(getenv func(string) string) []string {
 		"JWT_ORGANIZER_SECRET":    require("JWT_ORGANIZER_SECRET"),
 		"JWT_WAITING_ROOM_SECRET": require("JWT_WAITING_ROOM_SECRET"),
 	}
+	for _, prefix := range []string{"JWT_USER", "JWT_ADMIN", "JWT_SCANNER", "JWT_ORGANIZER"} {
+		keyID := require(prefix + "_KEY_ID")
+		if strings.ContainsAny(keyID, " \t\r\n") {
+			errors = append(errors, prefix+"_KEY_ID must not contain whitespace")
+		}
+	}
 	seenJWTSecrets := map[string]string{}
 	for name, value := range jwtDomains {
 		if value == "" {

@@ -51,8 +51,8 @@ func TestKeyRotationRejectsUnknownKid(t *testing.T) {
 		UserID: uuid.NewString(), Role: "user", Type: "access",
 		RegisteredClaims: jwtlib.RegisteredClaims{
 			ExpiresAt: jwtlib.NewNumericDate(time.Now().Add(time.Hour)),
-			IssuedAt: jwtlib.NewNumericDate(time.Now()),
-			Audience: jwtlib.ClaimStrings{AudienceUser},
+			IssuedAt:  jwtlib.NewNumericDate(time.Now()),
+			Audience:  jwtlib.ClaimStrings{AudienceUser},
 		},
 	}
 	token := jwtlib.NewWithClaims(jwtlib.SigningMethodHS256, claims)
@@ -74,8 +74,8 @@ func TestJWTRejectsOtherHMACAlgorithms(t *testing.T) {
 		UserID: uuid.NewString(), Role: "user", Type: "access",
 		RegisteredClaims: jwtlib.RegisteredClaims{
 			ExpiresAt: jwtlib.NewNumericDate(time.Now().Add(time.Hour)),
-			IssuedAt: jwtlib.NewNumericDate(time.Now()),
-			Audience: jwtlib.ClaimStrings{AudienceUser},
+			IssuedAt:  jwtlib.NewNumericDate(time.Now()),
+			Audience:  jwtlib.ClaimStrings{AudienceUser},
 		},
 	}
 	token := jwtlib.NewWithClaims(jwtlib.SigningMethodHS512, claims)

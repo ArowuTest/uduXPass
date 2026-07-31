@@ -99,42 +99,11 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// Separate signing domains prevent compromise of one principal type from
 	// becoming a universal token-forging capability. Development/test may fall
 	// back to JWT_SECRET; production-like environments require each value.
-	userJWTSecret := principalJWTSecret("JWT_USER_SECRET", config.JWTSecret)
-	adminJWTSecret := principalJWTSecret("JWT_ADMIN_SECRET", config.JWTSecret)
-	scannerJWTSecret := principalJWTSecret("JWT_SCANNER_SECRET", config.JWTSecret)
-	organizerJWTSecret := principalJWTSecret("JWT_ORGANIZER_SECRET", config.JWTSecret)
+	jwtService := principalJWTService("JWT_USER", config.JWTSecret, jwt.AudienceUser)
+	adminJWTService := principalJWTService("JWT_ADMIN", config.JWTSecret, jwt.AudienceAdmin)
+	scannerJWTService := principalJWTService("JWT_SCANNER", config.JWTSecret, jwt.AudienceScanner)
+	organizerJWTService := principalJWTService("JWT_ORGANIZER", config.JWTSecret, jwt.AudienceOrganizer)
 	waitingRoomJWTSecret := principalJWTSecret("JWT_WAITING_ROOM_SECRET", config.JWTSecret)
-
-	// Fix #6: each principal type gets its own JWT service with a distinct audience claim
-	// so that a user token cannot be replayed against the admin or scanner validators.
-	jwtService := jwt.NewJWTServiceWithAudience(
-		userJWTSecret,
-		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
-		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
-		"uduxpass",
-		jwt.AudienceUser,
-	)
-	adminJWTService := jwt.NewJWTServiceWithAudience(
-		adminJWTSecret,
-		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
-		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
-		"uduxpass",
-		jwt.AudienceAdmin,
-	)
-	scannerJWTService := jwt.NewJWTServiceWithAudience(
-		scannerJWTSecret,
-		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
-		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
-		"uduxpass",
-		jwt.AudienceScanner,
-	)
-	organizerJWTService := jwt.NewJWTServiceWithAudience(
-		organizerJWTSecret,
-		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
-		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
-		"uduxpass",
-		jwt.AudienceOrganizer,
-	)
 
 	passwordService := security.NewBcryptPasswordService(security.BcryptConfig{
 		Cost: 12, // ISSUE-024 fix: OWASP 2023 recommends min 12 (~250ms hash time)

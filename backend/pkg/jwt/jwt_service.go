@@ -32,13 +32,13 @@ type Service interface {
 // of previous keys during a controlled rotation window. Tokens carry a key ID;
 // raw secrets never appear in claims or logs.
 type JWTService struct {
-	secretKey       []byte
-	keyID           string
+	secretKey        []byte
+	keyID            string
 	verificationKeys map[string][]byte
-	accessTokenTTL  time.Duration
-	refreshTokenTTL time.Duration
-	issuer          string
-	audience        string
+	accessTokenTTL   time.Duration
+	refreshTokenTTL  time.Duration
+	issuer           string
+	audience         string
 }
 
 // Claims represents JWT claims with all required fields.
