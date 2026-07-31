@@ -25,34 +25,31 @@ jobs:
 
           path = Path("uduxpass-web/src/app/events/[slug]/EventDetailClient.tsx")
           source = path.read_text()
-          source = source.replace('import { useAuthStore } from "@/store/auth";\n', "", 1)
-          source = source.replace('import { toast } from "sonner";\n', "", 1)
-          source = source.replace('  const accessToken = useAuthStore((s) => s.accessToken);\n', "", 1)
-          old = '''    // Gate auth BEFORE checkout/payment. accessToken is memory-only (cleared on full
-          // reload), so also accept the access_token cookie as proof of a live session. If not
-          // signed in, send to login with the CHECKOUT url as the redirect target — after login
-          // the buyer lands back on checkout with their selection and pays (no detour to Paystack
-          // while logged out, and no lost session on the way back).
-          const hasCookie = typeof document !== "undefined" && /(?:^|;\\s*)access_token=/.test(document.cookie);
-          if (!accessToken && !hasCookie) {
-            toast.info("Please sign in to continue");
-            router.push(`${ROUTES.LOGIN}?redirect=${encodeURIComponent(checkoutUrl)}`);
-            return;
-          }
-          router.push(checkoutUrl);
-          '''
-          new = '''    // Checkout owns the authoritative session check. It first uses the in-memory
+          for stale in (
+              'import { useAuthStore } from "@/store/auth";\n',
+              'import { toast } from "sonner";\n',
+              '  const accessToken = useAuthStore((s) => s.accessToken);\n',
+          ):
+              source = source.replace(stale, "", 1)
+
+          start_marker = "    // Gate auth BEFORE checkout/payment."
+          end_marker = "    router.push(checkoutUrl);"
+          start = source.find(start_marker)
+          if start < 0:
+              raise SystemExit("obsolete checkout gate start was not found")
+          end = source.find(end_marker, start)
+          if end < 0:
+              raise SystemExit("checkout route target was not found")
+          end += len(end_marker)
+          replacement = '''    // Checkout owns the authoritative session check. It first uses the in-memory
           // access token and, after a full navigation, silently refreshes through the
           // backend-managed HttpOnly cookie. Only a failed refresh redirects to login,
           // preserving the selected event and ticket quantities in the redirect target.
-          router.push(checkoutUrl);
-          '''
-          if old not in source:
-              raise SystemExit("obsolete checkout auth gate was not found")
-          path.write_text(source.replace(old, new, 1))
+          router.push(checkoutUrl);'''
+          path.write_text(source[:start] + replacement + source[end:])
           PY
           git diff --check
-          if grep -Eq 'access_token=|useAuthStore|toast\.info' 'uduxpass-web/src/app/events/[slug]/EventDetailClient.tsx'; then
+          if grep -Eq 'access_token=|useAuthStore|toast\.info|const hasCookie' 'uduxpass-web/src/app/events/[slug]/EventDetailClient.tsx'; then
             echo "obsolete browser token gate remains" >&2
             exit 1
           fi
