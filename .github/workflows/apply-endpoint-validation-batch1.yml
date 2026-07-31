@@ -1,18 +1,18 @@
-name: Apply endpoint validation batch 1
+name: Apply endpoint validation batch 2
 
 on:
   pull_request:
     branches: [main]
     paths:
-      - "scripts/hardening/run_endpoint_validation_batch1.trigger"
-      - "scripts/hardening/apply_endpoint_validation_batch1.py"
+      - "scripts/hardening/apply_endpoint_validation_batch2.py"
+      - "scripts/hardening/add_endpoint_validation_batch2_tests.py"
       - ".github/workflows/apply-endpoint-validation-batch1.yml"
 
 permissions:
   contents: write
 
 concurrency:
-  group: endpoint-validation-batch1
+  group: endpoint-validation-batch2
   cancel-in-progress: false
 
 jobs:
@@ -32,34 +32,19 @@ jobs:
           cache: true
           cache-dependency-path: backend/go.sum
 
-      - name: Apply deterministic remediation
-        run: python3 scripts/hardening/apply_endpoint_validation_batch1.py
-
-      - name: Make bounded reader explicit
+      - name: Apply scanner and organizer remediation
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("backend/internal/interfaces/http/handlers/common.go")
-          text = path.read_text()
-          old = "\tc.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)\n\treturn io.ReadAll(c.Request.Body)"
-          new = "\tlimitedBody := http.MaxBytesReader(c.Writer, c.Request.Body, limit)\n\tc.Request.Body = limitedBody\n\treturn io.ReadAll(limitedBody)"
-          if text.count(old) != 1:
-              raise SystemExit("bounded reader anchor did not match exactly once")
-          path.write_text(text.replace(old, new))
-          PY
+          python3 scripts/hardening/apply_endpoint_validation_batch2.py
+          python3 scripts/hardening/add_endpoint_validation_batch2_tests.py
 
       - name: Format changed Go files
         run: |
           gofmt -w \
+            backend/internal/domain/entities/scanner_user.go \
             backend/internal/interfaces/http/handlers/common.go \
-            backend/internal/interfaces/http/handlers/admin_handler.go \
-            backend/internal/interfaces/http/handlers/admin_handler_extended.go \
-            backend/internal/interfaces/http/handlers/auth_handler.go \
-            backend/internal/interfaces/http/handlers/order_handler.go \
-            backend/internal/interfaces/http/handlers/organizer_handler.go \
             backend/internal/interfaces/http/handlers/scanner_handler.go \
-            backend/internal/interfaces/http/handlers/upload_handler.go \
-            backend/internal/interfaces/http/server/server.go
+            backend/internal/interfaces/http/handlers/organizer_handler.go \
+            backend/internal/interfaces/http/handlers/semantic_validation_test.go
 
       - name: Enforce endpoint validation audit
         run: python3 scripts/security/audit_endpoint_validation.py --report endpoint-validation-report.md
@@ -82,20 +67,16 @@ jobs:
         working-directory: backend
         run: go build -o /dev/null ./cmd
 
-      - name: Commit validated source changes
+      - name: Commit validated semantic controls
         run: |
           git config user.name "uduxpass-hardening-bot"
           git config user.email "noreply@uduxpass.local"
           git add \
+            backend/internal/domain/entities/scanner_user.go \
             backend/internal/interfaces/http/handlers/common.go \
-            backend/internal/interfaces/http/handlers/admin_handler.go \
-            backend/internal/interfaces/http/handlers/admin_handler_extended.go \
-            backend/internal/interfaces/http/handlers/auth_handler.go \
-            backend/internal/interfaces/http/handlers/order_handler.go \
-            backend/internal/interfaces/http/handlers/organizer_handler.go \
             backend/internal/interfaces/http/handlers/scanner_handler.go \
-            backend/internal/interfaces/http/handlers/upload_handler.go \
-            backend/internal/interfaces/http/server/server.go
+            backend/internal/interfaces/http/handlers/organizer_handler.go \
+            backend/internal/interfaces/http/handlers/semantic_validation_test.go
           git diff --cached --quiet && { echo "No source changes produced" >&2; exit 1; }
-          git commit -m "Harden endpoint request boundaries"
+          git commit -m "Validate scanner and organizer request semantics"
           git push origin HEAD:work/full-endpoint-validation
