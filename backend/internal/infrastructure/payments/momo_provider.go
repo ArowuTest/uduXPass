@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -214,7 +215,13 @@ func (m *MoMoProvider) RequestToPay(ctx context.Context, request MoMoPaymentRequ
 		return nil, err
 	}
 
-	referenceID := uuid.New().String()
+	// Use the caller's payment UUID as MTN's idempotency key whenever it is
+	// valid. The payment row persists this value before the network call, so a
+	// process/database failure can retry without issuing a second request-to-pay.
+	referenceID := strings.TrimSpace(request.ExternalID)
+	if _, err := uuid.Parse(referenceID); err != nil {
+		referenceID = uuid.New().String()
+	}
 	currency := request.Currency
 	if currency == "" {
 		currency = "NGN"
@@ -249,11 +256,18 @@ func (m *MoMoProvider) RequestToPay(ctx context.Context, request MoMoPaymentRequ
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusAccepted {
+	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusConflict {
 		respBody, _ := io.ReadAll(resp.Body)
 		return nil, fmt.Errorf("requesttopay returned %d: %s", resp.StatusCode, string(respBody))
 	}
 
+	// MTN returns 409 when this X-Reference-Id already exists. Because the
+	// reference is our persisted payment UUID, that is a safe idempotent replay,
+	// not a new charge. Return the existing pending reference for status polling.
+	message := "Payment request sent — approve it on your phone to complete."
+	if resp.StatusCode == http.StatusConflict {
+		message = "An existing payment request was resumed; approve it on your phone or check its status."
+	}
 	now := time.Now()
 	return &PaymentResponse{
 		ID:            referenceID,
@@ -263,7 +277,7 @@ func (m *MoMoProvider) RequestToPay(ctx context.Context, request MoMoPaymentRequ
 		Amount:        request.Amount,
 		Currency:      currency,
 		Method:        entities.PaymentMethodMoMo,
-		Message:       "Payment request sent — approve it on your phone to complete.",
+		Message:       message,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}, nil

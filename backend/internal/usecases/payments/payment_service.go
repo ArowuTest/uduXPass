@@ -21,7 +21,13 @@ import (
 	"github.com/uduxpass/backend/pkg/ticketjwt"
 )
 
-// PaymentService handles payment processing use cases// PaymentService handles payment processing use cases
+// errProviderAcceptedStateNotPersisted means the external provider accepted
+// the deterministic reference but the enriched response could not be written
+// locally. The pending row must remain pending and must never be marked failed:
+// verification/webhooks can recover it by the already-persisted payment UUID.
+var errProviderAcceptedStateNotPersisted = errors.New("provider accepted payment initiation but local response persistence failed")
+
+// PaymentService handles payment processing use cases.
 type PaymentService struct {
 	paymentRepo       repositories.PaymentRepository
 	orderRepo         repositories.OrderRepository
@@ -165,8 +171,12 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Create payment entity
+	// Create payment entity and persist a deterministic provider reference
+	// before making any external call. Both Paystack's reference and MTN MoMo's
+	// X-Reference-Id use this UUID, allowing webhooks and verification to recover
+	// a provider-accepted request even if the later response update fails.
 	payment := entities.NewPayment(order.ID, req.PaymentMethod, order.TotalAmount, order.Currency)
+	payment.SetProviderTransactionID(payment.ID.String())
 
 	// Validate payment
 	if err := payment.Validate(); err != nil {
@@ -218,9 +228,13 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 				log.Printf("warn: failed to release redis lock key=%s err=%v", redisLockKey, delErr)
 			}
 		}
-		// ISSUE-023 fix: MarkFailed() return value was silently discarded
-		if markErr := payment.MarkFailed(); markErr != nil {
-			// Payment may already be non-pending (e.g., retried) — log and continue
+		if errors.Is(err, errProviderAcceptedStateNotPersisted) {
+			// The provider may already be presenting a charge/request to the buyer.
+			// Keep the deterministic pending row intact; marking it failed would let
+			// a retry create another payment and risk a duplicate charge.
+			log.Printf("CRITICAL: provider accepted initiation but response persistence failed payment=%s reference=%s err=%v",
+				payment.ID, payment.ID, err)
+		} else if markErr := payment.MarkFailed(); markErr != nil {
 			log.Printf("warn: mark payment failed id=%s status=%s err=%v",
 				payment.ID, payment.Status, markErr)
 		} else if updateErr := s.paymentRepo.Update(ctx, payment); updateErr != nil {
@@ -296,8 +310,11 @@ func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entit
 		return nil, fmt.Errorf("MoMo payment initiation failed: %w", err)
 	}
 
-	// Update payment with provider transaction ID
-	payment.SetProviderTransactionID(momoResp.TransactionID)
+	if momoResp.TransactionID != payment.ID.String() {
+		return nil, fmt.Errorf("%w: MoMo returned unexpected reference %q for payment %s", errProviderAcceptedStateNotPersisted, momoResp.TransactionID, payment.ID)
+	}
+	// The deterministic reference was persisted before the network call; only
+	// provider response details need enriching now.
 	payment.UpdateProviderResponse(map[string]interface{}{
 		"transaction_id": momoResp.TransactionID,
 		"status":         momoResp.Status,
@@ -305,7 +322,7 @@ func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entit
 	})
 
 	if err := s.paymentRepo.Update(ctx, payment); err != nil {
-		return nil, fmt.Errorf("failed to update payment: %w", err)
+		return nil, fmt.Errorf("%w: momo payment %s: %v", errProviderAcceptedStateNotPersisted, payment.ID, err)
 	}
 
 	instructions := "Please approve the payment request on your mobile phone"
@@ -362,8 +379,11 @@ func (s *PaymentService) initiatePaystackPayment(ctx context.Context, payment *e
 		return nil, fmt.Errorf("paystack payment initiation failed: %w", err)
 	}
 
-	// Update payment with provider transaction ID
-	payment.SetProviderTransactionID(paystackResp.Reference)
+	if paystackResp.Reference != payment.ID.String() {
+		return nil, fmt.Errorf("%w: paystack returned unexpected reference %q for payment %s", errProviderAcceptedStateNotPersisted, paystackResp.Reference, payment.ID)
+	}
+	// The deterministic reference was persisted before the network call; only
+	// the authorization URL/access code need enriching now.
 	payment.UpdateProviderResponse(map[string]interface{}{
 		"reference":         paystackResp.Reference,
 		"authorization_url": paystackResp.PaymentURL,
@@ -371,7 +391,7 @@ func (s *PaymentService) initiatePaystackPayment(ctx context.Context, payment *e
 	})
 
 	if err := s.paymentRepo.Update(ctx, payment); err != nil {
-		return nil, fmt.Errorf("failed to update payment: %w", err)
+		return nil, fmt.Errorf("%w: paystack payment %s: %v", errProviderAcceptedStateNotPersisted, payment.ID, err)
 	}
 
 	return &InitiatePaymentResponse{
