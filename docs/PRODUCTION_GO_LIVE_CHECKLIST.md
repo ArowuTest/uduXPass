@@ -32,6 +32,8 @@ Before production:
 - [ ] Set `ENV=production` and `GIN_MODE=release`.
 - [ ] Keep demo/E2E seeding and schema repair disabled.
 - [ ] Confirm the checksum-verified migration chain succeeds from an empty production-equivalent PostgreSQL database.
+- [ ] Use separate PostgreSQL migration-owner and application-runtime roles; the runtime role must not own tables, alter/disable triggers or execute DDL, and must have only the explicit data privileges it needs.
+- [ ] Grant the runtime role insert/read access—but no update, delete or truncate access—to administrator and scanner audit evidence.
 - [ ] Configure exact HTTPS CORS origins; no wildcard origins with credentials.
 - [ ] Configure the production frontend, API and callback URLs and verify CSP `connect-src` permits only required origins.
 - [ ] Configure Redis for multi-instance idempotency, rate limiting and waiting-room coordination.
