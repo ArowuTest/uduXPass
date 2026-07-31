@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import EventDetailClient from "./EventDetailClient";
 import { apiV1 } from "@/lib/apiBase";
 
 interface Params { params: Promise<{ slug: string }> }
 
-// Server-side fetch for SEO metadata
 async function fetchEvent(slug: string) {
   try {
     const res = await fetch(
@@ -22,7 +22,7 @@ async function fetchEvent(slug: string) {
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug } = await params;
   const event = await fetchEvent(slug);
-  if (!event) return { title: "Event Not Found" };
+  if (!event) return { title: "Event Unavailable" };
   return {
     title: event.name,
     description: event.description ?? `Book tickets for ${event.name}`,
@@ -35,6 +35,11 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 export default async function EventDetailPage({ params }: Params) {
   const { slug } = await params;
   const event = await fetchEvent(slug);
-  // Pass null on 404 — client component shows mock during development
+
+  // Never substitute purchasable-looking synthetic inventory when the API is
+  // unavailable or an event does not exist. The route returns the standard
+  // not-found surface and no checkout URL can be constructed from fake tiers.
+  if (!event) notFound();
+
   return <EventDetailClient slug={slug} initialEvent={event} />;
 }
