@@ -17,22 +17,24 @@ jobs:
       - name: Inspect migration, delivery and payment-control patterns
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           echo '=== MIGRATION FILES ==='
           find backend -type f \( -path '*/migrations/*' -o -path '*/migration/*' \) -print | sort | tail -80
           echo '=== MIGRATION RUNNER ==='
           grep -R -n -A120 -B10 'func runMigrations\|func runMigrationsCtx' backend/cmd || true
-          echo '=== PAYMENT REPOSITORY PATTERN ==='
-          sed -n '1,260p' backend/internal/domain/repositories/payment_repository.go
-          sed -n '1,320p' backend/internal/infrastructure/database/postgres/payment_repository.go
+          echo '=== PAYMENT REPOSITORY INTERFACE ==='
+          grep -R -l 'type PaymentRepository interface' backend/internal/domain/repositories | while read -r file; do sed -n '1,360p' "$file"; done
+          echo '=== PAYMENT REPOSITORY IMPLEMENTATION ==='
+          sed -n '1,360p' backend/internal/infrastructure/database/postgres/payment_repository.go || true
           echo '=== UNIT OF WORK ==='
-          sed -n '1,260p' backend/internal/domain/repositories/common.go
-          sed -n '1,280p' backend/internal/infrastructure/database/postgres/unit_of_work.go
+          sed -n '1,300p' backend/internal/domain/repositories/common.go || true
+          sed -n '1,320p' backend/internal/infrastructure/database/postgres/unit_of_work.go || true
           echo '=== DATABASE MANAGER ACCESSORS ==='
-          sed -n '1,280p' backend/internal/infrastructure/database/postgres.go
+          sed -n '1,320p' backend/internal/infrastructure/database/postgres.go || true
           echo '=== STARTUP BACKGROUND JOBS ==='
-          grep -R -n -A100 -B20 'runOrderExpiryJob\|background initialization' backend/cmd || true
+          grep -R -n -A120 -B30 'runOrderExpiryJob\|background initialization' backend/cmd || true
           echo '=== MANUAL PAYMENT CONFIRMATION ==='
-          grep -R -n -A140 -B30 'handleAdminConfirmPayment\|ConfirmPaymentManually' backend || true
+          grep -R -n -A180 -B40 'handleAdminConfirmPayment\|ConfirmPaymentManually' backend || true
           echo '=== WEBHOOK SIGNATURE HANDLERS ==='
-          grep -R -n -A180 -B30 'handleMomoWebhook\|handlePaystackWebhook' backend/internal/interfaces/http/server || true
+          grep -R -n -A220 -B40 'handleMomoWebhook\|handlePaystackWebhook' backend/internal/interfaces/http/server || true
+          exit 0
