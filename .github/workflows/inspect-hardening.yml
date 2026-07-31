@@ -1,0 +1,35 @@
+name: Inspect remaining hardening
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/inspect-hardening.yml
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Migration inventory
+        run: |
+          echo '=== MIGRATIONS ==='
+          find backend/migrations -maxdepth 1 -type f -printf '%f\n' | sort
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Web production dependency audit
+        working-directory: uduxpass-web
+        run: |
+          npm ci
+          echo '=== WEB AUDIT ==='
+          npm audit --omit=dev --json || true
+      - name: Scanner production dependency audit
+        working-directory: uduxpass-scanner-app
+        run: |
+          npm ci
+          echo '=== SCANNER AUDIT ==='
+          npm audit --omit=dev --json || true
