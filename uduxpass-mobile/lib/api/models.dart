@@ -1,9 +1,4 @@
 /// Typed models for the uduXPass buyer API.
-///
-/// Parsing is deliberately tolerant — the same key fallbacks the web client
-/// uses in normalizeEvent() (uduxpass-web/src/app/events/page.tsx): e.g.
-/// `starts_at ?? event_date`, `event_image_url ?? banner_url`,
-/// `tiers ?? ticket_tiers` — so both listing and detail payload shapes parse.
 library;
 
 DateTime? _date(dynamic v) {
@@ -57,7 +52,7 @@ class TicketTier {
   final String id;
   final String name;
   final double price;
-  final int quota; // 0 = unlimited
+  final int quota;
   final int sold;
   final int minPerOrder;
   final int maxPerOrder;
@@ -99,6 +94,8 @@ class Event {
     this.status,
     this.hasLivestream = false,
     this.livestreamUrl,
+    this.enableMomo = true,
+    this.enablePaystack = true,
     this.momoDiscountEnabled = false,
     this.momoDiscountPercent = 0,
     this.tiers = const [],
@@ -111,9 +108,6 @@ class Event {
   final String city;
   final String? description;
   final DateTime? startsAt;
-
-  /// Resolved end (`ends_at` from the API — falls back to event_end_date /
-  /// event_date). Drives the "event has ended → view-only" gate, mirroring web.
   final DateTime? endsAt;
   final String? imageUrl;
   final double? minPrice;
@@ -121,12 +115,18 @@ class Event {
   final String? status;
   final bool hasLivestream;
   final String? livestreamUrl;
+
+  /// Authoritative event-level payment switches from the backend. The mobile
+  /// client uses these to avoid presenting a payment option the server will
+  /// reject. The server remains the final enforcement point.
+  final bool enableMomo;
+  final bool enablePaystack;
   final bool momoDiscountEnabled;
   final double momoDiscountPercent;
   final List<TicketTier> tiers;
 
-  bool get hasEnded =>
-      endsAt != null && endsAt!.isBefore(DateTime.now());
+  bool get hasEnded => endsAt != null && endsAt!.isBefore(DateTime.now());
+  bool get hasPaymentMethod => enableMomo || enablePaystack;
 
   factory Event.fromJson(Map<String, dynamic> j) {
     final rawTiers = (j['tiers'] ?? j['ticket_tiers']) as List<dynamic>?;
@@ -139,8 +139,9 @@ class Event {
       id: _str(j['id']),
       name: _str(j['name']),
       slug: _str(j['slug']).isNotEmpty ? _str(j['slug']) : _str(j['id']),
-      venueName:
-          _str(j['venue'] ?? j['venue_name']).isNotEmpty ? _str(j['venue'] ?? j['venue_name']) : 'Venue TBA',
+      venueName: _str(j['venue'] ?? j['venue_name']).isNotEmpty
+          ? _str(j['venue'] ?? j['venue_name'])
+          : 'Venue TBA',
       city: _str(j['city'] ?? j['venue_city']),
       description: j['description'] as String?,
       startsAt: _date(j['starts_at'] ?? j['event_date'] ?? j['start_time']),
@@ -153,6 +154,10 @@ class Event {
       status: j['status'] as String?,
       hasLivestream: j['has_livestream'] == true,
       livestreamUrl: j['livestream_url'] as String?,
+      // Missing switches are treated as enabled for compatibility with older
+      // API payloads; an explicit false is always respected.
+      enableMomo: j['enable_momo'] != false,
+      enablePaystack: j['enable_paystack'] != false,
       momoDiscountEnabled: j['momo_discount_enabled'] == true,
       momoDiscountPercent: j['momo_discount_percent'] == null
           ? 0
@@ -253,11 +258,6 @@ class Order {
   final String currency;
   final DateTime? expiresAt;
   final String? eventId;
-
-  /// Display-only enrichment. GET /v1/orders/:id returns these at the top
-  /// level (event_name/event_date/event_venue); GET /v1/orders (list) returns
-  /// them on the raw Order entity as event_title/event_event_date/venue_name+
-  /// venue_city — both shapes are handled below.
   final String? eventName;
   final DateTime? eventDate;
   final String? venueLabel;
@@ -268,10 +268,6 @@ class Order {
   bool get isCancellable => status == 'pending';
 
   factory Order.fromJson(Map<String, dynamic> j) {
-    // GET /v1/orders/:id nests the canonical order fields under "order" and
-    // puts display fields (event_name, etc.) at the top level; GET /v1/orders
-    // (list) and POST /v1/orders return the entity directly (optionally under
-    // "order"). Merge so either shape parses correctly.
     final core = (j['order'] is Map<String, dynamic>)
         ? j['order'] as Map<String, dynamic>
         : j;
@@ -309,7 +305,6 @@ class Order {
   }
 }
 
-/// Waiting-room admission status, mirrors backend waitingroom.Status.
 class QueueStatus {
   const QueueStatus({
     required this.enabled,
@@ -351,9 +346,6 @@ class PaymentInit {
   final String id;
   final String reference;
   final String status;
-
-  /// Paystack authorization URL — open in a webview/browser tab. Null for MoMo
-  /// (the buyer approves the prompt on their phone instead).
   final String? paymentUrl;
   final String? message;
 
@@ -373,8 +365,8 @@ class PaymentVerify {
     this.orderId,
     this.ticketsGenerated = false,
   });
-  final String status; // completed | pending | failed | cancelled
-  final String orderStatus; // paid | pending | ...
+  final String status;
+  final String orderStatus;
   final String? orderId;
   final bool ticketsGenerated;
 
@@ -407,15 +399,15 @@ class Ticket {
 
   final String id;
   final String serial;
-  final String status; // active | redeemed | cancelled
-  final String? qrCodeData; // signed JWT; only present on the detail endpoint
+  final String status;
+  final String? qrCodeData;
   final String? eventName;
   final String? tierName;
   final DateTime? eventDate;
   final String? venueName;
   final String? seatLabel;
-  final double? price; // only present on the detail endpoint
-  final String? holderName; // only present on the detail endpoint (comp tickets)
+  final double? price;
+  final String? holderName;
 
   bool get isFree => price != null && price == 0;
 
@@ -423,9 +415,6 @@ class Ticket {
     final event = j['event'] as Map<String, dynamic>?;
     final tier = j['ticket_tier'] as Map<String, dynamic>?;
 
-    // The list endpoint (GET /user/tickets) reports venue_name + venue_city
-    // separately; the single-ticket detail endpoint (GET /user/tickets/:id)
-    // combines them into one "event_venue" string instead.
     String? venue;
     final combined = j['event_venue'] as String?;
     if (combined != null && combined.isNotEmpty) {
