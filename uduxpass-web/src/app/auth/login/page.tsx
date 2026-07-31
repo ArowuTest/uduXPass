@@ -45,10 +45,10 @@ export default function LoginPage() {
     router.push(r ? `${ROUTES.VERIFY_OTP}?redirect=${encodeURIComponent(r)}` : ROUTES.VERIFY_OTP);
   };
 
-  // Access tokens are memory-only. The backend owns the refresh credential in an
-  // HttpOnly cookie, so no buyer JWT is recreated as a JavaScript-readable cookie.
-  const finishSession = useCallback((accessToken: string, refreshToken: string) => {
-    setTokens(accessToken, refreshToken);
+  // Access tokens stay in memory. The backend stores the refresh credential in
+  // an HttpOnly cookie that JavaScript cannot read.
+  const finishSession = useCallback((accessToken: string) => {
+    setTokens(accessToken);
   }, [setTokens]);
 
   const handleGoogleCredential = useCallback(async (credential: string) => {
@@ -56,8 +56,8 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const res = await authApi.google(credential);
-      const { access_token, refresh_token } = res.data.data;
-      finishSession(access_token, refresh_token);
+      const { access_token } = res.data.data;
+      finishSession(access_token);
       toast.success("Welcome!");
       const r = redirectParam();
       router.push(r ?? ROUTES.DASHBOARD);
@@ -106,8 +106,8 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const res = await authApi.login(email, password);
-      const { access_token, refresh_token } = res.data.data;
-      finishSession(access_token, refresh_token);
+      const { access_token } = res.data.data;
+      finishSession(access_token);
       toast.success("Welcome back!");
       router.push(postLoginTarget());
     } catch (err: any) {
