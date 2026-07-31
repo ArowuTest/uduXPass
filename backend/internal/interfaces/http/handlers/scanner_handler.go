@@ -30,7 +30,7 @@ func NewScannerHandler(scannerService *scanner.ScannerAuthService, repoManager r
 // Login handles scanner authentication
 func (h *ScannerHandler) Login(c *gin.Context) {
 	var req entities.ScannerLoginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "Invalid request format",
@@ -198,7 +198,7 @@ func (h *ScannerHandler) StartSession(c *gin.Context) {
 	}
 
 	var req entities.ScannerSessionStartRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "Invalid request format",
@@ -283,7 +283,7 @@ func (h *ScannerHandler) ValidateTicket(c *gin.Context) {
 	}
 
 	var req entities.TicketValidationRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "Invalid request format",
@@ -560,7 +560,7 @@ func (h *ScannerHandler) ValidateBatch(c *gin.Context) {
 			Notes              *string   `json:"notes"`
 		} `json:"validations" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request format", "error": err.Error()})
 		return
 	}

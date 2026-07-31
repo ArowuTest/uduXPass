@@ -17,41 +17,67 @@ type auditExecutor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-// AdminMutationAudit writes a durable, redacted record for every successful
-// privileged mutation. It intentionally records metadata only; request bodies may
-// contain passwords, tokens, personal information or payment details.
+// AdminMutationAudit records intent before a privileged mutation and
+// outcome afterwards. Intent persistence is fail-closed: no mutation
+// executes while its security evidence store is unavailable.
 func AdminMutationAudit(db auditExecutor) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead || c.Request.Method == http.MethodOptions {
 			c.Next()
 			return
 		}
-		started := time.Now().UTC()
-		c.Next()
-		if c.Writer.Status() >= 400 || db == nil {
+		if db == nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "security audit unavailable"})
 			return
 		}
 		adminID, ok := adminUUID(c)
 		if !ok {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "administrator identity missing"})
 			return
 		}
-		details, _ := json.Marshal(map[string]any{
-			"request_id":  c.GetString("request_id"),
-			"status":      c.Writer.Status(),
-			"duration_ms": time.Since(started).Milliseconds(),
-		})
+		action := c.Request.Method + " " + c.FullPath()
 		resourceType, resourceID := auditResource(c)
-		_, err := db.ExecContext(c.Request.Context(), `
-			INSERT INTO admin_activity_log
-				(admin_id, action, resource_type, resource_id, details, ip_address, user_agent, created_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())`,
-			adminID, c.Request.Method+" "+c.FullPath(), resourceType, resourceID,
-			details, c.ClientIP(), c.GetHeader("User-Agent"),
-		)
-		if err != nil {
-			log.Printf("[security-audit] failed to persist admin mutation audit: %v", err)
+		requestID := c.GetString("request_id")
+		started := time.Now().UTC()
+		if err := appendAdminAudit(c.Request.Context(), db, adminID, action, resourceType, resourceID, map[string]any{
+			"phase": "started", "request_id": requestID,
+		}, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+			log.Printf("[security-audit] refusing mutation because intent audit failed: %v", err)
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "security audit unavailable"})
+			return
+		}
+
+		c.Next()
+		auditCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := appendAdminAudit(auditCtx, db, adminID, action, resourceType, resourceID, map[string]any{
+			"phase": "completed", "request_id": requestID,
+			"status": c.Writer.Status(), "duration_ms": time.Since(started).Milliseconds(),
+		}, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+			log.Printf("[security-audit] CRITICAL completion audit failed request_id=%s: %v", requestID, err)
 		}
 	}
+}
+
+func appendAdminAudit(ctx context.Context, db auditExecutor, adminID uuid.UUID, action, resourceType string, resourceID any, details map[string]any, ipAddress, userAgent string) error {
+	encoded, err := json.Marshal(details)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `
+		INSERT INTO admin_activity_log
+			(admin_id, action, resource_type, resource_id, details, ip_address, user_agent, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())`,
+		adminID, action, resourceType, resourceID, encoded, boundedAuditValue(ipAddress, 128), boundedAuditValue(userAgent, 512),
+	)
+	return err
+}
+
+func boundedAuditValue(value string, limit int) string {
+	if len(value) > limit {
+		return value[:limit]
+	}
+	return value
 }
 
 func adminUUID(c *gin.Context) (uuid.UUID, bool) {

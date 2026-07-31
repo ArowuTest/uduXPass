@@ -81,7 +81,7 @@ func (h *OrganizerHandler) Login(c *gin.Context) {
 		Email    string `json:"email" binding:"required"`
 		Password string `json:"password" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "email and password are required"})
 		return
 	}
@@ -107,7 +107,7 @@ func (h *OrganizerHandler) RefreshToken(c *gin.Context) {
 		var req struct {
 			RefreshToken string `json:"refresh_token"`
 		}
-		_ = c.ShouldBindJSON(&req)
+		_ = bindStrictJSON(c, &req)
 		refreshToken = req.RefreshToken
 	}
 	if refreshToken == "" {
@@ -142,7 +142,7 @@ func (h *OrganizerHandler) ChangePassword(c *gin.Context) {
 		CurrentPassword string `json:"current_password" binding:"required"`
 		NewPassword     string `json:"new_password" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "current_password and new_password are required"})
 		return
 	}
@@ -320,7 +320,7 @@ func (h *OrganizerHandler) CreateEvent(c *gin.Context) {
 		EventImageURL *string    `json:"event_image_url,omitempty"`
 		PromoVideoURL *string    `json:"promo_video_url,omitempty"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -391,7 +391,7 @@ func (h *OrganizerHandler) UpdateEvent(c *gin.Context) {
 		SaleStart     *time.Time `json:"sale_start,omitempty"`
 		SaleEnd       *time.Time `json:"sale_end,omitempty"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -520,7 +520,7 @@ func (h *OrganizerHandler) CreateTicketTier(c *gin.Context) {
 		SaleStart   *time.Time `json:"sale_start,omitempty"`
 		SaleEnd     *time.Time `json:"sale_end,omitempty"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -585,7 +585,7 @@ func (h *OrganizerHandler) UpdateTicketTier(c *gin.Context) {
 		SaleStart   *time.Time `json:"sale_start,omitempty"`
 		SaleEnd     *time.Time `json:"sale_end,omitempty"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}

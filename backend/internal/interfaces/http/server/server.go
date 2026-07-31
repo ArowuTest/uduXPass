@@ -1530,7 +1530,7 @@ func (s *Server) handleUpdateProfile(c *gin.Context) {
 		FirstName string `json:"first_name"`
 		LastName  string `json:"last_name"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
@@ -1588,7 +1588,7 @@ func (s *Server) handleRequestEmailChange(c *gin.Context) {
 	var req struct {
 		Email string `json:"email"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "email is required"})
 		return
 	}
@@ -1609,7 +1609,7 @@ func (s *Server) handleConfirmEmailChange(c *gin.Context) {
 		Email string `json:"email"`
 		OTP   string `json:"otp"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "email and otp are required"})
 		return
 	}
@@ -1629,7 +1629,7 @@ func (s *Server) handleRequestPhoneChange(c *gin.Context) {
 	var req struct {
 		Phone string `json:"phone"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "phone is required"})
 		return
 	}
@@ -1650,7 +1650,7 @@ func (s *Server) handleConfirmPhoneChange(c *gin.Context) {
 		Phone string `json:"phone"`
 		OTP   string `json:"otp"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "phone and otp are required"})
 		return
 	}
@@ -1685,7 +1685,7 @@ func (s *Server) handleUpdatePassword(c *gin.Context) {
 		NewPassword     string `json:"new_password"     binding:"required"`
 		ConfirmPassword string `json:"confirm_password" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "current_password, new_password and confirm_password are required"})
 		return
 	}
@@ -1980,7 +1980,7 @@ func (s *Server) handleCancelOrder(c *gin.Context) {
 
 func (s *Server) handleInitiatePayment(c *gin.Context) {
 	var req paymentservice.InitiatePaymentRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -2079,7 +2079,7 @@ func (s *Server) handleMomoEligibility(c *gin.Context) {
 		EventID string `json:"event_id" binding:"required"`
 		Phone   string `json:"phone" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "event_id and phone are required"})
 		return
 	}
@@ -2233,7 +2233,7 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 		Amount           float64 `json:"amount" binding:"required"`
 		Reason           string  `json:"reason" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
+	if err := handlers.BindStrictJSON(c, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "payment_reference, amount and reason are required"})
 		return
 	}
@@ -2276,7 +2276,7 @@ func (s *Server) handleAdminAllocateFreeTickets(c *gin.Context) {
 		PhoneNumbers []string `json:"phone_numbers" binding:"required"`
 		Note         string   `json:"note"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
+	if err := handlers.BindStrictJSON(c, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "ticket_tier_id and phone_numbers are required"})
 		return
 	}
@@ -2358,7 +2358,7 @@ func (s *Server) handleAdminGetSettings(c *gin.Context) {
 // values take effect immediately.
 func (s *Server) handleAdminUpdateSettings(c *gin.Context) {
 	var body map[string]string
-	if err := c.ShouldBindJSON(&body); err != nil {
+	if err := handlers.BindStringMapJSON(c, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body — expected a JSON object of key/value strings"})
 		return
 	}
@@ -2405,7 +2405,7 @@ func (s *Server) handleAdminChangePassword(c *gin.Context) {
 		NewPassword     string `json:"new_password" binding:"required"`
 		ConfirmPassword string `json:"confirm_password"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
+	if err := handlers.BindStrictJSON(c, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "current_password and new_password are required"})
 		return
 	}
@@ -2593,7 +2593,7 @@ func (s *Server) handleAdminTOTPVerifyEnroll(c *gin.Context) {
 		TOTPCode string `json:"totp_code"`
 		Code     string `json:"code"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
+	if err := handlers.BindStrictJSON(c, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "totp_code is required"})
 		return
 	}
@@ -2626,7 +2626,7 @@ func (s *Server) handleAdminTOTPDisable(c *gin.Context) {
 		Password string `json:"password"`
 		TOTPCode string `json:"totp_code"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil || body.Password == "" {
+	if err := handlers.BindStrictJSON(c, &body); err != nil || body.Password == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "password and totp_code are required"})
 		return
 	}

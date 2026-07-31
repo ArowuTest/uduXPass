@@ -25,7 +25,7 @@ func NewAuthHandler(authService *auth.AuthService, refreshSessions *sessions.Sto
 // RegisterEmailUser handles email user registration
 func (h *AuthHandler) RegisterEmailUser(c *gin.Context) {
 	var req auth.RegisterRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request format",
 			"details": err.Error(),
@@ -63,7 +63,7 @@ func (h *AuthHandler) RegisterEmailUser(c *gin.Context) {
 // LoginEmailUser handles email user login
 func (h *AuthHandler) LoginEmailUser(c *gin.Context) {
 	var req auth.LoginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request format",
 			"details": err.Error(),
@@ -112,7 +112,7 @@ func (h *AuthHandler) InitiatePhoneAuth(c *gin.Context) {
 	var req struct {
 		Phone string `json:"phone" validate:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
 		return
 	}
@@ -141,7 +141,7 @@ func (h *AuthHandler) VerifyPhoneAuth(c *gin.Context) {
 		OTP   string `json:"otp"`
 		Code  string `json:"code"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
 		return
 	}
@@ -183,7 +183,7 @@ func (h *AuthHandler) GoogleAuth(c *gin.Context) {
 		Credential string `json:"credential"`
 		IDToken    string `json:"id_token"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
 		return
 	}
@@ -222,7 +222,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		var req struct {
 			RefreshToken string `json:"refresh_token"`
 		}
-		_ = c.ShouldBindJSON(&req)
+		_ = bindStrictJSON(c, &req)
 		refreshToken = req.RefreshToken
 	}
 	if refreshToken == "" {
