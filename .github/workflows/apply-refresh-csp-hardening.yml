@@ -46,16 +46,70 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          path = Path("backend/internal/interfaces/http/server/server.go")
-          source = path.read_text()
-          if '\t"net/url"\n' not in source:
+          server_path = Path("backend/internal/interfaces/http/server/server.go")
+          server_source = server_path.read_text()
+          if '\t"net/url"\n' not in server_source:
               raise SystemExit("expected stale net/url import was not present")
-          source = source.replace('\t"net/url"\n', "", 1)
+          server_source = server_source.replace('\t"net/url"\n', "", 1)
           old = "sessions.NewStore(dbManager.GetDB(),"
           new = "sessions.NewStore(dbManager.GetDB().DB,"
-          if old not in source:
+          if old not in server_source:
               raise SystemExit("expected sqlx refresh-store wiring was not present")
-          path.write_text(source.replace(old, new, 1))
+          server_path.write_text(server_source.replace(old, new, 1))
+
+          common_path = Path("backend/internal/interfaces/http/middleware/common.go")
+          common_source = common_path.read_text()
+          import_anchor = '\t"net/http"\n'
+          if import_anchor not in common_source:
+              raise SystemExit("common middleware import anchor missing")
+          common_source = common_source.replace(import_anchor, import_anchor + '\t"os"\n\t"strconv"\n', 1)
+
+          comment_anchor = "// AuthRateLimit applies per-IP rate limiting specifically to auth endpoints."
+          helper = '''func authRateLimitConfig() (int, int) {
+          requestsPerMinute := 10
+          if raw := strings.TrimSpace(os.Getenv("AUTH_RATE_LIMIT_RPM")); raw != "" {
+              if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 && parsed <= 10000 {
+                  requestsPerMinute = parsed
+              }
+          }
+          burst := requestsPerMinute + max(5, requestsPerMinute/2)
+          return requestsPerMinute, burst
+          }
+
+          '''
+          if comment_anchor not in common_source:
+              raise SystemExit("auth rate-limit comment anchor missing")
+          common_source = common_source.replace(comment_anchor, helper + comment_anchor, 1)
+
+          old_limit = '''\t\tlimiter := authLimiters.get(ip, rate.Every(time.Minute/10), 15)
+          \t\tif !allow(c.Request.Context(), "ratelimit:auth:"+ip, 15, time.Minute, limiter) {'''
+          new_limit = '''\t\trequestsPerMinute, burst := authRateLimitConfig()
+          \t\tlimiter := authLimiters.get(ip, rate.Every(time.Minute/time.Duration(requestsPerMinute)), burst)
+          \t\tif !allow(c.Request.Context(), "ratelimit:auth:"+ip, burst, time.Minute, limiter) {'''
+          if old_limit not in common_source:
+              raise SystemExit("auth rate-limit implementation anchor missing")
+          common_path.write_text(common_source.replace(old_limit, new_limit, 1))
+
+          test_path = Path("backend/internal/interfaces/http/middleware/common_test.go")
+          test_source = test_path.read_text()
+          if "TestAuthRateLimitConfigHonorsEnvironment" not in test_source:
+              test_source += '''
+
+          func TestAuthRateLimitConfigHonorsEnvironment(t *testing.T) {
+          \tt.Setenv("AUTH_RATE_LIMIT_RPM", "120")
+          \trpm, burst := authRateLimitConfig()
+          \tif rpm != 120 || burst != 180 {
+          \t\tt.Fatalf("configured auth rate limit = (%d, %d), want (120, 180)", rpm, burst)
+          \t}
+
+          \tt.Setenv("AUTH_RATE_LIMIT_RPM", "invalid")
+          \trpm, burst = authRateLimitConfig()
+          \tif rpm != 10 || burst != 15 {
+          \t\tt.Fatalf("invalid auth rate limit fallback = (%d, %d), want (10, 15)", rpm, burst)
+          \t}
+          }
+          '''
+          test_path.write_text(test_source)
           PY
           gofmt -w \
             backend/e2e/e2e_test.go \
@@ -63,6 +117,8 @@ jobs:
             backend/internal/interfaces/http/handlers/auth_handler.go \
             backend/internal/interfaces/http/handlers/organizer_handler.go \
             backend/internal/interfaces/http/handlers/scanner_handler.go \
+            backend/internal/interfaces/http/middleware/common.go \
+            backend/internal/interfaces/http/middleware/common_test.go \
             backend/internal/interfaces/http/server/portal_session_handlers.go \
             backend/internal/interfaces/http/server/server.go \
             backend/internal/usecases/sessions \
@@ -103,6 +159,7 @@ jobs:
           HOST: 0.0.0.0
           PORT: "8080"
           JWT_SECRET: test-secret-do-not-use
+          AUTH_RATE_LIMIT_RPM: "120"
           SEED_DEMO_DATA: "true"
           UDUXPASS_E2E_SEED: "YES"
           ENABLE_SCHEMA_REPAIR: "false"
