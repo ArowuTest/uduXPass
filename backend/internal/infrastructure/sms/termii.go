@@ -13,10 +13,7 @@ import (
 	"time"
 )
 
-const (
-	defaultTimeout       = 10 * time.Second
-	defaultTermiiBaseURL = "https://api.ng.termii.com"
-)
+const defaultTimeout = 10 * time.Second
 
 // TermiiConfig contains the server-side credentials and routing details for
 // Termii's Messaging API. OTPs always use the transactional DND channel.
@@ -53,12 +50,10 @@ type sendResponse struct {
 
 func init() {
 	RegisterProvider("termii", func(getenv EnvGetter) (Sender, error) {
-		baseURL := strings.TrimSpace(getenv("TERMII_BASE_URL"))
-		if baseURL == "" {
-			baseURL = defaultTermiiBaseURL
-		}
 		return NewTermiiSender(TermiiConfig{
-			BaseURL:  baseURL,
+			// Termii assigns an account-specific base URL in the dashboard. Do not
+			// assume a regional hostname in code or deployment templates.
+			BaseURL:  getenv("TERMII_BASE_URL"),
 			APIKey:   getenv("TERMII_API_KEY"),
 			SenderID: getenv("TERMII_SENDER_ID"),
 		})
