@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -78,8 +79,8 @@ func callerOrganizerUserID(c *gin.Context) (uuid.UUID, bool) {
 
 func (h *OrganizerHandler) Login(c *gin.Context) {
 	var req struct {
-		Email    string `json:"email" binding:"required"`
-		Password string `json:"password" binding:"required"`
+		Email    string `json:"email" binding:"required,email,max=254"`
+		Password string `json:"password" binding:"required,min=8,max=128"`
 	}
 	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "email and password are required"})
@@ -142,8 +143,8 @@ func (h *OrganizerHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 	var req struct {
-		CurrentPassword string `json:"current_password" binding:"required"`
-		NewPassword     string `json:"new_password" binding:"required"`
+		CurrentPassword string `json:"current_password" binding:"required,max=128"`
+		NewPassword     string `json:"new_password" binding:"required,min=8,max=128"`
 	}
 	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "current_password and new_password are required"})
@@ -250,10 +251,15 @@ func (h *OrganizerHandler) ListEvents(c *gin.Context) {
 		OrganizerID: &organizerID,
 		BaseFilter:  repositories.BaseFilter{Page: 1, Limit: 500},
 	}
-	if search := c.Query("search"); search != "" {
-		filter.Search = search
+	search, searchErr := ParseBoundedStringQuery(c, "search", 200)
+	statusStr, statusErr := ParseEnumQuery(c, "status", 32,
+		"draft", "published", "on_sale", "sold_out", "cancelled", "completed")
+	if searchErr != nil || statusErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid search or status filter"})
+		return
 	}
-	if statusStr := c.Query("status"); statusStr != "" {
+	filter.Search = search
+	if statusStr != "" {
 		status := entities.EventStatus(statusStr)
 		filter.Status = &status
 	}
@@ -309,24 +315,37 @@ func (h *OrganizerHandler) CreateEvent(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Name          string     `json:"name" binding:"required"`
-		Description   *string    `json:"description,omitempty"`
+		Name          string     `json:"name" binding:"required,min=1,max=200"`
+		Description   *string    `json:"description,omitempty" binding:"omitempty,max=10000"`
 		EventDate     time.Time  `json:"event_date" binding:"required"`
 		EventEndDate  *time.Time `json:"event_end_date,omitempty"`
 		DoorsOpen     *time.Time `json:"doors_open,omitempty"`
-		VenueName     string     `json:"venue_name" binding:"required"`
-		VenueAddress  string     `json:"venue_address" binding:"required"`
-		VenueCity     string     `json:"venue_city" binding:"required"`
-		VenueState    *string    `json:"venue_state,omitempty"`
-		VenueCountry  string     `json:"venue_country" binding:"required"`
-		VenueCapacity *int       `json:"venue_capacity,omitempty"`
-		EventImageURL *string    `json:"event_image_url,omitempty"`
-		PromoVideoURL *string    `json:"promo_video_url,omitempty"`
+		VenueName     string     `json:"venue_name" binding:"required,min=1,max=200"`
+		VenueAddress  string     `json:"venue_address" binding:"required,min=1,max=500"`
+		VenueCity     string     `json:"venue_city" binding:"required,min=1,max=120"`
+		VenueState    *string    `json:"venue_state,omitempty" binding:"omitempty,max=120"`
+		VenueCountry  string     `json:"venue_country" binding:"required,min=2,max=120"`
+		VenueCapacity *int       `json:"venue_capacity,omitempty" binding:"omitempty,gt=0,lte=1000000"`
+		EventImageURL *string    `json:"event_image_url,omitempty" binding:"omitempty,max=2048"`
+		PromoVideoURL *string    `json:"promo_video_url,omitempty" binding:"omitempty,max=2048"`
 	}
 	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
+	if err := ValidateOptionalHTTPURL(req.EventImageURL); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event_image_url"})
+		return
+	}
+	if err := ValidateOptionalHTTPURL(req.PromoVideoURL); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid promo_video_url"})
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	req.VenueName = strings.TrimSpace(req.VenueName)
+	req.VenueAddress = strings.TrimSpace(req.VenueAddress)
+	req.VenueCity = strings.TrimSpace(req.VenueCity)
+	req.VenueCountry = strings.TrimSpace(req.VenueCountry)
 
 	event := entities.NewEvent(organizerID, req.Name, "", req.EventDate, req.VenueName, req.VenueAddress, req.VenueCity, req.VenueCountry)
 	event.CreatedByRole = "organizer" // never trust client input for provenance
@@ -378,24 +397,32 @@ func (h *OrganizerHandler) UpdateEvent(c *gin.Context) {
 	}
 
 	var req struct {
-		Name          *string    `json:"name,omitempty"`
-		Description   *string    `json:"description,omitempty"`
+		Name          *string    `json:"name,omitempty" binding:"omitempty,min=1,max=200"`
+		Description   *string    `json:"description,omitempty" binding:"omitempty,max=10000"`
 		EventDate     *time.Time `json:"event_date,omitempty"`
 		EventEndDate  *time.Time `json:"event_end_date,omitempty"`
 		DoorsOpen     *time.Time `json:"doors_open,omitempty"`
-		VenueName     *string    `json:"venue_name,omitempty"`
-		VenueAddress  *string    `json:"venue_address,omitempty"`
-		VenueCity     *string    `json:"venue_city,omitempty"`
-		VenueState    *string    `json:"venue_state,omitempty"`
-		VenueCountry  *string    `json:"venue_country,omitempty"`
-		VenueCapacity *int       `json:"venue_capacity,omitempty"`
-		EventImageURL *string    `json:"event_image_url,omitempty"`
-		PromoVideoURL *string    `json:"promo_video_url,omitempty"`
+		VenueName     *string    `json:"venue_name,omitempty" binding:"omitempty,min=1,max=200"`
+		VenueAddress  *string    `json:"venue_address,omitempty" binding:"omitempty,min=1,max=500"`
+		VenueCity     *string    `json:"venue_city,omitempty" binding:"omitempty,min=1,max=120"`
+		VenueState    *string    `json:"venue_state,omitempty" binding:"omitempty,max=120"`
+		VenueCountry  *string    `json:"venue_country,omitempty" binding:"omitempty,min=2,max=120"`
+		VenueCapacity *int       `json:"venue_capacity,omitempty" binding:"omitempty,gt=0,lte=1000000"`
+		EventImageURL *string    `json:"event_image_url,omitempty" binding:"omitempty,max=2048"`
+		PromoVideoURL *string    `json:"promo_video_url,omitempty" binding:"omitempty,max=2048"`
 		SaleStart     *time.Time `json:"sale_start,omitempty"`
 		SaleEnd       *time.Time `json:"sale_end,omitempty"`
 	}
 	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
+		return
+	}
+	if err := ValidateOptionalHTTPURL(req.EventImageURL); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event_image_url"})
+		return
+	}
+	if err := ValidateOptionalHTTPURL(req.PromoVideoURL); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid promo_video_url"})
 		return
 	}
 
@@ -514,12 +541,12 @@ func (h *OrganizerHandler) CreateTicketTier(c *gin.Context) {
 	}
 
 	var req struct {
-		Name        string     `json:"name" binding:"required"`
-		Description *string    `json:"description,omitempty"`
-		Price       float64    `json:"price" binding:"gte=0"`
-		Quota       int        `json:"quota" binding:"required,gt=0"`
-		MinPurchase int        `json:"min_per_order,omitempty"`
-		MaxPurchase int        `json:"max_per_order,omitempty"`
+		Name        string     `json:"name" binding:"required,min=1,max=120"`
+		Description *string    `json:"description,omitempty" binding:"omitempty,max=2000"`
+		Price       float64    `json:"price" binding:"gte=0,lte=100000000"`
+		Quota       int        `json:"quota" binding:"required,gt=0,lte=1000000"`
+		MinPurchase int        `json:"min_per_order,omitempty" binding:"omitempty,gte=1,lte=1000"`
+		MaxPurchase int        `json:"max_per_order,omitempty" binding:"omitempty,gte=1,lte=1000"`
 		SaleStart   *time.Time `json:"sale_start,omitempty"`
 		SaleEnd     *time.Time `json:"sale_end,omitempty"`
 	}
@@ -534,6 +561,14 @@ func (h *OrganizerHandler) CreateTicketTier(c *gin.Context) {
 	maxPurchase := req.MaxPurchase
 	if maxPurchase <= 0 {
 		maxPurchase = 10
+	}
+	if minPurchase > maxPurchase {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "min_per_order cannot exceed max_per_order"})
+		return
+	}
+	if req.SaleStart != nil && req.SaleEnd != nil && req.SaleEnd.Before(*req.SaleStart) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sale_end cannot be before sale_start"})
+		return
 	}
 	tier := &entities.TicketTier{
 		ID:          uuid.New(),

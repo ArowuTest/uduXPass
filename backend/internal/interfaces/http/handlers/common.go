@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
+	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
 )
 
@@ -103,6 +106,78 @@ func ParseBoundedIntQuery(c *gin.Context, name string, defaultValue, minimum, ma
 		return 0, fmt.Errorf("%s must be an integer between %d and %d", name, minimum, maximum)
 	}
 	return value, nil
+}
+
+// ParseBoundedStringQuery trims and bounds an optional query value.
+func ParseBoundedStringQuery(c *gin.Context, name string, maximum int) (string, error) {
+	raw, exists := c.GetQuery(name)
+	if !exists {
+		return "", nil
+	}
+	raw = strings.TrimSpace(raw)
+	if len(raw) > maximum {
+		return "", fmt.Errorf("%s exceeds %d characters", name, maximum)
+	}
+	return raw, nil
+}
+
+// ParseEnumQuery validates an optional query value against an explicit allowlist.
+func ParseEnumQuery(c *gin.Context, name string, maximum int, allowed ...string) (string, error) {
+	value, err := ParseBoundedStringQuery(c, name, maximum)
+	if err != nil || value == "" {
+		return value, err
+	}
+	for _, candidate := range allowed {
+		if value == candidate {
+			return value, nil
+		}
+	}
+	return "", fmt.Errorf("%s has an unsupported value", name)
+}
+
+// ParseOptionalUUIDQuery validates an optional UUID query value.
+func ParseOptionalUUIDQuery(c *gin.Context, name string) (*uuid.UUID, error) {
+	value, err := ParseBoundedStringQuery(c, name, 36)
+	if err != nil || value == "" {
+		return nil, err
+	}
+	parsed, err := uuid.Parse(value)
+	if err != nil {
+		return nil, fmt.Errorf("%s must be a valid UUID", name)
+	}
+	return &parsed, nil
+}
+
+// ParseDateOnlyQuery accepts an optional ISO date and returns its canonical form.
+func ParseDateOnlyQuery(c *gin.Context, name string) (*string, error) {
+	value, err := ParseBoundedStringQuery(c, name, 10)
+	if err != nil || value == "" {
+		return nil, err
+	}
+	parsed, err := time.Parse("2006-01-02", value)
+	if err != nil {
+		return nil, fmt.Errorf("%s must use YYYY-MM-DD", name)
+	}
+	canonical := parsed.Format("2006-01-02")
+	return &canonical, nil
+}
+
+// ValidateOptionalHTTPURL permits only absolute HTTP(S) URLs without embedded
+// credentials. It is shared by event media and other browser-facing links.
+func ValidateOptionalHTTPURL(value *string) error {
+	if value == nil || strings.TrimSpace(*value) == "" {
+		return nil
+	}
+	raw := strings.TrimSpace(*value)
+	if len(raw) > 2048 {
+		return fmt.Errorf("URL exceeds 2048 characters")
+	}
+	parsed, err := url.ParseRequestURI(raw)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
+		return fmt.Errorf("URL must be an absolute HTTP or HTTPS URL without credentials")
+	}
+	*value = raw
+	return nil
 }
 
 // BindStringMapJSON preserves the intentionally dynamic admin-settings

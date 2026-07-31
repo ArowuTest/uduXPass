@@ -3,7 +3,6 @@ package handlers
 import (
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +38,8 @@ func (h *ScannerHandler) Login(c *gin.Context) {
 		return
 	}
 
+	req.Username = strings.TrimSpace(req.Username)
+
 	// Get client IP and user agent for audit logging
 	clientIP := c.ClientIP()
 	userAgent := c.GetHeader("User-Agent")
@@ -68,8 +69,8 @@ func (h *ScannerHandler) Login(c *gin.Context) {
 
 // RefreshToken handles token refresh
 func (h *ScannerHandler) RefreshToken(c *gin.Context) {
-	refreshToken := c.GetHeader("X-Refresh-Token")
-	if refreshToken == "" {
+	refreshToken := strings.TrimSpace(c.GetHeader("X-Refresh-Token"))
+	if len(refreshToken) < 32 || len(refreshToken) > 8192 {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "Refresh token is required",
@@ -336,12 +337,12 @@ func (h *ScannerHandler) GetStats(c *gin.Context) {
 		return
 	}
 
-	// Optional event ID filter
-	var eventID *uuid.UUID
-	if eventIDStr := c.Query("event_id"); eventIDStr != "" {
-		if parsed, err := uuid.Parse(eventIDStr); err == nil {
-			eventID = &parsed
-		}
+	// Optional event ID filter — malformed identifiers are client errors, not
+	// a reason to silently return unfiltered statistics.
+	eventID, eventIDErr := ParseOptionalUUIDQuery(c, "event_id")
+	if eventIDErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": eventIDErr.Error()})
+		return
 	}
 
 	stats, err := h.repoManager.ScannerUsers().GetScannerStats(c.Request.Context(), scannerID.(uuid.UUID), eventID)
@@ -373,7 +374,7 @@ func (h *ScannerHandler) GetValidationHistory(c *gin.Context) {
 
 	// Parse pagination parameters
 	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
+	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 100)
 	if pageParseErr != nil || limitParseErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
 		return
@@ -388,24 +389,36 @@ func (h *ScannerHandler) GetValidationHistory(c *gin.Context) {
 		ScannerID: &scannerUUID,
 	}
 
-	// Optional filters
-	if sessionIDStr := c.Query("session_id"); sessionIDStr != "" {
-		if sessionID, err := uuid.Parse(sessionIDStr); err == nil {
-			filter.SessionID = &sessionID
-		}
+	// Optional filters are strict: malformed identifiers, outcomes or dates
+	// return 400 instead of broadening the result set silently.
+	sessionID, sessionIDErr := ParseOptionalUUIDQuery(c, "session_id")
+	if sessionIDErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": sessionIDErr.Error()})
+		return
 	}
+	filter.SessionID = sessionID
 
-	if result := c.Query("validation_result"); result != "" {
-		filter.ValidationResult = result
+	result, resultErr := ParseEnumQuery(c, "validation_result", 32,
+		"valid", "not_found", "invalid_signature", "malformed_claims", "wrong_event",
+		"already_redeemed", "voided", "invalid_status")
+	if resultErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": resultErr.Error()})
+		return
 	}
+	filter.ValidationResult = result
 
-	if dateFrom := c.Query("date_from"); dateFrom != "" {
-		filter.DateFrom = &dateFrom
+	dateFrom, dateFromErr := ParseDateOnlyQuery(c, "date_from")
+	dateTo, dateToErr := ParseDateOnlyQuery(c, "date_to")
+	if dateFromErr != nil || dateToErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "date filters must use YYYY-MM-DD"})
+		return
 	}
-
-	if dateTo := c.Query("date_to"); dateTo != "" {
-		filter.DateTo = &dateTo
+	if dateFrom != nil && dateTo != nil && *dateFrom > *dateTo {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "date_from cannot be after date_to"})
+		return
 	}
+	filter.DateFrom = dateFrom
+	filter.DateTo = dateTo
 
 	validations, pagination, err := h.repoManager.ScannerUsers().GetValidationHistory(c.Request.Context(), scannerID.(uuid.UUID), filter)
 	if err != nil {
@@ -486,9 +499,9 @@ func (h *ScannerHandler) GetEventManifest(c *gin.Context) {
 		return
 	}
 
-	page, pageErr := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "2000"))
-	if pageErr != nil || page < 1 || limitErr != nil || limit < 1 || limit > 5000 {
+	page, pageErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitErr := ParseBoundedIntQuery(c, "limit", 2000, 1, 5000)
+	if pageErr != nil || limitErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "page must be at least 1 and limit must be between 1 and 5000",
