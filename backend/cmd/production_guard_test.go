@@ -9,36 +9,40 @@ func validProductionEnvironment() map[string]string {
 	privatePEM := "-----" + "BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"
 	publicPEM := "-----" + "BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----"
 	return map[string]string{
-		"JWT_SECRET":               strings.Repeat("a", 64),
-		"DATABASE_URL":             "postgres://user:password@db.internal:5432/uduxpass?sslmode=require",
+		"JWT_SECRET":                 strings.Repeat("a", 64),
+		"DATABASE_URL":               "postgres://user:password@db.internal:5432/uduxpass?sslmode=require",
 		"TICKET_JWT_PRIVATE_KEY_PEM": privatePEM,
 		"TICKET_JWT_PUBLIC_KEY_PEM":  publicPEM,
-		"CORS_ALLOWED_ORIGINS":     "https://uduxpass.com,https://admin.uduxpass.com,https://scanner.uduxpass.com",
-		"BASE_URL":                 "https://api.uduxpass.com",
-		"FRONTEND_URL":             "https://uduxpass.com",
-		"SCANNER_URL":              "https://scanner.uduxpass.com",
-		"SEED_DEMO_DATA":          "false",
-		"ENABLE_SCHEMA_REPAIR":    "false",
-		"WIPE_DEMO_DATA":          "false",
-		"PAYSTACK_SECRET_KEY":     "sk_live_example",
-		"PAYSTACK_PUBLIC_KEY":     "pk_live_example",
-		"PAYSTACK_MODE":           "live",
-		"MOMO_API_KEY":            "momo-key",
-		"MOMO_API_USER":           "momo-user",
-		"MOMO_SUBSCRIPTION_KEY":   "momo-subscription",
-		"MOMO_ENVIRONMENT":        "production",
-		"MOMO_CALLBACK_URL":       "https://api.uduxpass.com/v1/webhooks/momo",
-		"MOMO_WEBHOOK_SECRET":     strings.Repeat("m", 32),
-		"REDIS_URL":               "rediss://redis.internal:6380",
-		"STORAGE_PROVIDER":        "gcs",
-		"GCS_BUCKET":              "uduxpass-production",
-		"GCS_CREDENTIALS_JSON":    `{"type":"service_account"}`,
-		"EMAIL_DELIVERY_DISABLED": "false",
-		"SMTP_HOST":               "smtp.example.com",
-		"SMTP_PORT":               "587",
-		"SMTP_USER":               "mailer",
-		"SMTP_PASSWORD":           "secret",
-		"SMTP_FROM_EMAIL":         "noreply@uduxpass.com",
+		"CORS_ALLOWED_ORIGINS":       "https://uduxpass.com,https://admin.uduxpass.com,https://scanner.uduxpass.com",
+		"BASE_URL":                   "https://api.uduxpass.com",
+		"FRONTEND_URL":               "https://uduxpass.com",
+		"SCANNER_URL":                "https://scanner.uduxpass.com",
+		"SEED_DEMO_DATA":             "false",
+		"ENABLE_SCHEMA_REPAIR":       "false",
+		"WIPE_DEMO_DATA":             "false",
+		"PAYSTACK_SECRET_KEY":        "sk_live_example",
+		"PAYSTACK_PUBLIC_KEY":        "pk_live_example",
+		"PAYSTACK_MODE":              "live",
+		"MOMO_API_KEY":               "momo-key",
+		"MOMO_API_USER":              "momo-user",
+		"MOMO_SUBSCRIPTION_KEY":      "momo-subscription",
+		"MOMO_ENVIRONMENT":           "production",
+		"MOMO_CALLBACK_URL":          "https://api.uduxpass.com/v1/webhooks/momo",
+		"MOMO_WEBHOOK_SECRET":        strings.Repeat("m", 32),
+		"REDIS_URL":                  "rediss://redis.internal:6380",
+		"STORAGE_PROVIDER":           "gcs",
+		"GCS_BUCKET":                 "uduxpass-production",
+		"GCS_CREDENTIALS_JSON":       `{"type":"service_account"}`,
+		"SMS_PROVIDER":               "termii",
+		"TERMII_BASE_URL":            "https://api.ng.termii.com",
+		"TERMII_API_KEY":             "termii-key",
+		"TERMII_SENDER_ID":           "uduXPass",
+		"EMAIL_DELIVERY_DISABLED":    "false",
+		"SMTP_HOST":                  "smtp.example.com",
+		"SMTP_PORT":                  "587",
+		"SMTP_USER":                  "mailer",
+		"SMTP_PASSWORD":              "secret",
+		"SMTP_FROM_EMAIL":            "noreply@uduxpass.com",
 	}
 }
 
@@ -68,6 +72,7 @@ func TestProductionConfigRejectsKnownUnsafeDefaults(t *testing.T) {
 	values["STORAGE_PROVIDER"] = "local"
 	values["REDIS_URL"] = ""
 	values["CORS_ALLOWED_ORIGINS"] = "*"
+	values["SMS_PROVIDER"] = "disabled"
 
 	errors := strings.Join(productionConfigErrors(getter(values)), "\n")
 	for _, expected := range []string{
@@ -81,6 +86,7 @@ func TestProductionConfigRejectsKnownUnsafeDefaults(t *testing.T) {
 		"STORAGE_PROVIDER=local is not permitted",
 		"REDIS_URL must be configured",
 		"CORS_ALLOWED_ORIGINS must not contain a wildcard",
+		"SMS_PROVIDER must select a configured provider",
 	} {
 		if !strings.Contains(errors, expected) {
 			t.Errorf("expected error containing %q, got:\n%s", expected, errors)

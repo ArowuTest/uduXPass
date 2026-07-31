@@ -26,6 +26,7 @@ import (
 	"github.com/uduxpass/backend/internal/infrastructure/database"
 	"github.com/uduxpass/backend/internal/infrastructure/email"
 	"github.com/uduxpass/backend/internal/infrastructure/payments"
+	"github.com/uduxpass/backend/internal/infrastructure/sms"
 	"github.com/uduxpass/backend/internal/infrastructure/storage"
 	"github.com/uduxpass/backend/internal/interfaces/http/handlers"
 	"github.com/uduxpass/backend/internal/interfaces/http/middleware"
@@ -133,19 +134,24 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// etc.) are read from here — nothing operational is hardcoded.
 	cfg := appconfig.New(dbManager.SystemSettings(), 30*time.Second)
 
-	// Initialize use case services.
-	// smsSender is nil until an SMS provider (Termii/vas2nets) is wired; phone
-	// OTPs are written to the server log in the meantime (readable in Render logs).
-	// Email service (verification codes, security alerts, ticket/order mail).
-	// Created before authService so profile email-change codes can be delivered.
+	// Initialize delivery services. Authentication depends only on the
+	// sms.Sender contract; SMS_PROVIDER selects a registered adapter at composition
+	// time. Termii is the first adapter and future providers require no auth changes.
 	emailService := email.NewSMTPEmailService()
+	smsSender, smsErr := sms.NewConfigured(os.Getenv)
+	if smsErr != nil {
+		panic(fmt.Sprintf("invalid SMS provider configuration: %v", smsErr))
+	}
+	if config.Environment == "production" && smsSender == nil {
+		panic("SMS_PROVIDER must select a configured provider in production")
+	}
 
 	authService := auth.NewAuthService(
 		dbManager.Users(),
 		dbManager.OTPTokens(),
 		jwtService,
 		passwordService,
-		nil,
+		smsSender,
 		emailService,
 		cfg,
 		getEnv("GOOGLE_CLIENT_ID", ""),
@@ -188,7 +194,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	if paystackSecretKey == "" || paystackPublicKey == "" {
 		log.Println("WARNING: PAYSTACK_SECRET_KEY or PAYSTACK_PUBLIC_KEY not set — payment endpoints will fail")
 	}
-	frontendURL := getEnv("FRONTEND_URL", "http://localhost:3000")
+	apiBaseURL := getEnv("BASE_URL", "http://localhost:8080")
 	_ = paystackPublicKey // stored for future use
 	paystackProvider := payments.NewPaystackProvider(paystackSecretKey)
 
@@ -200,7 +206,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		APIKey:          getEnv("MOMO_API_KEY", ""),
 		SubscriptionKey: getEnv("MOMO_SUBSCRIPTION_KEY", ""),
 		Environment:     getEnv("MOMO_ENVIRONMENT", "sandbox"),
-		CallbackURL:     getEnv("MOMO_CALLBACK_URL", frontendURL+"/api/v1/webhooks/momo"),
+		CallbackURL:     getEnv("MOMO_CALLBACK_URL", strings.TrimRight(apiBaseURL, "/")+"/v1/webhooks/momo"),
 	})
 
 	// Initialize Redis client (optional — degrades gracefully when REDIS_URL is not set).
@@ -289,15 +295,14 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		cfg,
 	)
 
-	// Complimentary (free) ticket allocation for partner events (e.g. MTN).
-	// Reuses the RS256 ticket signer so comp tickets scan identically to paid ones.
-	// SMS notifier is nil for now (logs instead); shares the auth phone normaliser.
+	// Complimentary ticket notifications use the same provider-neutral sender
+	// selected for OTPs. Ticket issuance remains committed even if notification fails.
 	compService := comps.NewCompService(
 		dbManager.Events(),
 		dbManager.TicketTiers(),
 		dbManager.UnitOfWork(),
 		ticketSigner,
-		nil,
+		smsSender,
 		auth.NormalizePhone,
 	)
 

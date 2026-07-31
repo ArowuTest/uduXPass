@@ -128,6 +128,14 @@ func productionConfigErrors(getenv func(string) string) []string {
 		errors = append(errors, "STORAGE_PROVIDER must be gcs or s3 in production")
 	}
 
+	smsProvider := strings.ToLower(strings.TrimSpace(require("SMS_PROVIDER")))
+	if smsProvider == "none" || smsProvider == "disabled" {
+		errors = append(errors, "SMS_PROVIDER must select a configured provider in production")
+	}
+	// Provider-specific validation belongs to the registered adapter factory. This
+	// keeps the generic production guard open to future adapters without coupling
+	// it to Termii or any other vendor.
+
 	if !strings.EqualFold(strings.TrimSpace(getenv("EMAIL_DELIVERY_DISABLED")), "true") {
 		require("SMTP_HOST")
 		require("SMTP_PORT")

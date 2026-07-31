@@ -19,28 +19,28 @@ import (
 )
 
 // SMSSender delivers a text message to a phone number. Implementations live in
-// infrastructure (e.g. Termii, vas2nets). A nil sender falls back to logging the
-// message so OTPs can be read from the server log until an SMS provider is wired.
+// infrastructure and are selected at composition time. Authentication remains
+// vendor-agnostic; a nil sender means phone OTP delivery is unavailable.
 type SMSSender interface {
 	Send(ctx context.Context, phone, message string) error
 }
 
 // AuthService handles user authentication
 type AuthService struct {
-	userRepo     repositories.UserRepository
-	otpRepo      repositories.OTPTokenRepository
-	jwtService   jwt.Service
-	passwordSvc  security.PasswordService
-	otpService   security.OTPService
-	smsSender    SMSSender
-	emailService services.EmailService // verification codes + security alerts (may be nil)
-	cfg          *config.Service       // admin-managed OTP params
-	googleClientID string              // OAuth client id used to validate Google ID tokens (empty = disabled)
+	userRepo       repositories.UserRepository
+	otpRepo        repositories.OTPTokenRepository
+	jwtService     jwt.Service
+	passwordSvc    security.PasswordService
+	otpService     security.OTPService
+	smsSender      SMSSender
+	emailService   services.EmailService // verification codes + security alerts (may be nil)
+	cfg            *config.Service       // admin-managed OTP params
+	googleClientID string                // OAuth client id used to validate Google ID tokens (empty = disabled)
 }
 
-// NewAuthService creates a new auth service. smsSender and emailService may be nil,
-// in which case OTP codes are written to the server log (read them from Render logs)
-// until real providers are configured. cfg supplies admin-managed OTP parameters.
+// NewAuthService creates a new auth service. Delivery services may be nil only in
+// environments where their flows are intentionally unavailable. OTP codes are never
+// written to application logs. cfg supplies admin-managed OTP parameters.
 func NewAuthService(
 	userRepo repositories.UserRepository,
 	otpRepo repositories.OTPTokenRepository,
@@ -297,6 +297,10 @@ func (s *AuthService) SendOTP(ctx context.Context, email string) error {
 		return fmt.Errorf("failed to get user: %w", err)
 	}
 
+	if s.emailService == nil {
+		return entities.NewValidationError("email", "password reset delivery is temporarily unavailable")
+	}
+
 	// Generate OTP using cryptographically secure random source (ISSUE-003 fix)
 	otp, err := s.otpService.GenerateNumericOTP(6)
 	if err != nil {
@@ -328,10 +332,11 @@ func (s *AuthService) SendOTP(ctx context.Context, email string) error {
 		return fmt.Errorf("failed to save OTP token: %w", err)
 	}
 
-	// TODO: Wire real email/SMS delivery here
-	// In production: call emailService.SendOTP() or smsService.SendOTP()
-	// NEVER log the OTP to stdout (ISSUE-018 fix)
-	_ = otp // persisted in DB; delivery implementation per environment
+	if sendErr := s.emailService.SendVerificationCode(ctx, email, otp, "password reset"); sendErr != nil {
+		otpToken.Status = entities.OTPStatusExpired
+		_ = s.otpRepo.Update(ctx, otpToken)
+		return fmt.Errorf("password reset delivery failed: %w", sendErr)
+	}
 
 	return nil
 }
@@ -435,6 +440,9 @@ func (s *AuthService) InitiatePhoneAuth(ctx context.Context, rawPhone string) er
 	if len(phone) < 10 {
 		return entities.NewValidationError("phone", "a valid mobile number is required")
 	}
+	if s.smsSender == nil {
+		return entities.NewValidationError("phone", "SMS verification is temporarily unavailable")
+	}
 
 	otpLength, otpExpiry, otpMaxAttempts, reqPer10min := s.otpParams(ctx)
 
@@ -466,18 +474,10 @@ func (s *AuthService) InitiatePhoneAuth(ctx context.Context, rawPhone string) er
 	}
 
 	message := fmt.Sprintf("Your uduXPass verification code is %s. It expires in %d minutes.", code, int(otpExpiry.Minutes()))
-	delivered := false
-	if s.smsSender != nil {
-		if sendErr := s.smsSender.Send(ctx, phone, message); sendErr != nil {
-			log.Printf("warn: SMS delivery failed phone=%s err=%v", phone, sendErr)
-		} else {
-			delivered = true
-		}
-	}
-	if !delivered {
-		// Temporary fallback until an SMS provider is integrated: surface the OTP
-		// in the server log so it can be read from Render logs. Remove once SMS is live.
-		log.Printf("[OTP-FALLBACK] phone=%s code=%s purpose=login (no SMS provider configured)", phone, code)
+	if sendErr := s.smsSender.Send(ctx, phone, message); sendErr != nil {
+		otpToken.Status = entities.OTPStatusExpired
+		_ = s.otpRepo.Update(ctx, otpToken)
+		return fmt.Errorf("SMS verification delivery failed: %w", sendErr)
 	}
 
 	return nil
@@ -560,7 +560,7 @@ var profileEmailRegex = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
 // enforces uniqueness (no other account may own it), then issues a one-time code to
 // the NEW email. The change does not take effect until ConfirmEmailChange succeeds —
 // this is what prevents a session from silently rebinding the account to an attacker's
-// address. Codes fall back to the server log when no mail provider is configured.
+// address. Delivery failure expires the code and returns an error; codes are never logged.
 func (s *AuthService) RequestEmailChange(ctx context.Context, userID uuid.UUID, rawEmail string) error {
 	email := strings.ToLower(strings.TrimSpace(rawEmail))
 	if email == "" || !profileEmailRegex.MatchString(email) {
@@ -602,13 +602,15 @@ func (s *AuthService) RequestEmailChange(ctx context.Context, userID uuid.UUID, 
 	if err := s.otpRepo.Create(ctx, token); err != nil {
 		return fmt.Errorf("failed to save code: %w", err)
 	}
-	if s.emailService != nil {
-		if sendErr := s.emailService.SendVerificationCode(ctx, email, code, "email change"); sendErr != nil {
-			log.Printf("warn: email code delivery failed to=%s err=%v", email, sendErr)
-			log.Printf("[EMAIL-OTP-FALLBACK] to=%s code=%s purpose=email_change (delivery error)", email, code)
-		}
-	} else {
-		log.Printf("[EMAIL-OTP-FALLBACK] to=%s code=%s purpose=email_change (no email service)", email, code)
+	if s.emailService == nil {
+		token.Status = entities.OTPStatusExpired
+		_ = s.otpRepo.Update(ctx, token)
+		return entities.NewValidationError("email", "email verification is temporarily unavailable")
+	}
+	if sendErr := s.emailService.SendVerificationCode(ctx, email, code, "email change"); sendErr != nil {
+		token.Status = entities.OTPStatusExpired
+		_ = s.otpRepo.Update(ctx, token)
+		return fmt.Errorf("email verification delivery failed: %w", sendErr)
 	}
 	return nil
 }
@@ -660,11 +662,14 @@ func (s *AuthService) ConfirmEmailChange(ctx context.Context, userID uuid.UUID, 
 // RequestPhoneChange starts a verified phone change: normalises + enforces uniqueness,
 // then sends a one-time code to the NEW number. The change applies only after
 // ConfirmPhoneChange — closing the previous hole where PUT /user/profile overwrote the
-// login phone with no verification. Codes fall back to the server log without SMS.
+// login phone with no verification. Delivery failures expire the code and return an error.
 func (s *AuthService) RequestPhoneChange(ctx context.Context, userID uuid.UUID, rawPhone string) error {
 	phone := NormalizePhone(rawPhone)
 	if phone == "" {
 		return entities.NewValidationError("phone", "enter a valid phone number")
+	}
+	if s.smsSender == nil {
+		return entities.NewValidationError("phone", "SMS verification is temporarily unavailable")
 	}
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil || user == nil {
@@ -698,16 +703,10 @@ func (s *AuthService) RequestPhoneChange(ctx context.Context, userID uuid.UUID, 
 		return fmt.Errorf("failed to save code: %w", err)
 	}
 	message := fmt.Sprintf("Your uduXPass phone-change code is %s. It expires in %d minutes.", code, int(expiry.Minutes()))
-	delivered := false
-	if s.smsSender != nil {
-		if sendErr := s.smsSender.Send(ctx, phone, message); sendErr != nil {
-			log.Printf("warn: SMS delivery failed phone=%s err=%v", phone, sendErr)
-		} else {
-			delivered = true
-		}
-	}
-	if !delivered {
-		log.Printf("[OTP-FALLBACK] phone=%s code=%s purpose=phone_change (no SMS provider configured)", phone, code)
+	if sendErr := s.smsSender.Send(ctx, phone, message); sendErr != nil {
+		token.Status = entities.OTPStatusExpired
+		_ = s.otpRepo.Update(ctx, token)
+		return fmt.Errorf("phone verification delivery failed: %w", sendErr)
 	}
 	return nil
 }

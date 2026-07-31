@@ -81,6 +81,17 @@ services:
       - key: MOMO_WEBHOOK_SECRET
         sync: false
 
+      # Transactional SMS. SMS_PROVIDER selects a registered adapter;
+      # adding another provider does not change authentication use cases.
+      - key: SMS_PROVIDER
+        value: termii
+      - key: TERMII_BASE_URL
+        sync: false
+      - key: TERMII_API_KEY
+        sync: false
+      - key: TERMII_SENDER_ID
+        value: uduXPass
+
       # Transactional email.
       - key: SMTP_HOST
         sync: false
