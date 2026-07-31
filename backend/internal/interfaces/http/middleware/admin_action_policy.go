@@ -28,7 +28,7 @@ var adminActionPermissions = map[string][]entities.AdminPermission{
 		entities.PermissionEventPublish,
 		entities.PermissionAnalyticsView,
 	},
-	http.MethodPut + " /v1/admin/events/:id":    {entities.PermissionEventEdit},
+	http.MethodPut + " /v1/admin/events/:id":     {entities.PermissionEventEdit},
 	http.MethodDelete + " /v1/admin/events/:id": {entities.PermissionEventDelete},
 	http.MethodGet + " /v1/admin/events/:id/analytics": {
 		entities.PermissionAnalyticsView,
@@ -105,10 +105,10 @@ var adminActionPermissions = map[string][]entities.AdminPermission{
 	http.MethodGet + " /v1/admin/export/tickets":      {entities.PermissionReportsExport},
 
 	// Scanner accounts and assignments.
-	http.MethodGet + " /v1/admin/scanner-users":      {entities.PermissionScannerView},
-	http.MethodPost + " /v1/admin/scanner-users":     {entities.PermissionScannerManage},
-	http.MethodGet + " /v1/admin/scanner-users/:id":  {entities.PermissionScannerView},
-	http.MethodPut + " /v1/admin/scanner-users/:id":  {entities.PermissionScannerManage},
+	http.MethodGet + " /v1/admin/scanner-users":        {entities.PermissionScannerView},
+	http.MethodPost + " /v1/admin/scanner-users":       {entities.PermissionScannerManage},
+	http.MethodGet + " /v1/admin/scanner-users/:id":    {entities.PermissionScannerView},
+	http.MethodPut + " /v1/admin/scanner-users/:id":    {entities.PermissionScannerManage},
 	http.MethodDelete + " /v1/admin/scanner-users/:id": {entities.PermissionScannerManage},
 	http.MethodPost + " /v1/admin/scanner-users/:id/reset-password": {
 		entities.PermissionScannerManage,
@@ -182,5 +182,6 @@ func hasAnyAdminPermission(actual entities.AdminPermissionArray, required []enti
 				return true
 			}
 		}
+	}
 	return false
 }
