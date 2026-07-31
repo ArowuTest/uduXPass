@@ -398,6 +398,10 @@ func (s *Server) setupMiddleware() {
 	// Security response headers (ISSUE-011 fix: was defined but never applied)
 	s.router.Use(middleware.SecurityHeaders())
 
+	// Revoke refresh sessions before credential/account mutations. Failure is
+	// fail-closed so old sessions cannot survive a sensitive change.
+	s.router.Use(s.SessionRevocationBeforeAccountChange())
+
 	// CORS middleware — ISSUE-012 fix: wildcard only in development, never production
 	s.router.Use(func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
@@ -574,6 +578,7 @@ func (s *Server) setupRoutes() {
 			user.GET("/profile", s.handleGetProfile)
 			user.PUT("/profile", s.handleUpdateProfile)
 			user.PUT("/password", s.handleUpdatePassword)
+			user.POST("/sessions/revoke-all", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "refresh_token", handlers.UserCSRFCookieName()), s.handleUserLogoutAll)
 			// OTP-verified email/phone changes (account-takeover protection). Per-IP rate
 			// limit on top of auth so a logged-in user can't spam verification codes at
 			// arbitrary email addresses / phone numbers (email/SMS bombing).
@@ -640,6 +645,7 @@ func (s *Server) setupRoutes() {
 			scannerProtected.Use(s.scannerAuthMiddleware())
 			{
 				scannerProtected.POST("/logout", s.scannerHandler.Logout)
+				scannerProtected.POST("/logout-all", s.handleScannerLogoutAll)
 				scannerProtected.GET("/profile", s.scannerHandler.GetProfile)
 				scannerProtected.GET("/events", s.scannerHandler.GetAssignedEvents)
 				scannerProtected.POST("/session/start", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.StartSession)
@@ -672,6 +678,7 @@ func (s *Server) setupRoutes() {
 			{
 				// Password change is allowed even before the forced first-login reset
 				// completes — it's how that reset happens.
+				organizerProtected.POST("/auth/logout-all", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "organizer_refresh_token", handlers.OrganizerCSRFCookieName()), s.handleOrganizerLogoutAll)
 				organizerProtected.POST("/auth/change-password", s.organizerHandler.ChangePassword)
 
 				organizerGated := organizerProtected.Group("")
@@ -713,6 +720,7 @@ func (s *Server) setupRoutes() {
 			{
 				adminAuthProtected.GET("/me", s.adminHandler.GetProfile)
 				adminAuthProtected.POST("/logout", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "admin_refresh_token", handlers.AdminCSRFCookieName()), s.handleAdminPortalLogout)
+				adminAuthProtected.POST("/logout-all", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "admin_refresh_token", handlers.AdminCSRFCookieName()), s.handleAdminLogoutAll)
 				adminAuthProtected.POST("/change-password", s.handleAdminChangePassword)
 				// TOTP 2FA enrollment endpoints
 				adminAuthProtected.POST("/2fa/enroll", s.handleAdminTOTPEnroll)
@@ -881,6 +889,7 @@ func (s *Server) setupRoutes() {
 				exportGroup.Use(s.rbacMiddleware.RequireAnyPermission(
 					entities.PermissionReportsExport, entities.PermissionReportsGenerate,
 				))
+				exportGroup.Use(middleware.AdminSensitiveReadAudit(s.dbManager.GetDB()))
 				{
 					exportGroup.GET("/export/users", s.adminHandler.ExportUsers)
 					exportGroup.GET("/export/orders", s.adminHandler.ExportOrders)
