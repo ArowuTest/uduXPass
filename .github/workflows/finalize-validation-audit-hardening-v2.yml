@@ -1,0 +1,537 @@
+name: Finalize validation and audit hardening v2
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/finalize-validation-audit-hardening-v2.yml
+
+permissions:
+  contents: write
+
+jobs:
+  apply-validate-commit:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: uduxpass_validation_hardening_v2
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d uduxpass_validation_hardening_v2"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: security-production-hardening-2026-07-31
+          fetch-depth: 0
+
+      - name: Apply strict validation and fail-closed audit changes
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          common_path = Path("backend/internal/interfaces/http/handlers/common.go")
+          source = common_path.read_text()
+          if 'func bindStrictJSON(' not in source:
+              source = source.replace(
+                  'import (\n\t"errors"\n\t"net/http"\n',
+                  'import (\n\t"encoding/json"\n\t"errors"\n\t"fmt"\n\t"io"\n\t"net/http"\n',
+                  1,
+              )
+              source = source.replace(
+                  '\t"github.com/gin-gonic/gin"\n',
+                  '\t"github.com/gin-gonic/gin"\n\t"github.com/gin-gonic/gin/binding"\n',
+                  1,
+              )
+              anchor = '''func validateStruct(s interface{}) error {
+          \treturn validate.Struct(s)
+          }
+          '''
+              addition = anchor + '''
+          const sensitiveJSONBodyLimit int64 = 4 * 1024 * 1024
+
+          func decodeSingleJSON(c *gin.Context, destination any, rejectUnknown bool) error {
+          \tc.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, sensitiveJSONBodyLimit)
+          \tdecoder := json.NewDecoder(c.Request.Body)
+          \tif rejectUnknown {
+          \t\tdecoder.DisallowUnknownFields()
+          \t}
+          \tif err := decoder.Decode(destination); err != nil {
+          \t\treturn err
+          \t}
+          \tif err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+          \t\tif err == nil {
+          \t\t\treturn fmt.Errorf("request body must contain exactly one JSON value")
+          \t\t}
+          \t\treturn err
+          \t}
+          \treturn nil
+          }
+
+          // bindStrictJSON is the authoritative binder for fixed-schema
+          // authentication, payment and privileged mutation requests.
+          func bindStrictJSON(c *gin.Context, destination any) error {
+          \tif err := decodeSingleJSON(c, destination, true); err != nil {
+          \t\treturn err
+          \t}
+          \tif binding.Validator != nil {
+          \t\tif err := binding.Validator.ValidateStruct(destination); err != nil {
+          \t\t\treturn err
+          \t\t}
+          \t}
+          \treturn validateStruct(destination)
+          }
+
+          func BindStrictJSON(c *gin.Context, destination any) error {
+          \treturn bindStrictJSON(c, destination)
+          }
+
+          // BindStringMapJSON preserves the intentionally dynamic admin-settings
+          // contract while retaining body limits, one-value decoding and strict
+          // string values. The settings registry validates every submitted key.
+          func BindStringMapJSON(c *gin.Context, destination *map[string]string) error {
+          \tif destination == nil {
+          \t\treturn fmt.Errorf("destination is required")
+          \t}
+          \tif err := decodeSingleJSON(c, destination, false); err != nil {
+          \t\treturn err
+          \t}
+          \tif *destination == nil {
+          \t\treturn fmt.Errorf("settings object is required")
+          \t}
+          \treturn nil
+          }
+          '''
+              if anchor not in source:
+                  raise SystemExit("common validation anchor missing")
+              source = source.replace(anchor, addition, 1)
+          common_path.write_text(source)
+
+          for raw_path in [
+              "backend/internal/interfaces/http/handlers/auth_handler.go",
+              "backend/internal/interfaces/http/handlers/admin_handler_extended.go",
+              "backend/internal/interfaces/http/handlers/organizer_handler.go",
+              "backend/internal/interfaces/http/handlers/scanner_handler.go",
+          ]:
+              path = Path(raw_path)
+              body = path.read_text().replace("c.ShouldBindJSON(", "bindStrictJSON(c, ")
+              path.write_text(body)
+
+          server_path = Path("backend/internal/interfaces/http/server/server.go")
+          server_source = server_path.read_text().replace("c.ShouldBindJSON(", "handlers.BindStrictJSON(c, ")
+          settings_marker = "func (s *Server) handleAdminUpdateSettings(c *gin.Context) {"
+          if settings_marker not in server_source:
+              raise SystemExit("admin settings handler marker missing")
+          before_settings, settings_handler = server_source.split(settings_marker, 1)
+          strict_settings_bind = "handlers.BindStrictJSON(c, &body)"
+          if strict_settings_bind not in settings_handler:
+              raise SystemExit("strict settings bind anchor missing")
+          settings_handler = settings_handler.replace(strict_settings_bind, "handlers.BindStringMapJSON(c, &body)", 1)
+          server_source = before_settings + settings_marker + settings_handler
+          server_path.write_text(server_source)
+
+          Path("backend/internal/interfaces/http/handlers/common_strict_test.go").write_text('''package handlers
+
+          import (
+          \t"net/http"
+          \t"net/http/httptest"
+          \t"strings"
+          \t"testing"
+
+          \t"github.com/gin-gonic/gin"
+          )
+
+          func testJSONContext(body string) *gin.Context {
+          \trequest := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+          \trequest.Header.Set("Content-Type", "application/json")
+          \tcontext, _ := gin.CreateTestContext(httptest.NewRecorder())
+          \tcontext.Request = request
+          \treturn context
+          }
+
+          func TestBindStrictJSONRejectsUnknownAndTrailingValues(t *testing.T) {
+          \tgin.SetMode(gin.TestMode)
+          \tfor _, body := range []string{
+          \t\t`{"email":"admin@example.com","unexpected":true}`,
+          \t\t`{"email":"admin@example.com"} {"email":"second@example.com"}`,
+          \t} {
+          \t\tvar destination struct { Email string `json:"email" binding:"required,email"` }
+          \t\tif err := bindStrictJSON(testJSONContext(body), &destination); err == nil {
+          \t\t\tt.Fatalf("expected strict JSON rejection for %s", body)
+          \t\t}
+          \t}
+          }
+
+          func TestBindStrictJSONRunsBindingValidation(t *testing.T) {
+          \tvar destination struct { Email string `json:"email" binding:"required,email"` }
+          \tif err := bindStrictJSON(testJSONContext(`{"email":"not-an-email"}`), &destination); err == nil {
+          \t\tt.Fatal("expected binding validation failure")
+          \t}
+          }
+
+          func TestBindStrictJSONRejectsOversizedBody(t *testing.T) {
+          \tbody := `{"value":"` + strings.Repeat("x", int(sensitiveJSONBodyLimit)) + `"}`
+          \tvar destination struct { Value string `json:"value"` }
+          \tif err := bindStrictJSON(testJSONContext(body), &destination); err == nil {
+          \t\tt.Fatal("expected oversized body rejection")
+          \t}
+          }
+
+          func TestBindStringMapJSONAllowsRegistryKeysButRejectsNonStringsAndTrailingValues(t *testing.T) {
+          \tvar settings map[string]string
+          \tif err := BindStringMapJSON(testJSONContext(`{"booking_fee_percentage":"4.0"}`), &settings); err != nil {
+          \t\tt.Fatalf("dynamic settings bind failed: %v", err)
+          \t}
+          \tif settings["booking_fee_percentage"] != "4.0" {
+          \t\tt.Fatalf("unexpected settings: %#v", settings)
+          \t}
+          \tfor _, body := range []string{
+          \t\t`{"booking_fee_percentage":4.0}`,
+          \t\t`{"booking_fee_percentage":"4.0"} {"other":"x"}`,
+          \t} {
+          \t\tvar invalid map[string]string
+          \t\tif err := BindStringMapJSON(testJSONContext(body), &invalid); err == nil {
+          \t\t\tt.Fatalf("expected dynamic settings rejection for %s", body)
+          \t\t}
+          \t}
+          }
+          ''')
+
+          Path("backend/internal/interfaces/http/middleware/admin_mutation_audit.go").write_text('''package middleware
+
+          import (
+          \t"context"
+          \t"database/sql"
+          \t"encoding/json"
+          \t"log"
+          \t"net/http"
+          \t"strings"
+          \t"time"
+
+          \t"github.com/gin-gonic/gin"
+          \t"github.com/google/uuid"
+          )
+
+          type auditExecutor interface {
+          \tExecContext(context.Context, string, ...any) (sql.Result, error)
+          }
+
+          // AdminMutationAudit records intent before a privileged mutation and
+          // outcome afterwards. Intent persistence is fail-closed: no mutation
+          // executes while its security evidence store is unavailable.
+          func AdminMutationAudit(db auditExecutor) gin.HandlerFunc {
+          \treturn func(c *gin.Context) {
+          \t\tif c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead || c.Request.Method == http.MethodOptions {
+          \t\t\tc.Next()
+          \t\t\treturn
+          \t\t}
+          \t\tif db == nil {
+          \t\t\tc.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "security audit unavailable"})
+          \t\t\treturn
+          \t\t}
+          \t\tadminID, ok := adminUUID(c)
+          \t\tif !ok {
+          \t\t\tc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "administrator identity missing"})
+          \t\t\treturn
+          \t\t}
+          \t\taction := c.Request.Method + " " + c.FullPath()
+          \t\tresourceType, resourceID := auditResource(c)
+          \t\trequestID := c.GetString("request_id")
+          \t\tstarted := time.Now().UTC()
+          \t\tif err := appendAdminAudit(c.Request.Context(), db, adminID, action, resourceType, resourceID, map[string]any{
+          \t\t\t"phase": "started", "request_id": requestID,
+          \t\t}, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+          \t\t\tlog.Printf("[security-audit] refusing mutation because intent audit failed: %v", err)
+          \t\t\tc.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "security audit unavailable"})
+          \t\t\treturn
+          \t\t}
+
+          \t\tc.Next()
+          \t\tauditCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+          \t\tdefer cancel()
+          \t\tif err := appendAdminAudit(auditCtx, db, adminID, action, resourceType, resourceID, map[string]any{
+          \t\t\t"phase": "completed", "request_id": requestID,
+          \t\t\t"status": c.Writer.Status(), "duration_ms": time.Since(started).Milliseconds(),
+          \t\t}, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+          \t\t\tlog.Printf("[security-audit] CRITICAL completion audit failed request_id=%s: %v", requestID, err)
+          \t\t}
+          \t}
+          }
+
+          func appendAdminAudit(ctx context.Context, db auditExecutor, adminID uuid.UUID, action, resourceType string, resourceID any, details map[string]any, ipAddress, userAgent string) error {
+          \tencoded, err := json.Marshal(details)
+          \tif err != nil {
+          \t\treturn err
+          \t}
+          \t_, err = db.ExecContext(ctx, `
+          \t\tINSERT INTO admin_activity_log
+          \t\t\t(admin_id, action, resource_type, resource_id, details, ip_address, user_agent, created_at)
+          \t\tVALUES ($1,$2,$3,$4,$5,$6,$7,NOW())`,
+          \t\tadminID, action, resourceType, resourceID, encoded, boundedAuditValue(ipAddress, 128), boundedAuditValue(userAgent, 512),
+          \t)
+          \treturn err
+          }
+
+          func boundedAuditValue(value string, limit int) string {
+          \tif len(value) > limit {
+          \t\treturn value[:limit]
+          \t}
+          \treturn value
+          }
+
+          func adminUUID(c *gin.Context) (uuid.UUID, bool) {
+          \tvalue, ok := c.Get("admin_id")
+          \tif !ok {
+          \t\treturn uuid.Nil, false
+          \t}
+          \tswitch v := value.(type) {
+          \tcase uuid.UUID:
+          \t\treturn v, true
+          \tcase string:
+          \t\tid, err := uuid.Parse(v)
+          \t\treturn id, err == nil
+          \tdefault:
+          \t\treturn uuid.Nil, false
+          \t}
+          }
+
+          func auditResource(c *gin.Context) (string, any) {
+          \tpath := strings.TrimPrefix(c.FullPath(), "/v1/admin/")
+          \tresource := strings.Split(path, "/")[0]
+          \tfor _, key := range []string{"id", "eventId", "tier_id"} {
+          \t\tif raw := c.Param(key); raw != "" {
+          \t\t\tif id, err := uuid.Parse(raw); err == nil {
+          \t\t\t\treturn resource, id
+          \t\t\t}
+          \t\t}
+          \t}
+          \treturn resource, nil
+          }
+          ''')
+
+          Path("backend/internal/interfaces/http/middleware/admin_mutation_audit_test.go").write_text('''package middleware
+
+          import (
+          \t"context"
+          \t"database/sql"
+          \t"errors"
+          \t"net/http"
+          \t"net/http/httptest"
+          \t"sync"
+          \t"testing"
+
+          \t"github.com/gin-gonic/gin"
+          \t"github.com/google/uuid"
+          )
+
+          type auditTestExecutor struct { mu sync.Mutex; calls, failCall int }
+          func (e *auditTestExecutor) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+          \te.mu.Lock()
+          \tdefer e.mu.Unlock()
+          \te.calls++
+          \tif e.failCall == e.calls { return nil, errors.New("audit unavailable") }
+          \treturn auditTestResult(1), nil
+          }
+          type auditTestResult int64
+          func (r auditTestResult) LastInsertId() (int64, error) { return int64(r), nil }
+          func (r auditTestResult) RowsAffected() (int64, error) { return int64(r), nil }
+
+          func TestAdminMutationAuditFailsClosedWhenIntentCannotBeWritten(t *testing.T) {
+          \tgin.SetMode(gin.TestMode)
+          \texecutor := &auditTestExecutor{failCall: 1}
+          \treached := false
+          \trouter := gin.New()
+          \trouter.POST("/v1/admin/settings", func(c *gin.Context) { c.Set("admin_id", uuid.New()); c.Next() }, AdminMutationAudit(executor), func(c *gin.Context) { reached = true; c.Status(http.StatusNoContent) })
+          \tresponse := httptest.NewRecorder()
+          \trouter.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/admin/settings", nil))
+          \tif response.Code != http.StatusServiceUnavailable || reached {
+          \t\tt.Fatalf("status=%d reached=%v", response.Code, reached)
+          \t}
+          }
+
+          func TestAdminMutationAuditWritesIntentAndOutcome(t *testing.T) {
+          \texecutor := &auditTestExecutor{}
+          \trouter := gin.New()
+          \trouter.POST("/v1/admin/settings", func(c *gin.Context) { c.Set("admin_id", uuid.New()); c.Next() }, AdminMutationAudit(executor), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+          \tresponse := httptest.NewRecorder()
+          \trouter.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/admin/settings", nil))
+          \tif response.Code != http.StatusNoContent { t.Fatalf("status=%d body=%s", response.Code, response.Body.String()) }
+          \texecutor.mu.Lock()
+          \tcalls := executor.calls
+          \texecutor.mu.Unlock()
+          \tif calls != 2 { t.Fatalf("audit writes=%d, want 2", calls) }
+          }
+
+          func TestBoundedAuditValueCapsMetadata(t *testing.T) {
+          \tif value := boundedAuditValue("123456", 4); value != "1234" { t.Fatalf("bounded value=%q", value) }
+          }
+          ''')
+
+          Path("backend/internal/interfaces/http/middleware/csrf_test.go").write_text('''package middleware
+
+          import (
+          \t"net/http"
+          \t"net/http/httptest"
+          \t"testing"
+
+          \t"github.com/gin-gonic/gin"
+          )
+
+          func TestBrowserCSRFCookieGuard(t *testing.T) {
+          \tgin.SetMode(gin.TestMode)
+          \tguard := BrowserCSRFCookieGuard("https://app.example.com", "production", "refresh_token", "csrf_token")
+          \ttests := []struct { name, origin, csrfHeader string; cookies []*http.Cookie; wantStatus int }{
+          \t\t{name: "trusted double submit", origin: "https://app.example.com", csrfHeader: "token", cookies: []*http.Cookie{{Name: "refresh_token", Value: "refresh"}, {Name: "csrf_token", Value: "token"}}, wantStatus: http.StatusNoContent},
+          \t\t{name: "hostile origin", origin: "https://evil.example", csrfHeader: "token", cookies: []*http.Cookie{{Name: "refresh_token", Value: "refresh"}, {Name: "csrf_token", Value: "token"}}, wantStatus: http.StatusForbidden},
+          \t\t{name: "missing csrf header", origin: "https://app.example.com", cookies: []*http.Cookie{{Name: "refresh_token", Value: "refresh"}, {Name: "csrf_token", Value: "token"}}, wantStatus: http.StatusForbidden},
+          \t\t{name: "non browser body token", wantStatus: http.StatusNoContent},
+          \t}
+          \tfor _, test := range tests {
+          \t\tt.Run(test.name, func(t *testing.T) {
+          \t\t\trouter := gin.New()
+          \t\t\trouter.POST("/refresh", guard, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+          \t\t\trequest := httptest.NewRequest(http.MethodPost, "/refresh", nil)
+          \t\t\trequest.Header.Set("Origin", test.origin)
+          \t\t\trequest.Header.Set("X-CSRF-Token", test.csrfHeader)
+          \t\t\tfor _, cookie := range test.cookies { request.AddCookie(cookie) }
+          \t\t\tresponse := httptest.NewRecorder()
+          \t\t\trouter.ServeHTTP(response, request)
+          \t\t\tif response.Code != test.wantStatus { t.Fatalf("status=%d body=%s", response.Code, response.Body.String()) }
+          \t\t})
+          \t}
+          }
+          ''')
+          PY
+
+          gofmt -w \
+            backend/internal/interfaces/http/handlers/common.go \
+            backend/internal/interfaces/http/handlers/common_strict_test.go \
+            backend/internal/interfaces/http/handlers/auth_handler.go \
+            backend/internal/interfaces/http/handlers/admin_handler_extended.go \
+            backend/internal/interfaces/http/handlers/organizer_handler.go \
+            backend/internal/interfaces/http/handlers/scanner_handler.go \
+            backend/internal/interfaces/http/middleware/admin_mutation_audit.go \
+            backend/internal/interfaces/http/middleware/admin_mutation_audit_test.go \
+            backend/internal/interfaces/http/middleware/csrf_test.go \
+            backend/internal/interfaces/http/server/server.go
+          git diff --check
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Validate backend and security tests
+        working-directory: backend
+        env:
+          ENV: test
+          JWT_SECRET: test-secret-do-not-use
+          PAYSTACK_SECRET_KEY: test_sk
+          PAYSTACK_PUBLIC_KEY: test_pk
+        run: |
+          go vet ./...
+          go test ./... -short -race -timeout=180s
+          go build -o /dev/null ./cmd
+
+      - name: Generate private test signing key
+        run: |
+          key_file="$RUNNER_TEMP/uduxpass-validation-v2-ticket-key.pem"
+          umask 077
+          openssl genrsa -out "$key_file" 2048
+          chmod 600 "$key_file"
+          echo "TICKET_JWT_PRIVATE_KEY_FILE=$key_file" >> "$GITHUB_ENV"
+
+      - name: Start fresh backend
+        working-directory: backend
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/uduxpass_validation_hardening_v2?sslmode=disable
+          ENV: test
+          HOST: 0.0.0.0
+          PORT: "8080"
+          JWT_SECRET: test-secret-do-not-use
+          AUTH_RATE_LIMIT_RPM: "120"
+          SEED_DEMO_DATA: "true"
+          UDUXPASS_E2E_SEED: "YES"
+          ENABLE_SCHEMA_REPAIR: "false"
+          CORS_ALLOWED_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+          BASE_URL: http://localhost:8080
+          FRONTEND_URL: http://localhost:3000
+          PAYSTACK_SECRET_KEY: test_sk
+          PAYSTACK_PUBLIC_KEY: test_pk
+          PAYSTACK_WEBHOOK_SECRET: test_whsec
+          MOMO_API_KEY: test_momo_key
+          MOMO_API_USER: test_momo_user
+          MOMO_SUBSCRIPTION_KEY: test_momo_subscription
+          MOMO_CALLBACK_URL: http://localhost:8080/v1/webhooks/momo
+          MOMO_WEBHOOK_SECRET: test_momo_webhook_secret
+        run: |
+          go run ./cmd > /tmp/validation-v2-backend.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://localhost:8080/health >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:8080/health >/dev/null || { cat /tmp/validation-v2-backend.log; exit 1; }
+
+      - name: Verify API flows
+        working-directory: backend
+        env:
+          E2E_BASE: http://localhost:8080
+          E2E_LOG: /tmp/validation-v2-backend.log
+        run: go test -tags e2e -v ./e2e/...
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            uduxpass-web/package-lock.json
+            uduxpass-scanner-app/package-lock.json
+
+      - name: Validate buyer web and checkout
+        working-directory: uduxpass-web
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8080
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+          NEXT_TELEMETRY_DISABLED: "1"
+          UDUXPASS_E2E_CREATE_TEST_DATA: "YES"
+          E2E_EVENT_SLUG: davido-timeless-lagos-e2e-test
+        run: |
+          npm ci
+          npm audit --omit=dev --audit-level=high
+          npx tsc --noEmit
+          npm run lint
+          npm run build
+          npx playwright install --with-deps chromium
+          npm run e2e:ci
+
+      - name: Validate scanner PWA
+        working-directory: uduxpass-scanner-app
+        env:
+          VITE_API_BASE_URL: https://api.uduxpass.com
+        run: |
+          npm ci
+          npm audit --omit=dev --audit-level=high
+          npm test
+          npm run check
+          npm run build
+
+      - name: Backend log on failure
+        if: failure()
+        run: cat /tmp/validation-v2-backend.log || true
+
+      - name: Commit validated application source
+        run: |
+          rm -f "$TICKET_JWT_PRIVATE_KEY_FILE"
+          git config user.name "uduxpass-hardening-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add backend
+          git commit -m "Harden sensitive input validation and privileged audit evidence"
+          git push origin HEAD:security-production-hardening-2026-07-31
