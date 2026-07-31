@@ -1,8 +1,8 @@
 name: Snapshot current hardening
 
 on:
-  pull_request:
-    branches: [main]
+  push:
+    branches: [security-production-hardening-2026-07-31]
     paths:
       - .github/workflows/snapshot-current-hardening.yml
 
@@ -15,7 +15,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: security-production-hardening-2026-07-31
           fetch-depth: 0
       - name: Create source snapshot
         run: |
