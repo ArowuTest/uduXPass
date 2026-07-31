@@ -28,8 +28,6 @@ if count != 1:
     raise SystemExit(f"JWT composition: expected one block, found {count}")
 server_path.write_text(server)
 
-# Require explicit key IDs in production-like environments. Previous-key maps
-# are optional and parsed by the composition root; malformed JSON fails startup.
 guard_path = Path("backend/cmd/production_guard.go")
 guard = guard_path.read_text()
 anchor = '''\tseenJWTSecrets := map[string]string{}
@@ -89,12 +87,13 @@ ci = replace_once(
 ''',
     "E2E runtime PEM scan",
 )
-# BuildKit emits SBOM and SLSA provenance attestations for each reviewed image.
-needle = "          push: false\n          cache-from: type=gha"
+# All three image definitions contain push:false, while build args differ.
+# Insert attestations at that stable per-image boundary.
+needle = "          push: false\n"
 if ci.count(needle) != 3:
     raise SystemExit(f"Docker attestations: expected three image builds, found {ci.count(needle)}")
 ci = ci.replace(
     needle,
-    "          push: false\n          sbom: true\n          provenance: mode=max\n          cache-from: type=gha",
+    "          push: false\n          sbom: true\n          provenance: mode=max\n",
 )
 ci_path.write_text(ci)
