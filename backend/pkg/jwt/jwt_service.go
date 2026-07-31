@@ -2,15 +2,13 @@ package jwt
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
-// Audience constants — each token type carries a distinct audience claim so that
-// a user token cannot be replayed as an admin token even if the same secret is used.
-// Fix #6: JWT audience separation.
 const (
 	AudienceUser      = "uduxpass:user"
 	AudienceAdmin     = "uduxpass:admin"
@@ -18,7 +16,7 @@ const (
 	AudienceOrganizer = "uduxpass:organizer"
 )
 
-// Service interface defines JWT operations
+// Service interface defines JWT operations.
 type Service interface {
 	GenerateAccessToken(userID uuid.UUID, role string) (string, error)
 	GenerateRefreshToken(userID uuid.UUID, role string) (string, error)
@@ -27,133 +25,130 @@ type Service interface {
 	RefreshAccessToken(refreshToken string) (string, error)
 	GetUserIDFromToken(tokenString string) (uuid.UUID, error)
 	GetRoleFromToken(tokenString string) (string, error)
-	// AccessTokenTTL returns the configured access token lifetime.
-	// Used by auth services to populate the expires_in response field accurately.
 	AccessTokenTTL() time.Duration
 }
 
-// JWTService implements the Service interface
+// JWTService signs new tokens with the current key and can verify a bounded set
+// of previous keys during a controlled rotation window. Tokens carry a key ID;
+// raw secrets never appear in claims or logs.
 type JWTService struct {
 	secretKey       []byte
+	keyID           string
+	verificationKeys map[string][]byte
 	accessTokenTTL  time.Duration
 	refreshTokenTTL time.Duration
 	issuer          string
-	audience        string // expected audience claim for this service instance
+	audience        string
 }
 
-// Claims represents JWT claims with all required fields
+// Claims represents JWT claims with all required fields.
 type Claims struct {
-	UserID     string `json:"user_id"` // Changed to string to match middleware expectations
+	UserID     string `json:"user_id"`
 	Role       string `json:"role"`
-	Type       string `json:"type"`       // "access" or "refresh"
-	Identifier string `json:"identifier"` // Added missing field
+	Type       string `json:"type"`
+	Identifier string `json:"identifier"`
 	jwt.RegisteredClaims
 }
 
-// NewJWTService creates a new JWT service
 func NewJWTService(secretKey string, accessTTL, refreshTTL time.Duration, issuer string) Service {
-	return &JWTService{
-		secretKey:       []byte(secretKey),
-		accessTokenTTL:  accessTTL,
-		refreshTokenTTL: refreshTTL,
-		issuer:          issuer,
-		audience:        AudienceUser, // default; override via NewJWTServiceWithAudience
-	}
+	return NewJWTServiceWithAudienceAndRotation(secretKey, "current", nil, accessTTL, refreshTTL, issuer, AudienceUser)
 }
 
-// NewJWTServiceWithAudience creates a JWT service with an explicit audience claim.
-// Use this to create distinct services for admin and scanner tokens so that
-// tokens issued for one principal cannot be accepted by another validator.
 func NewJWTServiceWithAudience(secretKey string, accessTTL, refreshTTL time.Duration, issuer, audience string) Service {
+	return NewJWTServiceWithAudienceAndRotation(secretKey, "current", nil, accessTTL, refreshTTL, issuer, audience)
+}
+
+// NewJWTServiceWithAudienceAndRotation creates a service that signs with the
+// current key and verifies tokens signed by current or explicitly configured
+// previous keys. keyID must not collide with a previous key ID.
+func NewJWTServiceWithAudienceAndRotation(
+	secretKey, keyID string,
+	previousKeys map[string]string,
+	accessTTL, refreshTTL time.Duration,
+	issuer, audience string,
+) Service {
+	if keyID == "" {
+		keyID = "current"
+	}
+	verificationKeys := make(map[string][]byte, len(previousKeys)+1)
+	verificationKeys[keyID] = []byte(secretKey)
+	for previousID, previousSecret := range previousKeys {
+		if previousID == "" || previousID == keyID || previousSecret == "" {
+			continue
+		}
+		verificationKeys[previousID] = []byte(previousSecret)
+	}
 	return &JWTService{
-		secretKey:       []byte(secretKey),
-		accessTokenTTL:  accessTTL,
-		refreshTokenTTL: refreshTTL,
-		issuer:          issuer,
-		audience:        audience,
+		secretKey:        []byte(secretKey),
+		keyID:            keyID,
+		verificationKeys: verificationKeys,
+		accessTokenTTL:   accessTTL,
+		refreshTokenTTL:  refreshTTL,
+		issuer:           issuer,
+		audience:         audience,
 	}
 }
 
-// GenerateAccessToken generates a new access token
 func (j *JWTService) GenerateAccessToken(userID uuid.UUID, role string) (string, error) {
-	claims := &Claims{
-		UserID:     userID.String(),
-		Role:       role,
-		Type:       "access",
-		Identifier: userID.String(),
-		RegisteredClaims: jwt.RegisteredClaims{
-			ID:        uuid.NewString(),
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(j.accessTokenTTL)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			NotBefore: jwt.NewNumericDate(time.Now()),
-			Issuer:    j.issuer,
-			Subject:   userID.String(),
-			Audience:  jwt.ClaimStrings{j.audience},
-		},
-	}
-
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(j.secretKey)
+	return j.generateToken(userID, role, "access", j.accessTokenTTL)
 }
 
-// GenerateRefreshToken generates a new refresh token
 func (j *JWTService) GenerateRefreshToken(userID uuid.UUID, role string) (string, error) {
+	return j.generateToken(userID, role, "refresh", j.refreshTokenTTL)
+}
+
+func (j *JWTService) generateToken(userID uuid.UUID, role, tokenType string, ttl time.Duration) (string, error) {
+	now := time.Now()
 	claims := &Claims{
-		UserID:     userID.String(),
-		Role:       role,
-		Type:       "refresh",
-		Identifier: userID.String(),
+		UserID: userID.String(), Role: role, Type: tokenType, Identifier: userID.String(),
 		RegisteredClaims: jwt.RegisteredClaims{
-			ID:        uuid.NewString(),
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(j.refreshTokenTTL)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			NotBefore: jwt.NewNumericDate(time.Now()),
-			Issuer:    j.issuer,
-			Subject:   userID.String(),
-			Audience:  jwt.ClaimStrings{j.audience},
+			ID: uuid.NewString(), ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+			IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now),
+			Issuer: j.issuer, Subject: userID.String(), Audience: jwt.ClaimStrings{j.audience},
 		},
 	}
-
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	token.Header["kid"] = j.keyID
 	return token.SignedString(j.secretKey)
 }
 
-// ValidateAccessToken validates an access token
 func (j *JWTService) ValidateAccessToken(tokenString string) (*Claims, error) {
 	return j.validateToken(tokenString, "access")
 }
 
-// ValidateRefreshToken validates a refresh token
 func (j *JWTService) ValidateRefreshToken(tokenString string) (*Claims, error) {
 	return j.validateToken(tokenString, "refresh")
 }
 
-// validateToken validates a token and checks its type and audience
 func (j *JWTService) validateToken(tokenString, expectedType string) (*Claims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (interface{}, error) {
-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+		// Accept exactly HS256. Merely checking the HMAC family would also accept
+		// HS384/HS512 and weakens the configured algorithm contract.
+		if token.Method != jwt.SigningMethodHS256 {
 			return nil, errors.New("unexpected signing method")
 		}
-		return j.secretKey, nil
-	})
-
+		kid, _ := token.Header["kid"].(string)
+		if kid == "" {
+			// Backward-compatible transition for tokens issued before kid support:
+			// only the current key may validate a token with no key identifier.
+			return j.secretKey, nil
+		}
+		key, ok := j.verificationKeys[kid]
+		if !ok {
+			return nil, fmt.Errorf("unknown token key id")
+		}
+		return key, nil
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
 	if err != nil {
 		return nil, err
 	}
-
 	claims, ok := token.Claims.(*Claims)
 	if !ok || !token.Valid {
 		return nil, errors.New("invalid token")
 	}
-
 	if claims.Type != expectedType {
 		return nil, errors.New("invalid token type")
 	}
-
-	// Enforce audience separation — reject tokens issued for a different principal.
-	// Every token this service issues always sets Audience (see GenerateAccessToken/
-	// GenerateRefreshToken below), so a token with no audience claim at all is never
-	// legitimate — it must be rejected, not waved through.
 	if j.audience != "" {
 		hasAudience := false
 		for _, aud := range claims.Audience {
@@ -166,46 +161,35 @@ func (j *JWTService) validateToken(tokenString, expectedType string) (*Claims, e
 			return nil, errors.New("token audience mismatch")
 		}
 	}
-
 	return claims, nil
 }
 
-// RefreshAccessToken generates a new access token from a refresh token
 func (j *JWTService) RefreshAccessToken(refreshToken string) (string, error) {
 	claims, err := j.ValidateRefreshToken(refreshToken)
 	if err != nil {
 		return "", err
 	}
-
 	userID, err := uuid.Parse(claims.UserID)
 	if err != nil {
 		return "", err
 	}
-
 	return j.GenerateAccessToken(userID, claims.Role)
 }
 
-// GetUserIDFromToken extracts user ID from token
 func (j *JWTService) GetUserIDFromToken(tokenString string) (uuid.UUID, error) {
 	claims, err := j.ValidateAccessToken(tokenString)
 	if err != nil {
 		return uuid.Nil, err
 	}
-
 	return uuid.Parse(claims.UserID)
 }
 
-// GetRoleFromToken extracts role from token
 func (j *JWTService) GetRoleFromToken(tokenString string) (string, error) {
 	claims, err := j.ValidateAccessToken(tokenString)
 	if err != nil {
 		return "", err
 	}
-
 	return claims.Role, nil
 }
 
-// AccessTokenTTL returns the configured access token lifetime (Fix: expires_in accuracy).
-func (j *JWTService) AccessTokenTTL() time.Duration {
-	return j.accessTokenTTL
-}
+func (j *JWTService) AccessTokenTTL() time.Duration { return j.accessTokenTTL }
