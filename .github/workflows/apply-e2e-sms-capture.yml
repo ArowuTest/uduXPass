@@ -95,6 +95,11 @@ jobs:
 
       - name: Remove one-shot files and commit
         run: |
+          # The GitHub App token has contents permission but intentionally does
+          # not have workflow permission. Keep the validated CI edit out of this
+          # bot commit; it is applied separately through the authenticated repo
+          # connector after the application code lands.
+          git checkout HEAD -- .github/workflows/ci.yml
           rm -f scripts/hardening/apply_e2e_sms_capture.py .github/workflows/apply-e2e-sms-capture.yml
           git config user.name "uduxpass-hardening-bot"
           git config user.email "actions@users.noreply.github.com"
