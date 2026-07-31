@@ -20,6 +20,8 @@ import {
 } from './offlineDB';
 import { isOnline } from './registerServiceWorker';
 
+const OFFLINE_SYNC_BATCH_SIZE = 100;
+
 let syncing = false;
 let manifestDownload: Promise<boolean> | null = null;
 
@@ -27,6 +29,14 @@ export interface OfflineSyncSummary {
   synced: number;
   failed: number;
   conflicts: number;
+}
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    result.push(items.slice(index, index + size));
+  }
+  return result;
 }
 
 /** Drain the offline validation queue to the server. Safe to call repeatedly. */
@@ -37,54 +47,63 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
     const queue = await getSyncQueue();
     if (queue.length === 0) return { synced: 0, failed: 0, conflicts: 0 };
 
-    const payload = queue.map((item) => ({
-      client_validation_id: item.id,
-      ticket_code: item.ticket_code,
-      event_id: item.event_id,
-      validated_at: new Date(item.validated_at).toISOString(),
-    }));
-
     let synced = 0;
     let failed = 0;
     let conflicts = 0;
-    try {
-      const results = await scannerApi.syncOfflineBatch(payload);
-      const byId = new Map(results.map((result) => [result.client_validation_id, result]));
 
-      for (const item of queue) {
-        const serverResult = byId.get(item.id);
-        if (!serverResult) {
-          failed++;
-          continue;
+    // Keep each request bounded. A large venue can accumulate thousands of
+    // offline scans; sending the entire queue as one JSON body would create a
+    // second unbounded memory/timeout problem immediately after reconnect.
+    for (const batch of chunks(queue, OFFLINE_SYNC_BATCH_SIZE)) {
+      const payload = batch.map((item) => ({
+        client_validation_id: item.id,
+        ticket_code: item.ticket_code,
+        event_id: item.event_id,
+        validated_at: new Date(item.validated_at).toISOString(),
+      }));
+
+      try {
+        const results = await scannerApi.syncOfflineBatch(payload);
+        const byId = new Map(results.map((result) => [result.client_validation_id, result]));
+
+        for (const item of batch) {
+          const serverResult = byId.get(item.id);
+          if (!serverResult) {
+            failed++;
+            continue;
+          }
+
+          const local = await getOfflineValidation(item.id);
+          await markValidationReconciled(item.id, serverResult);
+
+          if (local?.result === 'valid' && (!serverResult.valid || serverResult.already_validated)) {
+            await saveSyncConflict({
+              id: item.id,
+              ticket_id: local.ticket_id,
+              serial_number: local.serial_number,
+              event_id: item.event_id,
+              session_id: item.session_id,
+              validated_at: item.validated_at,
+              reconciled_at: Date.now(),
+              local_result: local.result,
+              server_valid: serverResult.valid,
+              server_already_validated: serverResult.already_validated,
+              server_message: serverResult.message,
+              acknowledged: false,
+            });
+            conflicts++;
+          }
+
+          await removeFromSyncQueue(item.id);
+          synced++;
         }
-
-        const local = await getOfflineValidation(item.id);
-        await markValidationReconciled(item.id, serverResult);
-
-        if (local?.result === 'valid' && (!serverResult.valid || serverResult.already_validated)) {
-          await saveSyncConflict({
-            id: item.id,
-            ticket_id: local.ticket_id,
-            serial_number: local.serial_number,
-            event_id: item.event_id,
-            session_id: item.session_id,
-            validated_at: item.validated_at,
-            reconciled_at: Date.now(),
-            local_result: local.result,
-            server_valid: serverResult.valid,
-            server_already_validated: serverResult.already_validated,
-            server_message: serverResult.message,
-            acknowledged: false,
-          });
-          conflicts++;
-        }
-
-        await removeFromSyncQueue(item.id);
-        synced++;
+      } catch (error) {
+        console.warn('[Offline] Batch sync failed; remaining items will retry later:', error);
+        failed += batch.length;
+        // Continue to later chunks only while online; a transport failure normally
+        // means all following requests would fail and waste battery/data.
+        if (!isOnline()) break;
       }
-    } catch (error) {
-      console.warn('[Offline] Batch sync failed; will retry later:', error);
-      failed = queue.length;
     }
 
     if (synced > 0) console.log(`[Offline] Reconciled ${synced} offline validation(s)`);
@@ -147,8 +166,6 @@ export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
       console.log(`[Offline] Activated manifest for event ${eventId}: ${totalTickets} tickets across ${totalPages} page(s)`);
       return true;
     } catch (error) {
-      // Staging is deliberately left non-active. The last complete manifest is
-      // still available and will be replaced on the next successful refresh.
       console.warn('[Offline] Failed to cache event manifest:', error);
       return false;
     } finally {
