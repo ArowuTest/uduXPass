@@ -222,7 +222,10 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		var req struct {
 			RefreshToken string `json:"refresh_token"`
 		}
-		_ = bindStrictJSON(c, &req)
+		if err := BindOptionalStrictJSON(c, &req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid refresh request"})
+			return
+		}
 		refreshToken = req.RefreshToken
 	}
 	if refreshToken == "" {

@@ -46,7 +46,7 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 	}
 
 	var req orders.CreateOrderRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "Invalid request",
@@ -228,18 +228,13 @@ func (h *OrderHandler) GetUserOrders(c *gin.Context) {
 		return
 	}
 
-	// Parse pagination parameters
-	limit := 20
-	offset := 0
-	if limitStr := c.Query("limit"); limitStr != "" {
-		if parsedLimit, err := parseIntParam(limitStr); err == nil && parsedLimit > 0 {
-			limit = parsedLimit
-		}
-	}
-	if offsetStr := c.Query("offset"); offsetStr != "" {
-		if parsedOffset, err := parseIntParam(offsetStr); err == nil && parsedOffset >= 0 {
-			offset = parsedOffset
-		}
+	// Parse pagination parameters strictly; malformed or abusive values are not
+	// silently converted into defaults.
+	limit, limitErr := ParseBoundedIntQuery(c, "limit", 20, 1, 100)
+	offset, offsetErr := ParseBoundedIntQuery(c, "offset", 0, 0, 1_000_000)
+	if limitErr != nil || offsetErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "limit or offset is invalid"})
+		return
 	}
 
 	// Note: userID is stored as string in auth middleware
@@ -297,7 +292,10 @@ func (h *OrderHandler) CancelOrder(c *gin.Context) {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	_ = c.ShouldBindJSON(&body) // reason is optional
+	if err := BindOptionalStrictJSON(c, &body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid cancellation request"})
+		return
+	}
 
 	// Fetch the order to verify ownership before cancelling
 	order, _, err := h.orderService.GetOrderWithLines(c.Request.Context(), orderID)
@@ -340,11 +338,4 @@ func (h *OrderHandler) CancelOrder(c *gin.Context) {
 			"status":   "cancelled",
 		},
 	})
-}
-
-// Helper function to parse int parameters
-func parseIntParam(s string) (int, error) {
-	var i int
-	_, err := fmt.Sscanf(s, "%d", &i)
-	return i, err
 }

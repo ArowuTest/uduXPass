@@ -1895,26 +1895,33 @@ func (s *Server) getUserID(c *gin.Context) (uuid.UUID, bool) {
 }
 
 func (s *Server) handleCreateOrder(c *gin.Context) {
-	// Waiting-room admission gate. For events flagged high-demand by an admin, a buyer must
-	// hold a valid entry token (issued when the queue admits them) to create an order. We
-	// peek the request body for the event id, then restore it so the real handler can re-read.
-	if body, err := io.ReadAll(c.Request.Body); err == nil {
-		c.Request.Body = io.NopCloser(strings.NewReader(string(body)))
-		var peek struct {
-			EventID string `json:"event_id"`
+	// Waiting-room admission gate. Read the request once through the shared
+	// bounded reader, validate the peek JSON, then restore it for strict decoding.
+	body, err := handlers.ReadBoundedBody(c, handlers.DefaultJSONBodyLimit)
+	if err != nil {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "order request is too large or unreadable"})
+		return
+	}
+	c.Request.Body = io.NopCloser(strings.NewReader(string(body)))
+	var peek struct {
+		EventID string `json:"event_id"`
+	}
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &peek); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid order request"})
+			return
 		}
-		_ = json.Unmarshal(body, &peek)
-		if peek.EventID != "" && s.waitingRoom.Enabled(c.Request.Context(), peek.EventID) {
-			uidVal, _ := c.Get("user_id")
-			uid, _ := uidVal.(string)
-			if !s.waitingRoom.ValidateToken(c.GetHeader("X-Queue-Token"), peek.EventID, uid) {
-				c.JSON(http.StatusForbidden, gin.H{
-					"success": false,
-					"code":    "QUEUE_REQUIRED",
-					"message": "This event is in high demand. Please join the waiting room to continue.",
-				})
-				return
-			}
+	}
+	if peek.EventID != "" && s.waitingRoom.Enabled(c.Request.Context(), peek.EventID) {
+		uidVal, _ := c.Get("user_id")
+		uid, _ := uidVal.(string)
+		if !s.waitingRoom.ValidateToken(c.GetHeader("X-Queue-Token"), peek.EventID, uid) {
+			c.JSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"code":    "QUEUE_REQUIRED",
+				"message": "This event is in high demand. Please join the waiting room to continue.",
+			})
+			return
 		}
 	}
 	s.orderHandler.CreateOrder(c)
@@ -2088,7 +2095,7 @@ func (s *Server) handleMomoEligibility(c *gin.Context) {
 
 func (s *Server) handleMomoWebhook(c *gin.Context) {
 	// Read raw body first — needed for optional HMAC signature verification.
-	body, err := io.ReadAll(c.Request.Body)
+	body, err := handlers.ReadBoundedBody(c, handlers.WebhookBodyLimit)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read body"})
 		return
@@ -2140,7 +2147,7 @@ func (s *Server) handleMomoWebhook(c *gin.Context) {
 
 func (s *Server) handlePaystackWebhook(c *gin.Context) {
 	// Read raw body for HMAC verification
-	body, err := io.ReadAll(c.Request.Body)
+	body, err := handlers.ReadBoundedBody(c, handlers.WebhookBodyLimit)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to read body"})
 		return

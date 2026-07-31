@@ -372,8 +372,12 @@ func (h *ScannerHandler) GetValidationHistory(c *gin.Context) {
 	}
 
 	// Parse pagination parameters
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
+	if pageParseErr != nil || limitParseErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
+		return
+	}
 
 	scannerUUID := scannerID.(uuid.UUID)
 	filter := &repositories.TicketValidationFilter{

@@ -135,7 +135,10 @@ func (h *AdminHandlerExtended) RefreshToken(c *gin.Context) {
 		var req struct {
 			RefreshToken string `json:"refresh_token"`
 		}
-		_ = bindStrictJSON(c, &req)
+		if err := BindOptionalStrictJSON(c, &req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid refresh request"})
+			return
+		}
 		refreshToken = req.RefreshToken
 	}
 	if refreshToken == "" {
@@ -170,8 +173,12 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse pagination parameters
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
+	if pageParseErr != nil || limitParseErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
+		return
+	}
 	if page < 1 {
 		page = 1
 	}
@@ -573,8 +580,12 @@ func (h *AdminHandlerExtended) GetUsers(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse pagination parameters
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
+	if pageParseErr != nil || limitParseErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
+		return
+	}
 
 	if page < 1 {
 		page = 1
@@ -643,8 +654,12 @@ func (h *AdminHandlerExtended) GetOrders(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse pagination parameters
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
+	if pageParseErr != nil || limitParseErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
+		return
+	}
 
 	if page < 1 {
 		page = 1
@@ -761,8 +776,12 @@ func (h *AdminHandlerExtended) GetTickets(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse pagination parameters
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
+	if pageParseErr != nil || limitParseErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
+		return
+	}
 
 	if page < 1 {
 		page = 1
@@ -1017,8 +1036,12 @@ func (h *AdminHandlerExtended) GetScannerUsers(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse pagination parameters
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
+	if pageParseErr != nil || limitParseErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
+		return
+	}
 
 	if page < 1 {
 		page = 1
@@ -1609,8 +1632,12 @@ func (h *AdminHandlerExtended) ExportEvents(c *gin.Context) {
 func (h *AdminHandlerExtended) GetAdminUsers(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
+	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 100, 1, 1_000)
+	if pageParseErr != nil || limitParseErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
+		return
+	}
 	if page < 1 {
 		page = 1
 	}
@@ -2293,8 +2320,12 @@ func (h *AdminHandlerExtended) CreateTour(c *gin.Context) {
 
 // ListTours handles GET /v1/admin/tours
 func (h *AdminHandlerExtended) ListTours(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
+	if pageParseErr != nil || limitParseErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
+		return
+	}
 	if page < 1 {
 		page = 1
 	}

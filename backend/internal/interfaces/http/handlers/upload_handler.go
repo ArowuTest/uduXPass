@@ -4,6 +4,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -29,9 +30,17 @@ type UploadResponse struct {
 	MimeType string `json:"mime_type"`
 }
 
+const multipartEnvelopeAllowance int64 = 1 * 1024 * 1024
+
 func (h *UploadHandler) UploadMedia(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, storage.MaxVideoSize+multipartEnvelopeAllowance)
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "error": "Upload exceeds the maximum request size"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"error":   "No file provided",

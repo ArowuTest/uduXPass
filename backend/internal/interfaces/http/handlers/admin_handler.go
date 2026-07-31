@@ -25,7 +25,7 @@ func NewAdminHandler(adminAuthService *admin.AdminAuthService) *AdminHandler {
 // Login handles admin login requests
 func (h *AdminHandler) Login(c *gin.Context) {
 	var req admin.AdminLoginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "Invalid request",
 			Message: "internal server error",
@@ -79,7 +79,7 @@ func (h *AdminHandler) ChangePassword(c *gin.Context) {
 	}
 
 	var req admin.ChangePasswordRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "Invalid request",
 			Message: "internal server error",
@@ -128,7 +128,7 @@ func (h *AdminHandler) CreateAdmin(c *gin.Context) {
 		return
 	}
 	var req admin.CreateAdminRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "Invalid request",
 			Message: "internal server error",
@@ -228,7 +228,7 @@ func (h *AdminHandler) UpdateAdmin(c *gin.Context) {
 	}
 
 	var req admin.UpdateAdminRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "Invalid request",
 			Message: "internal server error",
@@ -445,7 +445,7 @@ func (h *AdminHandler) RefreshToken(c *gin.Context) {
 		RefreshToken string `json:"refresh_token" binding:"required"`
 	}
 
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "Invalid request",
 			Message: "internal server error",

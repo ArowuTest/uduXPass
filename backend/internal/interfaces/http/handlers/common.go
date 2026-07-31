@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -24,10 +26,15 @@ func validateStruct(s interface{}) error {
 	return validate.Struct(s)
 }
 
-const sensitiveJSONBodyLimit int64 = 4 * 1024 * 1024
+const (
+	DefaultJSONBodyLimit int64 = 4 * 1024 * 1024
+	WebhookBodyLimit     int64 = 1 * 1024 * 1024
+	// Backwards-compatible name retained for existing tests.
+	sensitiveJSONBodyLimit = DefaultJSONBodyLimit
+)
 
 func decodeSingleJSON(c *gin.Context, destination any, rejectUnknown bool) error {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, sensitiveJSONBodyLimit)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, DefaultJSONBodyLimit)
 	decoder := json.NewDecoder(c.Request.Body)
 	if rejectUnknown {
 		decoder.DisallowUnknownFields()
@@ -60,6 +67,42 @@ func bindStrictJSON(c *gin.Context, destination any) error {
 
 func BindStrictJSON(c *gin.Context, destination any) error {
 	return bindStrictJSON(c, destination)
+}
+
+// BindOptionalStrictJSON accepts an absent body, but applies the complete strict
+// contract whenever a body is present. It is used only by compatibility endpoints
+// whose credential may arrive in a cookie/header instead of JSON.
+func BindOptionalStrictJSON(c *gin.Context, destination any) error {
+	if c.Request.Body == nil || c.Request.ContentLength == 0 {
+		return nil
+	}
+	return bindStrictJSON(c, destination)
+}
+
+// ReadBoundedBody is the only approved raw-body reader for signed webhooks and
+// request peeking. It prevents allocation before a size decision is made.
+func ReadBoundedBody(c *gin.Context, limit int64) ([]byte, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("body limit must be positive")
+	}
+	limitedBody := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+	c.Request.Body = limitedBody
+	return io.ReadAll(limitedBody)
+}
+
+// ParseBoundedIntQuery parses the entire query value and enforces inclusive
+// bounds. Numeric prefixes such as "10junk" and silent defaulting are rejected.
+func ParseBoundedIntQuery(c *gin.Context, name string, defaultValue, minimum, maximum int) (int, error) {
+	raw, exists := c.GetQuery(name)
+	if !exists {
+		return defaultValue, nil
+	}
+	raw = strings.TrimSpace(raw)
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < minimum || (maximum > 0 && value > maximum) {
+		return 0, fmt.Errorf("%s must be an integer between %d and %d", name, minimum, maximum)
+	}
+	return value, nil
 }
 
 // BindStringMapJSON preserves the intentionally dynamic admin-settings
