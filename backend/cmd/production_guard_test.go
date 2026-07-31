@@ -104,3 +104,14 @@ func TestProductionConfigRequiresBackendMomoCallback(t *testing.T) {
 		t.Fatalf("expected insecure callback URL to be rejected, got %s", errors)
 	}
 }
+
+func TestProductionConfigRejectsUnimplementedStorageAdapter(t *testing.T) {
+	t.Parallel()
+
+	values := validProductionEnvironment()
+	values["STORAGE_PROVIDER"] = "s3"
+	errors := strings.Join(productionConfigErrors(getter(values)), "\n")
+	if !strings.Contains(errors, "STORAGE_PROVIDER must be gcs in production until another durable adapter is implemented") {
+		t.Fatalf("expected unsupported storage adapter to be rejected, got %s", errors)
+	}
+}
