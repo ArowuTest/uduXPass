@@ -44,14 +44,25 @@ func RegisterProvider(name string, factory Factory) {
 	registry[name] = factory
 }
 
+func isSeededE2E(getenv EnvGetter) bool {
+	return strings.EqualFold(strings.TrimSpace(getenv("ENV")), "test") &&
+		strings.TrimSpace(getenv("UDUXPASS_E2E_SEED")) == "YES"
+}
+
 // NewConfigured selects the adapter named by SMS_PROVIDER. Empty, "none" and
 // "disabled" deliberately return nil so non-production environments can run
-// without an external SMS account. The production guard rejects those values.
+// without an external SMS account. The sole exception is an explicitly seeded
+// E2E process: it automatically selects the file capture adapter so the normal
+// repository CI can exercise real OTP flows without modifying workflow secrets
+// or emitting OTPs to logs. Production cannot satisfy this exact test-only gate.
 func NewConfigured(getenv EnvGetter) (Sender, error) {
 	if getenv == nil {
 		return nil, errors.New("sms: environment getter is required")
 	}
 	provider := strings.ToLower(strings.TrimSpace(getenv("SMS_PROVIDER")))
+	if provider == "" && isSeededE2E(getenv) {
+		provider = "capture"
+	}
 	switch provider {
 	case "", "none", "disabled":
 		return nil, nil
