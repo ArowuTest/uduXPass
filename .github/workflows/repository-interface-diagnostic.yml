@@ -1,0 +1,28 @@
+name: Repository interface diagnostic
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/repository-interface-diagnostic.yml
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Locate repository transaction interfaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== FILES ==='
+          find backend/internal/domain/repositories backend/internal/infrastructure/database -maxdepth 3 -type f -print | sort
+          echo '=== UNIT OF WORK DEFINITIONS ==='
+          grep -R -n -A80 -B5 'type UnitOfWork\|type Transaction interface\|func (.*UnitOfWork' \
+            backend/internal/domain/repositories backend/internal/infrastructure/database || true
+          echo '=== DATABASE MANAGER ==='
+          grep -R -n -A120 -B5 'type DatabaseManager\|func NewDatabaseManager' \
+            backend/internal/infrastructure/database || true
