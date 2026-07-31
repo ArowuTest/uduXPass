@@ -238,7 +238,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// Public key:  scanner service only (verifies, cannot forge)
 	ticketSigner, err := ticketjwt.LoadSignerFromEnv()
 	if err != nil {
-		panic(fmt.Sprintf("TICKET_JWT_PRIVATE_KEY_PEM not set or invalid: %v\n"+
+		panic(fmt.Sprintf("ticket signing key not set or invalid (configure TICKET_JWT_PRIVATE_KEY_PEM or TICKET_JWT_PRIVATE_KEY_FILE): %v\n"+
 			"Run: go run ./cmd/genkeys to generate a key pair", err))
 	}
 	ticketVerifier := ticketjwt.NewVerifierFromSigner(ticketSigner)

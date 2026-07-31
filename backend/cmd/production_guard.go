@@ -61,11 +61,19 @@ func productionConfigErrors(getenv func(string) string) []string {
 	}
 
 	require("DATABASE_URL")
-	privateKey := require("TICKET_JWT_PRIVATE_KEY_PEM")
+	privateKey := strings.TrimSpace(getenv("TICKET_JWT_PRIVATE_KEY_PEM"))
+	privateKeyFile := strings.TrimSpace(getenv("TICKET_JWT_PRIVATE_KEY_FILE"))
+	if privateKey == "" && privateKeyFile == "" {
+		errors = append(errors, "TICKET_JWT_PRIVATE_KEY_PEM or TICKET_JWT_PRIVATE_KEY_FILE must be configured")
+	}
 	if privateKey != "" && !strings.Contains(privateKey, "BEGIN") {
 		errors = append(errors, "TICKET_JWT_PRIVATE_KEY_PEM is not a PEM key")
 	}
-	publicKey := require("TICKET_JWT_PUBLIC_KEY_PEM")
+	publicKey := strings.TrimSpace(getenv("TICKET_JWT_PUBLIC_KEY_PEM"))
+	publicKeyFile := strings.TrimSpace(getenv("TICKET_JWT_PUBLIC_KEY_FILE"))
+	if publicKey == "" && publicKeyFile == "" {
+		errors = append(errors, "TICKET_JWT_PUBLIC_KEY_PEM or TICKET_JWT_PUBLIC_KEY_FILE must be configured")
+	}
 	if publicKey != "" && !strings.Contains(publicKey, "BEGIN") {
 		errors = append(errors, "TICKET_JWT_PUBLIC_KEY_PEM is not a PEM key")
 	}

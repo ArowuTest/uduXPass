@@ -780,7 +780,7 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 // scanner verifies with public key only — cannot forge tickets.
 func (s *PaymentService) signTicketJWT(ticketID, eventID uuid.UUID, serialNumber string, orderLineID uuid.UUID) (string, error) {
 	if s.ticketSigner == nil {
-		return "", fmt.Errorf("ticket JWT signer not configured — set TICKET_JWT_PRIVATE_KEY_PEM")
+		return "", fmt.Errorf("ticket JWT signer not configured — set TICKET_JWT_PRIVATE_KEY_PEM or TICKET_JWT_PRIVATE_KEY_FILE")
 	}
 	return s.ticketSigner.Sign(ticketID, eventID, serialNumber, orderLineID)
 }
