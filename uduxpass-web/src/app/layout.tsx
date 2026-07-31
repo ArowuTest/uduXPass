@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { headers } from "next/headers";
 import { Toaster } from "sonner";
+import CsrfBridge from "@/components/security/CsrfBridge";
 import "@/styles/globals.css";
 
 const inter = Inter({
@@ -51,6 +52,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         />
       </head>
       <body className={`${inter.variable} bg-[var(--color-bg-primary)] text-[var(--color-text-primary)] antialiased`}>
+        <CsrfBridge />
         {children}
         <Toaster
           richColors
