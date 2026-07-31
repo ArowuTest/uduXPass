@@ -12,6 +12,12 @@ BEGIN
 END;
 $$;
 
+-- Remove mutation rights inherited through PUBLIC. The production application
+-- must also use a non-owner runtime role with explicit least-privilege grants;
+-- table owners and superusers can alter or disable triggers by design.
+REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.admin_activity_log FROM PUBLIC;
+REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.scanner_audit_log FROM PUBLIC;
+
 DROP TRIGGER IF EXISTS admin_activity_log_reject_update_delete ON public.admin_activity_log;
 CREATE TRIGGER admin_activity_log_reject_update_delete
 BEFORE UPDATE OR DELETE ON public.admin_activity_log
