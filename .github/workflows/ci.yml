@@ -110,6 +110,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Production dependency audit
+        run: npm audit --omit=dev --audit-level=high
+
       - name: TypeScript check
         run: npx tsc --noEmit
 
@@ -132,11 +135,11 @@ jobs:
       - name: Generate test ticket signing key
         working-directory: backend
         run: |
-          {
-            echo 'TICKET_JWT_PRIVATE_KEY_PEM<<EOF'
-            openssl genrsa 2048
-            echo EOF
-          } >> "$GITHUB_ENV"
+          key_file="$RUNNER_TEMP/uduxpass-frontend-ticket-key.pem"
+          umask 077
+          openssl genrsa -out "$key_file" 2048
+          chmod 600 "$key_file"
+          echo "TICKET_JWT_PRIVATE_KEY_FILE=$key_file" >> "$GITHUB_ENV"
 
       - name: Start isolated backend for browser E2E
         working-directory: backend
@@ -212,6 +215,10 @@ jobs:
         working-directory: backend
         run: cat /tmp/uduxpass-backend.log || true
 
+      - name: Remove test signing key
+        if: always()
+        run: rm -f "$TICKET_JWT_PRIVATE_KEY_FILE"
+
   scanner:
     name: Scanner PWA (Vite)
     runs-on: ubuntu-latest
@@ -229,6 +236,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Production dependency audit
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Unit tests
         run: npm test
@@ -306,11 +316,11 @@ jobs:
 
       - name: Generate test ticket signing key
         run: |
-          {
-            echo 'TICKET_JWT_PRIVATE_KEY_PEM<<EOF'
-            openssl genrsa 2048
-            echo EOF
-          } >> "$GITHUB_ENV"
+          key_file="$RUNNER_TEMP/uduxpass-e2e-ticket-key.pem"
+          umask 077
+          openssl genrsa -out "$key_file" 2048
+          chmod 600 "$key_file"
+          echo "TICKET_JWT_PRIVATE_KEY_FILE=$key_file" >> "$GITHUB_ENV"
 
       - name: Start backend (seeded)
         env:
@@ -339,6 +349,10 @@ jobs:
       - name: Backend log on failure
         if: failure()
         run: cat /tmp/e2e-backend.log
+
+      - name: Remove test signing key
+        if: always()
+        run: rm -f "$TICKET_JWT_PRIVATE_KEY_FILE"
 
   docker:
     name: Docker build
