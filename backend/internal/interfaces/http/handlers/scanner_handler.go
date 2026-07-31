@@ -432,10 +432,10 @@ func (h *ScannerHandler) GetCurrentSession(c *gin.Context) {
 	})
 }
 
-// GetEventManifest returns the offline-validation manifest for an assigned event:
-// the RSA public key (so the device can verify ticket QR JWT signatures offline) and a
-// lightweight list of the event's tickets with their current status. The scanner
-// pre-downloads this when a session starts so it can validate tickets if the network drops.
+// GetEventManifest returns one bounded page of an assigned event's offline
+// validation manifest. The PWA stages pages in IndexedDB and activates the new
+// snapshot only after every page is present, avoiding one unbounded response and
+// preserving the previous complete cache if a download fails midway.
 func (h *ScannerHandler) GetEventManifest(c *gin.Context) {
 	scannerID, exists := c.Get("scanner_id")
 	if !exists {
@@ -449,15 +449,14 @@ func (h *ScannerHandler) GetEventManifest(c *gin.Context) {
 		return
 	}
 
-	// Authorization: the scanner must be assigned to this event.
 	assigned, err := h.repoManager.ScannerUsers().GetAssignedEvents(c.Request.Context(), scannerID.(uuid.UUID))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to check event assignment"})
 		return
 	}
 	isAssigned := false
-	for _, e := range assigned {
-		if e.EventID == eventID {
+	for _, event := range assigned {
+		if event.EventID == eventID {
 			isAssigned = true
 			break
 		}
@@ -467,41 +466,49 @@ func (h *ScannerHandler) GetEventManifest(c *gin.Context) {
 		return
 	}
 
+	page, pageErr := strconv.Atoi(c.DefaultQuery("page", "1"))
+	limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "2000"))
+	if pageErr != nil || page < 1 || limitErr != nil || limit < 1 || limit > 5000 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"message": "page must be at least 1 and limit must be between 1 and 5000",
+		})
+		return
+	}
+
 	type manifestTicket struct {
 		TicketID     string `json:"ticket_id"`
 		SerialNumber string `json:"serial_number"`
 		Status       string `json:"status"`
 	}
-	tickets := make([]manifestTicket, 0)
-	const pageSize = 500
-	for page := 1; ; page++ {
-		filter := repositories.TicketFilter{}
-		filter.Page = page
-		filter.Limit = pageSize
-		list, _, ferr := h.repoManager.Tickets().GetByEvent(c.Request.Context(), eventID, filter)
-		if ferr != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to load tickets"})
-			return
-		}
-		for _, t := range list {
-			tickets = append(tickets, manifestTicket{
-				TicketID:     t.ID.String(),
-				SerialNumber: t.SerialNumber,
-				Status:       string(t.Status),
-			})
-		}
-		if len(list) < pageSize {
-			break
-		}
+	filter := repositories.TicketFilter{BaseFilter: repositories.BaseFilter{Page: page, Limit: limit}}
+	list, pagination, err := h.repoManager.Tickets().GetByEvent(c.Request.Context(), eventID, filter)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to load tickets"})
+		return
+	}
+	if pagination == nil {
+		pagination = repositories.NewPaginationResult(page, limit, len(list))
+	}
+	tickets := make([]manifestTicket, 0, len(list))
+	for _, ticket := range list {
+		tickets = append(tickets, manifestTicket{
+			TicketID:     ticket.ID.String(),
+			SerialNumber: ticket.SerialNumber,
+			Status:       string(ticket.Status),
+		})
 	}
 
-	// Public key actually in use (derived from the configured signer); fall back to the
-	// env var for setups that provide the public key directly.
 	publicKey := h.scannerService.TicketPublicKeyPEM()
 	if publicKey == "" {
 		publicKey = os.Getenv("TICKET_JWT_PUBLIC_KEY_PEM")
 	}
+	if strings.TrimSpace(publicKey) == "" {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "Offline ticket verification is not configured"})
+		return
+	}
 
+	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
@@ -509,6 +516,11 @@ func (h *ScannerHandler) GetEventManifest(c *gin.Context) {
 			"public_key_pem": publicKey,
 			"tickets":        tickets,
 			"generated_at":   time.Now().UTC(),
+			"page":           pagination.Page,
+			"limit":          pagination.Limit,
+			"total":          pagination.Total,
+			"total_pages":    pagination.TotalPages,
+			"has_next":       pagination.HasNext,
 		},
 	})
 }
@@ -536,6 +548,10 @@ func (h *ScannerHandler) ValidateBatch(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request format", "error": err.Error()})
 		return
 	}
+	if len(req.Validations) == 0 || len(req.Validations) > 200 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "validations must contain between 1 and 200 items"})
+		return
+	}
 
 	// Offline validations attach to the scanner's current session for the audit FK.
 	session, err := h.repoManager.ScannerUsers().GetActiveSession(c.Request.Context(), scannerID.(uuid.UUID))
@@ -552,6 +568,10 @@ func (h *ScannerHandler) ValidateBatch(c *gin.Context) {
 	}
 	results := make([]itemResult, 0, len(req.Validations))
 	for _, item := range req.Validations {
+		if len(item.ClientValidationID) > 128 || len(item.TicketCode) > 8192 || (item.Notes != nil && len(*item.Notes) > 500) {
+			results = append(results, itemResult{item.ClientValidationID, false, false, "validation item exceeds permitted size"})
+			continue
+		}
 		eventID, perr := uuid.Parse(item.EventID)
 		if perr != nil {
 			results = append(results, itemResult{item.ClientValidationID, false, false, "invalid event id"})
