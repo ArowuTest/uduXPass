@@ -13,7 +13,10 @@ import (
 	"time"
 )
 
-const defaultTimeout = 10 * time.Second
+const (
+	defaultTimeout       = 10 * time.Second
+	defaultTermiiBaseURL = "https://api.ng.termii.com"
+)
 
 // TermiiConfig contains the server-side credentials and routing details for
 // Termii's Messaging API. OTPs always use the transactional DND channel.
@@ -24,8 +27,8 @@ type TermiiConfig struct {
 	Timeout  time.Duration
 }
 
-// TermiiSender implements auth.SMSSender without importing the auth package.
-// The interface is satisfied structurally by Send(context.Context, string, string).
+// TermiiSender is one Sender adapter. Authentication knows only the Sender
+// contract and can be switched to another registered provider with SMS_PROVIDER.
 type TermiiSender struct {
 	endpoint string
 	apiKey   string
@@ -46,6 +49,20 @@ type sendResponse struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`
 	MessageID string `json:"message_id_str"`
+}
+
+func init() {
+	RegisterProvider("termii", func(getenv EnvGetter) (Sender, error) {
+		baseURL := strings.TrimSpace(getenv("TERMII_BASE_URL"))
+		if baseURL == "" {
+			baseURL = defaultTermiiBaseURL
+		}
+		return NewTermiiSender(TermiiConfig{
+			BaseURL:  baseURL,
+			APIKey:   getenv("TERMII_API_KEY"),
+			SenderID: getenv("TERMII_SENDER_ID"),
+		})
+	})
 }
 
 // NewTermiiSender validates configuration up front so production cannot start
