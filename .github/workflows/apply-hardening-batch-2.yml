@@ -32,6 +32,11 @@ jobs:
               s = s.replace(late, '\tif isProduction && !strings.EqualFold(strings.TrimSpace(getenv("PAYSTACK_MODE")), "live") {', 1)
               s = s.replace(early_marker, '\tenvironment := strings.ToLower(strings.TrimSpace(getenv("ENV")))\n\tisProduction := environment == "production"\n\tpaystackSecret := require("PAYSTACK_SECRET_KEY")\n', 1)
           p.write_text(s)
+
+          p = Path('backend/internal/interfaces/http/middleware/csrf.go')
+          s = p.read_text()
+          s = s.replace('_, hasRefreshCookie := c.Cookie(refreshCookie)', '_, cookieErr := c.Cookie(refreshCookie)\n\t\thasRefreshCookie := cookieErr == nil', 1)
+          p.write_text(s)
           PY
           gofmt -w backend/cmd backend/internal/interfaces/http/handlers backend/internal/interfaces/http/middleware backend/internal/interfaces/http/server
 
