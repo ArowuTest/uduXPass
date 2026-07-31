@@ -1,8 +1,8 @@
 name: Snapshot current hardening
 
 on:
-  push:
-    branches: [security-production-hardening-2026-07-31]
+  pull_request:
+    branches: [main]
     paths:
       - .github/workflows/snapshot-current-hardening.yml
 
