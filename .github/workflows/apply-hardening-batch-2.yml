@@ -1,8 +1,8 @@
 name: Apply platform hardening batch 2
 
 on:
-  push:
-    branches: [security-production-hardening-2026-07-31]
+  pull_request:
+    branches: [main]
     paths:
       - scripts/hardening/batch2_platform.py
       - .github/workflows/apply-hardening-batch-2.yml
