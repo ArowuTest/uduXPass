@@ -1,3 +1,4 @@
+# Re-run after validating the HttpOnly checkout session bridge.
 name: Apply refresh and CSP hardening
 
 on:
