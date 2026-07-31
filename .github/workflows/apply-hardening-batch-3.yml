@@ -40,7 +40,9 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           p = Path('backend/cmd/main.go')
-          s = p.read_text().replace('\t"path/filepath"\n', '')
+          s = p.read_text()
+          for unused in ('\t"path/filepath"\n', '\t"sort"\n'):
+              s = s.replace(unused, '')
           p.write_text(s)
           PY
           gofmt -w backend/cmd backend/pkg/ticketjwt backend/internal/interfaces/http/server backend/internal/usecases/payments
