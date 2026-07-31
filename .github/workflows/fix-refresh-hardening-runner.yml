@@ -25,52 +25,61 @@ jobs:
           path = Path('.github/workflows/apply-refresh-csp-hardening.yml')
           source = path.read_text()
 
-          old = '''            --exclude=uduxpass-web/src/app/layout.tsx
-          )'''
-          new = '''            --exclude=uduxpass-web/src/app/layout.tsx
-            --exclude=uduxpass-web/src/proxy.ts
-          )'''
-          if old not in source:
-              raise SystemExit('proxy exclusion anchor missing')
-          source = source.replace(old, new, 1)
+          anchor = '            --exclude=uduxpass-web/src/app/layout.tsx\n'
+          if anchor not in source:
+              raise SystemExit('layout exclusion line missing')
+          source = source.replace(
+              anchor,
+              anchor + '            --exclude=uduxpass-web/src/proxy.ts\n',
+              1,
+          )
 
-          old = '''          test_path.write_text(test_source)
-          PY'''
-          new = '''          test_path.write_text(test_source)
+          cleanup_anchor = '          test_path.write_text(test_source)\n          PY\n'
+          if cleanup_anchor not in source:
+              raise SystemExit('post-patch cleanup anchor missing')
+          source = source.replace(
+              cleanup_anchor,
+              '''          test_path.write_text(test_source)
 
           admin_users_path = Path("uduxpass-web/src/app/admin/users/page.tsx")
           admin_users_source = admin_users_path.read_text()
-          admin_users_source = admin_users_source.replace(
+          admin_users_path.write_text(admin_users_source.replace(
               '/* eslint-disable @typescript-eslint/no-explicit-any */\\n', '', 1
+          ))
+          PY
+''',
+              1,
           )
-          admin_users_path.write_text(admin_users_source)
-          PY'''
-          if old not in source:
-              raise SystemExit('post-patch cleanup anchor missing')
-          source = source.replace(old, new, 1)
 
-          old = '''          rm -f scripts/hardening/refresh-csp-hardening.patch.gz.b64
+          commit_anchor = '''          rm -f scripts/hardening/refresh-csp-hardening.patch.gz.b64
           git config user.name "uduxpass-hardening-bot"
           git config user.email "actions@users.noreply.github.com"
           git add backend uduxpass-web
           git add -u scripts/hardening/refresh-csp-hardening.patch.gz.b64
-          git commit -m "Add stateful refresh rotation and nonce-safe browser sessions"'''
-          new = '''          rm -f scripts/hardening/refresh-csp-hardening.patch.gz.b64
+          git commit -m "Add stateful refresh rotation and nonce-safe browser sessions"
+'''
+          if commit_anchor not in source:
+              raise SystemExit('commit cleanup anchor missing')
+          source = source.replace(
+              commit_anchor,
+              '''          rm -f scripts/hardening/refresh-csp-hardening.patch.gz.b64
           rm -f .github/workflows/apply-refresh-csp-hardening.yml
           git config user.name "uduxpass-hardening-bot"
           git config user.email "actions@users.noreply.github.com"
           git add backend uduxpass-web uduxpass-scanner-app .github/workflows/ci.yml
           git add -u scripts/hardening/refresh-csp-hardening.patch.gz.b64 .github/workflows/apply-refresh-csp-hardening.yml
-          git commit -m "Add stateful refresh rotation and nonce-safe browser sessions"'''
-          if old not in source:
-              raise SystemExit('commit cleanup anchor missing')
-          path.write_text(source.replace(old, new, 1))
+          git commit -m "Add stateful refresh rotation and nonce-safe browser sessions"
+''',
+              1,
+          )
+          path.write_text(source)
           PY
           git diff --check
           git config user.name "uduxpass-hardening-bot"
           git config user.email "actions@users.noreply.github.com"
           rm -f .github/workflows/fix-refresh-hardening-runner.yml
+          rm -f .github/workflows/fix-refresh-hardening-runner-v2.yml
           git add .github/workflows/apply-refresh-csp-hardening.yml
-          git add -u .github/workflows/fix-refresh-hardening-runner.yml
+          git add -u .github/workflows/fix-refresh-hardening-runner.yml .github/workflows/fix-refresh-hardening-runner-v2.yml
           git commit -m "Fix final hardening validation runner"
           git push origin HEAD:security-production-hardening-2026-07-31
