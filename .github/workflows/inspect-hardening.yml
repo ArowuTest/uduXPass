@@ -14,31 +14,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Architecture inventory
+      - name: Create source snapshot
         run: |
-          echo '=== MIGRATIONS ==='
-          find backend/migrations -maxdepth 1 -type f -printf '%f\n' | sort
-          echo '=== DATABASE MANAGER ==='
-          grep -R -n -E 'type DatabaseManager|func \(.*DatabaseManager' backend/internal/infrastructure/database | head -200 || true
-          echo '=== TICKET KEY LOADER ==='
-          grep -R -n -E 'LoadSignerFromEnv|TICKET_JWT_PRIVATE_KEY_PEM' backend/pkg backend/internal | head -100 || true
-          echo '=== AUTH CONSTRUCTORS ==='
-          grep -R -n -E 'New(AuthService|AdminAuthService|ScannerAuthService)' backend/internal | head -100 || true
-      - uses: actions/setup-node@v4
+          tar \
+            --exclude=.git \
+            --exclude='**/node_modules' \
+            --exclude='**/.next' \
+            --exclude='**/dist' \
+            --exclude='**/build' \
+            -czf /tmp/uduxpass-hardening-source.tgz .
+      - name: Upload source snapshot
+        uses: actions/upload-artifact@v4
         with:
-          node-version: '22'
-      - name: Package versions and audits
-        run: |
-          echo '=== LATEST PACKAGE VERSIONS ==='
-          npm view next version
-          npm view axios version
-          npm view express@4 version --json
-          npm view streamdown version
-          echo '=== WEB AUDIT ==='
-          cd uduxpass-web
-          npm ci
-          npm audit --omit=dev --json || true
-          cd ../uduxpass-scanner-app
-          echo '=== SCANNER AUDIT ==='
-          npm ci
-          npm audit --omit=dev --json || true
+          name: uduxpass-hardening-source
+          path: /tmp/uduxpass-hardening-source.tgz
+          if-no-files-found: error
+          retention-days: 1
