@@ -11,6 +11,7 @@ import (
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	organizerusecase "github.com/uduxpass/backend/internal/usecases/organizer"
+	"github.com/uduxpass/backend/internal/usecases/sessions"
 )
 
 // OrganizerHandler serves the organizer self-service portal. Every handler either
@@ -26,6 +27,7 @@ type OrganizerHandler struct {
 	orderRepo         repositories.OrderRepository
 	analyticsRepo     repositories.AnalyticsRepository
 	cfg               *appconfig.Service // admin-managed organizer_auto_publish (nil-safe)
+	refreshSessions   *sessions.Store
 }
 
 // NewOrganizerHandler creates the organizer portal handler.
@@ -38,6 +40,7 @@ func NewOrganizerHandler(
 	orderRepo repositories.OrderRepository,
 	analyticsRepo repositories.AnalyticsRepository,
 	cfg *appconfig.Service,
+	refreshSessions *sessions.Store,
 ) *OrganizerHandler {
 	return &OrganizerHandler{
 		authService:       authService,
@@ -48,6 +51,7 @@ func NewOrganizerHandler(
 		orderRepo:         orderRepo,
 		analyticsRepo:     analyticsRepo,
 		cfg:               cfg,
+		refreshSessions:   refreshSessions,
 	}
 }
 
@@ -86,6 +90,10 @@ func (h *OrganizerHandler) Login(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid email or password"})
 		return
 	}
+	if err := h.refreshSessions.Issue(c.Request.Context(), sessions.PrincipalOrganizer, resp.Organizer.ID, resp.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create session"})
+		return
+	}
 	SetOrganizerRefreshTokenCookie(c, resp.RefreshToken)
 	if ShouldSuppressPortalRefreshTokenBody(c) {
 		resp.RefreshToken = ""
@@ -110,6 +118,11 @@ func (h *OrganizerHandler) RefreshToken(c *gin.Context) {
 	if err != nil {
 		ClearOrganizerRefreshTokenCookie(c)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired refresh token"})
+		return
+	}
+	if err := h.refreshSessions.Rotate(c.Request.Context(), sessions.PrincipalOrganizer, resp.Organizer.ID, refreshToken, resp.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		ClearOrganizerRefreshTokenCookie(c)
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or reused refresh token"})
 		return
 	}
 	SetOrganizerRefreshTokenCookie(c, resp.RefreshToken)
@@ -137,7 +150,12 @@ func (h *OrganizerHandler) ChangePassword(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "message": "password changed"})
+	if err := h.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalOrganizer, organizerUserID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "password changed but sessions could not be revoked"})
+		return
+	}
+	ClearOrganizerRefreshTokenCookie(c)
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "password changed; please sign in again"})
 }
 
 // GetProfile returns the caller's organizer_user + parent Organizer (brand) record.

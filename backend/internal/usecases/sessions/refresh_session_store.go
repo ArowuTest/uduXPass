@@ -1,0 +1,168 @@
+package sessions
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const (
+	PrincipalUser      = "user"
+	PrincipalAdmin     = "admin"
+	PrincipalOrganizer = "organizer"
+	PrincipalScanner   = "scanner"
+)
+
+var (
+	ErrInvalidRefreshSession = errors.New("invalid refresh session")
+	ErrRefreshTokenReuse     = errors.New("refresh token reuse detected")
+)
+
+// Store persists only SHA-256 token fingerprints. Raw refresh tokens never enter
+// the database, logs, or audit payloads.
+type Store struct {
+	db  *sql.DB
+	ttl time.Duration
+}
+
+func NewStore(db *sql.DB, ttl time.Duration) *Store {
+	return &Store{db: db, ttl: ttl}
+}
+
+func validPrincipalType(value string) bool {
+	switch value {
+	case PrincipalUser, PrincipalAdmin, PrincipalOrganizer, PrincipalScanner:
+		return true
+	default:
+		return false
+	}
+}
+
+func TokenHash(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Store) Issue(ctx context.Context, principalType string, principalID uuid.UUID, rawToken, ipAddress, userAgent string) error {
+	if s == nil || s.db == nil || !validPrincipalType(principalType) || rawToken == "" || principalID == uuid.Nil {
+		return ErrInvalidRefreshSession
+	}
+	_, err := s.db.ExecContext(ctx, `
+        INSERT INTO refresh_sessions
+            (id, family_id, principal_type, principal_id, token_hash, expires_at, ip_address, user_agent)
+        VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,'')::inet,NULLIF($8,''))`,
+		uuid.New(), uuid.New(), principalType, principalID, TokenHash(rawToken), time.Now().UTC().Add(s.ttl), ipAddress, userAgent,
+	)
+	if err != nil {
+		return fmt.Errorf("issue refresh session: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) Rotate(ctx context.Context, principalType string, principalID uuid.UUID, oldRawToken, newRawToken, ipAddress, userAgent string) error {
+	if s == nil || s.db == nil || !validPrincipalType(principalType) || oldRawToken == "" || newRawToken == "" || principalID == uuid.Nil {
+		return ErrInvalidRefreshSession
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return fmt.Errorf("begin refresh rotation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var familyID uuid.UUID
+	var storedType string
+	var storedID uuid.UUID
+	var expiresAt time.Time
+	var usedAt, revokedAt sql.NullTime
+	err = tx.QueryRowContext(ctx, `
+        SELECT family_id, principal_type, principal_id, expires_at, used_at, revoked_at
+        FROM refresh_sessions WHERE token_hash=$1 FOR UPDATE`, TokenHash(oldRawToken),
+	).Scan(&familyID, &storedType, &storedID, &expiresAt, &usedAt, &revokedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrInvalidRefreshSession
+	}
+	if err != nil {
+		return fmt.Errorf("load refresh session: %w", err)
+	}
+
+	now := time.Now().UTC()
+	if storedType != principalType || storedID != principalID {
+		if _, revokeErr := tx.ExecContext(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,$1) WHERE family_id=$2`, now, familyID); revokeErr != nil {
+			return fmt.Errorf("revoke mismatched refresh family: %w", revokeErr)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit mismatched refresh revocation: %w", err)
+		}
+		return ErrInvalidRefreshSession
+	}
+	if usedAt.Valid {
+		if _, err := tx.ExecContext(ctx, `
+            UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,$1), reuse_detected_at=COALESCE(reuse_detected_at,$1)
+            WHERE family_id=$2`, now, familyID); err != nil {
+			return fmt.Errorf("revoke replayed refresh family: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit refresh replay revocation: %w", err)
+		}
+		return ErrRefreshTokenReuse
+	}
+	if revokedAt.Valid || !expiresAt.After(now) {
+		if _, err := tx.ExecContext(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,$1) WHERE family_id=$2`, now, familyID); err != nil {
+			return fmt.Errorf("revoke expired refresh family: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit expired refresh revocation: %w", err)
+		}
+		return ErrInvalidRefreshSession
+	}
+
+	newHash := TokenHash(newRawToken)
+	if _, err := tx.ExecContext(ctx, `
+        UPDATE refresh_sessions SET used_at=$1, replaced_by_hash=$2 WHERE token_hash=$3`, now, newHash, TokenHash(oldRawToken)); err != nil {
+		return fmt.Errorf("consume refresh session: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+        INSERT INTO refresh_sessions
+            (id, family_id, principal_type, principal_id, token_hash, expires_at, ip_address, user_agent)
+        VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,'')::inet,NULLIF($8,''))`,
+		uuid.New(), familyID, principalType, principalID, newHash, now.Add(s.ttl), ipAddress, userAgent,
+	); err != nil {
+		return fmt.Errorf("insert rotated refresh session: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit refresh rotation: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) RevokeToken(ctx context.Context, rawToken string) error {
+	if s == nil || s.db == nil || rawToken == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+        UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,NOW())
+        WHERE family_id=(SELECT family_id FROM refresh_sessions WHERE token_hash=$1)`, TokenHash(rawToken))
+	if err != nil {
+		return fmt.Errorf("revoke refresh token family: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) RevokePrincipal(ctx context.Context, principalType string, principalID uuid.UUID) error {
+	if s == nil || s.db == nil || principalID == uuid.Nil {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+        UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,NOW())
+        WHERE principal_type=$1 AND principal_id=$2 AND revoked_at IS NULL`, principalType, principalID)
+	if err != nil {
+		return fmt.Errorf("revoke principal refresh sessions: %w", err)
+	}
+	return nil
+}

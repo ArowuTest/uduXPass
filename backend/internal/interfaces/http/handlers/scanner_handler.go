@@ -12,20 +12,19 @@ import (
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/usecases/scanner"
+	"github.com/uduxpass/backend/internal/usecases/sessions"
 )
 
 // ScannerHandler handles scanner-related HTTP requests
 type ScannerHandler struct {
-	scannerService *scanner.ScannerAuthService
-	repoManager    repositories.RepositoryManager
+	scannerService  *scanner.ScannerAuthService
+	repoManager     repositories.RepositoryManager
+	refreshSessions *sessions.Store
 }
 
 // NewScannerHandler creates a new scanner handler
-func NewScannerHandler(scannerService *scanner.ScannerAuthService, repoManager repositories.RepositoryManager) *ScannerHandler {
-	return &ScannerHandler{
-		scannerService: scannerService,
-		repoManager:    repoManager,
-	}
+func NewScannerHandler(scannerService *scanner.ScannerAuthService, repoManager repositories.RepositoryManager, refreshSessions *sessions.Store) *ScannerHandler {
+	return &ScannerHandler{scannerService: scannerService, repoManager: repoManager, refreshSessions: refreshSessions}
 }
 
 // Login handles scanner authentication
@@ -60,6 +59,10 @@ func (h *ScannerHandler) Login(c *gin.Context) {
 		return
 	}
 
+	if err := h.refreshSessions.Issue(c.Request.Context(), sessions.PrincipalScanner, response.Scanner.ID, response.RefreshToken, clientIP, userAgent); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Could not create session"})
+		return
+	}
 	c.JSON(http.StatusOK, response)
 }
 
@@ -84,6 +87,14 @@ func (h *ScannerHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
+	if !response.Success || response.Scanner == nil {
+		c.JSON(http.StatusUnauthorized, response)
+		return
+	}
+	if err := h.refreshSessions.Rotate(c.Request.Context(), sessions.PrincipalScanner, response.Scanner.ID, refreshToken, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Invalid or reused refresh token"})
+		return
+	}
 	c.JSON(http.StatusOK, response)
 }
 
@@ -98,7 +109,12 @@ func (h *ScannerHandler) Logout(c *gin.Context) {
 		return
 	}
 
-	err := h.scannerService.Logout(c.Request.Context(), scannerID.(uuid.UUID))
+	parsedScannerID := scannerID.(uuid.UUID)
+	if err := h.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalScanner, parsedScannerID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Session revocation failed"})
+		return
+	}
+	err := h.scannerService.Logout(c.Request.Context(), parsedScannerID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,

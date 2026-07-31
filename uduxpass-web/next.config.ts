@@ -40,11 +40,13 @@ const nextConfig: NextConfig = {
 
   /* ── Rewrites — proxy /api/v1 to backend ─────────────────────────── */
   async rewrites() {
-    const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+    const apiOrigin = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080")
+      .replace(/\/(?:api\/)?v1\/?$/, "")
+      .replace(/\/$/, "");
     return [
       {
         source: "/api/v1/:path*",
-        destination: `${apiBase}/api/v1/:path*`,
+        destination: `${apiOrigin}/v1/:path*`,
       },
     ];
   },

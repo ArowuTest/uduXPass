@@ -17,6 +17,7 @@ import (
 	"github.com/uduxpass/backend/internal/domain/services"
 	"github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/internal/usecases/events"
+	"github.com/uduxpass/backend/internal/usecases/sessions"
 	"github.com/uduxpass/backend/pkg/ttlcache"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -47,7 +48,8 @@ type AdminHandlerExtended struct {
 	emailService      services.EmailService
 	// dashboardCache holds the last assembled dashboard payload for up to 15 seconds.
 	// This eliminates 3 DB round-trips on repeated admin dashboard loads.
-	dashboardCache *ttlcache.Cache
+	dashboardCache  *ttlcache.Cache
+	refreshSessions *sessions.Store
 }
 
 // NewAdminHandlerExtended creates a new extended admin handler.
@@ -67,6 +69,7 @@ func NewAdminHandlerExtended(
 	analyticsRepo repositories.AnalyticsRepository,
 	settingsRepo repositories.SystemSettingsRepository,
 	emailService services.EmailService,
+	refreshSessions *sessions.Store,
 ) *AdminHandlerExtended {
 	return &AdminHandlerExtended{
 		adminAuthService:  adminAuthService,
@@ -85,6 +88,7 @@ func NewAdminHandlerExtended(
 		settingsRepo:      settingsRepo,
 		emailService:      emailService,
 		dashboardCache:    ttlcache.New(15 * time.Second),
+		refreshSessions:   refreshSessions,
 	}
 }
 
@@ -109,6 +113,10 @@ func (h *AdminHandlerExtended) Login(c *gin.Context) {
 		return
 	}
 
+	if err := h.refreshSessions.Issue(c.Request.Context(), sessions.PrincipalAdmin, response.Admin.ID, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create session"})
+		return
+	}
 	SetAdminRefreshTokenCookie(c, response.RefreshToken)
 	if ShouldSuppressPortalRefreshTokenBody(c) {
 		response.RefreshToken = ""
@@ -142,6 +150,11 @@ func (h *AdminHandlerExtended) RefreshToken(c *gin.Context) {
 			"error":   "Token refresh failed",
 			"message": "invalid or expired refresh token",
 		})
+		return
+	}
+	if err := h.refreshSessions.Rotate(c.Request.Context(), sessions.PrincipalAdmin, response.Admin.ID, refreshToken, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		ClearAdminRefreshTokenCookie(c)
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or reused refresh token"})
 		return
 	}
 	SetAdminRefreshTokenCookie(c, response.RefreshToken)
@@ -1314,6 +1327,10 @@ func (h *AdminHandlerExtended) DeleteScannerUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid scanner user ID"})
 		return
 	}
+	if err := h.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalScanner, scannerID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to revoke scanner sessions"})
+		return
+	}
 	if err := h.scannerUserRepo.Delete(c.Request.Context(), scannerID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete scanner user"})
 		return
@@ -1352,6 +1369,10 @@ func (h *AdminHandlerExtended) ResetScannerUserPassword(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to reset password"})
 		return
 	}
+	if err := h.refreshSessions.RevokePrincipal(ctx, sessions.PrincipalScanner, scannerID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "password reset but sessions could not be revoked"})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Password reset successfully"})
 }
 
@@ -1379,6 +1400,10 @@ func (h *AdminHandlerExtended) UpdateScannerUserStatus(c *gin.Context) {
 	scanner.UpdatedAt = time.Now()
 	if err := h.scannerUserRepo.Update(ctx, scanner); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update scanner status"})
+		return
+	}
+	if err := h.refreshSessions.RevokePrincipal(ctx, sessions.PrincipalScanner, scannerID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "status updated but sessions could not be revoked"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": scanner})
@@ -1830,6 +1855,17 @@ func (h *AdminHandlerExtended) UpdateOrganizerStatus(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update organizer status"})
 		return
 	}
+	logins, listErr := h.organizerUserRepo.List(ctx, &orgID)
+	if listErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "status updated but organizer sessions could not be resolved"})
+		return
+	}
+	for _, login := range logins {
+		if err := h.refreshSessions.RevokePrincipal(ctx, sessions.PrincipalOrganizer, login.ID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "status updated but sessions could not be revoked"})
+			return
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": org})
 }
 
@@ -1865,6 +1901,10 @@ func (h *AdminHandlerExtended) ResetOrganizerPassword(c *gin.Context) {
 	ou.MustChangePassword = true
 	if err := h.organizerUserRepo.Update(ctx, ou); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset password"})
+		return
+	}
+	if err := h.refreshSessions.RevokePrincipal(ctx, sessions.PrincipalOrganizer, ou.ID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "password reset but sessions could not be revoked"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Password reset successfully"})

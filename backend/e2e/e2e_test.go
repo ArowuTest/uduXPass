@@ -246,6 +246,35 @@ func TestEmailSignupAndLogin(t *testing.T) {
 	}
 }
 
+// TestRefreshTokenReplayRevokesFamily proves one-time rotation and family-wide revocation.
+func TestRefreshTokenReplayRevokesFamily(t *testing.T) {
+	email := fmt.Sprintf("refresh-%d@e2e.test", time.Now().UnixNano())
+	st, body := req(t, "POST", "/v1/auth/register", "", map[string]string{"firstName": "Refresh", "lastName": "Replay", "email": email, "password": "E2eTest!2345"})
+	if st != http.StatusCreated {
+		t.Fatalf("register = %d (%v)", st, body)
+	}
+	oldToken, _ := body["refresh_token"].(string)
+	if oldToken == "" {
+		t.Fatalf("register returned no refresh token: %v", body)
+	}
+	st, first := req(t, "POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": oldToken})
+	if st != http.StatusOK {
+		t.Fatalf("first refresh = %d (%v)", st, first)
+	}
+	newToken, _ := dataMap(first)["refresh_token"].(string)
+	if newToken == "" {
+		t.Fatalf("first refresh returned no token: %v", first)
+	}
+	st, _ = req(t, "POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": oldToken})
+	if st != http.StatusUnauthorized {
+		t.Fatalf("replayed refresh = %d, want 401", st)
+	}
+	st, _ = req(t, "POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": newToken})
+	if st != http.StatusUnauthorized {
+		t.Fatalf("replacement after replay = %d, want 401", st)
+	}
+}
+
 // TestPhoneOTPSignup proves phone identity end-to-end through the test SMS adapter.
 func TestPhoneOTPSignup(t *testing.T) {
 	raw := fmt.Sprintf("080%08d", time.Now().UnixNano()%100000000)

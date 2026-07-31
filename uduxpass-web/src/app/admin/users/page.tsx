@@ -1,5 +1,4 @@
 "use client";
-/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Admin Users Page — ported from frontend/src/pages/admin/AdminUserManagementPage.tsx
  * All features: search/filter, table, CRUD dialogs (create/edit/view), export, status management

@@ -4,7 +4,7 @@
  * POST /v1/auth/refresh endpoint — never readable by JavaScript.
  *
  * Flow:
- *  1. Login  → backend sets refresh-token cookie (HttpOnly); returns access_token in JSON body
+ *  1. Login  → backend sets refresh-token cookie (HttpOnly); browser JSON exposes only access_token
  *  2. Requests → attach access_token from Zustand store as Bearer header
  *  3. 401   → auto-call POST /v1/auth/refresh (browser sends cookie automatically)
  *           → backend rotates cookie + returns new access_token

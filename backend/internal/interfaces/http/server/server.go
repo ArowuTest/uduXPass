@@ -12,7 +12,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -39,6 +38,7 @@ import (
 	organizerusecase "github.com/uduxpass/backend/internal/usecases/organizer"
 	paymentservice "github.com/uduxpass/backend/internal/usecases/payments"
 	"github.com/uduxpass/backend/internal/usecases/scanner"
+	"github.com/uduxpass/backend/internal/usecases/sessions"
 	"github.com/uduxpass/backend/internal/usecases/waitingroom"
 	"github.com/uduxpass/backend/pkg/jwt"
 	"github.com/uduxpass/backend/pkg/redisclient"
@@ -78,6 +78,7 @@ type Server struct {
 	compService          *comps.CompService
 	cfg                  *appconfig.Service
 	waitingRoom          *waitingroom.Service
+	refreshSessions      *sessions.Store
 
 	// Middleware
 	rbacMiddleware          *middleware.AdminAuthMiddleware
@@ -143,6 +144,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// All operational values (booking fee, hold time, OTP params, lockout, comp cap,
 	// etc.) are read from here — nothing operational is hardcoded.
 	cfg := appconfig.New(dbManager.SystemSettings(), 30*time.Second)
+	refreshSessions := sessions.NewStore(dbManager.GetDB().DB, envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour))
 
 	// Initialize delivery services. Authentication depends only on the
 	// sms.Sender contract; SMS_PROVIDER selects a registered adapter at composition
@@ -272,7 +274,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	)
 
 	// Initialize handlers
-	authHandler := handlers.NewAuthHandler(authService)
+	authHandler := handlers.NewAuthHandler(authService, refreshSessions)
 	adminHandler := handlers.NewAdminHandlerExtended(
 		adminAuthService,
 		eventService,
@@ -289,10 +291,12 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Analytics(),
 		dbManager.SystemSettings(),
 		emailService,
+		refreshSessions,
 	)
 	scannerHandler := handlers.NewScannerHandler(
 		scannerAuthService,
 		dbManager,
+		refreshSessions,
 	)
 	organizerHandler := handlers.NewOrganizerHandler(
 		organizerAuthService,
@@ -303,6 +307,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Orders(),
 		dbManager.Analytics(),
 		cfg,
+		refreshSessions,
 	)
 
 	// Complimentary ticket notifications use the same provider-neutral sender
@@ -356,6 +361,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		compService:             compService,
 		cfg:                     cfg,
 		waitingRoom:             waitingRoomSvc,
+		refreshSessions:         refreshSessions,
 		rbacMiddleware:          middleware.NewAdminAuthMiddleware(adminJWTService, dbManager.AdminUsers()),
 		organizerAuthMiddleware: middleware.NewOrganizerAuthMiddleware(organizerJWTService, dbManager.OrganizerUsers()),
 		authHandler:             authHandler,
@@ -449,7 +455,7 @@ func (s *Server) setupMiddleware() {
 		if allowOrigin != "" {
 			c.Writer.Header().Set("Access-Control-Allow-Origin", allowOrigin)
 			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token")
+			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token, X-CSRF-Token")
 			c.Writer.Header().Set("Access-Control-Max-Age", "43200") // 12 hours
 			if c.Request.Header.Get("Access-Control-Request-Private-Network") == "true" {
 				c.Writer.Header().Set("Access-Control-Allow-Private-Network", "true")
@@ -1210,30 +1216,13 @@ func (s *Server) handleGetEventTiers(c *gin.Context) {
 // GAP-1 fix: user-facing /auth/logout was missing — only admin and scanner had logout routes.
 // GAP-2 fix: clears the refresh_token cookie so the browser cannot reuse it.
 func (s *Server) handleUserLogout(c *gin.Context) {
-	// Expire the refresh-token cookie immediately. The deletion cookie MUST carry the
-	// same Secure/SameSite attributes the cookie was SET with (see setRefreshTokenCookie
-	// in auth_handler.go) — otherwise, in the cross-site Vercel→Render context the browser
-	// rejects the Set-Cookie and the cookie survives, so refresh keeps working and the
-	// user can't actually log out.
-	isHTTPS := c.GetHeader("X-Forwarded-Proto") == "https" || c.Request.TLS != nil
-	sameSite := http.SameSiteStrictMode
-	if isHTTPS {
-		if origin := c.GetHeader("Origin"); origin != "" {
-			if u, err := url.Parse(origin); err == nil && !strings.EqualFold(u.Host, c.Request.Host) {
-				sameSite = http.SameSiteNoneMode
-			}
+	if token, err := c.Cookie("refresh_token"); err == nil && token != "" {
+		if revokeErr := s.refreshSessions.RevokeToken(c.Request.Context(), token); revokeErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not revoke session"})
+			return
 		}
 	}
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     "refresh_token",
-		Value:    "",
-		Path:     "/v1/auth",
-		MaxAge:   -1, // expire immediately
-		HttpOnly: true,
-		Secure:   isHTTPS,
-		SameSite: sameSite,
-	})
-	handlers.ClearUserCSRFCookie(c)
+	handlers.ClearUserRefreshTokenCookie(c)
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "logged out"})
 }
 
@@ -1744,10 +1733,15 @@ func (s *Server) handleUpdatePassword(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update password"})
 		return
 	}
+	if err := s.refreshSessions.RevokePrincipal(ctx, sessions.PrincipalUser, userID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "password updated but sessions could not be revoked"})
+		return
+	}
+	handlers.ClearUserRefreshTokenCookie(c)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"message": "password updated successfully",
+		"message": "password updated; please sign in again",
 	})
 }
 
@@ -2431,7 +2425,12 @@ func (s *Server) handleAdminChangePassword(c *gin.Context) {
 		c.JSON(statusCode, gin.H{"error": "could not change password"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "message": "password changed successfully"})
+	if err := s.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalAdmin, adminID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "password changed but sessions could not be revoked"})
+		return
+	}
+	handlers.ClearAdminRefreshTokenCookie(c)
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "password changed; please sign in again"})
 }
 
 func (s *Server) handleGetOrderTickets(c *gin.Context) {

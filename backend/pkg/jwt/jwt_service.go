@@ -82,6 +82,7 @@ func (j *JWTService) GenerateAccessToken(userID uuid.UUID, role string) (string,
 		Type:       "access",
 		Identifier: userID.String(),
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        uuid.NewString(),
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(j.accessTokenTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			NotBefore: jwt.NewNumericDate(time.Now()),
@@ -103,6 +104,7 @@ func (j *JWTService) GenerateRefreshToken(userID uuid.UUID, role string) (string
 		Type:       "refresh",
 		Identifier: userID.String(),
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        uuid.NewString(),
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(j.refreshTokenTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			NotBefore: jwt.NewNumericDate(time.Now()),
