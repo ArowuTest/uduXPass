@@ -26,7 +26,7 @@ const (
 // token-handling code is identical across portals.
 type AuthResponse struct {
 	AccessToken  string                  `json:"access_token"`
-	RefreshToken string                  `json:"refresh_token"`
+	RefreshToken string                  `json:"refresh_token,omitempty"`
 	ExpiresIn    int64                   `json:"expires_in"`
 	Organizer    *entities.OrganizerUser `json:"organizer"`
 }

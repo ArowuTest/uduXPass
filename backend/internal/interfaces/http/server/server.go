@@ -646,6 +646,7 @@ func (s *Server) setupRoutes() {
 			organizerAuth := organizer.Group("/auth")
 			organizerAuth.Use(middleware.AuthRateLimit())
 			{
+				organizerAuth.POST("/logout", s.handleOrganizerPortalLogout)
 				organizerAuth.POST("/login", s.organizerHandler.Login)
 				organizerAuth.POST("/refresh", s.organizerHandler.RefreshToken)
 			}
@@ -684,6 +685,7 @@ func (s *Server) setupRoutes() {
 		{
 			// Admin authentication routes (no auth required)
 			adminAuth := admin.Group("/auth")
+			adminAuth.Use(middleware.AuthRateLimit())
 			{
 				adminAuth.POST("/login", s.adminHandler.Login)
 				adminAuth.POST("/refresh", s.adminHandler.RefreshToken)
@@ -694,7 +696,7 @@ func (s *Server) setupRoutes() {
 			adminAuthProtected.Use(s.adminAuthMiddleware())
 			{
 				adminAuthProtected.GET("/me", s.adminHandler.GetProfile)
-				adminAuthProtected.POST("/logout", s.adminHandler.Logout)
+				adminAuthProtected.POST("/logout", s.handleAdminPortalLogout)
 				adminAuthProtected.POST("/change-password", s.handleAdminChangePassword)
 				// TOTP 2FA enrollment endpoints
 				adminAuthProtected.POST("/2fa/enroll", s.handleAdminTOTPEnroll)

@@ -109,39 +109,46 @@ func (h *AdminHandlerExtended) Login(c *gin.Context) {
 		return
 	}
 
+	SetAdminRefreshTokenCookie(c, response.RefreshToken)
+	if ShouldSuppressPortalRefreshTokenBody(c) {
+		response.RefreshToken = ""
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    response,
 	})
 }
 
-// RefreshToken handles admin token refresh requests
+// RefreshToken handles admin token refresh requests. Browser clients use the
+// HttpOnly admin_refresh_token cookie; non-browser integrations may send JSON.
 func (h *AdminHandlerExtended) RefreshToken(c *gin.Context) {
-	var req struct {
-		RefreshToken string `json:"refresh_token" binding:"required"`
+	refreshToken := ReadAdminRefreshToken(c)
+	if refreshToken == "" {
+		var req struct {
+			RefreshToken string `json:"refresh_token"`
+		}
+		_ = c.ShouldBindJSON(&req)
+		refreshToken = req.RefreshToken
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Invalid request",
-			"message": "internal server error",
-		})
+	if refreshToken == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "refresh token required"})
 		return
 	}
-	refreshReq := &admin.RefreshTokenRequest{
-		RefreshToken: req.RefreshToken,
-	}
-	response, err := h.adminAuthService.RefreshToken(c.Request.Context(), refreshReq)
+
+	response, err := h.adminAuthService.RefreshToken(c.Request.Context(), &admin.RefreshTokenRequest{RefreshToken: refreshToken})
 	if err != nil {
+		ClearAdminRefreshTokenCookie(c)
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error":   "Token refresh failed",
-			"message": "internal server error",
+			"message": "invalid or expired refresh token",
 		})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data":    response,
-	})
+	SetAdminRefreshTokenCookie(c, response.RefreshToken)
+	if ShouldSuppressPortalRefreshTokenBody(c) {
+		response.RefreshToken = ""
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
 }
 
 // Event Management Methods

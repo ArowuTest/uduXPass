@@ -86,21 +86,35 @@ func (h *OrganizerHandler) Login(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid email or password"})
 		return
 	}
+	SetOrganizerRefreshTokenCookie(c, resp.RefreshToken)
+	if ShouldSuppressPortalRefreshTokenBody(c) {
+		resp.RefreshToken = ""
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
 }
 
 func (h *OrganizerHandler) RefreshToken(c *gin.Context) {
-	var req struct {
-		RefreshToken string `json:"refresh_token" binding:"required"`
+	refreshToken := ReadOrganizerRefreshToken(c)
+	if refreshToken == "" {
+		var req struct {
+			RefreshToken string `json:"refresh_token"`
+		}
+		_ = c.ShouldBindJSON(&req)
+		refreshToken = req.RefreshToken
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "refresh_token is required"})
+	if refreshToken == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "refresh token required"})
 		return
 	}
-	resp, err := h.authService.RefreshToken(c.Request.Context(), req.RefreshToken)
+	resp, err := h.authService.RefreshToken(c.Request.Context(), refreshToken)
 	if err != nil {
+		ClearOrganizerRefreshTokenCookie(c)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired refresh token"})
 		return
+	}
+	SetOrganizerRefreshTokenCookie(c, resp.RefreshToken)
+	if ShouldSuppressPortalRefreshTokenBody(c) {
+		resp.RefreshToken = ""
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
 }

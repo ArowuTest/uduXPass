@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import { useAuthStore } from "@/store/auth";
+import { organizerApi } from "@/api";
 import {
   LayoutDashboard, CalendarDays, ShoppingCart, User,
   LogOut, Menu, X, ChevronRight, Ticket,
@@ -26,46 +27,52 @@ export default function OrganizerLayout({ children }: { children: React.ReactNod
   // eslint-disable-next-line react-hooks/set-state-in-effect -- canonical hydration gate: flip once after mount
   useEffect(() => { setMounted(true); }, []);
 
-  const organizerToken = useAuthStore((s) => s.organizerToken);
+  const organizerToken = useAuthStore((state) => state.organizerToken);
+  const publicPortalPath = pathname === "/organizer/login";
+  const hidePortalChrome = pathname === "/organizer/change-password";
+  const [refreshReady, setRefreshReady] = useState(false);
+  const sessionReady = publicPortalPath || Boolean(organizerToken) || refreshReady;
 
   useEffect(() => {
-    if (organizerToken || typeof document === "undefined") return;
-    const match = document.cookie.match(/(?:^|;\s*)organizer_access_token=([^;]+)/);
-    if (match?.[1]) useAuthStore.getState().setOrganizerToken(match[1]);
-  }, [organizerToken]);
+    let cancelled = false;
+    if (publicPortalPath || organizerToken) {
+      return () => { cancelled = true; };
+    }
+    organizerApi.refreshToken()
+      .then((response) => {
+        if (cancelled) return;
+        const token = response.data?.data?.access_token;
+        if (!token) throw new Error("organizer refresh token missing");
+        useAuthStore.getState().setOrganizerToken(token);
+        setRefreshReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) router.replace(`/organizer/login?redirect=${encodeURIComponent(pathname)}`);
+      });
+    return () => { cancelled = true; };
+  }, [organizerToken, pathname, publicPortalPath, router]);
 
   const orgName = useMemo<string>(() => {
-    if (!mounted) return "Organizer";
-    if (typeof document !== "undefined") {
-      const named = document.cookie.match(/(?:^|;\s*)organizer_name=([^;]+)/)?.[1];
-      if (named) {
-        try { return decodeURIComponent(named); } catch { return named; }
-      }
-    }
-    return "Organizer";
+    if (!mounted || typeof document === "undefined") return "Organizer";
+    const named = document.cookie.match(/(?:^|;\s*)organizer_name=([^;]+)/)?.[1];
+    if (!named) return "Organizer";
+    try { return decodeURIComponent(named); } catch { return named; }
   }, [mounted]);
 
-  useEffect(() => {
-    if (pathname === "/organizer/login") return;
-    const cookieToken =
-      typeof document !== "undefined"
-        ? document.cookie.match(/(?:^|;\s*)organizer_access_token=([^;]+)/)?.[1]
-        : undefined;
-    if (!organizerToken && !cookieToken) {
-      router.push("/organizer/login");
-    }
-  }, [pathname, organizerToken, router]);
-
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try { await organizerApi.logout(); } catch { /* local logout still proceeds */ }
     useAuthStore.getState().clearOrganizer();
-    if (typeof window !== "undefined") {
-      document.cookie = "organizer_access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict; Secure";
-      document.cookie = "organizer_refresh_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict; Secure";
+    if (typeof document !== "undefined") {
+      document.cookie = "organizer_name=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict";
     }
-    router.push("/organizer/login");
+    router.replace("/organizer/login");
   };
 
-  if (pathname === "/organizer/login" || pathname === "/organizer/change-password") return <>{children}</>;
+  if (publicPortalPath) return <>{children}</>;
+  if (!sessionReady) {
+    return <div className="min-h-screen grid place-items-center bg-[#0a0a1a] text-[#94a3b8]">Verifying session…</div>;
+  }
+  if (hidePortalChrome) return <>{children}</>;
 
   return (
     <div className="flex h-screen overflow-hidden" style={{ background: "#0a0a1a", color: "#f1f5f9" }}>

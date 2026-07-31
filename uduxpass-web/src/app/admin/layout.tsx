@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import { useAuthStore } from "@/store/auth";
+import { adminApi } from "@/api";
 import {
   LayoutDashboard, CalendarDays, ShoppingCart, Users, Scan,
   CreditCard, Building, BarChart3, Settings, LogOut, Menu, X,
@@ -35,76 +36,51 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [mounted, setMounted] = useState(false);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- canonical hydration gate: flip once after mount
   useEffect(() => { setMounted(true); }, []);
-  // Reactively track the admin token from the store. The admin layout is SHARED
-  // between /admin/login and the authenticated pages, so it does NOT remount on a
-  // client-side navigation. Reading the token via a Zustand selector (instead of a
-  // one-time useState initializer) means the token the login page sets via
-  // setAdminToken() right before router.push("/admin/dashboard") is reflected here
-  // immediately — without this, the guard below saw a stale `null` after login and
-  // bounced straight back to /admin/login.
-  const adminToken = useAuthStore((s) => s.adminToken);
+  const adminToken = useAuthStore((state) => state.adminToken);
+  const [refreshReady, setRefreshReady] = useState(false);
+  const sessionReady = pathname === "/admin/login" || Boolean(adminToken) || refreshReady;
 
-  // Rehydrate the store from the admin_access_token cookie on direct navigation or
-  // a hard refresh, where the in-memory store starts empty but the cookie is present.
   useEffect(() => {
-    if (adminToken || typeof document === "undefined") return;
-    const match = document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/);
-    if (match?.[1]) useAuthStore.getState().setAdminToken(match[1]);
-  }, [adminToken]);
+    let cancelled = false;
+    if (pathname === "/admin/login" || adminToken) {
+      return () => { cancelled = true; };
+    }
+    adminApi.refresh()
+      .then((response) => {
+        if (cancelled) return;
+        const token = response.data?.data?.access_token;
+        if (!token) throw new Error("admin refresh token missing");
+        useAuthStore.getState().setAdminToken(token);
+        setRefreshReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) router.replace(`/admin/login?redirect=${encodeURIComponent(pathname)}`);
+      });
+    return () => { cancelled = true; };
+  }, [adminToken, pathname, router]);
 
-  // Admin display name. Prefer the friendly name persisted at login (the JWT carries no
-  // name/email claim, so decoding it would surface the UUID `sub`). Fall back to the JWT
-  // email if present, then "Admin" — never the raw UUID.
   const adminName = useMemo<string>(() => {
-    // Until mounted, return the SSR-safe default so server + first client render match.
-    if (!mounted) return "Admin";
-    if (typeof document !== "undefined") {
-      const named = document.cookie.match(/(?:^|;\s*)admin_name=([^;]+)/)?.[1];
-      if (named) {
-        try { return decodeURIComponent(named); } catch { return named; }
-      }
-    }
-    const token =
-      adminToken ??
-      (typeof document !== "undefined"
-        ? document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/)?.[1]
-        : undefined);
-    if (!token) return "Admin";
-    try {
-      const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-      // email only — never payload.sub (that's the UUID)
-      return payload.email || "Admin";
-    } catch {
-      return "Admin";
-    }
-  }, [adminToken, mounted]);
+    if (!mounted || typeof document === "undefined") return "Admin";
+    const named = document.cookie.match(/(?:^|;\s*)admin_name=([^;]+)/)?.[1];
+    if (!named) return "Admin";
+    try { return decodeURIComponent(named); } catch { return named; }
+  }, [mounted]);
 
-  // Guard: redirect to login only when there is genuinely no session — neither the
-  // reactive store token NOR the cookie (the cookie check covers the brief window on
-  // a fresh load before the rehydration effect above populates the store).
-  useEffect(() => {
-    if (pathname === "/admin/login") return;
-    const cookieToken =
-      typeof document !== "undefined"
-        ? document.cookie.match(/(?:^|;\s*)admin_access_token=([^;]+)/)?.[1]
-        : undefined;
-    if (!adminToken && !cookieToken) {
-      router.push("/admin/login");
-    }
-  }, [pathname, adminToken, router]);
-
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try { await adminApi.logout(); } catch { /* local logout still proceeds */ }
     useAuthStore.getState().clearAdmin();
-    if (typeof window !== "undefined") {
-      // Fix #8: no sessionStorage to clear
-      // Clear the admin_access_token cookie so the middleware stops granting access
-      document.cookie = "admin_access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict; Secure";
+    if (typeof document !== "undefined") {
+      document.cookie = "admin_name=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict";
     }
-    router.push("/admin/login");
+    router.replace("/admin/login");
   };
 
-  // Don't render sidebar on login page
+  // Don't render portal chrome on login; hold protected UI until the
+  // HttpOnly-cookie refresh has definitively succeeded or failed.
   if (pathname === "/admin/login") return <>{children}</>;
+  if (!sessionReady) {
+    return <div className="min-h-screen grid place-items-center bg-[#0a0a1a] text-[#94a3b8]">Verifying session…</div>;
+  }
 
   return (
     <div className="flex h-screen overflow-hidden" style={{ background: "var(--color-bg-primary, #0a0a1a)", color: "#f1f5f9" }}>

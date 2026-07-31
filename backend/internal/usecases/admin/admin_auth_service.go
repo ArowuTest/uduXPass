@@ -78,7 +78,7 @@ func (r *AdminLoginRequest) GetEmail() string {
 // AdminLoginResponse represents an admin login response
 type AdminLoginResponse struct {
 	AccessToken  string              `json:"access_token"`
-	RefreshToken string              `json:"refresh_token"`
+	RefreshToken string              `json:"refresh_token,omitempty"`
 	Admin        *entities.AdminUser `json:"admin"`
 	ExpiresIn    int64               `json:"expires_in"`
 	Permissions  []string            `json:"permissions"`

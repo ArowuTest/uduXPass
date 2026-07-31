@@ -48,13 +48,11 @@ export default function AdminLoginPage() {
     try {
       const res = await adminApi.login(email, password);
       useAuthStore.getState().setAdminToken(res.data.data.access_token);
-      // GAP-4: Write admin_access_token cookie so Edge Middleware can protect /admin/* routes
-      // server-side. HttpOnly=false intentionally — middleware.ts (Edge runtime) needs to read it.
-      const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
+      // Refresh credentials are set by the API as HttpOnly cookies. Only this
+      // non-sensitive display label is persisted in the web origin.
+      const maxAge = 24 * 60 * 60;
       const secure = location.protocol === 'https:' ? '; Secure' : '';
-      document.cookie = `admin_access_token=${res.data.data.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
-      // Persist a human-friendly display name (the JWT carries no name/email claim, so the
-      // sidebar would otherwise fall back to the UUID). Display-only, non-sensitive.
+      // Persist a human-friendly display name. Display-only, non-sensitive.
       const a = res.data.data.admin;
       const displayName = [a?.first_name, a?.last_name].filter(Boolean).join(" ").trim() || a?.email || "Admin";
       document.cookie = `admin_name=${encodeURIComponent(displayName)}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
@@ -79,13 +77,11 @@ export default function AdminLoginPage() {
     try {
       const res = await adminApi.login(email, password, totp);
       useAuthStore.getState().setAdminToken(res.data.data.access_token);
-      // GAP-4: Write admin_access_token cookie so Edge Middleware can protect /admin/* routes
-      // server-side. HttpOnly=false intentionally — middleware.ts (Edge runtime) needs to read it.
-      const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
+      // Refresh credentials are set by the API as HttpOnly cookies. Only this
+      // non-sensitive display label is persisted in the web origin.
+      const maxAge = 24 * 60 * 60;
       const secure = location.protocol === 'https:' ? '; Secure' : '';
-      document.cookie = `admin_access_token=${res.data.data.access_token}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
-      // Persist a human-friendly display name (the JWT carries no name/email claim, so the
-      // sidebar would otherwise fall back to the UUID). Display-only, non-sensitive.
+      // Persist a human-friendly display name. Display-only, non-sensitive.
       const a = res.data.data.admin;
       const displayName = [a?.first_name, a?.last_name].filter(Boolean).join(" ").trim() || a?.email || "Admin";
       document.cookie = `admin_name=${encodeURIComponent(displayName)}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;

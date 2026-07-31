@@ -39,13 +39,12 @@ export default function OrganizerLoginPage() {
     setLoading(true);
     try {
       const res = await organizerApi.login(email, password);
-      const { access_token, refresh_token, organizer } = res.data.data;
+      const { access_token, organizer } = res.data.data;
       useAuthStore.getState().setOrganizerToken(access_token);
-      // Mirrors the admin cookie pattern — Edge Middleware reads this to guard /organizer/*.
+      // The refresh token is a backend-managed HttpOnly cookie. Persist only a
+      // non-sensitive display label in the web origin.
       const maxAge = 24 * 60 * 60;
       const secure = location.protocol === "https:" ? "; Secure" : "";
-      document.cookie = `organizer_access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
-      document.cookie = `organizer_refresh_token=${refresh_token}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
       document.cookie = `organizer_name=${encodeURIComponent(organizer?.name || "Organizer")}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
       toast.success("Welcome!");
       if (organizer?.must_change_password) {
