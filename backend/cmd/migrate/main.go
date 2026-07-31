@@ -23,10 +23,10 @@ type Migration struct {
 
 func main() {
 	var (
-		dbURL       = flag.String("db-url", "", "Database URL (required)")
+		dbURL         = flag.String("db-url", "", "Database URL (required)")
 		migrationsDir = flag.String("migrations-dir", "./migrations", "Migrations directory")
-		action      = flag.String("action", "up", "Migration action: up, down, status")
-		steps       = flag.Int("steps", 0, "Number of migration steps (0 = all)")
+		action        = flag.String("action", "up", "Migration action: up, down, status")
+		steps         = flag.Int("steps", 0, "Number of migration steps (0 = all)")
 	)
 	flag.Parse()
 
@@ -83,7 +83,7 @@ func createMigrationsTable(db *sql.DB) error {
 			version VARCHAR(255) PRIMARY KEY,
 			applied_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 		)`
-	
+
 	_, err := db.Exec(query)
 	return err
 }
@@ -282,4 +282,3 @@ func showStatus(db *sql.DB, migrations []Migration) error {
 
 	return nil
 }
-

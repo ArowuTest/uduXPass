@@ -201,21 +201,39 @@ func GenerateKeyPair() (privateKeyPEM, publicKeyPEM string, err error) {
 	return string(privatePEM), string(publicPEM), nil
 }
 
-// LoadFromEnv loads signer/verifier from standard environment variables.
-// TICKET_JWT_PRIVATE_KEY_PEM — required for signing (payment service)
-// TICKET_JWT_PUBLIC_KEY_PEM  — required for verification (scanner service)
-func LoadSignerFromEnv() (*Signer, error) {
-	pem := os.Getenv("TICKET_JWT_PRIVATE_KEY_PEM")
-	if pem == "" {
-		return nil, errors.New("ticketjwt: TICKET_JWT_PRIVATE_KEY_PEM environment variable not set")
+// LoadFromEnv accepts either an inline PEM or a mounted secret file. File-based
+// keys are preferred in CI and production because process environments and step
+// diagnostics can expose multiline values.
+func loadPEMSecret(valueEnv, fileEnv string) (string, error) {
+	if value := strings.TrimSpace(os.Getenv(valueEnv)); value != "" {
+		return value, nil
 	}
-	return NewSignerFromPEM(pem)
+	path := strings.TrimSpace(os.Getenv(fileEnv))
+	if path == "" {
+		return "", fmt.Errorf("ticketjwt: configure %s or %s", valueEnv, fileEnv)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("ticketjwt: read %s: %w", fileEnv, err)
+	}
+	if len(contents) == 0 {
+		return "", fmt.Errorf("ticketjwt: %s points to an empty file", fileEnv)
+	}
+	return string(contents), nil
+}
+
+func LoadSignerFromEnv() (*Signer, error) {
+	pemStr, err := loadPEMSecret("TICKET_JWT_PRIVATE_KEY_PEM", "TICKET_JWT_PRIVATE_KEY_FILE")
+	if err != nil {
+		return nil, err
+	}
+	return NewSignerFromPEM(pemStr)
 }
 
 func LoadVerifierFromEnv() (*Verifier, error) {
-	pemStr := os.Getenv("TICKET_JWT_PUBLIC_KEY_PEM")
-	if pemStr == "" {
-		return nil, errors.New("ticketjwt: TICKET_JWT_PUBLIC_KEY_PEM environment variable not set")
+	pemStr, err := loadPEMSecret("TICKET_JWT_PUBLIC_KEY_PEM", "TICKET_JWT_PUBLIC_KEY_FILE")
+	if err != nil {
+		return nil, err
 	}
 	return NewVerifierFromPEM(pemStr)
 }

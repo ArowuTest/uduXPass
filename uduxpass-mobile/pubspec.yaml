@@ -40,7 +40,10 @@ dependencies:
   go_router: ^17.3.0
   cached_network_image: ^3.4.1
   qr_flutter: ^4.1.0
-  flutter_inappwebview: ^6.1.5
+  # 6.1.5 pulls an Android implementation that uses a ProGuard default removed
+  # by the current Flutter/Android Gradle toolchain. This official prerelease was
+  # validated by CI with analyze, unit tests and a real debug APK build.
+  flutter_inappwebview: ^6.2.0-beta.3
   google_fonts: ^8.1.0
   intl: ^0.20.3
   url_launcher: ^6.3.2
@@ -56,7 +59,7 @@ dev_dependencies:
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
   # activated in the `analysis_options.yaml` file located at the root of your
-  # package. See that file for information about deactivating specific lint
+  # package. See that file for information on deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.4
@@ -98,22 +101,4 @@ flutter:
   # For details regarding adding assets from package dependencies, see
   # https://flutter.dev/to/asset-from-package
 
-  # To add custom fonts to your application, add a fonts section here,
-  # in this "flutter" section. Each entry in this list should have a
-  # "family" key with the font family name, and a "fonts" key with a
-  # list giving the asset and other descriptors for the font. For
-  # example:
-  # fonts:
-  #   - family: Schyler
-  #     fonts:
-  #       - asset: fonts/Schyler-Regular.ttf
-  #       - asset: fonts/Schyler-Italic.ttf
-  #         style: italic
-  #   - family: Trajan Pro
-  #     fonts:
-  #       - asset: fonts/TrajanPro.ttf
-  #       - asset: fonts/TrajanPro_Bold.ttf
-  #         weight: 700
-  #
-  # For details regarding fonts from package dependencies,
-  # see https://flutter.dev/to/font-from-package
+  # To add custom fonts to your application, add a fonts section here.

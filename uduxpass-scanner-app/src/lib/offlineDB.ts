@@ -1,23 +1,21 @@
 /**
  * Offline Database (IndexedDB) for the uduXPass Scanner PWA.
  *
- * Holds everything needed to validate tickets with no network:
- *  - tickets:     the event manifest (one row per ticket, keyed by ticket_id) pre-downloaded
- *                 when a session starts, so offline scans can be checked against real data.
- *  - meta:        the event's RSA public key (to verify QR JWT signatures offline) + bookkeeping.
- *  - validations: a local audit log of every offline scan result (for history + sync).
- *  - sync_queue:  pending offline validations to push to the server when back online,
- *                 keyed by a device-generated client_validation_id for idempotent sync.
+ * Stores the active event manifest, a staging manifest used for paged refreshes,
+ * local validation audit, pending reconciliation queue and a durable conflict
+ * ledger for provisional admissions rejected by the authoritative server.
  */
 
 const DB_NAME = 'uduxpass-scanner-offline';
-const DB_VERSION = 2; // v2: tickets keyed by ticket_id + meta store (v1 was keyed by qr_code, never populated)
+const DB_VERSION = 4;
 
 const STORES = {
   TICKETS: 'tickets',
+  MANIFEST_STAGING: 'manifest_staging',
   META: 'meta',
   VALIDATIONS: 'validations',
   SYNC_QUEUE: 'sync_queue',
+  CONFLICTS: 'sync_conflicts',
 } as const;
 
 export type OfflineTicketStatus = 'active' | 'redeemed' | 'voided';
@@ -31,7 +29,7 @@ export interface OfflineTicket {
 }
 
 export interface OfflineValidation {
-  id: string; // == client_validation_id
+  id: string;
   ticket_id?: string;
   serial_number?: string;
   event_id: string;
@@ -40,16 +38,76 @@ export interface OfflineValidation {
   result: 'valid' | 'already_validated' | 'invalid';
   message: string;
   synced: boolean;
+  reconciled_at?: number;
+  server_valid?: boolean;
+  server_already_validated?: boolean;
+  server_message?: string;
 }
 
 export interface SyncQueueItem {
-  id: string; // client_validation_id (idempotency key)
+  id: string;
   ticket_code: string;
   event_id: string;
   session_id: string;
   validated_at: number;
   retry_count: number;
   created_at: number;
+}
+
+export interface SyncConflict {
+  id: string;
+  ticket_id?: string;
+  serial_number?: string;
+  event_id: string;
+  session_id: string;
+  validated_at: number;
+  reconciled_at: number;
+  local_result: OfflineValidation['result'];
+  server_valid: boolean;
+  server_already_validated: boolean;
+  server_message: string;
+  acknowledged: boolean;
+  acknowledged_at?: number;
+  operator_note?: string;
+}
+
+export interface ManifestMetadata {
+  eventId: string;
+  publicKeyPem: string;
+  manifestId: string;
+  totalTickets: number;
+  cachedAt: number;
+}
+
+type ManifestTicketInput = {
+  ticket_id: string;
+  serial_number: string;
+  status: string;
+};
+
+function createTicketStore(db: IDBDatabase, name: string): void {
+  const tickets = db.createObjectStore(name, { keyPath: 'ticket_id' });
+  tickets.createIndex('serial_number', 'serial_number', { unique: false });
+  tickets.createIndex('event_id', 'event_id', { unique: false });
+  tickets.createIndex('status', 'status', { unique: false });
+}
+
+function createValidationStore(db: IDBDatabase): void {
+  const validations = db.createObjectStore(STORES.VALIDATIONS, { keyPath: 'id' });
+  validations.createIndex('validated_at', 'validated_at', { unique: false });
+  validations.createIndex('event_id', 'event_id', { unique: false });
+}
+
+function createSyncQueueStore(db: IDBDatabase): void {
+  const sync = db.createObjectStore(STORES.SYNC_QUEUE, { keyPath: 'id' });
+  sync.createIndex('created_at', 'created_at', { unique: false });
+}
+
+function createConflictStore(db: IDBDatabase): void {
+  const conflicts = db.createObjectStore(STORES.CONFLICTS, { keyPath: 'id' });
+  conflicts.createIndex('reconciled_at', 'reconciled_at', { unique: false });
+  conflicts.createIndex('event_id', 'event_id', { unique: false });
+  conflicts.createIndex('acknowledged', 'acknowledged', { unique: false });
 }
 
 function openDB(): Promise<IDBDatabase> {
@@ -59,28 +117,25 @@ function openDB(): Promise<IDBDatabase> {
     request.onsuccess = () => resolve(request.result);
     request.onupgradeneeded = (event) => {
       const db = (event.target as IDBOpenDBRequest).result;
+      const oldVersion = event.oldVersion;
 
-      // v1 -> v2: the old tickets store was keyed by qr_code and was never populated.
-      // Drop and recreate keyed by ticket_id (the stable id extracted from the verified QR).
-      if (db.objectStoreNames.contains(STORES.TICKETS)) db.deleteObjectStore(STORES.TICKETS);
-      const tickets = db.createObjectStore(STORES.TICKETS, { keyPath: 'ticket_id' });
-      tickets.createIndex('serial_number', 'serial_number', { unique: false });
-      tickets.createIndex('event_id', 'event_id', { unique: false });
-      tickets.createIndex('status', 'status', { unique: false });
+      // v1 used an unusable qr_code key. v4 adds a separate staging store so a
+      // failed paged refresh can never destroy the last complete active manifest.
+      if (oldVersion < 2) {
+        if (db.objectStoreNames.contains(STORES.TICKETS)) db.deleteObjectStore(STORES.TICKETS);
+        if (db.objectStoreNames.contains(STORES.VALIDATIONS)) db.deleteObjectStore(STORES.VALIDATIONS);
+      }
 
+      if (!db.objectStoreNames.contains(STORES.TICKETS)) createTicketStore(db, STORES.TICKETS);
+      if (!db.objectStoreNames.contains(STORES.MANIFEST_STAGING)) {
+        createTicketStore(db, STORES.MANIFEST_STAGING);
+      }
       if (!db.objectStoreNames.contains(STORES.META)) {
         db.createObjectStore(STORES.META, { keyPath: 'key' });
       }
-
-      if (db.objectStoreNames.contains(STORES.VALIDATIONS)) db.deleteObjectStore(STORES.VALIDATIONS);
-      const validations = db.createObjectStore(STORES.VALIDATIONS, { keyPath: 'id' });
-      validations.createIndex('validated_at', 'validated_at', { unique: false });
-      validations.createIndex('event_id', 'event_id', { unique: false });
-
-      if (!db.objectStoreNames.contains(STORES.SYNC_QUEUE)) {
-        const sync = db.createObjectStore(STORES.SYNC_QUEUE, { keyPath: 'id' });
-        sync.createIndex('created_at', 'created_at', { unique: false });
-      }
+      if (!db.objectStoreNames.contains(STORES.VALIDATIONS)) createValidationStore(db);
+      if (!db.objectStoreNames.contains(STORES.SYNC_QUEUE)) createSyncQueueStore(db);
+      if (!db.objectStoreNames.contains(STORES.CONFLICTS)) createConflictStore(db);
     };
   });
 }
@@ -89,138 +144,277 @@ function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) 
   return openDB().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
-        const t = db.transaction([store], mode);
-        const req = fn(t.objectStore(store));
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+        const transaction = db.transaction([store], mode);
+        const request = fn(transaction.objectStore(store));
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
       }),
   );
 }
 
-// ── Manifest (tickets + public key) ────────────────────────────────────────────
+function toOfflineTicket(eventId: string, ticket: ManifestTicketInput, cachedAt: number): OfflineTicket {
+  return {
+    ticket_id: ticket.ticket_id,
+    serial_number: (ticket.serial_number || '').toUpperCase(),
+    event_id: eventId,
+    status: (ticket.status as OfflineTicketStatus) || 'active',
+    cached_at: cachedAt,
+  };
+}
+
+// ── Manifest ─────────────────────────────────────────────────────────────────
 
 /**
- * Cache the offline manifest for an event: stores the RSA public key and replaces the
- * cached ticket set for that event. Called when a session starts (while online).
+ * Clear only the staging area. The currently active manifest remains usable
+ * throughout a multi-page download and after any network/storage failure.
  */
-export async function cacheEventManifest(
+export async function beginEventManifestStage(): Promise<void> {
+  await tx(STORES.MANIFEST_STAGING, 'readwrite', (store) => store.clear());
+}
+
+/** Append one server page without retaining previous pages in JavaScript memory. */
+export async function appendEventManifestPage(
   eventId: string,
-  publicKeyPem: string,
-  tickets: Array<{ ticket_id: string; serial_number: string; status: string }>,
+  tickets: ManifestTicketInput[],
 ): Promise<void> {
+  if (tickets.length === 0) return;
   const db = await openDB();
   await new Promise<void>((resolve, reject) => {
-    const t = db.transaction([STORES.TICKETS, STORES.META], 'readwrite');
-    const tStore = t.objectStore(STORES.TICKETS);
-    const mStore = t.objectStore(STORES.META);
+    const transaction = db.transaction([STORES.MANIFEST_STAGING], 'readwrite');
+    const store = transaction.objectStore(STORES.MANIFEST_STAGING);
     const now = Date.now();
-    // Remove previously cached tickets for this event so stale rows don't linger,
-    // then insert the fresh manifest.
-    const cursorReq = tStore.index('event_id').openCursor(IDBKeyRange.only(eventId));
-    cursorReq.onsuccess = () => {
-      const cursor = cursorReq.result;
+    for (const ticket of tickets) store.put(toOfflineTicket(eventId, ticket, now));
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('manifest page transaction aborted'));
+  });
+}
+
+/**
+ * Atomically replace one event's active manifest after every page is present in
+ * staging. If this transaction fails, IndexedDB rolls it back and the previous
+ * active manifest remains available.
+ */
+export async function activateEventManifest(metadata: ManifestMetadata): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(
+      [STORES.TICKETS, STORES.MANIFEST_STAGING, STORES.META],
+      'readwrite',
+    );
+    const active = transaction.objectStore(STORES.TICKETS);
+    const staging = transaction.objectStore(STORES.MANIFEST_STAGING);
+    const meta = transaction.objectStore(STORES.META);
+
+    // Delete the previous manifest only for this event. Other assigned-event
+    // caches remain intact.
+    const deleteCursor = active.index('event_id').openCursor(IDBKeyRange.only(metadata.eventId));
+    deleteCursor.onerror = () => transaction.abort();
+    deleteCursor.onsuccess = () => {
+      const cursor = deleteCursor.result;
       if (cursor) {
         cursor.delete();
         cursor.continue();
-      } else {
-        for (const tk of tickets) {
-          tStore.put({
-            ticket_id: tk.ticket_id,
-            serial_number: (tk.serial_number || '').toUpperCase(),
-            event_id: eventId,
-            status: (tk.status as OfflineTicketStatus) || 'active',
-            cached_at: now,
-          } as OfflineTicket);
-        }
+        return;
       }
+
+      // Copy the complete staged snapshot into the active store without loading
+      // it into an array. Staging contains only the current download.
+      const copyCursor = staging.openCursor();
+      copyCursor.onerror = () => transaction.abort();
+      copyCursor.onsuccess = () => {
+        const staged = copyCursor.result;
+        if (staged) {
+          active.put(staged.value as OfflineTicket);
+          staged.continue();
+          return;
+        }
+        meta.put({ key: 'public_key', value: metadata.publicKeyPem });
+        meta.put({ key: 'manifest_event', value: metadata.eventId });
+        meta.put({ key: 'manifest_id', value: metadata.manifestId });
+        meta.put({ key: 'manifest_total_tickets', value: metadata.totalTickets });
+        meta.put({ key: 'manifest_cached_at', value: metadata.cachedAt });
+        staging.clear();
+      };
     };
-    mStore.put({ key: 'public_key', value: publicKeyPem });
-    mStore.put({ key: 'manifest_event', value: eventId });
-    mStore.put({ key: 'manifest_cached_at', value: now });
-    t.oncomplete = () => resolve();
-    t.onerror = () => reject(t.error);
+
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('manifest activation aborted'));
+  });
+}
+
+/** Backwards-compatible one-shot helper for small manifests and tests. */
+export async function cacheEventManifest(
+  eventId: string,
+  publicKeyPem: string,
+  tickets: ManifestTicketInput[],
+): Promise<void> {
+  await beginEventManifestStage();
+  await appendEventManifestPage(eventId, tickets);
+  await activateEventManifest({
+    eventId,
+    publicKeyPem,
+    manifestId: `${eventId}:${Date.now()}`,
+    totalTickets: tickets.length,
+    cachedAt: Date.now(),
+  });
+}
+
+export async function getManifestMetadata(): Promise<ManifestMetadata | null> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORES.META], 'readonly');
+    const store = transaction.objectStore(STORES.META);
+    const keys = ['manifest_event', 'public_key', 'manifest_id', 'manifest_total_tickets', 'manifest_cached_at'];
+    const values = new Map<string, unknown>();
+    let remaining = keys.length;
+    for (const key of keys) {
+      const request = store.get(key);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        values.set(key, request.result?.value);
+        remaining--;
+        if (remaining !== 0) return;
+        const eventId = values.get('manifest_event');
+        const publicKeyPem = values.get('public_key');
+        const manifestId = values.get('manifest_id');
+        if (typeof eventId !== 'string' || typeof publicKeyPem !== 'string' || typeof manifestId !== 'string') {
+          resolve(null);
+          return;
+        }
+        resolve({
+          eventId,
+          publicKeyPem,
+          manifestId,
+          totalTickets: Number(values.get('manifest_total_tickets') ?? 0),
+          cachedAt: Number(values.get('manifest_cached_at') ?? 0),
+        });
+      };
+    }
   });
 }
 
 export async function getPublicKeyPem(): Promise<string | null> {
-  const row = await tx<{ key: string; value: string } | undefined>(STORES.META, 'readonly', (s) => s.get('public_key'));
+  const row = await tx<{ key: string; value: string } | undefined>(STORES.META, 'readonly', (store) => store.get('public_key'));
   return row?.value ?? null;
 }
 
 export async function getCachedTicketById(ticketId: string): Promise<OfflineTicket | null> {
-  const row = await tx<OfflineTicket | undefined>(STORES.TICKETS, 'readonly', (s) => s.get(ticketId));
+  const row = await tx<OfflineTicket | undefined>(STORES.TICKETS, 'readonly', (store) => store.get(ticketId));
   return row ?? null;
 }
 
 export async function getCachedTicketBySerial(serial: string): Promise<OfflineTicket | null> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const t = db.transaction([STORES.TICKETS], 'readonly');
-    const req = t.objectStore(STORES.TICKETS).index('serial_number').get(serial.toUpperCase());
-    req.onsuccess = () => resolve((req.result as OfflineTicket) ?? null);
-    req.onerror = () => reject(req.error);
+    const transaction = db.transaction([STORES.TICKETS], 'readonly');
+    const request = transaction.objectStore(STORES.TICKETS).index('serial_number').get(serial.toUpperCase());
+    request.onsuccess = () => resolve((request.result as OfflineTicket) ?? null);
+    request.onerror = () => reject(request.error);
   });
 }
 
-/** Mark a cached ticket as locally redeemed so a second offline scan is caught as a duplicate. */
 export async function markCachedTicketRedeemed(ticketId: string): Promise<void> {
   const existing = await getCachedTicketById(ticketId);
   if (!existing) return;
   existing.status = 'redeemed';
-  await tx(STORES.TICKETS, 'readwrite', (s) => s.put(existing));
+  await tx(STORES.TICKETS, 'readwrite', (store) => store.put(existing));
 }
 
-// ── Local validation audit log ─────────────────────────────────────────────────
+// ── Local validation audit ───────────────────────────────────────────────────
 
-export async function saveOfflineValidation(v: OfflineValidation): Promise<void> {
-  await tx(STORES.VALIDATIONS, 'readwrite', (s) => s.put(v));
+export async function saveOfflineValidation(validation: OfflineValidation): Promise<void> {
+  await tx(STORES.VALIDATIONS, 'readwrite', (store) => store.put(validation));
+}
+
+export async function getOfflineValidation(id: string): Promise<OfflineValidation | null> {
+  const row = await tx<OfflineValidation | undefined>(STORES.VALIDATIONS, 'readonly', (store) => store.get(id));
+  return row ?? null;
 }
 
 export async function getUnsyncedValidations(): Promise<OfflineValidation[]> {
-  const all = await tx<OfflineValidation[]>(STORES.VALIDATIONS, 'readonly', (s) => s.getAll());
-  // IndexedDB cannot index booleans reliably across browsers; filter in memory.
-  return (all || []).filter((v) => !v.synced);
+  const all = await tx<OfflineValidation[]>(STORES.VALIDATIONS, 'readonly', (store) => store.getAll());
+  return (all || []).filter((validation) => !validation.synced);
+}
+
+export async function markValidationReconciled(
+  id: string,
+  server: { valid: boolean; already_validated: boolean; message: string },
+): Promise<void> {
+  const existing = await getOfflineValidation(id);
+  if (!existing) return;
+  existing.synced = true;
+  existing.reconciled_at = Date.now();
+  existing.server_valid = server.valid;
+  existing.server_already_validated = server.already_validated;
+  existing.server_message = server.message;
+  await tx(STORES.VALIDATIONS, 'readwrite', (store) => store.put(existing));
 }
 
 export async function markValidationSynced(id: string): Promise<void> {
-  const existing = await tx<OfflineValidation | undefined>(STORES.VALIDATIONS, 'readonly', (s) => s.get(id));
+  const existing = await getOfflineValidation(id);
   if (!existing) return;
   existing.synced = true;
-  await tx(STORES.VALIDATIONS, 'readwrite', (s) => s.put(existing));
+  existing.reconciled_at = Date.now();
+  await tx(STORES.VALIDATIONS, 'readwrite', (store) => store.put(existing));
 }
 
-// ── Sync queue ──────────────────────────────────────────────────────────────────
+// ── Reconciliation conflict ledger ───────────────────────────────────────────
+
+export async function saveSyncConflict(conflict: SyncConflict): Promise<void> {
+  await tx(STORES.CONFLICTS, 'readwrite', (store) => store.put(conflict));
+}
+
+export async function getSyncConflicts(includeAcknowledged = false): Promise<SyncConflict[]> {
+  const all = await tx<SyncConflict[]>(STORES.CONFLICTS, 'readonly', (store) => store.getAll());
+  return (all || [])
+    .filter((conflict) => includeAcknowledged || !conflict.acknowledged)
+    .sort((a, b) => b.reconciled_at - a.reconciled_at);
+}
+
+export async function acknowledgeSyncConflict(id: string, operatorNote?: string): Promise<void> {
+  const existing = await tx<SyncConflict | undefined>(STORES.CONFLICTS, 'readonly', (store) => store.get(id));
+  if (!existing) return;
+  existing.acknowledged = true;
+  existing.acknowledged_at = Date.now();
+  existing.operator_note = operatorNote?.trim() || undefined;
+  await tx(STORES.CONFLICTS, 'readwrite', (store) => store.put(existing));
+}
+
+// ── Sync queue ────────────────────────────────────────────────────────────────
 
 export async function enqueueSync(item: SyncQueueItem): Promise<void> {
-  await tx(STORES.SYNC_QUEUE, 'readwrite', (s) => s.put(item));
+  await tx(STORES.SYNC_QUEUE, 'readwrite', (store) => store.put(item));
 }
 
 export async function getSyncQueue(): Promise<SyncQueueItem[]> {
-  const items = await tx<SyncQueueItem[]>(STORES.SYNC_QUEUE, 'readonly', (s) => s.getAll());
+  const items = await tx<SyncQueueItem[]>(STORES.SYNC_QUEUE, 'readonly', (store) => store.getAll());
   return items || [];
 }
 
 export async function removeFromSyncQueue(id: string): Promise<void> {
-  await tx(STORES.SYNC_QUEUE, 'readwrite', (s) => s.delete(id));
+  await tx(STORES.SYNC_QUEUE, 'readwrite', (store) => store.delete(id));
 }
 
 export async function clearOfflineData(): Promise<void> {
   const db = await openDB();
   await Promise.all(
-    [STORES.TICKETS, STORES.META, STORES.VALIDATIONS, STORES.SYNC_QUEUE].map(
+    Object.values(STORES).map(
       (name) =>
         new Promise<void>((resolve, reject) => {
-          const t = db.transaction([name], 'readwrite');
-          const req = t.objectStore(name).clear();
-          req.onsuccess = () => resolve();
-          req.onerror = () => reject(req.error);
+          const transaction = db.transaction([name], 'readwrite');
+          const request = transaction.objectStore(name).clear();
+          request.onsuccess = () => resolve();
+          request.onerror = () => reject(request.error);
         }),
     ),
   );
 }
 
-export async function getOfflineStats(): Promise<{ cachedTickets: number; queueItems: number }> {
-  const cachedTickets = await tx<number>(STORES.TICKETS, 'readonly', (s) => s.count());
-  const queueItems = await tx<number>(STORES.SYNC_QUEUE, 'readonly', (s) => s.count());
-  return { cachedTickets, queueItems };
+export async function getOfflineStats(): Promise<{ cachedTickets: number; queueItems: number; conflicts: number }> {
+  const cachedTickets = await tx<number>(STORES.TICKETS, 'readonly', (store) => store.count());
+  const queueItems = await tx<number>(STORES.SYNC_QUEUE, 'readonly', (store) => store.count());
+  const conflicts = (await getSyncConflicts()).length;
+  return { cachedTickets, queueItems, conflicts };
 }

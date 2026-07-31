@@ -82,8 +82,22 @@ type Transaction interface {
 	// OTPTokens returns the OTP token repository within this transaction
 	OTPTokens() OTPTokenRepository
 
+	// ScannerUsers returns the scanner repository bound to the same transaction.
+	// Ticket redemption, validation audit and session statistics therefore commit
+	// or roll back together for a successful gate admission.
+	ScannerUsers() ScannerUserRepository
+
 	// Seats returns the seat repository within this transaction (assigned seating)
 	Seats() SeatRepository
+
+	// DeliveryJobs returns the durable delivery outbox bound to this transaction.
+	// Creating the job in the payment transaction guarantees a committed paid
+	// order cannot lose its ticket-email work during a process crash.
+	DeliveryJobs() DeliveryJobRepository
+
+	// ManualPaymentConfirmations writes immutable privileged-payment evidence
+	// in the same transaction as order and ticket state.
+	ManualPaymentConfirmations() ManualPaymentConfirmationRepository
 }
 
 // RepositoryManager defines the interface for accessing all repositories
@@ -123,6 +137,9 @@ type RepositoryManager interface {
 
 	// OTPTokens returns the OTP token repository
 	OTPTokens() OTPTokenRepository
+
+	// DeliveryJobs returns the durable delivery outbox repository.
+	DeliveryJobs() DeliveryJobRepository
 
 	// ScannerUsers returns the scanner user repository
 	ScannerUsers() ScannerUserRepository

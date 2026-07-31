@@ -4,7 +4,7 @@
  * POST /v1/auth/refresh endpoint — never readable by JavaScript.
  *
  * Flow:
- *  1. Login  → backend sets refresh-token cookie (HttpOnly); returns access_token in JSON body
+ *  1. Login  → backend sets refresh-token cookie (HttpOnly); browser JSON exposes only access_token
  *  2. Requests → attach access_token from Zustand store as Bearer header
  *  3. 401   → auto-call POST /v1/auth/refresh (browser sends cookie automatically)
  *           → backend rotates cookie + returns new access_token
@@ -19,136 +19,143 @@ const API_ORIGIN = (process.env.NEXT_PUBLIC_API_URL ?? "")
   .replace(/\/$/, "");
 const API_PREFIX = `${API_ORIGIN}/v1`;
 
-let isRefreshing = false;
-let refreshQueue: Array<{ resolve: (token: string) => void; reject: (err: unknown) => void }> = [];
+type Principal = "user" | "admin" | "organizer";
 
-function processQueue(token: string | null, error: unknown) {
-  refreshQueue.forEach(({ resolve, reject }) =>
-    token ? resolve(token) : reject(error)
-  );
-  refreshQueue = [];
-}
+type RefreshWaiter = {
+  resolve: (token: string) => void;
+  reject: (error: unknown) => void;
+};
+
+const refreshState: Record<Principal, { active: boolean; queue: RefreshWaiter[] }> = {
+  user: { active: false, queue: [] },
+  admin: { active: false, queue: [] },
+  organizer: { active: false, queue: [] },
+};
 
 export const api: AxiosInstance = axios.create({
   baseURL: API_PREFIX,
-  withCredentials: true,  // send HttpOnly refresh-token cookie on every request
+  withCredentials: true,
   headers: { "Content-Type": "application/json" },
   timeout: 15_000,
 });
 
-/* ── Request interceptor: attach access token from memory ───────────────── */
-// Admin routes (/admin/*) use adminToken; all other routes use the user accessToken.
-// This prevents admin API calls from accidentally using the user token (which would
-// cause 401 → refresh loop → redirect to /auth/login?session=expired).
-/** Read a non-HttpOnly cookie value by name (client-only). */
-function cookieToken(name: string): string | null {
+function principalForURL(url: string): Principal {
+  if (url.startsWith("/admin/") || url === "/admin") return "admin";
+  if (url.startsWith("/organizer/") || url === "/organizer") return "organizer";
+  return "user";
+}
+
+function cookieValue(name: string): string | null {
   if (typeof document === "undefined") return null;
-  const m = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]+)"));
-  return m?.[1] ?? null;
+  const prefix = `${encodeURIComponent(name)}=`;
+  for (const part of document.cookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) return decodeURIComponent(trimmed.slice(prefix.length));
+  }
+  return null;
+}
+
+function csrfTokenForPrincipal(principal: Principal): string | null {
+  return cookieValue(`${principal}_csrf_token`);
+}
+
+function tokenForPrincipal(principal: Principal): string | null {
+  const state = useAuthStore.getState();
+  if (principal === "admin") return state.adminToken;
+  if (principal === "organizer") return state.organizerToken;
+  return state.accessToken;
+}
+
+function setPrincipalToken(principal: Principal, token: string): void {
+  const state = useAuthStore.getState();
+  if (principal === "admin") state.setAdminToken(token);
+  else if (principal === "organizer") state.setOrganizerToken(token);
+  else state.setAccessToken(token);
+}
+
+function clearPrincipal(principal: Principal): void {
+  const state = useAuthStore.getState();
+  if (principal === "admin") state.clearAdmin();
+  else if (principal === "organizer") state.clearOrganizer();
+  else state.clear();
+}
+
+function settleRefreshQueue(principal: Principal, token: string | null, error: unknown): void {
+  const queue = refreshState[principal].queue.splice(0);
+  for (const waiter of queue) token ? waiter.resolve(token) : waiter.reject(error);
+}
+
+async function refreshPrincipal(principal: Principal): Promise<string> {
+  const endpoint = principal === "admin"
+    ? "/admin/auth/refresh"
+    : principal === "organizer"
+      ? "/organizer/auth/refresh"
+      : "/auth/refresh";
+  const response = await axios.post(
+    `${API_PREFIX}${endpoint}`,
+    {},
+    { withCredentials: true, headers: { "Content-Type": "application/json", ...(csrfTokenForPrincipal(principal) ? { "X-CSRF-Token": csrfTokenForPrincipal(principal)! } : {}) } },
+  );
+  const token: string | undefined = response.data?.data?.access_token;
+  if (!token) throw new Error("refresh response did not contain an access token");
+  setPrincipalToken(principal, token);
+  return token;
 }
 
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const url = config.url ?? "";
-  const isAdminRoute = url.startsWith("/admin/") || url === "/admin";
-  const isOrganizerRoute = url.startsWith("/organizer/") || url === "/organizer";
-  if (isAdminRoute) {
-    // Prefer the in-memory token; on a full page load / hard refresh the store is
-    // empty, so fall back to the admin_access_token cookie (and backfill the store).
-    // Without this, admin API calls fired from page-mount effects go out unauthenticated,
-    // hit 401, and the response interceptor forces a spurious logout.
-    let adminToken = useAuthStore.getState().adminToken;
-    if (!adminToken) {
-      adminToken = cookieToken("admin_access_token");
-      if (adminToken) useAuthStore.getState().setAdminToken(adminToken);
-    }
-    if (adminToken) {
-      config.headers.Authorization = `Bearer ${adminToken}`;
-    }
-  } else if (isOrganizerRoute) {
-    // Same pattern for the organizer portal — without this branch, /organizer/* calls
-    // would fall through to the buyer accessToken below and 401 immediately.
-    let organizerToken = useAuthStore.getState().organizerToken;
-    if (!organizerToken) {
-      organizerToken = cookieToken("organizer_access_token");
-      if (organizerToken) useAuthStore.getState().setOrganizerToken(organizerToken);
-    }
-    if (organizerToken) {
-      config.headers.Authorization = `Bearer ${organizerToken}`;
-    }
-  } else {
-    // Same fallback for user routes so a refreshed user page authenticates immediately
-    // instead of relying on a 401 → refresh round-trip.
-    let token = useAuthStore.getState().accessToken;
-    if (!token) {
-      token = cookieToken("access_token");
-      if (token) useAuthStore.getState().setAccessToken(token);
-    }
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-  }
+  const principal = principalForURL(config.url ?? "");
+  const token = tokenForPrincipal(principal);
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  const csrfToken = csrfTokenForPrincipal(principal);
+  if (csrfToken) config.headers["X-CSRF-Token"] = csrfToken;
   return config;
 });
 
-/* ── Response interceptor: silent token refresh on 401 ─────────────────── */
 api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
     const original = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
     const responseData = error.response?.data as { code?: string } | undefined;
     const url = original?.url ?? "";
+    const principal = principalForURL(url);
     const isLoginRequest = url.includes("/auth/login") || url.includes("/auth/email/login");
     const isRefreshRequest = url.includes("/auth/refresh");
     if (isLoginRequest || isRefreshRequest || responseData?.code === "TOTP_REQUIRED" || responseData?.code === "INVALID_TOTP") {
       return Promise.reject(error);
     }
-    if (error.response?.status !== 401 || original._retry) {
-      return Promise.reject(error);
-    }
+    if (error.response?.status !== 401 || original._retry) return Promise.reject(error);
 
-    if (isRefreshing) {
-      return new Promise((resolve, reject) => {
-        refreshQueue.push({ resolve, reject });
-      }).then((token) => {
-        original.headers.Authorization = `Bearer ${token}`;
-        return api(original);
-      });
+    const state = refreshState[principal];
+    if (state.active) {
+      return new Promise<string>((resolve, reject) => state.queue.push({ resolve, reject }))
+        .then((token) => {
+          original.headers.Authorization = `Bearer ${token}`;
+          return api(original);
+        });
     }
 
     original._retry = true;
-    isRefreshing = true;
-
+    state.active = true;
     try {
-      // POST /v1/auth/refresh — browser sends HttpOnly cookie automatically
-      const res = await axios.post(
-        `${API_PREFIX}/auth/refresh`,
-        {},
-        { withCredentials: true }
-      );
-      const newToken: string = res.data.data.access_token;
-      useAuthStore.getState().setAccessToken(newToken);
-      processQueue(newToken, null);
-      original.headers.Authorization = `Bearer ${newToken}`;
+      const token = await refreshPrincipal(principal);
+      settleRefreshQueue(principal, token, null);
+      original.headers.Authorization = `Bearer ${token}`;
       return api(original);
     } catch (refreshError) {
-      processQueue(null, refreshError);
-      useAuthStore.getState().clear();
+      settleRefreshQueue(principal, null, refreshError);
+      clearPrincipal(principal);
       if (typeof window !== "undefined") {
-        // Admin/organizer routes should redirect to their own login, not user login
-        const failedUrl = original?.url ?? "";
-        const isAdminRoute = failedUrl.startsWith("/admin/") || failedUrl === "/admin";
-        const isOrganizerRoute = failedUrl.startsWith("/organizer/") || failedUrl === "/organizer";
-        window.location.href = isAdminRoute
+        window.location.href = principal === "admin"
           ? "/admin/login?session=expired"
-          : isOrganizerRoute
+          : principal === "organizer"
             ? "/organizer/login?session=expired"
             : "/auth/login?session=expired";
       }
       return Promise.reject(refreshError);
     } finally {
-      isRefreshing = false;
+      state.active = false;
     }
-  }
+  },
 );
 
 /* ── Auth endpoints ─────────────────────────────────────────────────────── */
@@ -297,6 +304,8 @@ export const userApi = {
 export const adminApi = {
   login:        (email: string, password: string, totp_code?: string) =>
     api.post("/admin/auth/login", { email, password, totp_code }),
+  refresh:      () => api.post("/admin/auth/refresh", {}),
+  logout:       () => api.post("/admin/auth/logout", {}),
   getEvents:    (params?: Record<string, string | number>) =>
     api.get("/admin/events", { params }),
   getDashboard: () =>
@@ -373,8 +382,10 @@ export const adminApi = {
 export const organizerApi = {
   login: (email: string, password: string) =>
     api.post("/organizer/auth/login", { email, password }),
-  refreshToken: (refresh_token: string) =>
-    api.post("/organizer/auth/refresh", { refresh_token }),
+  refreshToken: () =>
+    api.post("/organizer/auth/refresh", {}),
+  logout: () =>
+    api.post("/organizer/auth/logout", {}),
   changePassword: (current_password: string, new_password: string) =>
     api.post("/organizer/auth/change-password", { current_password, new_password }),
   getProfile: () =>

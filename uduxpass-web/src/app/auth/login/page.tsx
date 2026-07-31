@@ -45,13 +45,10 @@ export default function LoginPage() {
     router.push(r ? `${ROUTES.VERIFY_OTP}?redirect=${encodeURIComponent(r)}` : ROUTES.VERIFY_OTP);
   };
 
-  // Persist the session the same way for every login method: Zustand store + the
-  // access_token cookie the Edge Middleware reads to protect dashboard/checkout routes.
-  // SameSite=Lax (not Strict) so the cookie survives the top-level return from Paystack.
-  const finishSession = useCallback((accessToken: string, refreshToken: string) => {
-    setTokens(accessToken, refreshToken);
-    const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
-    document.cookie = `access_token=${accessToken}; path=/; max-age=${maxAge}; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
+  // Access tokens stay in memory. The backend stores the refresh credential in
+  // an HttpOnly cookie that JavaScript cannot read.
+  const finishSession = useCallback((accessToken: string) => {
+    setTokens(accessToken);
   }, [setTokens]);
 
   const handleGoogleCredential = useCallback(async (credential: string) => {
@@ -59,8 +56,8 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const res = await authApi.google(credential);
-      const { access_token, refresh_token } = res.data.data;
-      finishSession(access_token, refresh_token);
+      const { access_token } = res.data.data;
+      finishSession(access_token);
       toast.success("Welcome!");
       const r = redirectParam();
       router.push(r ?? ROUTES.DASHBOARD);
@@ -109,8 +106,8 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const res = await authApi.login(email, password);
-      const { access_token, refresh_token } = res.data.data;
-      finishSession(access_token, refresh_token);
+      const { access_token } = res.data.data;
+      finishSession(access_token);
       toast.success("Welcome back!");
       router.push(postLoginTarget());
     } catch (err: any) {

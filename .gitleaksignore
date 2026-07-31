@@ -1,0 +1,5 @@
+# Historical false positive: a deliberately invalid PEM-shaped string used only
+# to test the production configuration guard. The fixture was subsequently
+# rewritten so HEAD contains no PEM literal. Keep the exact fingerprint narrow;
+# all other current and historical findings remain blocking.
+ad5bac760102b90f538ed08ba2691260186841b7:backend/cmd/production_guard_test.go:private-key:12

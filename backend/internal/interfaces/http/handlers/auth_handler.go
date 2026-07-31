@@ -8,24 +8,24 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/uduxpass/backend/internal/usecases/auth"
+	"github.com/uduxpass/backend/internal/usecases/sessions"
 )
 
 // AuthHandler handles authentication HTTP requests
 type AuthHandler struct {
-	authService *auth.AuthService
+	authService     *auth.AuthService
+	refreshSessions *sessions.Store
 }
 
 // NewAuthHandler creates a new authentication handler
-func NewAuthHandler(authService *auth.AuthService) *AuthHandler {
-	return &AuthHandler{
-		authService: authService,
-	}
+func NewAuthHandler(authService *auth.AuthService, refreshSessions *sessions.Store) *AuthHandler {
+	return &AuthHandler{authService: authService, refreshSessions: refreshSessions}
 }
 
 // RegisterEmailUser handles email user registration
 func (h *AuthHandler) RegisterEmailUser(c *gin.Context) {
 	var req auth.RegisterRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request format",
 			"details": err.Error(),
@@ -49,14 +49,21 @@ func (h *AuthHandler) RegisterEmailUser(c *gin.Context) {
 		return
 	}
 
+	if err := h.refreshSessions.Issue(c.Request.Context(), sessions.PrincipalUser, response.User.ID, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create session"})
+		return
+	}
 	setRefreshTokenCookie(c, response.RefreshToken)
+	if ShouldSuppressPortalRefreshTokenBody(c) {
+		response.RefreshToken = ""
+	}
 	c.JSON(http.StatusCreated, response)
 }
 
 // LoginEmailUser handles email user login
 func (h *AuthHandler) LoginEmailUser(c *gin.Context) {
 	var req auth.LoginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request format",
 			"details": err.Error(),
@@ -83,7 +90,14 @@ func (h *AuthHandler) LoginEmailUser(c *gin.Context) {
 	// frontend can silently refresh without ever reading the token in JS.
 	// Also keeps refresh_token in JSON body for backwards-compatibility with
 	// non-browser clients (mobile, scanner app).
+	if err := h.refreshSessions.Issue(c.Request.Context(), sessions.PrincipalUser, response.User.ID, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create session"})
+		return
+	}
 	setRefreshTokenCookie(c, response.RefreshToken)
+	if ShouldSuppressPortalRefreshTokenBody(c) {
+		response.RefreshToken = ""
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -98,7 +112,7 @@ func (h *AuthHandler) InitiatePhoneAuth(c *gin.Context) {
 	var req struct {
 		Phone string `json:"phone" validate:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
 		return
 	}
@@ -127,7 +141,7 @@ func (h *AuthHandler) VerifyPhoneAuth(c *gin.Context) {
 		OTP   string `json:"otp"`
 		Code  string `json:"code"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
 		return
 	}
@@ -142,7 +156,14 @@ func (h *AuthHandler) VerifyPhoneAuth(c *gin.Context) {
 		return
 	}
 
+	if err := h.refreshSessions.Issue(c.Request.Context(), sessions.PrincipalUser, response.User.ID, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create session"})
+		return
+	}
 	setRefreshTokenCookie(c, response.RefreshToken)
+	if ShouldSuppressPortalRefreshTokenBody(c) {
+		response.RefreshToken = ""
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
 }
 
@@ -162,7 +183,7 @@ func (h *AuthHandler) GoogleAuth(c *gin.Context) {
 		Credential string `json:"credential"`
 		IDToken    string `json:"id_token"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
 		return
 	}
@@ -177,7 +198,14 @@ func (h *AuthHandler) GoogleAuth(c *gin.Context) {
 		return
 	}
 
+	if err := h.refreshSessions.Issue(c.Request.Context(), sessions.PrincipalUser, response.User.ID, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create session"})
+		return
+	}
 	setRefreshTokenCookie(c, response.RefreshToken)
+	if ShouldSuppressPortalRefreshTokenBody(c) {
+		response.RefreshToken = ""
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
 }
 
@@ -194,7 +222,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		var req struct {
 			RefreshToken string `json:"refresh_token"`
 		}
-		_ = c.ShouldBindJSON(&req)
+		_ = bindStrictJSON(c, &req)
 		refreshToken = req.RefreshToken
 	}
 	if refreshToken == "" {
@@ -208,8 +236,16 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	// Rotate cookie so every refresh extends the session.
+	if err := h.refreshSessions.Rotate(c.Request.Context(), sessions.PrincipalUser, response.User.ID, refreshToken, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		ClearUserRefreshTokenCookie(c)
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or reused refresh token"})
+		return
+	}
+	// Rotate cookie only after the one-time session transition commits.
 	setRefreshTokenCookie(c, response.RefreshToken)
+	if ShouldSuppressPortalRefreshTokenBody(c) {
+		response.RefreshToken = ""
+	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
 }
@@ -230,6 +266,13 @@ func setRefreshTokenCookie(c *gin.Context, refreshToken string) {
 		Secure:   isHTTPS,
 		SameSite: sameSite,
 	})
+	setCSRFCookie(c, userCSRFCookieName)
+}
+
+func ClearUserRefreshTokenCookie(c *gin.Context) {
+	isHTTPS := c.GetHeader("X-Forwarded-Proto") == "https" || c.Request.TLS != nil
+	http.SetCookie(c.Writer, &http.Cookie{Name: "refresh_token", Value: "", Path: "/v1/auth", MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: isHTTPS, SameSite: http.SameSiteStrictMode})
+	clearCSRFCookie(c, userCSRFCookieName)
 }
 
 func isCrossOriginRequest(c *gin.Context) bool {

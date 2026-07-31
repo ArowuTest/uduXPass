@@ -1,10 +1,14 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
 	"github.com/uduxpass/backend/internal/domain/entities"
 )
@@ -18,6 +22,60 @@ func init() {
 // validateStruct validates a struct using the validator package
 func validateStruct(s interface{}) error {
 	return validate.Struct(s)
+}
+
+const sensitiveJSONBodyLimit int64 = 4 * 1024 * 1024
+
+func decodeSingleJSON(c *gin.Context, destination any, rejectUnknown bool) error {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, sensitiveJSONBodyLimit)
+	decoder := json.NewDecoder(c.Request.Body)
+	if rejectUnknown {
+		decoder.DisallowUnknownFields()
+	}
+	if err := decoder.Decode(destination); err != nil {
+		return err
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return fmt.Errorf("request body must contain exactly one JSON value")
+		}
+		return err
+	}
+	return nil
+}
+
+// bindStrictJSON is the authoritative binder for fixed-schema
+// authentication, payment and privileged mutation requests.
+func bindStrictJSON(c *gin.Context, destination any) error {
+	if err := decodeSingleJSON(c, destination, true); err != nil {
+		return err
+	}
+	if binding.Validator != nil {
+		if err := binding.Validator.ValidateStruct(destination); err != nil {
+			return err
+		}
+	}
+	return validateStruct(destination)
+}
+
+func BindStrictJSON(c *gin.Context, destination any) error {
+	return bindStrictJSON(c, destination)
+}
+
+// BindStringMapJSON preserves the intentionally dynamic admin-settings
+// contract while retaining body limits, one-value decoding and strict
+// string values. The settings registry validates every submitted key.
+func BindStringMapJSON(c *gin.Context, destination *map[string]string) error {
+	if destination == nil {
+		return fmt.Errorf("destination is required")
+	}
+	if err := decodeSingleJSON(c, destination, false); err != nil {
+		return err
+	}
+	if *destination == nil {
+		return fmt.Errorf("settings object is required")
+	}
+	return nil
 }
 
 // handleError handles different types of errors and returns appropriate HTTP responses

@@ -5,6 +5,7 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -16,12 +17,10 @@ type UploadHandler struct {
 	store storage.StorageProvider
 }
 
-// NewUploadHandler creates an UploadHandler backed by the given StorageProvider.
 func NewUploadHandler(store storage.StorageProvider) *UploadHandler {
 	return &UploadHandler{store: store}
 }
 
-// UploadResponse is returned on a successful upload.
 type UploadResponse struct {
 	Success  bool   `json:"success"`
 	URL      string `json:"url"`
@@ -30,13 +29,6 @@ type UploadResponse struct {
 	MimeType string `json:"mime_type"`
 }
 
-// UploadMedia handles POST /v1/admin/upload
-// Accepts multipart/form-data with a "file" field and an optional "folder" field.
-// Folder defaults to "events" and is sanitised to prevent path traversal.
-//
-// Accepted media types:
-//   - Images: image/jpeg, image/png, image/webp, image/gif  (max 10 MB)
-//   - Videos: video/mp4, video/webm, video/quicktime        (max 100 MB)
 func (h *UploadHandler) UploadMedia(c *gin.Context) {
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
@@ -48,7 +40,6 @@ func (h *UploadHandler) UploadMedia(c *gin.Context) {
 		return
 	}
 
-	// Determine media type and validate
 	contentType := fileHeader.Header.Get("Content-Type")
 	if idx := strings.Index(contentType, ";"); idx != -1 {
 		contentType = strings.TrimSpace(contentType[:idx])
@@ -61,7 +52,6 @@ func (h *UploadHandler) UploadMedia(c *gin.Context) {
 	} else if _, ok := storage.AllowedVideoTypes[contentType]; ok {
 		isVideo = true
 	}
-
 	if !isImage && !isVideo {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{
 			"success": false,
@@ -71,8 +61,6 @@ func (h *UploadHandler) UploadMedia(c *gin.Context) {
 		return
 	}
 
-	// Open the uploaded file before validation so the server can inspect the
-	// actual bytes instead of trusting the browser-provided MIME header.
 	file, err := fileHeader.Open()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -83,7 +71,6 @@ func (h *UploadHandler) UploadMedia(c *gin.Context) {
 	}
 	defer func() { _ = file.Close() }()
 
-	// Size validation
 	if isImage {
 		if err := storage.ValidateFileContent(file, fileHeader, storage.AllowedImageTypes, storage.MaxImageSize); err != nil {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{
@@ -104,11 +91,7 @@ func (h *UploadHandler) UploadMedia(c *gin.Context) {
 		}
 	}
 
-	// Sanitise folder name — only allow alphanumeric, hyphens, underscores
-	folder := c.DefaultPostForm("folder", "events")
-	folder = sanitiseFolder(folder)
-
-	// Upload via storage provider
+	folder := sanitiseFolder(c.DefaultPostForm("folder", "events"))
 	publicURL, err := h.store.Upload(file, fileHeader, folder)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -120,28 +103,28 @@ func (h *UploadHandler) UploadMedia(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, UploadResponse{
-		Success:  true,
-		URL:      publicURL,
-		Filename: fileHeader.Filename,
-		Size:     fileHeader.Size,
-		MimeType: contentType,
+		Success: true, URL: publicURL, Filename: fileHeader.Filename,
+		Size: fileHeader.Size, MimeType: contentType,
 	})
 }
 
-// DeleteMedia handles DELETE /v1/admin/upload
-// Body: { "url": "https://..." }
+// DeleteMedia accepts one strict JSON object. The storage adapter remains the
+// authority for bucket/path ownership, while this boundary rejects ambiguous,
+// relative, credential-bearing or malformed URLs before they reach it.
 func (h *UploadHandler) DeleteMedia(c *gin.Context) {
 	var body struct {
-		URL string `json:"url" binding:"required"`
+		URL string `json:"url" validate:"required,max=2048"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"error":   "url field is required",
-		})
+	if err := BindStrictJSON(c, &body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "a valid url field is required"})
 		return
 	}
-
+	body.URL = strings.TrimSpace(body.URL)
+	parsed, err := url.Parse(body.URL)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "url must be an absolute HTTP(S) media URL without credentials or fragments"})
+		return
+	}
 	if err := h.store.Delete(body.URL); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
@@ -150,14 +133,9 @@ func (h *UploadHandler) DeleteMedia(c *gin.Context) {
 		})
 		return
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "File deleted successfully",
-	})
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "File deleted successfully"})
 }
 
-// sanitiseFolder strips any characters that could cause path traversal.
 func sanitiseFolder(folder string) string {
 	folder = strings.TrimSpace(folder)
 	if folder == "" {

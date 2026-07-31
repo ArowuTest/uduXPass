@@ -16,14 +16,10 @@ import '../../widgets/money.dart';
 import '../../widgets/spinner.dart';
 import '../cart.dart';
 
-/// Review & Pay. Two entry points:
-///  - Normal checkout: creates a new order from the pending cart (the
-///    inventory hold starts at order creation — same as web).
-///  - Resume: [resumeOrderId] set (from the Orders tab's "Pay now" on an
-///    already-pending order) — fetches that existing order instead of
-///    creating a new one, so a buyer can finish paying for an order they
-///    started earlier without double-holding inventory.
-/// Either way, this then shows the hold countdown and initiates Paystack/MoMo.
+/// Review & Pay. The event's enable_paystack / enable_momo switches are
+/// authoritative for what the mobile app presents. The backend rechecks them
+/// during payment initiation, so the client is usability defence, not the only
+/// enforcement boundary.
 class CheckoutScreen extends ConsumerStatefulWidget {
   const CheckoutScreen({super.key, this.resumeOrderId});
   final String? resumeOrderId;
@@ -34,14 +30,12 @@ class CheckoutScreen extends ConsumerStatefulWidget {
 
 class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   Order? _order;
+  Event? _event;
   String? _error;
   bool _initiating = false;
   String _method = 'paystack';
   final _momoPhoneCtrl = TextEditingController();
 
-  // Live MoMo-discount eligibility, mirroring the web checkout: advisory
-  // only — the backend re-verifies and applies the discount authoritatively
-  // at payment-initiate time regardless of what this shows.
   double _momoDiscountPercent = 0;
   bool _checkingMomoEligibility = false;
   Timer? _eligibilityDebounce;
@@ -52,8 +46,30 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   @override
   void initState() {
     super.initState();
+    final cartEvent = ref.read(cartProvider).event;
+    if (cartEvent != null) {
+      _event = cartEvent;
+      _selectAvailableMethod(cartEvent);
+    }
     Future.microtask(
         widget.resumeOrderId != null ? _resumeOrder : _createOrder);
+  }
+
+  void _selectAvailableMethod(Event event) {
+    if (event.enablePaystack) {
+      _method = 'paystack';
+    } else if (event.enableMomo) {
+      _method = 'momo';
+    } else {
+      _method = '';
+    }
+  }
+
+  bool _methodAllowed(Event? event, String method) {
+    if (event == null) return false;
+    if (method == 'paystack') return event.enablePaystack;
+    if (method == 'momo') return event.enableMomo;
+    return false;
   }
 
   Future<void> _resumeOrder() async {
@@ -67,12 +83,32 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             : 'This order can no longer be paid for (${order.status}).');
         return;
       }
-      setState(() => _order = order);
+      if (order.eventId == null || order.eventId!.isEmpty) {
+        setState(() => _error =
+            'Unable to verify which payment methods are enabled for this order.');
+        return;
+      }
+
+      // A resumed order has no cart event in memory. Fetch the event before
+      // showing payment controls so disabled methods never reappear on resume.
+      final event = await api.event(order.eventId!);
+      if (!mounted) return;
+      setState(() {
+        _order = order;
+        _event = event;
+        _selectAvailableMethod(event);
+        if (!event.hasPaymentMethod) {
+          _error = 'Payments are not currently enabled for this event.';
+        }
+      });
       _startCountdown(order);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error =
+            'Unable to verify the payment options for this order. Please retry.');
+      }
     }
   }
 
@@ -87,8 +123,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   void _onMomoPhoneChanged(String value) {
     _eligibilityDebounce?.cancel();
     setState(() => _momoDiscountPercent = 0);
-    final event = ref.read(cartProvider).event;
-    if (event == null || !event.momoDiscountEnabled) return;
+    final event = _event ?? ref.read(cartProvider).event;
+    if (event == null || !event.enableMomo || !event.momoDiscountEnabled) return;
     final digits = value.replaceAll(RegExp(r'\D'), '');
     if (digits.length < 10) return;
     setState(() => _checkingMomoEligibility = true);
@@ -113,10 +149,21 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       if (mounted) context.go('/');
       return;
     }
+    final event = cart.event!;
+    _event = event;
+    _selectAvailableMethod(event);
+    if (!event.hasPaymentMethod) {
+      if (mounted) {
+        setState(() =>
+            _error = 'Payments are not currently enabled for this event.');
+      }
+      return;
+    }
+
     try {
       final api = ref.read(apiProvider);
       final order = await api.createOrder(
-        cart.event!.id,
+        event.id,
         [
           for (final l in cart.lines)
             OrderLine(tierId: l.tier.id, quantity: l.quantity)
@@ -130,8 +177,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       setState(() => _error = e.code == 'QUEUE_REQUIRED'
           ? 'This event is using a waiting room — please join the queue on the event page first.'
           : e.message);
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Unable to create your order. Please retry.');
+      }
     }
   }
 
@@ -139,6 +188,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final expires = order.expiresAt;
     if (expires == null) return;
     _tick?.cancel();
+    final initial = expires.difference(DateTime.now());
+    if (mounted) {
+      setState(() => _remaining =
+          initial.isNegative ? Duration.zero : initial);
+    }
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       final left = expires.difference(DateTime.now());
       if (!mounted) return;
@@ -159,7 +213,18 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   Future<void> _pay() async {
     final order = _order;
+    final event = _event;
     if (order == null || _initiating) return;
+    if (!_methodAllowed(event, _method)) {
+      setState(() => _error =
+          'That payment method is not enabled for this event.');
+      return;
+    }
+    if (_method == 'momo' && _momoPhoneCtrl.text.trim().isEmpty) {
+      setState(() => _error = 'Enter the MoMo phone number to continue.');
+      return;
+    }
+
     setState(() {
       _initiating = true;
       _error = null;
@@ -183,8 +248,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           Uri(path: '/pay', queryParameters: qp).toString());
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Unable to start payment. Please retry.');
+      }
     } finally {
       if (mounted) setState(() => _initiating = false);
     }
@@ -198,9 +265,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final c = context.colors;
     final cart = ref.watch(cartProvider);
     final auth = ref.watch(authProvider);
+    final event = _event ?? cart.event;
+    final paystackEnabled = event?.enablePaystack == true;
+    final momoEnabled = event?.enableMomo == true;
+    final hasPaymentMethod = paystackEnabled || momoEnabled;
 
     if (!auth.isAuthenticated && !auth.initializing) {
-      // Safety net: checkout requires login.
       return Scaffold(
         appBar: AppBar(title: const Text('Checkout')),
         body: Center(
@@ -236,7 +306,6 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    // ── Hold countdown ─────────────────────────────
                     if (_order!.expiresAt != null)
                       Container(
                         margin: const EdgeInsets.only(bottom: 14),
@@ -261,8 +330,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                                     ? 'Your ticket hold has expired — go back and reselect.'
                                     : 'Tickets held for ${_fmt(_remaining)}',
                                 style: TextStyle(
-                                    color:
-                                        _expired ? c.error : c.warning,
+                                    color: _expired ? c.error : c.warning,
                                     fontWeight: FontWeight.w600,
                                     fontSize: 13.5),
                               ),
@@ -271,15 +339,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                         ),
                       ),
 
-                    // ── Order summary ──────────────────────────────
                     AppCard(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                              cart.event?.name ??
-                                  _order!.eventName ??
-                                  'Your order',
+                              event?.name ?? _order!.eventName ?? 'Your order',
                               style: TextStyle(
                                   color: c.textPrimary,
                                   fontWeight: FontWeight.w800,
@@ -363,29 +428,46 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // ── Payment method ─────────────────────────────
                     Text('Pay with',
                         style: TextStyle(
                             color: c.textPrimary,
                             fontWeight: FontWeight.w700,
                             fontSize: 15)),
                     const SizedBox(height: 10),
-                    _MethodTile(
-                      icon: AppIcons.creditCard,
-                      title: 'Card (Paystack)',
-                      subtitle: 'Visa, Mastercard, Verve — secure checkout',
-                      selected: _method == 'paystack',
-                      onTap: () => setState(() => _method = 'paystack'),
-                    ),
-                    const SizedBox(height: 8),
-                    _MethodTile(
-                      icon: AppIcons.smartphone,
-                      title: 'MTN MoMo',
-                      subtitle: 'Approve the prompt on your phone',
-                      selected: _method == 'momo',
-                      onTap: () => setState(() => _method = 'momo'),
-                    ),
-                    if (_method == 'momo') ...[
+                    if (!hasPaymentMethod)
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: c.warning.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(T.radiusLg),
+                          border: Border.all(
+                              color: c.warning.withValues(alpha: 0.4)),
+                        ),
+                        child: Text(
+                          'Payments are not currently enabled for this event.',
+                          style: TextStyle(
+                              color: c.warning, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    if (paystackEnabled)
+                      _MethodTile(
+                        icon: AppIcons.creditCard,
+                        title: 'Card (Paystack)',
+                        subtitle: 'Visa, Mastercard, Verve — secure checkout',
+                        selected: _method == 'paystack',
+                        onTap: () => setState(() => _method = 'paystack'),
+                      ),
+                    if (paystackEnabled && momoEnabled)
+                      const SizedBox(height: 8),
+                    if (momoEnabled)
+                      _MethodTile(
+                        icon: AppIcons.smartphone,
+                        title: 'MTN MoMo',
+                        subtitle: 'Approve the prompt on your phone',
+                        selected: _method == 'momo',
+                        onTap: () => setState(() => _method = 'momo'),
+                      ),
+                    if (_method == 'momo' && momoEnabled) ...[
                       const SizedBox(height: 10),
                       TextField(
                         controller: _momoPhoneCtrl,
@@ -414,16 +496,16 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                     if (_error != null) ...[
                       const SizedBox(height: 14),
                       Text(_error!,
-                          style:
-                              TextStyle(color: c.error, fontSize: 13)),
+                          style: TextStyle(color: c.error, fontSize: 13)),
                     ],
                     const SizedBox(height: 20),
                     BrandButton(
-                      label:
-                          'Pay ${formatMoney(_displayTotal)}',
+                      label: 'Pay ${formatMoney(_displayTotal)}',
                       icon: AppIcons.lock,
                       loading: _initiating,
-                      onPressed: _expired || _initiating ? null : _pay,
+                      onPressed: _expired || _initiating || !hasPaymentMethod
+                          ? null
+                          : _pay,
                     ),
                     const SizedBox(height: 10),
                     Center(

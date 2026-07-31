@@ -22,20 +22,17 @@ export const metadata: Metadata = {
   ],
   openGraph: {
     title: "uduXPass — Africa's Premier Event Ticketing Platform",
-    description: "Secure tickets to Africa's biggest live events. Instant QR delivery, fraud-proof, mobile-first.",
+    description: "Secure tickets to Africa's biggest live events. Instant QR delivery, fraud-resistant, mobile-first.",
     type: "website",
   },
 };
 
-// Force dynamic rendering — this page fetches live event data at request time.
-// Avoids build-time fetch timeouts when the backend is not yet deployed.
 export const dynamic = "force-dynamic";
 
-/* ── Server-side data fetch ── revalidate every 60 s ─────────────────────── */
 async function getFeaturedEvents() {
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000); // 5 s max
+    const timeout = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(
       apiV1("/events?status=on_sale&limit=6"),
       { next: { revalidate: 60 }, signal: controller.signal },
@@ -43,17 +40,12 @@ async function getFeaturedEvents() {
     clearTimeout(timeout);
     if (!res.ok) throw new Error("fetch failed");
     const json = await res.json();
-    // Accept both array and paginated response shapes
-    const items = Array.isArray(json.data) ? json.data : json.data?.events ?? json.data?.items ?? [];
-    // Return real events only. Never fall back to fake placeholders — their slugs
-    // don't exist and would 404. An empty list renders a proper empty state instead.
-    return items;
+    return Array.isArray(json.data) ? json.data : json.data?.events ?? json.data?.items ?? [];
   } catch {
     return [];
   }
 }
 
-/* ── Static content ───────────────────────────────────────────────────────── */
 const FEATURES = [
   {
     icon: Zap,
@@ -62,13 +54,13 @@ const FEATURES = [
   },
   {
     icon: Shield,
-    title: "Fraud-Proof QR",
-    desc: "Every ticket is RSA-256 signed. Unique, tamper-proof, and verified at the gate.",
+    title: "Signed QR Tickets",
+    desc: "Every ticket is signed with RS256 and verified before redemption at the gate.",
   },
   {
     icon: Smartphone,
     title: "MoMo & Card",
-    desc: "Pay with MTN MoMo, Paystack, or any major debit/credit card.",
+    desc: "Pay with MTN MoMo, Paystack, or a supported debit or credit card.",
   },
   {
     icon: Ticket,
@@ -80,29 +72,25 @@ const FEATURES = [
 const HOW_IT_WORKS = [
   { step: "01", icon: Search,     title: "Find Your Event", desc: "Browse concerts, festivals, and shows happening near you." },
   { step: "02", icon: Ticket,     title: "Choose Your Tier", desc: "Select GA, VIP or any available tier and pick your quantity." },
-  { step: "03", icon: CreditCard, title: "Pay Securely", desc: "Complete payment with MoMo or card — takes under 60 seconds." },
-  { step: "04", icon: QrCode,     title: "Show Your QR", desc: "Your ticket arrives by email. Present the QR at the gate — scans once." },
+  { step: "03", icon: CreditCard, title: "Pay Securely", desc: "Complete payment with MoMo or card." },
+  { step: "04", icon: QrCode,     title: "Show Your QR", desc: "Your ticket arrives digitally. Present the QR at the gate — it redeems once." },
 ];
 
-// Trust cards for the right column of the Why section.
 const WHY_CARDS = [
-  { icon: BadgeCheck, title: "No Oversells",    desc: "Atomic inventory holds — every ticket sold is a real seat.",  gold: false },
-  { icon: Wallet,     title: "Local Payments",  desc: "MTN MoMo and cards. Pay the way you already pay.",            gold: true  },
-  { icon: QrCode,     title: "Signed QR",       desc: "RSA-256 signed. Scanned once, impossible to forge.",          gold: true  },
-  { icon: Radio,      title: "Livestream",      desc: "Can't make it? Stream headline shows from anywhere.",         gold: false },
+  { icon: BadgeCheck, title: "Capacity Controls", desc: "Transactional inventory holds help prevent overselling.", gold: false },
+  { icon: Wallet, title: "Local Payments", desc: "MTN MoMo and supported cards, subject to each event's settings.", gold: true },
+  { icon: QrCode, title: "Signed QR", desc: "RS256 signature verification and single-use redemption at the gate.", gold: true },
+  { icon: Radio, title: "Livestream", desc: "Selected events can offer an authorised livestream experience.", gold: false },
 ];
 
+// These are platform capabilities proven by the current implementation, not
+// unsupported sales or geographic-volume claims.
 const STATS = [
-  { value: "500K+",  label: "Tickets Sold" },
-  { value: "2,400+", label: "Events Hosted" },
-  { value: "12",     label: "Countries" },
+  { value: "RS256", label: "Signed Tickets" },
+  { value: "MoMo + Card", label: "Payment Options" },
+  { value: "Single-use", label: "Gate Redemption" },
 ];
 
-/* ═══════════════════════════════════════════════════════════════════════════ */
-// Standard cinematic hero backdrop (landscape concert shot), matching the design.
-// Fixed rather than event-derived so the hero always reads as a premium billboard.
-// Served through Cloudinary's optimizer: auto format/quality + auto-enhance + sharpen,
-// delivered at 2400px so it stays crisp on large displays instead of upscaling the PNG.
 const HERO_IMAGE =
   "https://res.cloudinary.com/kz08ypn8/image/upload/w_2400,q_auto:best,f_auto,e_improve,e_sharpen:60/v1783001389/concert_landscape_cgsepf.png";
 
@@ -114,9 +102,7 @@ export default async function HomePage() {
     <main className="min-h-screen bg-[var(--color-bg-primary)]">
       <Navbar />
 
-      {/* ── HERO — cinematic full-bleed ──────────────────────────────────── */}
       <section className="ux-hero pt-16 flex flex-col justify-center min-h-[560px] lg:h-[660px]">
-        {/* Full-bleed standard concert backdrop */}
         <div
           className="ux-hero-bg"
           style={{ backgroundImage: `url('${HERO_IMAGE}')` }}
@@ -160,7 +146,6 @@ export default async function HomePage() {
           </div>
         </div>
 
-        {/* Stats over the image, bottom-right (desktop) */}
         <div className="ux-hero-stats hidden md:flex absolute right-10 bottom-14 z-[2]">
           {STATS.map((s) => (
             <div key={s.label} className="text-right">
@@ -171,7 +156,6 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* ── SEARCH BAR (overlaps hero bottom) ────────────────────────────── */}
       <div className="relative z-10 max-w-[1400px] mx-auto px-5 sm:px-10 -mt-8">
         <form action={ROUTES.EVENTS} className="ux-search-bar">
           <div className="ux-search-field">
@@ -186,7 +170,6 @@ export default async function HomePage() {
         </form>
       </div>
 
-      {/* ── FEATURED EVENTS ──────────────────────────────────────────────── */}
       <section id="events" className="ux-section max-w-[1400px] mx-auto">
         <div className="ux-section-header">
           <h2 className="ux-section-title">Featured <em>Events</em></h2>
@@ -195,7 +178,6 @@ export default async function HomePage() {
           </Link>
         </div>
 
-        {/* Category pills — real admin categories, link into the filtered browse */}
         {events.length > 0 && (
           <div className="ux-cat-row flex gap-2 mb-8 flex-wrap">
             <Link href={ROUTES.EVENTS} className="ux-cat-pill active">All Events</Link>
@@ -217,7 +199,6 @@ export default async function HomePage() {
               const city = event.city ?? event.venue_city ?? "";
               const venue = event.venue ?? event.venue_name ?? "";
               const date = event.starts_at ?? event.event_date ?? "";
-              // event_image_url is the admin-controlled field; thumbnail/banner are seed-only.
               const img = event.event_image_url ?? event.thumbnail_url ?? event.banner_url ?? "";
               const cat = event.category_id ? categoryMap[event.category_id] : undefined;
               return (
@@ -264,7 +245,6 @@ export default async function HomePage() {
         )}
 
         <div>
-          {/* Empty state — no live events right now (e.g. just after launch) */}
           {events.length === 0 && (
             <div className="rounded-2xl border border-[var(--color-border-secondary)] bg-[image:var(--gradient-surface)] px-6 py-16 text-center">
               <div className="w-14 h-14 rounded-2xl bg-[var(--color-brand-50)] border border-[var(--color-brand-200)] flex items-center justify-center mx-auto mb-4">
@@ -289,7 +269,6 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* ── HOW IT WORKS — connected cells ───────────────────────────────── */}
       <section id="how-it-works" className="ux-section max-w-[1400px] mx-auto scroll-mt-20">
         <div className="ux-section-header">
           <h2 className="ux-section-title">How It <em>Works</em></h2>
@@ -306,7 +285,6 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* ── WHY uduXPASS — two-column ────────────────────────────────────── */}
       <section id="why" className="ux-why scroll-mt-20">
         <div className="ux-why-inner">
           <div>
@@ -315,8 +293,7 @@ export default async function HomePage() {
               Built for the way <em>Africa</em> goes out
             </h2>
             <p className="ux-why-sub">
-              No hidden fees. No overselling. Just fast, secure tickets delivered
-              straight to your phone — and paid for the way you already pay.
+              No hidden fees. Just fast, secure tickets delivered straight to your phone — and paid for the way you already pay.
             </p>
             <div className="ux-why-features">
               {FEATURES.map((feat) => (
@@ -343,7 +320,6 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* ── CTA — horizontal banner ──────────────────────────────────────── */}
       <section className="ux-section max-w-[1400px] mx-auto">
         <div className="ux-cta">
           <div>
@@ -352,8 +328,7 @@ export default async function HomePage() {
               Your next live experience is <span className="ux-gradient-text">one tap away</span>
             </h2>
             <p className="ux-cta-sub">
-              Tickets sell fast. Browse what&apos;s on now and lock yours in — QR code
-              delivered the moment you pay.
+              Browse what&apos;s on now and lock yours in — QR code delivered after confirmed payment.
             </p>
           </div>
           <div className="ux-cta-actions">

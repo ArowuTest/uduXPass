@@ -21,7 +21,7 @@ export default defineConfig({
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : {
-        command: "npm run start -- -H localhost -p 3000",
+        command: "mkdir -p .next/standalone/.next && rm -rf .next/standalone/.next/static .next/standalone/public && cp -r .next/static .next/standalone/.next/static && cp -r public .next/standalone/public && HOSTNAME=localhost PORT=3000 node .next/standalone/server.js",
         url: baseURL,
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,

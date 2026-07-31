@@ -14,7 +14,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -26,8 +25,8 @@ import (
 	"github.com/uduxpass/backend/pkg/ticketjwt"
 )
 
-// SMSNotifier sends a short notification to a recipient. nil is allowed (the
-// service logs instead) until an SMS provider is wired.
+// SMSNotifier sends a short notification to a recipient. The concrete provider
+// is selected during composition; this service remains vendor-neutral.
 type SMSNotifier interface {
 	Send(ctx context.Context, phone, message string) error
 }
@@ -251,14 +250,13 @@ func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, ti
 }
 
 func (s *CompService) notify(ctx context.Context, phone, eventName string) {
-	msg := fmt.Sprintf("You've been given a FREE ticket to %s on uduXPass. Log in at uduxpass with this number (%s) to view your ticket.", eventName, phone)
-	if s.sms != nil {
-		if err := s.sms.Send(ctx, phone, msg); err == nil {
-			return
-		}
+	if s.sms == nil {
+		return
 	}
-	// Fallback until SMS is wired — visible in server/Render logs.
-	log.Printf("[COMP-SMS-FALLBACK] phone=%s event=%q (no SMS provider configured)", phone, eventName)
+	msg := fmt.Sprintf("You've been given a FREE ticket to %s on uduXPass. Log in with this mobile number to view your ticket.", eventName)
+	// The ticket has already committed. Notification is intentionally best-effort,
+	// and failures do not log the recipient MSISDN or message content.
+	_ = s.sms.Send(ctx, phone, msg)
 }
 
 // deriveEventCode mirrors the paid-ticket serial scheme (6 hex chars of SHA-256).

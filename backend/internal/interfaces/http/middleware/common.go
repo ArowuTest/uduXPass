@@ -6,6 +6,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -150,6 +152,17 @@ func (rl *ipRateLimiters) cleanup() {
 // 10 auth attempts per minute per IP; burst of 15 to allow quick retries.
 var authLimiters = newIPRateLimiters(5 * time.Minute)
 
+func authRateLimitConfig() (int, int) {
+	requestsPerMinute := 10
+	if raw := strings.TrimSpace(os.Getenv("AUTH_RATE_LIMIT_RPM")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 && parsed <= 10000 {
+			requestsPerMinute = parsed
+		}
+	}
+	burst := requestsPerMinute + max(5, requestsPerMinute/2)
+	return requestsPerMinute, burst
+}
+
 // AuthRateLimit applies per-IP rate limiting specifically to auth endpoints.
 // Limits: 10 requests/minute per IP (burst 15). Operates on the real client IP
 // extracted via X-Forwarded-For / X-Real-IP (set by the load balancer / proxy).
@@ -158,8 +171,9 @@ func AuthRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// Extract real client IP (handles proxied requests)
 		ip := extractClientIP(c)
-		limiter := authLimiters.get(ip, rate.Every(time.Minute/10), 15)
-		if !allow(c.Request.Context(), "ratelimit:auth:"+ip, 15, time.Minute, limiter) {
+		requestsPerMinute, burst := authRateLimitConfig()
+		limiter := authLimiters.get(ip, rate.Every(time.Minute/time.Duration(requestsPerMinute)), burst)
+		if !allow(c.Request.Context(), "ratelimit:auth:"+ip, burst, time.Minute, limiter) {
 			c.JSON(http.StatusTooManyRequests, gin.H{
 				"error":       "Too many authentication attempts. Please try again in a minute.",
 				"retry_after": "60s",

@@ -17,6 +17,7 @@ import (
 	"github.com/uduxpass/backend/internal/domain/services"
 	"github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/internal/usecases/events"
+	"github.com/uduxpass/backend/internal/usecases/sessions"
 	"github.com/uduxpass/backend/pkg/ttlcache"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -47,7 +48,8 @@ type AdminHandlerExtended struct {
 	emailService      services.EmailService
 	// dashboardCache holds the last assembled dashboard payload for up to 15 seconds.
 	// This eliminates 3 DB round-trips on repeated admin dashboard loads.
-	dashboardCache *ttlcache.Cache
+	dashboardCache  *ttlcache.Cache
+	refreshSessions *sessions.Store
 }
 
 // NewAdminHandlerExtended creates a new extended admin handler.
@@ -67,6 +69,7 @@ func NewAdminHandlerExtended(
 	analyticsRepo repositories.AnalyticsRepository,
 	settingsRepo repositories.SystemSettingsRepository,
 	emailService services.EmailService,
+	refreshSessions *sessions.Store,
 ) *AdminHandlerExtended {
 	return &AdminHandlerExtended{
 		adminAuthService:  adminAuthService,
@@ -85,13 +88,14 @@ func NewAdminHandlerExtended(
 		settingsRepo:      settingsRepo,
 		emailService:      emailService,
 		dashboardCache:    ttlcache.New(15 * time.Second),
+		refreshSessions:   refreshSessions,
 	}
 }
 
 // Login handles admin login requests
 func (h *AdminHandlerExtended) Login(c *gin.Context) {
 	var req admin.AdminLoginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request",
 			"message": "internal server error",
@@ -109,39 +113,55 @@ func (h *AdminHandlerExtended) Login(c *gin.Context) {
 		return
 	}
 
+	if err := h.refreshSessions.Issue(c.Request.Context(), sessions.PrincipalAdmin, response.Admin.ID, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create session"})
+		return
+	}
+	SetAdminRefreshTokenCookie(c, response.RefreshToken)
+	if ShouldSuppressPortalRefreshTokenBody(c) {
+		response.RefreshToken = ""
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    response,
 	})
 }
 
-// RefreshToken handles admin token refresh requests
+// RefreshToken handles admin token refresh requests. Browser clients use the
+// HttpOnly admin_refresh_token cookie; non-browser integrations may send JSON.
 func (h *AdminHandlerExtended) RefreshToken(c *gin.Context) {
-	var req struct {
-		RefreshToken string `json:"refresh_token" binding:"required"`
+	refreshToken := ReadAdminRefreshToken(c)
+	if refreshToken == "" {
+		var req struct {
+			RefreshToken string `json:"refresh_token"`
+		}
+		_ = bindStrictJSON(c, &req)
+		refreshToken = req.RefreshToken
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":   "Invalid request",
-			"message": "internal server error",
-		})
+	if refreshToken == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "refresh token required"})
 		return
 	}
-	refreshReq := &admin.RefreshTokenRequest{
-		RefreshToken: req.RefreshToken,
-	}
-	response, err := h.adminAuthService.RefreshToken(c.Request.Context(), refreshReq)
+
+	response, err := h.adminAuthService.RefreshToken(c.Request.Context(), &admin.RefreshTokenRequest{RefreshToken: refreshToken})
 	if err != nil {
+		ClearAdminRefreshTokenCookie(c)
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error":   "Token refresh failed",
-			"message": "internal server error",
+			"message": "invalid or expired refresh token",
 		})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data":    response,
-	})
+	if err := h.refreshSessions.Rotate(c.Request.Context(), sessions.PrincipalAdmin, response.Admin.ID, refreshToken, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+		ClearAdminRefreshTokenCookie(c)
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or reused refresh token"})
+		return
+	}
+	SetAdminRefreshTokenCookie(c, response.RefreshToken)
+	if ShouldSuppressPortalRefreshTokenBody(c) {
+		response.RefreshToken = ""
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
 }
 
 // Event Management Methods
@@ -286,7 +306,7 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 
 func (h *AdminHandlerExtended) CreateEvent(c *gin.Context) {
 	var req events.CreateEventRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request",
 			"message": "internal server error",
@@ -379,7 +399,7 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 		SaleStart           *time.Time `json:"sale_start,omitempty"`
 		SaleEnd             *time.Time `json:"sale_end,omitempty"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -686,7 +706,7 @@ func (h *AdminHandlerExtended) UpdateOrder(c *gin.Context) {
 		Status string  `json:"status"`
 		Notes  *string `json:"notes,omitempty"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -1031,7 +1051,7 @@ func (h *AdminHandlerExtended) GetScannerUsers(c *gin.Context) {
 
 func (h *AdminHandlerExtended) CreateScannerUser(c *gin.Context) {
 	var req entities.ScannerCreateRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -1144,7 +1164,7 @@ func (h *AdminHandlerExtended) UpdateScannerUser(c *gin.Context) {
 		Role   *entities.ScannerRole   `json:"role,omitempty"`
 		Status *entities.ScannerStatus `json:"status,omitempty"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -1248,7 +1268,7 @@ func (h *AdminHandlerExtended) AssignScannerUserEvent(c *gin.Context) {
 	var req struct {
 		EventID string `json:"event_id" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -1307,6 +1327,10 @@ func (h *AdminHandlerExtended) DeleteScannerUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid scanner user ID"})
 		return
 	}
+	if err := h.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalScanner, scannerID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to revoke scanner sessions"})
+		return
+	}
 	if err := h.scannerUserRepo.Delete(c.Request.Context(), scannerID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete scanner user"})
 		return
@@ -1324,7 +1348,7 @@ func (h *AdminHandlerExtended) ResetScannerUserPassword(c *gin.Context) {
 	var req struct {
 		NewPassword string `json:"new_password" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "new_password is required"})
 		return
 	}
@@ -1345,6 +1369,10 @@ func (h *AdminHandlerExtended) ResetScannerUserPassword(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to reset password"})
 		return
 	}
+	if err := h.refreshSessions.RevokePrincipal(ctx, sessions.PrincipalScanner, scannerID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "password reset but sessions could not be revoked"})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Password reset successfully"})
 }
 
@@ -1358,7 +1386,7 @@ func (h *AdminHandlerExtended) UpdateScannerUserStatus(c *gin.Context) {
 	var req struct {
 		Status entities.ScannerStatus `json:"status" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -1372,6 +1400,10 @@ func (h *AdminHandlerExtended) UpdateScannerUserStatus(c *gin.Context) {
 	scanner.UpdatedAt = time.Now()
 	if err := h.scannerUserRepo.Update(ctx, scanner); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update scanner status"})
+		return
+	}
+	if err := h.refreshSessions.RevokePrincipal(ctx, sessions.PrincipalScanner, scannerID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "status updated but sessions could not be revoked"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": scanner})
@@ -1399,7 +1431,7 @@ func (h *AdminHandlerExtended) UpdateSettings(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	var rawPayload map[string]interface{}
-	if err := c.ShouldBindJSON(&rawPayload); err != nil {
+	if err := bindStrictJSON(c, &rawPayload); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
@@ -1632,6 +1664,28 @@ func (h *AdminHandlerExtended) GetAdminUsers(c *gin.Context) {
 	})
 }
 
+// CreateAdminUser creates a new privileged portal account. The route is restricted
+// to a super-admin and the account is forced through the normal password-strength
+// validation and first-login password-change controls.
+func (h *AdminHandlerExtended) CreateAdminUser(c *gin.Context) {
+	var req admin.CreateAdminRequest
+	if err := bindStrictJSON(c, &req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid admin account request"})
+		return
+	}
+	if err := validateStruct(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "validation failed", "details": err.Error()})
+		return
+	}
+
+	response, err := h.adminAuthService.CreateAdmin(c.Request.Context(), &req)
+	if err != nil {
+		handleError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"success": true, "data": response})
+}
+
 // GetOrganizers returns a list of all organizers
 func (h *AdminHandlerExtended) GetOrganizers(c *gin.Context) {
 	filter := repositories.OrganizerFilter{
@@ -1664,7 +1718,7 @@ func (h *AdminHandlerExtended) CreateOrganizer(c *gin.Context) {
 		Website     *string `json:"website,omitempty"`
 		Description *string `json:"description,omitempty"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "name, slug, email and password (min 8 chars) are required"})
 		return
 	}
@@ -1749,7 +1803,7 @@ func (h *AdminHandlerExtended) UpdateOrganizer(c *gin.Context) {
 		Website     *string `json:"website,omitempty"`
 		Description *string `json:"description,omitempty"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -1786,7 +1840,7 @@ func (h *AdminHandlerExtended) UpdateOrganizerStatus(c *gin.Context) {
 	var req struct {
 		IsActive bool `json:"is_active"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -1800,6 +1854,17 @@ func (h *AdminHandlerExtended) UpdateOrganizerStatus(c *gin.Context) {
 	if err := h.organizerRepo.Update(ctx, org); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update organizer status"})
 		return
+	}
+	logins, listErr := h.organizerUserRepo.List(ctx, &orgID)
+	if listErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "status updated but organizer sessions could not be resolved"})
+		return
+	}
+	for _, login := range logins {
+		if err := h.refreshSessions.RevokePrincipal(ctx, sessions.PrincipalOrganizer, login.ID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "status updated but sessions could not be revoked"})
+			return
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": org})
 }
@@ -1816,7 +1881,7 @@ func (h *AdminHandlerExtended) ResetOrganizerPassword(c *gin.Context) {
 	var req struct {
 		Password string `json:"password" binding:"required,min=8"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "password (min 8 chars) is required"})
 		return
 	}
@@ -1836,6 +1901,10 @@ func (h *AdminHandlerExtended) ResetOrganizerPassword(c *gin.Context) {
 	ou.MustChangePassword = true
 	if err := h.organizerUserRepo.Update(ctx, ou); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reset password"})
+		return
+	}
+	if err := h.refreshSessions.RevokePrincipal(ctx, sessions.PrincipalOrganizer, ou.ID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "password reset but sessions could not be revoked"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Password reset successfully"})
@@ -1916,7 +1985,7 @@ func (h *AdminHandlerExtended) CreateTicketTier(c *gin.Context) {
 		SaleStart   *time.Time `json:"sale_start,omitempty"`
 		SaleEnd     *time.Time `json:"sale_end,omitempty"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": "bad request"})
 		return
 	}
@@ -2019,7 +2088,7 @@ func (h *AdminHandlerExtended) UpdateTicketTier(c *gin.Context) {
 		SaleEnd     *time.Time `json:"sale_end,omitempty"`
 		IsActive    *bool      `json:"is_active,omitempty"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": "bad request"})
 		return
 	}
@@ -2170,7 +2239,7 @@ type updateTourRequest struct {
 // CreateTour handles POST /v1/admin/tours
 func (h *AdminHandlerExtended) CreateTour(c *gin.Context) {
 	var req createTourRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": "bad request"})
 		return
 	}
@@ -2294,7 +2363,7 @@ func (h *AdminHandlerExtended) UpdateTour(c *gin.Context) {
 	}
 
 	var req updateTourRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request", "message": "bad request"})
 		return
 	}

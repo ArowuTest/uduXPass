@@ -21,15 +21,13 @@ import (
 	"github.com/uduxpass/backend/pkg/ticketjwt"
 )
 
-// ticketEmailDispatchSem bounds how many ticket-PDF-email jobs run their DB reads
-// and SMTP send concurrently. Each confirmed payment spawns its own goroutine (kept,
-// since goroutines are cheap and this must never block the payment response), but a
-// burst of near-simultaneous confirmations during a sales spike previously meant
-// unbounded concurrent DB reads + SMTP dispatch all competing at once. Goroutines
-// beyond this limit simply wait on the semaphore rather than all firing together.
-var ticketEmailDispatchSem = make(chan struct{}, 20)
+// errProviderAcceptedStateNotPersisted means the external provider accepted
+// the deterministic reference but the enriched response could not be written
+// locally. The pending row must remain pending and must never be marked failed:
+// verification/webhooks can recover it by the already-persisted payment UUID.
+var errProviderAcceptedStateNotPersisted = errors.New("provider accepted payment initiation but local response persistence failed")
 
-// PaymentService handles payment processing use cases
+// PaymentService handles payment processing use cases.
 type PaymentService struct {
 	paymentRepo       repositories.PaymentRepository
 	orderRepo         repositories.OrderRepository
@@ -173,8 +171,12 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Create payment entity
+	// Create payment entity and persist a deterministic provider reference
+	// before making any external call. Both Paystack's reference and MTN MoMo's
+	// X-Reference-Id use this UUID, allowing webhooks and verification to recover
+	// a provider-accepted request even if the later response update fails.
 	payment := entities.NewPayment(order.ID, req.PaymentMethod, order.TotalAmount, order.Currency)
+	payment.SetProviderTransactionID(payment.ID.String())
 
 	// Validate payment
 	if err := payment.Validate(); err != nil {
@@ -226,9 +228,13 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 				log.Printf("warn: failed to release redis lock key=%s err=%v", redisLockKey, delErr)
 			}
 		}
-		// ISSUE-023 fix: MarkFailed() return value was silently discarded
-		if markErr := payment.MarkFailed(); markErr != nil {
-			// Payment may already be non-pending (e.g., retried) — log and continue
+		if errors.Is(err, errProviderAcceptedStateNotPersisted) {
+			// The provider may already be presenting a charge/request to the buyer.
+			// Keep the deterministic pending row intact; marking it failed would let
+			// a retry create another payment and risk a duplicate charge.
+			log.Printf("CRITICAL: provider accepted initiation but response persistence failed payment=%s reference=%s err=%v",
+				payment.ID, payment.ID, err)
+		} else if markErr := payment.MarkFailed(); markErr != nil {
 			log.Printf("warn: mark payment failed id=%s status=%s err=%v",
 				payment.ID, payment.Status, markErr)
 		} else if updateErr := s.paymentRepo.Update(ctx, payment); updateErr != nil {
@@ -304,8 +310,11 @@ func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entit
 		return nil, fmt.Errorf("MoMo payment initiation failed: %w", err)
 	}
 
-	// Update payment with provider transaction ID
-	payment.SetProviderTransactionID(momoResp.TransactionID)
+	if momoResp.TransactionID != payment.ID.String() {
+		return nil, fmt.Errorf("%w: MoMo returned unexpected reference %q for payment %s", errProviderAcceptedStateNotPersisted, momoResp.TransactionID, payment.ID)
+	}
+	// The deterministic reference was persisted before the network call; only
+	// provider response details need enriching now.
 	payment.UpdateProviderResponse(map[string]interface{}{
 		"transaction_id": momoResp.TransactionID,
 		"status":         momoResp.Status,
@@ -313,7 +322,7 @@ func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entit
 	})
 
 	if err := s.paymentRepo.Update(ctx, payment); err != nil {
-		return nil, fmt.Errorf("failed to update payment: %w", err)
+		return nil, fmt.Errorf("%w: momo payment %s: %v", errProviderAcceptedStateNotPersisted, payment.ID, err)
 	}
 
 	instructions := "Please approve the payment request on your mobile phone"
@@ -370,8 +379,11 @@ func (s *PaymentService) initiatePaystackPayment(ctx context.Context, payment *e
 		return nil, fmt.Errorf("paystack payment initiation failed: %w", err)
 	}
 
-	// Update payment with provider transaction ID
-	payment.SetProviderTransactionID(paystackResp.Reference)
+	if paystackResp.Reference != payment.ID.String() {
+		return nil, fmt.Errorf("%w: paystack returned unexpected reference %q for payment %s", errProviderAcceptedStateNotPersisted, paystackResp.Reference, payment.ID)
+	}
+	// The deterministic reference was persisted before the network call; only
+	// the authorization URL/access code need enriching now.
 	payment.UpdateProviderResponse(map[string]interface{}{
 		"reference":         paystackResp.Reference,
 		"authorization_url": paystackResp.PaymentURL,
@@ -379,7 +391,7 @@ func (s *PaymentService) initiatePaystackPayment(ctx context.Context, payment *e
 	})
 
 	if err := s.paymentRepo.Update(ctx, payment); err != nil {
-		return nil, fmt.Errorf("failed to update payment: %w", err)
+		return nil, fmt.Errorf("%w: paystack payment %s: %v", errProviderAcceptedStateNotPersisted, payment.ID, err)
 	}
 
 	return &InitiatePaymentResponse{
@@ -538,68 +550,18 @@ func (s *PaymentService) completeVerifiedPayment(ctx context.Context, paymentID 
 	if err := s.confirmInventoryHolds(tx.Context(), tx, order.ID); err != nil {
 		return nil, nil, false, err
 	}
+	if ticketsGenerated {
+		job := entities.NewDeliveryJob(entities.DeliveryJobKindTicketEmail, order.ID)
+		if err := tx.DeliveryJobs().Create(tx.Context(), job); err != nil {
+			return nil, nil, false, fmt.Errorf("failed to enqueue ticket email: %w", err)
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, nil, false, fmt.Errorf("failed to commit payment completion transaction: %w", err)
 	}
 
-	// Email only AFTER the commit lands, so we never send ticket PDFs for tickets
-	// a rollback erased. Fire-and-forget: a failed email must not fail a paid order.
-	if ticketsGenerated {
-		s.dispatchTicketEmail(*order)
-	}
 	return payment, order, ticketsGenerated, nil
-}
-
-// dispatchTicketEmail sends the ticket-PDF email in a bounded background goroutine.
-// Everything it needs is re-fetched with the plain repos (not a transaction), and
-// the tickets are read back from the DB — so it emails exactly what was committed.
-func (s *PaymentService) dispatchTicketEmail(order entities.Order) {
-	go func() {
-		// Catch any panic so a bad email can never take down the server.
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("error: panic in ticket PDF email goroutine order=%s recover=%v", order.Code, r)
-			}
-		}()
-
-		ticketEmailDispatchSem <- struct{}{}
-		defer func() { <-ticketEmailDispatchSem }()
-
-		bg := context.Background()
-
-		tickets, err := s.ticketRepo.GetByOrder(bg, order.ID)
-		if err != nil {
-			log.Printf("[WARN] failed to fetch committed tickets for order %s: %v", order.Code, err)
-			return
-		}
-		if len(tickets) == 0 {
-			log.Printf("[WARN] no committed tickets found for order %s — skipping email", order.Code)
-			return
-		}
-
-		eventUUID, err := uuid.Parse(order.EventID)
-		if err != nil {
-			log.Printf("warn: invalid event ID order=%s err=%v", order.Code, err)
-			return
-		}
-		event, err := s.eventRepo.GetByID(bg, eventUUID)
-		if err != nil {
-			log.Printf("[WARN] failed to fetch event for order %s: %v", order.Code, err)
-			return
-		}
-		orderLines, err := s.orderLineRepo.GetByOrderID(bg, order.ID)
-		if err != nil {
-			log.Printf("[WARN] failed to fetch order lines for order %s: %v", order.Code, err)
-			return
-		}
-
-		if err := s.emailService.SendTicketPDFEmail(bg, &order, tickets, orderLines, event); err != nil {
-			log.Printf("[ERROR] failed to send ticket PDF email for order %s: %v", order.Code, err)
-		} else {
-			log.Printf("[INFO] ticket PDF email sent for order %s (%d ticket(s))", order.Code, len(tickets))
-		}
-	}()
 }
 
 func (s *PaymentService) confirmInventoryHolds(ctx context.Context, tx repositories.Transaction, orderID uuid.UUID) error {
@@ -818,7 +780,7 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 // scanner verifies with public key only — cannot forge tickets.
 func (s *PaymentService) signTicketJWT(ticketID, eventID uuid.UUID, serialNumber string, orderLineID uuid.UUID) (string, error) {
 	if s.ticketSigner == nil {
-		return "", fmt.Errorf("ticket JWT signer not configured — set TICKET_JWT_PRIVATE_KEY_PEM")
+		return "", fmt.Errorf("ticket JWT signer not configured — set TICKET_JWT_PRIVATE_KEY_PEM or TICKET_JWT_PRIVATE_KEY_FILE")
 	}
 	return s.ticketSigner.Sign(ticketID, eventID, serialNumber, orderLineID)
 }
@@ -1004,8 +966,12 @@ func applyProviderTerminalStatus(payment *entities.Payment, event string, status
 // (e.g., in dev/test environments without a live payment gateway, or for cash payments).
 type ConfirmPaymentManuallyRequest struct {
 	OrderID          uuid.UUID `json:"order_id"`
+	AdminID          uuid.UUID `json:"admin_id"`
 	PaymentReference string    `json:"payment_reference"`
 	Amount           float64   `json:"amount"`
+	Reason           string    `json:"reason"`
+	IPAddress        string    `json:"ip_address"`
+	UserAgent        string    `json:"user_agent"`
 }
 
 // ConfirmPaymentManuallyResponse is the response after manual payment confirmation.
@@ -1016,10 +982,44 @@ type ConfirmPaymentManuallyResponse struct {
 	Message          string    `json:"message"`
 }
 
-// ConfirmPaymentManually allows an admin to manually mark an order as paid and
-// trigger ticket generation. This bypasses the payment provider and is intended
-// for use in development/test environments or for cash/manual payment scenarios.
+// validateManualPaymentConfirmation enforces the financial and audit
+// invariants before any privileged state transition is written.
+func validateManualPaymentConfirmation(req *ConfirmPaymentManuallyRequest, order *entities.Order) error {
+	if req == nil {
+		return entities.NewValidationError("request", "manual payment confirmation is required")
+	}
+	if order == nil {
+		return entities.NewValidationError("order", "order is required")
+	}
+	req.PaymentReference = strings.TrimSpace(req.PaymentReference)
+	req.Reason = strings.TrimSpace(req.Reason)
+	req.IPAddress = strings.TrimSpace(req.IPAddress)
+	req.UserAgent = strings.TrimSpace(req.UserAgent)
+	if req.AdminID == uuid.Nil {
+		return entities.NewValidationError("admin_id", "authenticated admin is required")
+	}
+	if req.PaymentReference == "" || len(req.PaymentReference) > 128 {
+		return entities.NewValidationError("payment_reference", "payment reference is required and must not exceed 128 characters")
+	}
+	if len(req.Reason) < 10 || len(req.Reason) > 500 {
+		return entities.NewValidationError("reason", "reason must be between 10 and 500 characters")
+	}
+	if len(req.IPAddress) > 64 || len(req.UserAgent) > 512 {
+		return entities.NewValidationError("audit_context", "request audit context exceeds permitted length")
+	}
+	if req.Amount <= 0 || !amountMatches(order.TotalAmount, order.Currency, req.Amount, order.Currency) {
+		return entities.NewValidationError("amount", fmt.Sprintf("amount must exactly match order total %.2f %s", order.TotalAmount, order.Currency))
+	}
+	return nil
+}
+
+// ConfirmPaymentManually allows a super-admin to confirm a genuinely settled
+// cash/bank-transfer payment. The immutable evidence row, paid order, tickets,
+// inventory conversion and delivery job commit or roll back together.
 func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *ConfirmPaymentManuallyRequest) (*ConfirmPaymentManuallyResponse, error) {
+	if req == nil {
+		return nil, entities.NewValidationError("request", "manual payment confirmation is required")
+	}
 	// Begin transaction
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {
@@ -1037,12 +1037,14 @@ func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *Confir
 	if !order.CanBePaid() {
 		return nil, entities.NewValidationError("status", "order is expired and cannot be confirmed")
 	}
-
-	// Mark order as paid
-	order.MarkPaid()
-	if req.PaymentReference != "" {
-		order.PaymentReference = &req.PaymentReference
+	if err := validateManualPaymentConfirmation(req, order); err != nil {
+		return nil, err
 	}
+
+	// Mark order as paid only after the independently supplied amount has been
+	// matched to the authoritative order total.
+	order.MarkPaid()
+	order.PaymentReference = &req.PaymentReference
 	if err := tx.Orders().Update(tx.Context(), order); err != nil {
 		return nil, fmt.Errorf("failed to update order: %w", err)
 	}
@@ -1051,17 +1053,41 @@ func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *Confir
 	if err != nil {
 		return nil, fmt.Errorf("failed to check existing tickets: %w", err)
 	}
+	ticketsGenerated := false
 	if len(tickets) == 0 {
 		if err := s.generateTickets(tx.Context(), tx, order); err != nil {
 			return nil, fmt.Errorf("failed to generate tickets: %w", err)
 		}
+		ticketsGenerated = true
 	}
 	if err := s.confirmInventoryHolds(tx.Context(), tx, order.ID); err != nil {
 		return nil, err
 	}
+	if ticketsGenerated {
+		job := entities.NewDeliveryJob(entities.DeliveryJobKindTicketEmail, order.ID)
+		if err := tx.DeliveryJobs().Create(tx.Context(), job); err != nil {
+			return nil, fmt.Errorf("failed to enqueue ticket email: %w", err)
+		}
+	}
+	audit := entities.NewManualPaymentConfirmation(
+		order.ID,
+		req.AdminID,
+		req.PaymentReference,
+		req.Amount,
+		order.Currency,
+		req.Reason,
+		req.IPAddress,
+		req.UserAgent,
+	)
+	if err := tx.ManualPaymentConfirmations().Create(tx.Context(), audit); err != nil {
+		return nil, fmt.Errorf("failed to record manual payment evidence: %w", err)
+	}
 
-	// Count generated tickets
-	tickets, _ = tx.Tickets().GetByOrder(tx.Context(), order.ID)
+	// Count generated tickets without discarding a database error.
+	tickets, err = tx.Tickets().GetByOrder(tx.Context(), order.ID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to count generated tickets: %w", err)
+	}
 	ticketCount := len(tickets)
 
 	// Commit

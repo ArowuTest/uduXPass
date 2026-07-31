@@ -3,6 +3,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
 import { Route, Switch, Redirect } from "wouter";
+import { toast } from "sonner";
 import { syncOfflineQueue } from "@/lib/offlineSync";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
@@ -15,8 +16,8 @@ import ValidationSuccess from "./pages/ValidationSuccess";
 import ValidationError from "./pages/ValidationError";
 import CreateSession from "./pages/CreateSession";
 import SessionHistory from "./pages/SessionHistory";
+import OfflineConflicts from "./pages/OfflineConflicts";
 
-// Protected Route Component
 function ProtectedRoute({ component: Component }: { component: React.ComponentType }) {
   const { isAuthenticated, isLoading } = useAuth();
   if (isLoading) {
@@ -29,20 +30,17 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
       </div>
     );
   }
-  if (!isAuthenticated) {
-    return <Redirect to="/login" />;
-  }
+  if (!isAuthenticated) return <Redirect to="/login" />;
   return <Component />;
 }
 
-// Named wrappers — MUST be defined outside Router to keep stable identity across renders
-// (anonymous arrow functions in Route component prop cause unmount/remount on every render)
 const DashboardPage = () => <ProtectedRoute component={Dashboard} />;
 const ScannerPage = () => <ProtectedRoute component={Scanner} />;
 const ValidationSuccessPage = () => <ProtectedRoute component={ValidationSuccess} />;
 const ValidationErrorPage = () => <ProtectedRoute component={ValidationError} />;
 const CreateSessionPage = () => <ProtectedRoute component={CreateSession} />;
 const SessionHistoryPage = () => <ProtectedRoute component={SessionHistory} />;
+const OfflineConflictsPage = () => <ProtectedRoute component={OfflineConflicts} />;
 
 function Router() {
   return (
@@ -55,23 +53,26 @@ function Router() {
       <Route path="/validation-error" component={ValidationErrorPage} />
       <Route path="/create-session" component={CreateSessionPage} />
       <Route path="/history" component={SessionHistoryPage} />
+      <Route path="/conflicts" component={OfflineConflictsPage} />
       <Route path="/404" component={NotFound} />
-      {/* Final fallback route */}
       <Route component={NotFound} />
     </Switch>
   );
 }
 
-// NOTE: About Theme
-// - First choose a default theme according to your design style (dark or light bg), than change color palette in index.css
-//   to keep consistent foreground/background color across components
-// - If you want to make theme switchable, pass `switchable` ThemeProvider and use `useTheme` hook
 function App() {
-  // Drain any offline scans queued in a previous session on load, and whenever the
-  // device regains connectivity (covers cases the Scanner screen isn't mounted for).
   useEffect(() => {
-    void syncOfflineQueue();
-    const onOnline = () => { void syncOfflineQueue(); };
+    const reconcile = async () => {
+      const summary = await syncOfflineQueue();
+      if (summary.conflicts > 0) {
+        toast.error(
+          `${summary.conflicts} offline admission conflict${summary.conflicts === 1 ? "" : "s"} require review. Open /conflicts.`,
+          { duration: 12000 },
+        );
+      }
+    };
+    void reconcile();
+    const onOnline = () => { void reconcile(); };
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
   }, []);
@@ -81,14 +82,15 @@ function App() {
       <ThemeProvider defaultTheme="dark">
         <AuthProvider>
           <ValidationResultProvider>
-          <TooltipProvider>
-            <Toaster />
-            <Router />
-          </TooltipProvider>
+            <TooltipProvider>
+              <Toaster />
+              <Router />
+            </TooltipProvider>
           </ValidationResultProvider>
         </AuthProvider>
       </ThemeProvider>
     </ErrorBoundary>
   );
 }
+
 export default App;

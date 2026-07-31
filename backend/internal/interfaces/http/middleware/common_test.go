@@ -26,3 +26,17 @@ func TestAllow_FallsBackToInMemoryWhenRedisNotConfigured(t *testing.T) {
 		t.Fatal("expected third call to be denied (burst exhausted, no refill)")
 	}
 }
+
+func TestAuthRateLimitConfigHonorsEnvironment(t *testing.T) {
+	t.Setenv("AUTH_RATE_LIMIT_RPM", "120")
+	rpm, burst := authRateLimitConfig()
+	if rpm != 120 || burst != 180 {
+		t.Fatalf("configured auth rate limit = (%d, %d), want (120, 180)", rpm, burst)
+	}
+
+	t.Setenv("AUTH_RATE_LIMIT_RPM", "invalid")
+	rpm, burst = authRateLimitConfig()
+	if rpm != 10 || burst != 15 {
+		t.Fatalf("invalid auth rate limit fallback = (%d, %d), want (10, 15)", rpm, burst)
+	}
+}

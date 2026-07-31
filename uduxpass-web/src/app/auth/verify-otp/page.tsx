@@ -66,12 +66,8 @@ function VerifyOTPPageInner() {
     try {
       const normalized = normalizePhone(phone);
       const res = await authApi.verifyOTP(normalized, otp);
-      const { access_token, refresh_token } = res.data.data;
-      setTokens(access_token, refresh_token);
-      // Write access_token cookie so Edge Middleware can protect /dashboard etc.
-      // (mirrors email/admin login — phone login previously skipped this).
-      const maxAge = 24 * 60 * 60;
-      document.cookie = `access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
+      const { access_token } = res.data.data;
+      setTokens(access_token);
       toast.success("Verified!");
       // Return the buyer to where they came from (e.g. checkout), else the dashboard.
       // Only same-site relative paths are honoured to avoid open redirects.

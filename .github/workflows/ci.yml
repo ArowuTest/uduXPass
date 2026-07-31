@@ -6,77 +6,84 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Jobs
-# ─────────────────────────────────────────────────────────────────────────────
-
 jobs:
+  secrets:
+    name: Secret history scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Scans the current tree and reachable Git history. Findings are redacted;
+      # an exposed credential must be rotated, not merely deleted from HEAD.
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # ── Backend: lint + vet + test + build ─────────────────────────────────────
   backend:
     name: Backend (Go)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: backend
-
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: backend/go.mod
           cache: true
           cache-dependency-path: backend/go.sum
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7
         with:
-          version: v2.12.2         # golangci-lint v2 requires action v7+; must be built with Go >= our go.mod version (1.25.11)
+          version: v2.12.2
           working-directory: backend
           args: --timeout=5m
 
       - name: go vet
         run: go vet ./...
 
-      - name: Unit tests
-        # Only run if *_test.go files exist — avoids "no packages" error
-        run: |
-          TEST_COUNT=$(find . -name '*_test.go' | wc -l)
-          if [ "$TEST_COUNT" -gt 0 ]; then
-            go test ./... -short -race -timeout=120s
-          else
-            echo "No test files found — skipping go test"
-          fi
+      - name: Unit and race tests
+        run: go test ./... -short -race -timeout=180s
         env:
-          JWT_SECRET:                 test-secret-do-not-use
+          ENV: test
+          JWT_SECRET: test-secret-do-not-use
           TICKET_JWT_PRIVATE_KEY_PEM: ""
-          PAYSTACK_SECRET_KEY:        test_sk
-          PAYSTACK_PUBLIC_KEY:        test_pk
+          PAYSTACK_SECRET_KEY: test_sk
+          PAYSTACK_PUBLIC_KEY: test_pk
 
-      - name: Build binary
-        run: go build -o /dev/null ./cmd/main.go
-      - name: Security scan (govulncheck)
-        # Fix #11: scan for known vulnerabilities in dependencies and Go stdlib.
-        # Uses continue-on-error so a new CVE doesn't block unrelated PRs;
-        # the step still reports findings in the CI log for triage.
+      - name: Build complete command package
+        # Building ./cmd (not cmd/main.go) proves companion files such as the
+        # production configuration guard are linked into the binary.
+        run: go build -o /dev/null ./cmd
+
+      - name: Security scan (reachable Go vulnerabilities)
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
           govulncheck ./...
-        continue-on-error: true
 
-  # ── Frontend (Next.js): type-check + lint + build ──────────────────────────
-  # Covers: user portal + admin portal (uduxpass-web/)
   frontend:
     name: Frontend (Next.js)
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16@sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20
         env:
           POSTGRES_DB: uduxpass_e2e
           POSTGRES_USER: postgres
@@ -91,24 +98,28 @@ jobs:
     defaults:
       run:
         working-directory: uduxpass-web
-
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: backend/go.mod
           cache: true
           cache-dependency-path: backend/go.sum
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22"
+          node-version: "22.23.1"
           cache: npm
           cache-dependency-path: uduxpass-web/package-lock.json
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Production dependency audit
+        run: npm audit --audit-level=high
 
       - name: TypeScript check
         run: npx tsc --noEmit
@@ -118,10 +129,13 @@ jobs:
 
       - name: Build
         env:
-          NEXT_PUBLIC_API_URL:     http://localhost:8080
-          NEXT_PUBLIC_APP_URL:     http://localhost:3000
+          NEXT_PUBLIC_API_URL: http://localhost:8080
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
           NEXT_TELEMETRY_DISABLED: "1"
         run: npm run build
+
+      - name: Scan Next.js browser bundle for server credentials
+        run: python3 ../scripts/security/scan_client_bundle.py .next/static
 
       - name: Install browser for E2E
         run: npx playwright install --with-deps chromium
@@ -129,32 +143,35 @@ jobs:
       - name: Generate test ticket signing key
         working-directory: backend
         run: |
-          {
-            echo 'TICKET_JWT_PRIVATE_KEY_PEM<<EOF'
-            openssl genrsa 2048
-            echo EOF
-          } >> "$GITHUB_ENV"
+          key_file="$RUNNER_TEMP/uduxpass-frontend-ticket-key.pem"
+          umask 077
+          openssl genrsa -out "$key_file" 2048
+          chmod 600 "$key_file"
+          echo "TICKET_JWT_PRIVATE_KEY_FILE=$key_file" >> "$GITHUB_ENV"
 
       - name: Start isolated backend for browser E2E
         working-directory: backend
         env:
-          DATABASE_URL:             postgres://postgres:postgres@127.0.0.1:5432/uduxpass_e2e?sslmode=disable
-          ENV:                      test
-          UDUXPASS_E2E_SEED:        "YES"
-          HOST:                     0.0.0.0
-          PORT:                     "8080"
-          JWT_SECRET:               test-secret-do-not-use
-          CORS_ALLOWED_ORIGINS:     http://127.0.0.1:3000,http://localhost:3000
-          BASE_URL:                 http://localhost:8080
-          FRONTEND_URL:             http://localhost:3000
-          PAYSTACK_SECRET_KEY:      test_sk
-          PAYSTACK_PUBLIC_KEY:      test_pk
-          PAYSTACK_WEBHOOK_SECRET:  test_whsec
-          MOMO_API_KEY:             test_momo_key
-          MOMO_API_SECRET:          test_momo_secret
-          MOMO_SUBSCRIPTION_KEY:    test_momo_subscription
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/uduxpass_e2e?sslmode=disable
+          ENV: test
+          UDUXPASS_E2E_SEED: "YES"
+          ENABLE_SCHEMA_REPAIR: "false"
+          HOST: 0.0.0.0
+          PORT: "8080"
+          JWT_SECRET: test-secret-do-not-use
+          CORS_ALLOWED_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+          BASE_URL: http://localhost:8080
+          FRONTEND_URL: http://localhost:3000
+          PAYSTACK_SECRET_KEY: test_sk
+          PAYSTACK_PUBLIC_KEY: test_pk
+          PAYSTACK_WEBHOOK_SECRET: test_whsec
+          MOMO_API_KEY: test_momo_key
+          MOMO_API_USER: test_momo_user
+          MOMO_SUBSCRIPTION_KEY: test_momo_subscription
+          MOMO_CALLBACK_URL: http://localhost:8080/v1/webhooks/momo
+          MOMO_WEBHOOK_SECRET: test_momo_webhook_secret
         run: |
-          go run ./cmd/main.go > /tmp/uduxpass-backend.log 2>&1 &
+          go run ./cmd > /tmp/uduxpass-backend.log 2>&1 &
           echo $! > /tmp/uduxpass-backend.pid
           for i in {1..90}; do
             if curl -fsS http://localhost:8080/health > /dev/null; then
@@ -195,34 +212,53 @@ jobs:
 
       - name: Browser E2E buyer checkout gate
         env:
-          NEXT_PUBLIC_API_URL:              http://localhost:8080
-          NEXT_PUBLIC_APP_URL:              http://localhost:3000
-          NEXT_TELEMETRY_DISABLED:          "1"
-          UDUXPASS_E2E_CREATE_TEST_DATA:    "YES"
-          E2E_EVENT_SLUG:                   davido-timeless-lagos-e2e-test
+          NEXT_PUBLIC_API_URL: http://localhost:8080
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+          NEXT_TELEMETRY_DISABLED: "1"
+          UDUXPASS_E2E_CREATE_TEST_DATA: "YES"
+          E2E_EVENT_SLUG: davido-timeless-lagos-e2e-test
         run: npm run e2e:ci
 
-  # ── Scanner PWA: type-check + build ───────────────────────────────────────
-  # Covers: gate scanner app (uduxpass-scanner-app/) — Vite React PWA
-  # Deployed separately at scanner.uduxpass.com
+      - name: Scan backend runtime log for private keys
+        if: always()
+        working-directory: backend
+        run: python3 ../scripts/security/scan_runtime_logs.py /tmp/uduxpass-backend.log
+
+      - name: Backend log on failure
+        if: failure()
+        working-directory: backend
+        run: cat /tmp/uduxpass-backend.log || true
+
+      - name: Remove test signing key
+        if: always()
+        run: rm -f "$TICKET_JWT_PRIVATE_KEY_FILE"
+
   scanner:
     name: Scanner PWA (Vite)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: uduxpass-scanner-app
-
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          node-version: "22"
+          persist-credentials: false
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "22.23.1"
           cache: npm
           cache-dependency-path: uduxpass-scanner-app/package-lock.json
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Production dependency audit
+        run: npm audit --audit-level=high
+
+      - name: Unit tests
+        run: npm test
 
       - name: TypeScript check
         run: npm run check
@@ -232,13 +268,51 @@ jobs:
           VITE_API_BASE_URL: https://api.uduxpass.com
         run: npm run build
 
-  # ── Full-stack E2E — real backend + Postgres, incl. admin config ───────────
+      - name: Scan scanner browser bundle for server credentials
+        run: python3 ../scripts/security/scan_client_bundle.py dist/public
+
+  mobile:
+    name: Mobile (Flutter)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: uduxpass-mobile
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: "17.0.19+10"
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: "3.44.8"
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Tests
+        run: flutter test
+
+      - name: Android debug build
+        run: flutter build apk --debug
+
   e2e:
     name: E2E (full stack)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16@sha256:33f923b05f64ca54ac4401c01126a6b92afe839a0aa0a52bc5aeb5cc958e5f20
         env:
           POSTGRES_DB: uduxpass_e2e
           POSTGRES_USER: postgres
@@ -254,9 +328,11 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: backend/go.mod
           cache: true
@@ -264,24 +340,25 @@ jobs:
 
       - name: Generate test ticket signing key
         run: |
-          {
-            echo 'TICKET_JWT_PRIVATE_KEY_PEM<<EOF'
-            openssl genrsa 2048
-            echo EOF
-          } >> "$GITHUB_ENV"
+          key_file="$RUNNER_TEMP/uduxpass-e2e-ticket-key.pem"
+          umask 077
+          openssl genrsa -out "$key_file" 2048
+          chmod 600 "$key_file"
+          echo "TICKET_JWT_PRIVATE_KEY_FILE=$key_file" >> "$GITHUB_ENV"
 
       - name: Start backend (seeded)
         env:
-          DATABASE_URL:        postgres://postgres:postgres@127.0.0.1:5432/uduxpass_e2e?sslmode=disable
-          ENV:                 test
-          HOST:                0.0.0.0
-          PORT:                "8080"
-          JWT_SECRET:          test-secret-do-not-use
-          SEED_DEMO_DATA:      "true"
-          UDUXPASS_E2E_SEED:   "YES"
-          ENABLE_SCHEMA_REPAIR: "true"
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/uduxpass_e2e?sslmode=disable
+          ENV: test
+          HOST: 0.0.0.0
+          PORT: "8080"
+          JWT_SECRET: test-secret-do-not-use
+          AUTH_RATE_LIMIT_RPM: "120"
+          SEED_DEMO_DATA: "true"
+          UDUXPASS_E2E_SEED: "YES"
+          ENABLE_SCHEMA_REPAIR: "false"
         run: |
-          go run ./cmd/main.go > /tmp/e2e-backend.log 2>&1 &
+          go run ./cmd > /tmp/e2e-backend.log 2>&1 &
           for i in $(seq 1 90); do
             if curl -fsS http://localhost:8080/health > /dev/null; then echo "backend ready"; break; fi
             sleep 2
@@ -291,61 +368,72 @@ jobs:
       - name: Run E2E suite
         env:
           E2E_BASE: http://localhost:8080
-          E2E_LOG:  /tmp/e2e-backend.log
+          E2E_LOG: /tmp/e2e-backend.log
         run: go test -tags e2e -v ./e2e/...
+
+      - name: Scan backend runtime log for private keys
+        if: always()
+        run: python3 ../scripts/security/scan_runtime_logs.py /tmp/e2e-backend.log
 
       - name: Backend log on failure
         if: failure()
         run: cat /tmp/e2e-backend.log
 
-  # ── Docker image — dry-run build (no push) ─────────────────────────────────
+      - name: Remove test signing key
+        if: always()
+        run: rm -f "$TICKET_JWT_PRIVATE_KEY_FILE"
+
   docker:
     name: Docker build
     runs-on: ubuntu-latest
-    needs: [backend, frontend, scanner, e2e]
-    # Only on pushes to main (not PRs) to keep PR checks fast
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-
+    timeout-minutes: 45
+    needs: [secrets, backend, frontend, scanner, mobile, e2e]
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
 
-      # ── Backend image ──────────────────────────────────────────────────────
       - name: Build backend image (no push)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
-          context:    backend
-          file:       backend/Dockerfile
-          push:       false
+          context: backend
+          file: backend/Dockerfile
+          push: false
+          sbom: true
+          provenance: mode=max
           cache-from: type=gha
-          cache-to:   type=gha,mode=max
-          tags:       uduxpass-backend:${{ github.sha }}
+          cache-to: type=gha,mode=max
+          tags: uduxpass-backend:${{ github.sha }}
 
-      # ── Frontend image (Next.js standalone) ───────────────────────────────
       - name: Build frontend image (no push)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
-          context:    .
-          file:       Dockerfile.frontend
-          push:       false
+          context: .
+          file: Dockerfile.frontend
+          push: false
+          sbom: true
+          provenance: mode=max
           build-args: |
             NEXT_PUBLIC_API_URL=https://api.uduxpass.com/api/v1
             NEXT_PUBLIC_APP_URL=https://uduxpass.com
           cache-from: type=gha
-          cache-to:   type=gha,mode=max
-          tags:       uduxpass-frontend:${{ github.sha }}
+          cache-to: type=gha,mode=max
+          tags: uduxpass-frontend:${{ github.sha }}
 
-      # ── Scanner PWA image ──────────────────────────────────────────────────
       - name: Build scanner image (no push)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
-          context:    uduxpass-scanner-app
-          file:       uduxpass-scanner-app/Dockerfile
-          push:       false
+          context: uduxpass-scanner-app
+          file: uduxpass-scanner-app/Dockerfile
+          push: false
+          sbom: true
+          provenance: mode=max
           build-args: |
             VITE_API_BASE_URL=https://api.uduxpass.com
           cache-from: type=gha
-          cache-to:   type=gha,mode=max
-          tags:       uduxpass-scanner:${{ github.sha }}
+          cache-to: type=gha,mode=max
+          tags: uduxpass-scanner:${{ github.sha }}

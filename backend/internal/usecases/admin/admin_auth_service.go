@@ -78,7 +78,7 @@ func (r *AdminLoginRequest) GetEmail() string {
 // AdminLoginResponse represents an admin login response
 type AdminLoginResponse struct {
 	AccessToken  string              `json:"access_token"`
-	RefreshToken string              `json:"refresh_token"`
+	RefreshToken string              `json:"refresh_token,omitempty"`
 	Admin        *entities.AdminUser `json:"admin"`
 	ExpiresIn    int64               `json:"expires_in"`
 	Permissions  []string            `json:"permissions"`
@@ -207,8 +207,30 @@ func (s *AdminAuthService) Login(ctx context.Context, req *AdminLoginRequest) (*
 	}, nil
 }
 
+func isCreatableAdminRole(role entities.AdminRole) bool {
+	switch role {
+	case entities.AdminRoleSuperAdmin,
+		entities.AdminRoleAdmin,
+		entities.AdminRoleEventManager,
+		entities.AdminRoleSupport,
+		entities.AdminRoleAnalyst:
+		return true
+	default:
+		return false
+	}
+}
+
 // CreateAdmin creates a new admin user
 func (s *AdminAuthService) CreateAdmin(ctx context.Context, req *CreateAdminRequest) (*CreateAdminResponse, error) {
+	if !isCreatableAdminRole(req.Role) {
+		return nil, entities.NewValidationError("role", "invalid administrative role")
+	}
+	for _, permission := range req.Permissions {
+		if !entities.IsValidAdminPermission(permission) {
+			return nil, entities.NewValidationError("permissions", "invalid administrative permission")
+		}
+	}
+
 	// Check if admin already exists
 	existingAdmin, err := s.adminRepo.GetByEmail(ctx, req.Email)
 	if err != nil && !errors.Is(err, entities.ErrAdminNotFound) && !entities.IsNotFoundError(err) {

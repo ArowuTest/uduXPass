@@ -1,75 +1,177 @@
 /**
  * Offline sync driver.
  *
- * Replaces the old service-worker `sync` stub (which never ran and could not authenticate).
- * Sync happens in the app where the scanner's auth token is available: on app load, on the
- * browser `online` event, and after a session starts. Each queued offline scan is pushed to
- * the server's idempotent batch endpoint; successfully reconciled items are cleared.
+ * Sync runs in the authenticated app on startup, reconnect and session start.
+ * The server remains authoritative. Provisional admissions rejected during
+ * reconciliation are persisted in a conflict ledger instead of disappearing.
  */
 
 import { scannerApi } from './api';
-import { cacheEventManifest, getSyncQueue, markValidationSynced, removeFromSyncQueue } from './offlineDB';
+import { getEventManifestPage } from './manifestApi';
+import {
+  activateEventManifest,
+  appendEventManifestPage,
+  beginEventManifestStage,
+  getOfflineValidation,
+  getSyncQueue,
+  markValidationReconciled,
+  removeFromSyncQueue,
+  saveSyncConflict,
+} from './offlineDB';
 import { isOnline } from './registerServiceWorker';
 
+const OFFLINE_SYNC_BATCH_SIZE = 100;
+
 let syncing = false;
+let manifestDownload: Promise<boolean> | null = null;
+
+export interface OfflineSyncSummary {
+  synced: number;
+  failed: number;
+  conflicts: number;
+}
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    result.push(items.slice(index, index + size));
+  }
+  return result;
+}
 
 /** Drain the offline validation queue to the server. Safe to call repeatedly. */
-export async function syncOfflineQueue(): Promise<{ synced: number; failed: number }> {
-  if (syncing || !isOnline()) return { synced: 0, failed: 0 };
+export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
+  if (syncing || !isOnline()) return { synced: 0, failed: 0, conflicts: 0 };
   syncing = true;
   try {
     const queue = await getSyncQueue();
-    if (queue.length === 0) return { synced: 0, failed: 0 };
-
-    const payload = queue.map((q) => ({
-      client_validation_id: q.id,
-      ticket_code: q.ticket_code,
-      event_id: q.event_id,
-      validated_at: new Date(q.validated_at).toISOString(),
-    }));
+    if (queue.length === 0) return { synced: 0, failed: 0, conflicts: 0 };
 
     let synced = 0;
     let failed = 0;
-    try {
-      const results = await scannerApi.syncOfflineBatch(payload);
-      const acknowledged = new Set(results.map((r) => r.client_validation_id));
-      for (const q of queue) {
-        // Any item the server acknowledged (valid, already-redeemed conflict, or invalid) is
-        // reconciled — the server is the source of truth — so clear it from the queue.
-        if (acknowledged.has(q.id)) {
-          await markValidationSynced(q.id);
-          await removeFromSyncQueue(q.id);
+    let conflicts = 0;
+
+    // Keep each request bounded. A large venue can accumulate thousands of
+    // offline scans; sending the entire queue as one JSON body would create a
+    // second unbounded memory/timeout problem immediately after reconnect.
+    for (const batch of chunks(queue, OFFLINE_SYNC_BATCH_SIZE)) {
+      const payload = batch.map((item) => ({
+        client_validation_id: item.id,
+        ticket_code: item.ticket_code,
+        event_id: item.event_id,
+        validated_at: new Date(item.validated_at).toISOString(),
+      }));
+
+      try {
+        const results = await scannerApi.syncOfflineBatch(payload);
+        const byId = new Map(results.map((result) => [result.client_validation_id, result]));
+
+        for (const item of batch) {
+          const serverResult = byId.get(item.id);
+          if (!serverResult) {
+            failed++;
+            continue;
+          }
+
+          const local = await getOfflineValidation(item.id);
+          await markValidationReconciled(item.id, serverResult);
+
+          if (local?.result === 'valid' && (!serverResult.valid || serverResult.already_validated)) {
+            await saveSyncConflict({
+              id: item.id,
+              ticket_id: local.ticket_id,
+              serial_number: local.serial_number,
+              event_id: item.event_id,
+              session_id: item.session_id,
+              validated_at: item.validated_at,
+              reconciled_at: Date.now(),
+              local_result: local.result,
+              server_valid: serverResult.valid,
+              server_already_validated: serverResult.already_validated,
+              server_message: serverResult.message,
+              acknowledged: false,
+            });
+            conflicts++;
+          }
+
+          await removeFromSyncQueue(item.id);
           synced++;
-        } else {
-          failed++;
         }
+      } catch (error) {
+        console.warn('[Offline] Batch sync failed; remaining items will retry later:', error);
+        failed += batch.length;
+        // Continue to later chunks only while online; a transport failure normally
+        // means all following requests would fail and waste battery/data.
+        if (!isOnline()) break;
       }
-    } catch (err) {
-      // Whole batch failed (network/auth/no active session) — keep the queue for next attempt.
-      console.warn('[Offline] Batch sync failed; will retry later:', err);
-      failed = queue.length;
     }
-    if (synced > 0) console.log(`[Offline] Synced ${synced} offline validation(s)`);
-    return { synced, failed };
+
+    if (synced > 0) console.log(`[Offline] Reconciled ${synced} offline validation(s)`);
+    if (conflicts > 0) console.warn(`[Offline] ${conflicts} provisional admission conflict(s) require review`);
+    return { synced, failed, conflicts };
   } finally {
     syncing = false;
   }
 }
 
 /**
- * Pre-download and cache the offline manifest (public key + ticket list) for an event.
- * Best-effort: failures are logged but do not block starting a session.
+ * Download the manifest in bounded pages and write each page directly to an
+ * IndexedDB staging store. The previous complete manifest remains active until
+ * every page has arrived and the staged snapshot is atomically activated.
  */
 export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
-  try {
-    const manifest = await scannerApi.getEventManifest(eventId);
-    if (manifest?.public_key_pem) {
-      await cacheEventManifest(manifest.event_id, manifest.public_key_pem, manifest.tickets || []);
-      console.log(`[Offline] Cached manifest for event ${eventId}: ${manifest.tickets?.length ?? 0} tickets`);
+  if (manifestDownload) return manifestDownload;
+
+  manifestDownload = (async () => {
+    try {
+      await beginEventManifestStage();
+
+      let page = 1;
+      let totalPages = 1;
+      let totalTickets = 0;
+      let downloaded = 0;
+      let publicKeyPem = '';
+      let generatedAt = '';
+
+      do {
+        const manifest = await getEventManifestPage(eventId, page);
+        if (manifest.page !== page) throw new Error(`Unexpected manifest page ${manifest.page}`);
+        if (!manifest.public_key_pem) throw new Error('Manifest public key missing');
+
+        if (!publicKeyPem) publicKeyPem = manifest.public_key_pem;
+        if (publicKeyPem !== manifest.public_key_pem) {
+          throw new Error('Manifest signing key changed during download');
+        }
+
+        totalPages = manifest.total_pages;
+        totalTickets = manifest.total;
+        generatedAt = manifest.generated_at || generatedAt;
+        await appendEventManifestPage(eventId, manifest.tickets);
+        downloaded += manifest.tickets.length;
+        page++;
+      } while (page <= totalPages);
+
+      if (downloaded !== totalTickets) {
+        throw new Error(`Manifest incomplete: downloaded ${downloaded} of ${totalTickets}`);
+      }
+
+      const manifestId = `${eventId}:${generatedAt || Date.now()}:${totalTickets}`;
+      await activateEventManifest({
+        eventId,
+        publicKeyPem,
+        manifestId,
+        totalTickets,
+        cachedAt: Date.now(),
+      });
+      console.log(`[Offline] Activated manifest for event ${eventId}: ${totalTickets} tickets across ${totalPages} page(s)`);
       return true;
+    } catch (error) {
+      console.warn('[Offline] Failed to cache event manifest:', error);
+      return false;
+    } finally {
+      manifestDownload = null;
     }
-  } catch (err) {
-    console.warn('[Offline] Failed to cache event manifest:', err);
-  }
-  return false;
+  })();
+
+  return manifestDownload;
 }

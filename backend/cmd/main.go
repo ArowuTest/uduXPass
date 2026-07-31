@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -19,7 +17,9 @@ import (
 	"github.com/lib/pq"
 	appconfig "github.com/uduxpass/backend/internal/config"
 	"github.com/uduxpass/backend/internal/infrastructure/database"
+	"github.com/uduxpass/backend/internal/infrastructure/email"
 	"github.com/uduxpass/backend/internal/interfaces/http/server"
+	"github.com/uduxpass/backend/internal/usecases/delivery"
 	"github.com/uduxpass/backend/internal/usecases/orders"
 )
 
@@ -42,9 +42,6 @@ func main() {
 	environment := getEnv("ENV", "development")
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
-		if environment == "production" {
-			log.Fatal("JWT_SECRET must be set in production")
-		}
 		jwtSecret = "uduxpass-development-only-secret"
 	}
 
@@ -89,7 +86,7 @@ func main() {
 	// Schema safety-net — gated by ENABLE_SCHEMA_REPAIR (default true). The migration
 	// baseline + reconciled ledger are the real source of truth; flip this to false
 	// once the baseline is trusted to take repairSchema fully out of the boot path.
-	if envBoolDefault("ENABLE_SCHEMA_REPAIR", true) {
+	if envBoolDefault("ENABLE_SCHEMA_REPAIR", environment == "development" || environment == "test") {
 		if repErr := ensureSchema(dsn); repErr != nil {
 			log.Printf("WARNING: schema check failed: %v", repErr)
 		}
@@ -99,7 +96,7 @@ func main() {
 
 	// Seed reference data + bootstrap accounts — gated by SEED_DEMO_DATA (default
 	// true for testing). Set to false and run once with WIPE_DEMO_DATA=true to go live.
-	if envBoolDefault("SEED_DEMO_DATA", true) {
+	if envBoolDefault("SEED_DEMO_DATA", environment == "development" || environment == "test") {
 		if seedErr := seedBaseData(dsn); seedErr != nil {
 			log.Printf("WARNING: base data seeding failed: %v", seedErr)
 		}
@@ -108,6 +105,23 @@ func main() {
 	}
 
 	srv := server.NewServer(config, dbManager)
+
+	deliveryCtx, stopDelivery := context.WithCancel(context.Background())
+	defer stopDelivery()
+	if !isTrue(os.Getenv("EMAIL_DELIVERY_DISABLED")) {
+		deliveryWorker := delivery.NewWorker(
+			dbManager.DeliveryJobs(),
+			dbManager.Orders(),
+			dbManager.Tickets(),
+			dbManager.OrderLines(),
+			dbManager.Events(),
+			email.NewSMTPEmailService(),
+		)
+		go deliveryWorker.Run(deliveryCtx)
+		log.Println("[delivery] durable ticket-email worker started")
+	} else {
+		log.Println("[delivery] email delivery disabled; jobs will remain pending")
+	}
 
 	addr := fmt.Sprintf("%s:%s", config.Host, config.Port)
 	log.Printf("Starting uduXPass API server on %s", addr)
@@ -144,6 +158,7 @@ func main() {
 	}()
 
 	<-quit
+	stopDelivery()
 	log.Println("Shutting down server — draining in-flight requests...")
 
 	// GCP autoscaling terminates instances constantly on scale-down, each via
@@ -412,173 +427,7 @@ func isAlreadyAppliedDDLError(err error) bool {
 // runMigrationsCtx applies pending SQL migrations synchronously with a context deadline.
 // Fix #12: called before srv.Start() so the schema is ready before the first request.
 func runMigrationsCtx(ctx context.Context, dsn string) error {
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		return fmt.Errorf("open: %w", err)
-	}
-	defer func() { _ = db.Close() }()
-
-	// Under GCP autoscaling, a scale-up boots several instances at once and each
-	// runs this migrator. A Postgres session-level advisory lock serializes them:
-	// the first instance to arrive migrates, the rest block here until it's done,
-	// then sail through with "all migrations already applied". Without this, two
-	// instances could execute the same ALTER concurrently and one crash-loops on a
-	// duplicate-object error (or worse, deadlock). The lock key is an arbitrary
-	// constant unique to this migration routine. Held on a dedicated connection so
-	// the pool can't hand the locking session to someone else; released explicitly
-	// (and on db.Close as a backstop).
-	const migrationLockKey = 774615123400
-	lockConn, err := db.Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire migration lock connection: %w", err)
-	}
-	defer func() { _ = lockConn.Close() }()
-	if _, err := lockConn.ExecContext(ctx, "SELECT pg_advisory_lock($1)", migrationLockKey); err != nil {
-		return fmt.Errorf("acquire migration advisory lock: %w", err)
-	}
-	defer func() {
-		if _, unlockErr := lockConn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", migrationLockKey); unlockErr != nil {
-			log.Printf("[migrate] WARN failed to release advisory lock: %v", unlockErr)
-		}
-	}()
-
-	// Ensure migrations table exists
-	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version    VARCHAR(255) PRIMARY KEY,
-		applied_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-	)`); err != nil {
-		return fmt.Errorf("create migrations table: %w", err)
-	}
-
-	// Read applied versions
-	rows, err := db.QueryContext(ctx, "SELECT version FROM schema_migrations")
-	if err != nil {
-		return fmt.Errorf("read migrations: %w", err)
-	}
-	applied := map[string]bool{}
-	for rows.Next() {
-		var v string
-		_ = rows.Scan(&v)
-		applied[v] = true
-	}
-	_ = rows.Close()
-
-	// Load migration files
-	migrDir := getEnv("MIGRATIONS_DIR", "./migrations")
-	entries, err := os.ReadDir(migrDir)
-	if err != nil {
-		return fmt.Errorf("read migrations dir %s: %w", migrDir, err)
-	}
-
-	type mig struct{ version, path string }
-	var pending []mig
-	baselinePath := ""
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
-		parts := strings.SplitN(e.Name(), "_", 2)
-		if len(parts) < 2 {
-			continue
-		}
-		version := parts[0]
-		if version == "000" {
-			baselinePath = filepath.Join(migrDir, e.Name())
-		}
-		if !applied[version] {
-			if isProductionLike() && isSeedMigration(e.Name()) {
-				log.Printf("[migrate] skipping seed/demo migration in production: %s", e.Name())
-				continue
-			}
-			pending = append(pending, mig{version, filepath.Join(migrDir, e.Name())})
-		}
-	}
-	sort.Slice(pending, func(i, j int) bool { return pending[i].version < pending[j].version })
-
-	// ── Baseline squash ──────────────────────────────────────────────────────
-	// On a FRESH database (nothing applied) with a 000_baseline present, apply the
-	// baseline — the full schema in one shot — and record it as applied. We do NOT
-	// blanket-mark every other migration version as applied here: any migration file
-	// added after the baseline snapshot was taken (e.g. a later feature migration)
-	// would never have its SQL executed otherwise, silently leaving its columns
-	// missing on every fresh database (CI, local resets) while existing/incremental
-	// databases apply it correctly. Instead we fall through into the normal pending-
-	// migration loop below: migrations the baseline already subsumes hit a duplicate-
-	// object error there (tolerated, marked applied without re-running), while
-	// genuinely new migrations execute for real.
-	isFresh := len(applied) == 0
-	if isFresh && baselinePath != "" {
-		sqlBytes, err := os.ReadFile(baselinePath)
-		if err != nil {
-			return fmt.Errorf("read baseline %s: %w", baselinePath, err)
-		}
-		if _, err := db.ExecContext(ctx, string(sqlBytes)); err != nil && !isAlreadyAppliedDDLError(err) {
-			return fmt.Errorf("apply 000_baseline: %w", err)
-		}
-		if _, recErr := db.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", "000"); recErr != nil {
-			log.Printf("[migrate] WARN record 000: %v", recErr)
-		}
-		log.Println("[migrate] ✓ 000_baseline applied")
-	}
-	// Never replay the baseline file itself through the per-migration loop below
-	// (already applied above, or it's an existing DB that predates this code path).
-	filtered := pending[:0]
-	for _, m := range pending {
-		if m.version == "000" {
-			continue
-		}
-		filtered = append(filtered, m)
-	}
-	pending = filtered
-
-	if len(pending) == 0 {
-		log.Println("[migrate] all migrations already applied")
-		return nil
-	}
-	log.Printf("[migrate] applying %d pending migration(s)", len(pending))
-
-	for _, m := range pending {
-		sqlBytes, err := os.ReadFile(m.path)
-		if err != nil {
-			return fmt.Errorf("read %s: %w", m.path, err)
-		}
-		// Check context before each migration
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("migration aborted (context deadline): %w", err)
-		}
-		if _, err := db.ExecContext(ctx, string(sqlBytes)); err != nil {
-			// Schema-drift tolerance: repairSchema() and earlier (unrecorded) runs may
-			// have already created objects this migration adds. A "duplicate/already
-			// exists" error therefore means the desired state is present — record the
-			// migration as applied and continue rather than crash-looping in prod.
-			if isAlreadyAppliedDDLError(err) {
-				log.Printf("[migrate] ~ %s already satisfied (idempotent), marking applied: %v", filepath.Base(m.path), err)
-				if _, rollbackErr := db.Exec("ROLLBACK"); rollbackErr != nil {
-					log.Printf("[migrate] WARN rollback after %s: %v", filepath.Base(m.path), rollbackErr)
-				}
-				if _, recErr := db.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", m.version); recErr != nil {
-					log.Printf("[migrate] WARN record %s: %v", m.version, recErr)
-				}
-				continue
-			}
-			if isProductionLike() {
-				return fmt.Errorf("apply %s: %w", m.path, err)
-			}
-			// Log and continue — some migrations may contain IF NOT EXISTS or idempotent DDL
-			log.Printf("[migrate] WARN %s: %v", m.path, err)
-			if _, rollbackErr := db.Exec("ROLLBACK"); rollbackErr != nil {
-				log.Printf("[migrate] WARN rollback after %s: %v", filepath.Base(m.path), rollbackErr)
-			}
-		} else {
-			if _, err := db.ExecContext(ctx, "INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING", m.version); err != nil {
-				log.Printf("[migrate] WARN record %s: %v", m.version, err)
-			} else {
-				log.Printf("[migrate] ✓ %s", filepath.Base(m.path))
-			}
-		}
-	}
-	log.Println("[migrate] done")
-	return nil
+	return runMigrationsStrict(ctx, dsn)
 }
 
 // buildDSN returns the database connection string from env vars.

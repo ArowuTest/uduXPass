@@ -10,8 +10,6 @@ import Navbar from "@/components/layout/Navbar";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { eventsApi } from "@/api";
-import { useAuthStore } from "@/store/auth";
-import { toast } from "sonner";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 interface TicketTier {
@@ -224,7 +222,6 @@ function VenueMap({ event }: { event: Event }) {
 // ── Component ────────────────────────────────────────────────────────────────
 export default function EventDetailClient({ slug, initialEvent }: { slug: string; initialEvent: Event | null }) {
   const router = useRouter();
-  const accessToken = useAuthStore((s) => s.accessToken);
   const [event, setEvent] = useState<Event | null>(initialEvent ?? MOCK_EVENT);
   const [loading, setLoading] = useState(false);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
@@ -264,18 +261,11 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
       .join(",");
     if (!cartItems) return;
     const checkoutUrl = `${ROUTES.CHECKOUT}?event_id=${event!.id}&items=${cartItems}`;
-    // Gate auth BEFORE checkout/payment. accessToken is memory-only (cleared on full
-    // reload), so also accept the access_token cookie as proof of a live session. If not
-    // signed in, send to login with the CHECKOUT url as the redirect target — after login
-    // the buyer lands back on checkout with their selection and pays (no detour to Paystack
-    // while logged out, and no lost session on the way back).
-    const hasCookie = typeof document !== "undefined" && /(?:^|;\s*)access_token=/.test(document.cookie);
-    if (!accessToken && !hasCookie) {
-      toast.info("Please sign in to continue");
-      router.push(`${ROUTES.LOGIN}?redirect=${encodeURIComponent(checkoutUrl)}`);
-      return;
-    }
-    router.push(checkoutUrl);
+    // Checkout owns the authoritative session check. It first uses the in-memory
+// access token and, after a full navigation, silently refreshes through the
+// backend-managed HttpOnly cookie. Only a failed refresh redirects to login,
+// preserving the selected event and ticket quantities in the redirect target.
+router.push(checkoutUrl);
   };
 
   if (loading) {

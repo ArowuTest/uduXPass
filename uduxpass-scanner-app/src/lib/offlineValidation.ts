@@ -25,7 +25,9 @@ import {
 } from './offlineDB';
 import { isOnline } from './registerServiceWorker';
 
-const SERIAL_RE = /^UDUX-[A-Z0-9]{6}-[A-Z0-9]{6}$/i;
+// TIX is the current production prefix. UDUX remains accepted for tickets issued
+// before the serial-number migration so old tickets do not become unusable.
+export const SERIAL_RE = /^(?:TIX|UDUX)-[A-Z0-9]{6}-[A-Z0-9]{6}$/i;
 
 export interface ValidationResult {
   success: boolean;

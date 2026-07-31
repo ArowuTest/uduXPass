@@ -7,11 +7,11 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -26,6 +26,7 @@ import (
 	"github.com/uduxpass/backend/internal/infrastructure/database"
 	"github.com/uduxpass/backend/internal/infrastructure/email"
 	"github.com/uduxpass/backend/internal/infrastructure/payments"
+	"github.com/uduxpass/backend/internal/infrastructure/sms"
 	"github.com/uduxpass/backend/internal/infrastructure/storage"
 	"github.com/uduxpass/backend/internal/interfaces/http/handlers"
 	"github.com/uduxpass/backend/internal/interfaces/http/middleware"
@@ -37,6 +38,7 @@ import (
 	organizerusecase "github.com/uduxpass/backend/internal/usecases/organizer"
 	paymentservice "github.com/uduxpass/backend/internal/usecases/payments"
 	"github.com/uduxpass/backend/internal/usecases/scanner"
+	"github.com/uduxpass/backend/internal/usecases/sessions"
 	"github.com/uduxpass/backend/internal/usecases/waitingroom"
 	"github.com/uduxpass/backend/pkg/jwt"
 	"github.com/uduxpass/backend/pkg/redisclient"
@@ -76,6 +78,7 @@ type Server struct {
 	compService          *comps.CompService
 	cfg                  *appconfig.Service
 	waitingRoom          *waitingroom.Service
+	refreshSessions      *sessions.Store
 
 	// Middleware
 	rbacMiddleware          *middleware.AdminAuthMiddleware
@@ -93,36 +96,14 @@ type Server struct {
 // NewServer creates a new HTTP server with proper dependency injection
 func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// Initialize services
-	// Fix #6: each principal type gets its own JWT service with a distinct audience claim
-	// so that a user token cannot be replayed against the admin or scanner validators.
-	jwtService := jwt.NewJWTServiceWithAudience(
-		config.JWTSecret,
-		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
-		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
-		"uduxpass",
-		jwt.AudienceUser,
-	)
-	adminJWTService := jwt.NewJWTServiceWithAudience(
-		config.JWTSecret,
-		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
-		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
-		"uduxpass",
-		jwt.AudienceAdmin,
-	)
-	scannerJWTService := jwt.NewJWTServiceWithAudience(
-		config.JWTSecret,
-		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
-		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
-		"uduxpass",
-		jwt.AudienceScanner,
-	)
-	organizerJWTService := jwt.NewJWTServiceWithAudience(
-		config.JWTSecret,
-		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
-		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
-		"uduxpass",
-		jwt.AudienceOrganizer,
-	)
+	// Separate signing domains prevent compromise of one principal type from
+	// becoming a universal token-forging capability. Development/test may fall
+	// back to JWT_SECRET; production-like environments require each value.
+	jwtService := principalJWTService("JWT_USER", config.JWTSecret, jwt.AudienceUser)
+	adminJWTService := principalJWTService("JWT_ADMIN", config.JWTSecret, jwt.AudienceAdmin)
+	scannerJWTService := principalJWTService("JWT_SCANNER", config.JWTSecret, jwt.AudienceScanner)
+	organizerJWTService := principalJWTService("JWT_ORGANIZER", config.JWTSecret, jwt.AudienceOrganizer)
+	waitingRoomJWTSecret := principalJWTSecret("JWT_WAITING_ROOM_SECRET", config.JWTSecret)
 
 	passwordService := security.NewBcryptPasswordService(security.BcryptConfig{
 		Cost: 12, // ISSUE-024 fix: OWASP 2023 recommends min 12 (~250ms hash time)
@@ -132,20 +113,26 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// All operational values (booking fee, hold time, OTP params, lockout, comp cap,
 	// etc.) are read from here — nothing operational is hardcoded.
 	cfg := appconfig.New(dbManager.SystemSettings(), 30*time.Second)
+	refreshSessions := sessions.NewStore(dbManager.GetDB().DB, envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour))
 
-	// Initialize use case services.
-	// smsSender is nil until an SMS provider (Termii/vas2nets) is wired; phone
-	// OTPs are written to the server log in the meantime (readable in Render logs).
-	// Email service (verification codes, security alerts, ticket/order mail).
-	// Created before authService so profile email-change codes can be delivered.
+	// Initialize delivery services. Authentication depends only on the
+	// sms.Sender contract; SMS_PROVIDER selects a registered adapter at composition
+	// time. Termii is the first adapter and future providers require no auth changes.
 	emailService := email.NewSMTPEmailService()
+	smsSender, smsErr := sms.NewConfigured(os.Getenv)
+	if smsErr != nil {
+		panic(fmt.Sprintf("invalid SMS provider configuration: %v", smsErr))
+	}
+	if config.Environment == "production" && smsSender == nil {
+		panic("SMS_PROVIDER must select a configured provider in production")
+	}
 
 	authService := auth.NewAuthService(
 		dbManager.Users(),
 		dbManager.OTPTokens(),
 		jwtService,
 		passwordService,
-		nil,
+		smsSender,
 		emailService,
 		cfg,
 		getEnv("GOOGLE_CLIENT_ID", ""),
@@ -188,7 +175,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	if paystackSecretKey == "" || paystackPublicKey == "" {
 		log.Println("WARNING: PAYSTACK_SECRET_KEY or PAYSTACK_PUBLIC_KEY not set — payment endpoints will fail")
 	}
-	frontendURL := getEnv("FRONTEND_URL", "http://localhost:3000")
+	apiBaseURL := getEnv("BASE_URL", "http://localhost:8080")
 	_ = paystackPublicKey // stored for future use
 	paystackProvider := payments.NewPaystackProvider(paystackSecretKey)
 
@@ -200,7 +187,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		APIKey:          getEnv("MOMO_API_KEY", ""),
 		SubscriptionKey: getEnv("MOMO_SUBSCRIPTION_KEY", ""),
 		Environment:     getEnv("MOMO_ENVIRONMENT", "sandbox"),
-		CallbackURL:     getEnv("MOMO_CALLBACK_URL", frontendURL+"/api/v1/webhooks/momo"),
+		CallbackURL:     getEnv("MOMO_CALLBACK_URL", strings.TrimRight(apiBaseURL, "/")+"/v1/webhooks/momo"),
 	})
 
 	// Initialize Redis client (optional — degrades gracefully when REDIS_URL is not set).
@@ -222,7 +209,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// Public key:  scanner service only (verifies, cannot forge)
 	ticketSigner, err := ticketjwt.LoadSignerFromEnv()
 	if err != nil {
-		panic(fmt.Sprintf("TICKET_JWT_PRIVATE_KEY_PEM not set or invalid: %v\n"+
+		panic(fmt.Sprintf("ticket signing key not set or invalid (configure TICKET_JWT_PRIVATE_KEY_PEM or TICKET_JWT_PRIVATE_KEY_FILE): %v\n"+
 			"Run: go run ./cmd/genkeys to generate a key pair", err))
 	}
 	ticketVerifier := ticketjwt.NewVerifierFromSigner(ticketSigner)
@@ -256,7 +243,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	)
 
 	// Initialize handlers
-	authHandler := handlers.NewAuthHandler(authService)
+	authHandler := handlers.NewAuthHandler(authService, refreshSessions)
 	adminHandler := handlers.NewAdminHandlerExtended(
 		adminAuthService,
 		eventService,
@@ -273,10 +260,12 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Analytics(),
 		dbManager.SystemSettings(),
 		emailService,
+		refreshSessions,
 	)
 	scannerHandler := handlers.NewScannerHandler(
 		scannerAuthService,
 		dbManager,
+		refreshSessions,
 	)
 	organizerHandler := handlers.NewOrganizerHandler(
 		organizerAuthService,
@@ -287,17 +276,17 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager.Orders(),
 		dbManager.Analytics(),
 		cfg,
+		refreshSessions,
 	)
 
-	// Complimentary (free) ticket allocation for partner events (e.g. MTN).
-	// Reuses the RS256 ticket signer so comp tickets scan identically to paid ones.
-	// SMS notifier is nil for now (logs instead); shares the auth phone normaliser.
+	// Complimentary ticket notifications use the same provider-neutral sender
+	// selected for OTPs. Ticket issuance remains committed even if notification fails.
 	compService := comps.NewCompService(
 		dbManager.Events(),
 		dbManager.TicketTiers(),
 		dbManager.UnitOfWork(),
 		ticketSigner,
-		nil,
+		smsSender,
 		auth.NormalizePhone,
 	)
 
@@ -319,7 +308,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// Waiting room (admission control for high-demand on-sales). Uses Redis when present
 	// for multi-instance correctness; in-memory otherwise. Entry tokens are signed with the
 	// JWT secret so they validate across instances.
-	waitingRoomSvc := waitingroom.New(redisClient, cfg, config.JWTSecret)
+	waitingRoomSvc := waitingroom.New(redisClient, cfg, waitingRoomJWTSecret)
 	waitingRoomSvc.StartWorker(context.Background())
 
 	server := &Server{
@@ -341,6 +330,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		compService:             compService,
 		cfg:                     cfg,
 		waitingRoom:             waitingRoomSvc,
+		refreshSessions:         refreshSessions,
 		rbacMiddleware:          middleware.NewAdminAuthMiddleware(adminJWTService, dbManager.AdminUsers()),
 		organizerAuthMiddleware: middleware.NewOrganizerAuthMiddleware(organizerJWTService, dbManager.OrganizerUsers()),
 		authHandler:             authHandler,
@@ -376,6 +366,10 @@ func (s *Server) setupMiddleware() {
 
 	// Security response headers (ISSUE-011 fix: was defined but never applied)
 	s.router.Use(middleware.SecurityHeaders())
+
+	// Revoke refresh sessions before credential/account mutations. Failure is
+	// fail-closed so old sessions cannot survive a sensitive change.
+	s.router.Use(s.SessionRevocationBeforeAccountChange())
 
 	// CORS middleware — ISSUE-012 fix: wildcard only in development, never production
 	s.router.Use(func(c *gin.Context) {
@@ -434,7 +428,7 @@ func (s *Server) setupMiddleware() {
 		if allowOrigin != "" {
 			c.Writer.Header().Set("Access-Control-Allow-Origin", allowOrigin)
 			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token")
+			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token, X-CSRF-Token")
 			c.Writer.Header().Set("Access-Control-Max-Age", "43200") // 12 hours
 			if c.Request.Header.Get("Access-Control-Request-Private-Network") == "true" {
 				c.Writer.Header().Set("Access-Control-Allow-Private-Network", "true")
@@ -529,10 +523,10 @@ func (s *Server) setupRoutes() {
 			}
 
 			// Token refresh
-			auth.POST("/refresh", s.authHandler.RefreshToken)
+			auth.POST("/refresh", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "refresh_token", handlers.UserCSRFCookieName()), s.authHandler.RefreshToken)
 
 			// GAP-1: User logout — clears HttpOnly refresh-token cookie
-			auth.POST("/logout", s.handleUserLogout)
+			auth.POST("/logout", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "refresh_token", handlers.UserCSRFCookieName()), s.handleUserLogout)
 		}
 
 		// Public events routes
@@ -553,6 +547,7 @@ func (s *Server) setupRoutes() {
 			user.GET("/profile", s.handleGetProfile)
 			user.PUT("/profile", s.handleUpdateProfile)
 			user.PUT("/password", s.handleUpdatePassword)
+			user.POST("/sessions/revoke-all", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "refresh_token", handlers.UserCSRFCookieName()), s.handleUserLogoutAll)
 			// OTP-verified email/phone changes (account-takeover protection). Per-IP rate
 			// limit on top of auth so a logged-in user can't spam verification codes at
 			// arbitrary email addresses / phone numbers (email/SMS bombing).
@@ -619,6 +614,7 @@ func (s *Server) setupRoutes() {
 			scannerProtected.Use(s.scannerAuthMiddleware())
 			{
 				scannerProtected.POST("/logout", s.scannerHandler.Logout)
+				scannerProtected.POST("/logout-all", s.handleScannerLogoutAll)
 				scannerProtected.GET("/profile", s.scannerHandler.GetProfile)
 				scannerProtected.GET("/events", s.scannerHandler.GetAssignedEvents)
 				scannerProtected.POST("/session/start", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.StartSession)
@@ -641,8 +637,9 @@ func (s *Server) setupRoutes() {
 			organizerAuth := organizer.Group("/auth")
 			organizerAuth.Use(middleware.AuthRateLimit())
 			{
+				organizerAuth.POST("/logout", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "organizer_refresh_token", handlers.OrganizerCSRFCookieName()), s.handleOrganizerPortalLogout)
 				organizerAuth.POST("/login", s.organizerHandler.Login)
-				organizerAuth.POST("/refresh", s.organizerHandler.RefreshToken)
+				organizerAuth.POST("/refresh", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "organizer_refresh_token", handlers.OrganizerCSRFCookieName()), s.organizerHandler.RefreshToken)
 			}
 
 			organizerProtected := organizer.Group("")
@@ -650,6 +647,7 @@ func (s *Server) setupRoutes() {
 			{
 				// Password change is allowed even before the forced first-login reset
 				// completes — it's how that reset happens.
+				organizerProtected.POST("/auth/logout-all", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "organizer_refresh_token", handlers.OrganizerCSRFCookieName()), s.handleOrganizerLogoutAll)
 				organizerProtected.POST("/auth/change-password", s.organizerHandler.ChangePassword)
 
 				organizerGated := organizerProtected.Group("")
@@ -679,9 +677,10 @@ func (s *Server) setupRoutes() {
 		{
 			// Admin authentication routes (no auth required)
 			adminAuth := admin.Group("/auth")
+			adminAuth.Use(middleware.AuthRateLimit())
 			{
 				adminAuth.POST("/login", s.adminHandler.Login)
-				adminAuth.POST("/refresh", s.adminHandler.RefreshToken)
+				adminAuth.POST("/refresh", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "admin_refresh_token", handlers.AdminCSRFCookieName()), s.adminHandler.RefreshToken)
 			}
 
 			// Admin auth protected routes (token required)
@@ -689,7 +688,8 @@ func (s *Server) setupRoutes() {
 			adminAuthProtected.Use(s.adminAuthMiddleware())
 			{
 				adminAuthProtected.GET("/me", s.adminHandler.GetProfile)
-				adminAuthProtected.POST("/logout", s.adminHandler.Logout)
+				adminAuthProtected.POST("/logout", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "admin_refresh_token", handlers.AdminCSRFCookieName()), s.handleAdminPortalLogout)
+				adminAuthProtected.POST("/logout-all", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "admin_refresh_token", handlers.AdminCSRFCookieName()), s.handleAdminLogoutAll)
 				adminAuthProtected.POST("/change-password", s.handleAdminChangePassword)
 				// TOTP 2FA enrollment endpoints
 				adminAuthProtected.POST("/2fa/enroll", s.handleAdminTOTPEnroll)
@@ -704,6 +704,7 @@ func (s *Server) setupRoutes() {
 			// Sub-groups add RBAC permission checks on top of the auth gate (Fix #3)
 			adminProtected := admin.Group("")
 			adminProtected.Use(s.adminAuthMiddleware())
+			adminProtected.Use(middleware.AdminMutationAudit(s.dbManager.GetDB()))
 			{
 				// ── Event management ──────────────────────────────────────────────
 				eventsView := adminProtected.Group("")
@@ -771,7 +772,11 @@ func (s *Server) setupRoutes() {
 					ordersGroup.GET("/orders/:id", s.adminHandler.GetOrder)
 					ordersGroup.PUT("/orders/:id", s.adminHandler.UpdateOrder)
 					ordersGroup.DELETE("/orders/:id", s.adminHandler.DeleteOrder)
-					ordersGroup.POST("/orders/:id/confirm-payment", s.handleAdminConfirmPayment)
+					ordersGroup.POST(
+						"/orders/:id/confirm-payment",
+						s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin),
+						s.handleAdminConfirmPayment,
+					)
 				}
 
 				// ── Ticket management ─────────────────────────────────────────────
@@ -823,6 +828,7 @@ func (s *Server) setupRoutes() {
 				adminMgmt.Use(s.rbacMiddleware.RequirePermission(entities.PermissionAdminManagement))
 				{
 					adminMgmt.GET("/admin-users", s.adminHandler.GetAdminUsers)
+					adminMgmt.POST("/admin-users", s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin), s.adminHandler.CreateAdminUser)
 				}
 
 				// ── Organizer management ──────────────────────────────────────────
@@ -852,6 +858,7 @@ func (s *Server) setupRoutes() {
 				exportGroup.Use(s.rbacMiddleware.RequireAnyPermission(
 					entities.PermissionReportsExport, entities.PermissionReportsGenerate,
 				))
+				exportGroup.Use(middleware.AdminSensitiveReadAudit(s.dbManager.GetDB()))
 				{
 					exportGroup.GET("/export/users", s.adminHandler.ExportUsers)
 					exportGroup.GET("/export/orders", s.adminHandler.ExportOrders)
@@ -1187,29 +1194,13 @@ func (s *Server) handleGetEventTiers(c *gin.Context) {
 // GAP-1 fix: user-facing /auth/logout was missing — only admin and scanner had logout routes.
 // GAP-2 fix: clears the refresh_token cookie so the browser cannot reuse it.
 func (s *Server) handleUserLogout(c *gin.Context) {
-	// Expire the refresh-token cookie immediately. The deletion cookie MUST carry the
-	// same Secure/SameSite attributes the cookie was SET with (see setRefreshTokenCookie
-	// in auth_handler.go) — otherwise, in the cross-site Vercel→Render context the browser
-	// rejects the Set-Cookie and the cookie survives, so refresh keeps working and the
-	// user can't actually log out.
-	isHTTPS := c.GetHeader("X-Forwarded-Proto") == "https" || c.Request.TLS != nil
-	sameSite := http.SameSiteStrictMode
-	if isHTTPS {
-		if origin := c.GetHeader("Origin"); origin != "" {
-			if u, err := url.Parse(origin); err == nil && !strings.EqualFold(u.Host, c.Request.Host) {
-				sameSite = http.SameSiteNoneMode
-			}
+	if token, err := c.Cookie("refresh_token"); err == nil && token != "" {
+		if revokeErr := s.refreshSessions.RevokeToken(c.Request.Context(), token); revokeErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not revoke session"})
+			return
 		}
 	}
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     "refresh_token",
-		Value:    "",
-		Path:     "/v1/auth",
-		MaxAge:   -1, // expire immediately
-		HttpOnly: true,
-		Secure:   isHTTPS,
-		SameSite: sameSite,
-	})
+	handlers.ClearUserRefreshTokenCookie(c)
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "logged out"})
 }
 
@@ -1517,7 +1508,7 @@ func (s *Server) handleUpdateProfile(c *gin.Context) {
 		FirstName string `json:"first_name"`
 		LastName  string `json:"last_name"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
@@ -1575,7 +1566,7 @@ func (s *Server) handleRequestEmailChange(c *gin.Context) {
 	var req struct {
 		Email string `json:"email"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "email is required"})
 		return
 	}
@@ -1596,7 +1587,7 @@ func (s *Server) handleConfirmEmailChange(c *gin.Context) {
 		Email string `json:"email"`
 		OTP   string `json:"otp"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "email and otp are required"})
 		return
 	}
@@ -1616,7 +1607,7 @@ func (s *Server) handleRequestPhoneChange(c *gin.Context) {
 	var req struct {
 		Phone string `json:"phone"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "phone is required"})
 		return
 	}
@@ -1637,7 +1628,7 @@ func (s *Server) handleConfirmPhoneChange(c *gin.Context) {
 		Phone string `json:"phone"`
 		OTP   string `json:"otp"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "phone and otp are required"})
 		return
 	}
@@ -1672,7 +1663,7 @@ func (s *Server) handleUpdatePassword(c *gin.Context) {
 		NewPassword     string `json:"new_password"     binding:"required"`
 		ConfirmPassword string `json:"confirm_password" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "current_password, new_password and confirm_password are required"})
 		return
 	}
@@ -1720,10 +1711,15 @@ func (s *Server) handleUpdatePassword(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update password"})
 		return
 	}
+	if err := s.refreshSessions.RevokePrincipal(ctx, sessions.PrincipalUser, userID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "password updated but sessions could not be revoked"})
+		return
+	}
+	handlers.ClearUserRefreshTokenCookie(c)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"message": "password updated successfully",
+		"message": "password updated; please sign in again",
 	})
 }
 
@@ -1962,7 +1958,7 @@ func (s *Server) handleCancelOrder(c *gin.Context) {
 
 func (s *Server) handleInitiatePayment(c *gin.Context) {
 	var req paymentservice.InitiatePaymentRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
@@ -2061,7 +2057,7 @@ func (s *Server) handleMomoEligibility(c *gin.Context) {
 		EventID string `json:"event_id" binding:"required"`
 		Phone   string `json:"phone" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "event_id and phone are required"})
 		return
 	}
@@ -2199,21 +2195,34 @@ func (s *Server) handlePaystackWebhook(c *gin.Context) {
 }
 
 func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
-	orderIDStr := c.Param("id")
-	orderID, err := uuid.Parse(orderIDStr)
+	orderID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid order ID"})
 		return
 	}
-	var body struct {
-		PaymentReference string  `json:"payment_reference"`
-		Amount           float64 `json:"amount"`
+	adminValue, exists := c.Get("admin_id")
+	adminID, ok := adminValue.(uuid.UUID)
+	if !exists || !ok || adminID == uuid.Nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Admin authentication required"})
+		return
 	}
-	_ = c.ShouldBindJSON(&body) // optional body fields
+	var body struct {
+		PaymentReference string  `json:"payment_reference" binding:"required"`
+		Amount           float64 `json:"amount" binding:"required"`
+		Reason           string  `json:"reason" binding:"required"`
+	}
+	if err := handlers.BindStrictJSON(c, &body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "payment_reference, amount and reason are required"})
+		return
+	}
 	resp, err := s.paymentService.ConfirmPaymentManually(c.Request.Context(), &paymentservice.ConfirmPaymentManuallyRequest{
 		OrderID:          orderID,
+		AdminID:          adminID,
 		PaymentReference: body.PaymentReference,
 		Amount:           body.Amount,
+		Reason:           body.Reason,
+		IPAddress:        c.ClientIP(),
+		UserAgent:        c.GetHeader("User-Agent"),
 	})
 	if err != nil {
 		statusCode := http.StatusInternalServerError
@@ -2221,6 +2230,8 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 			statusCode = http.StatusNotFound
 		} else if isValidationError(err) {
 			statusCode = http.StatusBadRequest
+		} else if errors.Is(err, entities.ErrConflictError) {
+			statusCode = http.StatusConflict
 		}
 		c.JSON(statusCode, gin.H{"error": err.Error()})
 		return
@@ -2243,7 +2254,7 @@ func (s *Server) handleAdminAllocateFreeTickets(c *gin.Context) {
 		PhoneNumbers []string `json:"phone_numbers" binding:"required"`
 		Note         string   `json:"note"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
+	if err := handlers.BindStrictJSON(c, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "ticket_tier_id and phone_numbers are required"})
 		return
 	}
@@ -2325,7 +2336,7 @@ func (s *Server) handleAdminGetSettings(c *gin.Context) {
 // values take effect immediately.
 func (s *Server) handleAdminUpdateSettings(c *gin.Context) {
 	var body map[string]string
-	if err := c.ShouldBindJSON(&body); err != nil {
+	if err := handlers.BindStringMapJSON(c, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body — expected a JSON object of key/value strings"})
 		return
 	}
@@ -2372,7 +2383,7 @@ func (s *Server) handleAdminChangePassword(c *gin.Context) {
 		NewPassword     string `json:"new_password" binding:"required"`
 		ConfirmPassword string `json:"confirm_password"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
+	if err := handlers.BindStrictJSON(c, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "current_password and new_password are required"})
 		return
 	}
@@ -2392,7 +2403,12 @@ func (s *Server) handleAdminChangePassword(c *gin.Context) {
 		c.JSON(statusCode, gin.H{"error": "could not change password"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "message": "password changed successfully"})
+	if err := s.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalAdmin, adminID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "password changed but sessions could not be revoked"})
+		return
+	}
+	handlers.ClearAdminRefreshTokenCookie(c)
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "password changed; please sign in again"})
 }
 
 func (s *Server) handleGetOrderTickets(c *gin.Context) {
@@ -2479,6 +2495,13 @@ func getEnv(key, defaultValue string) string {
 	return defaultValue
 }
 
+func principalJWTSecret(name, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+		return value
+	}
+	return fallback
+}
+
 func envSecondsDuration(key string, fallback time.Duration) time.Duration {
 	value := strings.TrimSpace(os.Getenv(key))
 	if value == "" {
@@ -2548,7 +2571,7 @@ func (s *Server) handleAdminTOTPVerifyEnroll(c *gin.Context) {
 		TOTPCode string `json:"totp_code"`
 		Code     string `json:"code"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
+	if err := handlers.BindStrictJSON(c, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "totp_code is required"})
 		return
 	}
@@ -2581,7 +2604,7 @@ func (s *Server) handleAdminTOTPDisable(c *gin.Context) {
 		Password string `json:"password"`
 		TOTPCode string `json:"totp_code"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil || body.Password == "" {
+	if err := handlers.BindStrictJSON(c, &body); err != nil || body.Password == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "password and totp_code are required"})
 		return
 	}

@@ -3,14 +3,14 @@
 // Package e2e is a full-stack end-to-end suite that runs against a live backend
 // (HTTP), proving the critical journeys including admin-managed config:
 //   - admin login + change a config setting + assert it takes effect
-//   - phone (MSISDN) + OTP signup end-to-end (OTP read from the backend log)
+//   - phone (MSISDN) + OTP signup end-to-end (OTP read from a private test-only SMS capture file)
 //   - buyer order with the admin-configured booking fee applied
 //   - admin manual payment confirmation -> tickets generated
 //   - complimentary (free) ticket allocation -> recipient sees it on their dashboard
 //   - scanner login
 //
 // Run:  go test -tags e2e ./e2e/...
-// Env:  E2E_BASE (default http://localhost:8080), E2E_LOG (backend log path for OTP).
+// Env:  E2E_BASE (default http://localhost:8080), E2E_SMS_CAPTURE (private test SMS capture path).
 //
 // Requires the backend started with SEED_DEMO_DATA=true (admin/scanner) and
 // UDUXPASS_E2E_SEED=YES (demo event + tiers).
@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -81,26 +82,39 @@ func dataMap(m map[string]any) map[string]any {
 	return map[string]any{}
 }
 
-// otpFromLog extracts the most recent OTP for a normalized phone from the backend log.
-func otpFromLog(t *testing.T, normPhone string) string {
+type capturedSMS struct {
+	Phone   string `json:"phone"`
+	Message string `json:"message"`
+}
+
+// otpFromCapture extracts the newest OTP for a normalized phone from the
+// permission-restricted E2E SMS sink. Production code never exposes or logs it.
+func otpFromCapture(t *testing.T, normPhone string) string {
 	t.Helper()
-	logPath := os.Getenv("E2E_LOG")
-	if logPath == "" {
-		t.Skip("E2E_LOG not set — cannot read OTP from backend log")
+	capturePath := os.Getenv("E2E_SMS_CAPTURE")
+	if capturePath == "" {
+		t.Skip("E2E_SMS_CAPTURE not set — cannot read the test SMS sink")
 	}
-	re := regexp.MustCompile(`\[OTP-FALLBACK\] phone=` + regexp.QuoteMeta(normPhone) + ` code=(\d{4,8})`)
+	codePattern := regexp.MustCompile(`verification code is (\d{4,8})`)
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		b, err := os.ReadFile(logPath)
+		data, err := os.ReadFile(capturePath)
 		if err == nil {
-			matches := re.FindAllStringSubmatch(string(b), -1)
-			if len(matches) > 0 {
-				return matches[len(matches)-1][1] // most recent
+			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+			for i := len(lines) - 1; i >= 0; i-- {
+				var record capturedSMS
+				if json.Unmarshal([]byte(lines[i]), &record) != nil || record.Phone != normPhone {
+					continue
+				}
+				match := codePattern.FindStringSubmatch(record.Message)
+				if len(match) == 2 {
+					return match[1]
+				}
 			}
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 	}
-	t.Fatalf("OTP for %s not found in log %s", normPhone, logPath)
+	t.Fatalf("OTP for %s not found in capture file %s", normPhone, capturePath)
 	return ""
 }
 
@@ -232,7 +246,36 @@ func TestEmailSignupAndLogin(t *testing.T) {
 	}
 }
 
-// TestPhoneOTPSignup proves phone identity end-to-end (read OTP from log).
+// TestRefreshTokenReplayRevokesFamily proves one-time rotation and family-wide revocation.
+func TestRefreshTokenReplayRevokesFamily(t *testing.T) {
+	email := fmt.Sprintf("refresh-%d@e2e.test", time.Now().UnixNano())
+	st, body := req(t, "POST", "/v1/auth/register", "", map[string]string{"firstName": "Refresh", "lastName": "Replay", "email": email, "password": "E2eTest!2345"})
+	if st != http.StatusCreated {
+		t.Fatalf("register = %d (%v)", st, body)
+	}
+	oldToken, _ := body["refresh_token"].(string)
+	if oldToken == "" {
+		t.Fatalf("register returned no refresh token: %v", body)
+	}
+	st, first := req(t, "POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": oldToken})
+	if st != http.StatusOK {
+		t.Fatalf("first refresh = %d (%v)", st, first)
+	}
+	newToken, _ := dataMap(first)["refresh_token"].(string)
+	if newToken == "" {
+		t.Fatalf("first refresh returned no token: %v", first)
+	}
+	st, _ = req(t, "POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": oldToken})
+	if st != http.StatusUnauthorized {
+		t.Fatalf("replayed refresh = %d, want 401", st)
+	}
+	st, _ = req(t, "POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": newToken})
+	if st != http.StatusUnauthorized {
+		t.Fatalf("replacement after replay = %d, want 401", st)
+	}
+}
+
+// TestPhoneOTPSignup proves phone identity end-to-end through the test SMS adapter.
 func TestPhoneOTPSignup(t *testing.T) {
 	raw := fmt.Sprintf("080%08d", time.Now().UnixNano()%100000000)
 	norm := "234" + raw[1:]
@@ -240,7 +283,7 @@ func TestPhoneOTPSignup(t *testing.T) {
 	if st != 200 {
 		t.Fatalf("phone initiate = %d", st)
 	}
-	code := otpFromLog(t, norm)
+	code := otpFromCapture(t, norm)
 	st, b := req(t, "POST", "/v1/auth/phone/verify", "", map[string]string{"phone": raw, "otp": code})
 	if st != 200 {
 		t.Fatalf("phone verify = %d (%v)", st, b)
@@ -318,7 +361,7 @@ func TestCompAllocation(t *testing.T) {
 
 	// Recipient logs in via phone OTP.
 	req(t, "POST", "/v1/auth/phone/initiate", "", map[string]string{"phone": raw})
-	code := otpFromLog(t, norm)
+	code := otpFromCapture(t, norm)
 	_, vb := req(t, "POST", "/v1/auth/phone/verify", "", map[string]string{"phone": raw, "otp": code})
 	tok, _ := dataMap(vb)["access_token"].(string)
 	if tok == "" {

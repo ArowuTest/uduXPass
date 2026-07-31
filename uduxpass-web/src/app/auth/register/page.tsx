@@ -1,5 +1,4 @@
 "use client";
-/* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { useState } from "react";
 import Link from "next/link";
@@ -42,19 +41,21 @@ export default function RegisterPage() {
     try {
       const res = await authApi.register(form.first_name, form.last_name, form.email, form.password);
       const authPayload = res.data?.data ?? res.data;
-      const { access_token, refresh_token } = authPayload;
-      if (!access_token || !refresh_token) {
-        throw new Error("Registration response did not include session tokens");
+      const accessToken = authPayload?.access_token;
+      if (!accessToken) {
+        throw new Error("Registration response did not include an access token");
       }
-      setTokens(access_token, refresh_token);
-      // GAP-4 (user): Write access_token cookie so Edge Middleware can protect
-      // /dashboard, /orders, /tickets, /checkout routes (mirrors admin login).
-      const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
-      document.cookie = `access_token=${access_token}; path=/; max-age=${maxAge}; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
+      // Access credentials remain in memory. The refresh credential is issued and
+      // rotated exclusively through the backend-managed HttpOnly cookie.
+      setTokens(accessToken);
       toast.success("Account created! Check your email to verify.");
       router.push(ROUTES.DASHBOARD);
-    } catch (err: any) {
-      setError(err?.response?.data?.message ?? err?.response?.data?.error ?? err?.message ?? "Registration failed. Please try again.");
+    } catch (err: unknown) {
+      const apiError = err as {
+        response?: { data?: { message?: string; error?: string } };
+        message?: string;
+      };
+      setError(apiError.response?.data?.message ?? apiError.response?.data?.error ?? apiError.message ?? "Registration failed. Please try again.");
     } finally {
       setLoading(false);
     }
