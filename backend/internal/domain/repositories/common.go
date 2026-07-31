@@ -82,6 +82,11 @@ type Transaction interface {
 	// OTPTokens returns the OTP token repository within this transaction
 	OTPTokens() OTPTokenRepository
 
+	// ScannerUsers returns the scanner repository bound to the same transaction.
+	// Ticket redemption, validation audit and session statistics therefore commit
+	// or roll back together for a successful gate admission.
+	ScannerUsers() ScannerUserRepository
+
 	// Seats returns the seat repository within this transaction (assigned seating)
 	Seats() SeatRepository
 }
