@@ -7,8 +7,11 @@
  */
 
 import { scannerApi } from './api';
+import { getEventManifestPage } from './manifestApi';
 import {
-  cacheEventManifest,
+  activateEventManifest,
+  appendEventManifestPage,
+  beginEventManifestStage,
   getOfflineValidation,
   getSyncQueue,
   markValidationReconciled,
@@ -18,6 +21,7 @@ import {
 import { isOnline } from './registerServiceWorker';
 
 let syncing = false;
+let manifestDownload: Promise<boolean> | null = null;
 
 export interface OfflineSyncSummary {
   synced: number;
@@ -57,9 +61,6 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
         const local = await getOfflineValidation(item.id);
         await markValidationReconciled(item.id, serverResult);
 
-        // A gate operator was shown a provisional green admission, but the
-        // server later rejected it or reported that another scanner had already
-        // redeemed it. Preserve the incident for supervisor acknowledgement.
         if (local?.result === 'valid' && (!serverResult.valid || serverResult.already_validated)) {
           await saveSyncConflict({
             id: item.id,
@@ -78,8 +79,6 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
           conflicts++;
         }
 
-        // An acknowledged result is reconciled and no longer needs retrying.
-        // The full local audit and any conflict remain durable in IndexedDB.
         await removeFromSyncQueue(item.id);
         synced++;
       }
@@ -97,19 +96,65 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
 }
 
 /**
- * Pre-download and cache the offline manifest for an event.
- * Best-effort: failures are logged but do not block starting a session.
+ * Download the manifest in bounded pages and write each page directly to an
+ * IndexedDB staging store. The previous complete manifest remains active until
+ * every page has arrived and the staged snapshot is atomically activated.
  */
 export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
-  try {
-    const manifest = await scannerApi.getEventManifest(eventId);
-    if (manifest?.public_key_pem) {
-      await cacheEventManifest(manifest.event_id, manifest.public_key_pem, manifest.tickets || []);
-      console.log(`[Offline] Cached manifest for event ${eventId}: ${manifest.tickets?.length ?? 0} tickets`);
+  if (manifestDownload) return manifestDownload;
+
+  manifestDownload = (async () => {
+    try {
+      await beginEventManifestStage();
+
+      let page = 1;
+      let totalPages = 1;
+      let totalTickets = 0;
+      let downloaded = 0;
+      let publicKeyPem = '';
+      let generatedAt = '';
+
+      do {
+        const manifest = await getEventManifestPage(eventId, page);
+        if (manifest.page !== page) throw new Error(`Unexpected manifest page ${manifest.page}`);
+        if (!manifest.public_key_pem) throw new Error('Manifest public key missing');
+
+        if (!publicKeyPem) publicKeyPem = manifest.public_key_pem;
+        if (publicKeyPem !== manifest.public_key_pem) {
+          throw new Error('Manifest signing key changed during download');
+        }
+
+        totalPages = manifest.total_pages;
+        totalTickets = manifest.total;
+        generatedAt = manifest.generated_at || generatedAt;
+        await appendEventManifestPage(eventId, manifest.tickets);
+        downloaded += manifest.tickets.length;
+        page++;
+      } while (page <= totalPages);
+
+      if (downloaded !== totalTickets) {
+        throw new Error(`Manifest incomplete: downloaded ${downloaded} of ${totalTickets}`);
+      }
+
+      const manifestId = `${eventId}:${generatedAt || Date.now()}:${totalTickets}`;
+      await activateEventManifest({
+        eventId,
+        publicKeyPem,
+        manifestId,
+        totalTickets,
+        cachedAt: Date.now(),
+      });
+      console.log(`[Offline] Activated manifest for event ${eventId}: ${totalTickets} tickets across ${totalPages} page(s)`);
       return true;
+    } catch (error) {
+      // Staging is deliberately left non-active. The last complete manifest is
+      // still available and will be replaced on the next successful refresh.
+      console.warn('[Offline] Failed to cache event manifest:', error);
+      return false;
+    } finally {
+      manifestDownload = null;
     }
-  } catch (error) {
-    console.warn('[Offline] Failed to cache event manifest:', error);
-  }
-  return false;
+  })();
+
+  return manifestDownload;
 }
