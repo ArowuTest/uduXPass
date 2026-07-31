@@ -45,13 +45,10 @@ export default function LoginPage() {
     router.push(r ? `${ROUTES.VERIFY_OTP}?redirect=${encodeURIComponent(r)}` : ROUTES.VERIFY_OTP);
   };
 
-  // Persist the session the same way for every login method: Zustand store + the
-  // access_token cookie the Edge Middleware reads to protect dashboard/checkout routes.
-  // SameSite=Lax (not Strict) so the cookie survives the top-level return from Paystack.
+  // Access tokens are memory-only. The backend owns the refresh credential in an
+  // HttpOnly cookie, so no buyer JWT is recreated as a JavaScript-readable cookie.
   const finishSession = useCallback((accessToken: string, refreshToken: string) => {
     setTokens(accessToken, refreshToken);
-    const maxAge = 24 * 60 * 60; // 24h — matches JWT access token TTL
-    document.cookie = `access_token=${accessToken}; path=/; max-age=${maxAge}; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
   }, [setTokens]);
 
   const handleGoogleCredential = useCallback(async (credential: string) => {
