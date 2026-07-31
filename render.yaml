@@ -1,63 +1,41 @@
-# ── uduXPass — Render Deployment Configuration ────────────────────────────────
-# https://render.com/docs/blueprint-spec
-#
-# Services defined here:
-#   - uduxpass-api   : Go backend web service (Docker)
-#   - uduxpass-db    : Managed PostgreSQL 16
-#
-# Deploy:
-#   1. Connect this repo in Render dashboard
-#   2. Render will auto-detect render.yaml and create all services
-#   3. Set the secret environment variables in the Render dashboard
-#      (marked with sync: false below — they are NOT committed to Git)
+# uduXPass production Render blueprint.
+# Secret values are declared with sync: false and must be entered in the Render
+# dashboard. The API now refuses to start when ENV=production and any required
+# security control remains in a test, sandbox or local-only posture.
 
 services:
-  # ── Go Backend API ──────────────────────────────────────────────────────────
   - type: web
     name: uduxpass-api
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
-    dockerCommand: "/server"          # distroless image CMD override
-
-    region: oregon                    # us-west-2; change to frankfurt / singapore as needed
-    plan: starter                     # $7/month — swap to 'free' for dev (spins down after 15min)
-
+    dockerCommand: "/server"
+    region: oregon
+    plan: starter
     healthCheckPath: /health
-
-    # ── Auto-deploy on push to main ──
     autoDeploy: true
     branch: main
 
-    # ── Build args (not secrets — baked into the Docker layer) ──
-    # (none needed for backend; env vars are runtime)
-
     envVars:
-      # ── Runtime config ──
+      # Runtime.
       - key: PORT
-        value: "10000"                # Render assigns port 10000 internally
+        value: "10000"
       - key: ENV
         value: production
       - key: HOST
         value: "0.0.0.0"
-      # Schema safety-net (ALTER ... IF NOT EXISTS). Kept ON during testing; the
-      # migration baseline + reconciled ledger are the real source of truth, so this
-      # can be flipped to "false" once the baseline is trusted at go-live.
       - key: ENABLE_SCHEMA_REPAIR
-        value: "true"
-      # Seed reference data + bootstrap admin/scanner accounts. ON for testing.
-      # GO-LIVE: set to "false", then run one deploy with WIPE_DEMO_DATA=true to
-      # purge demo data, then remove WIPE_DEMO_DATA.
+        value: "false"
       - key: SEED_DEMO_DATA
-        value: "true"
+        value: "false"
 
-      # ── Database (auto-injected from uduxpass-db service) ──
+      # Database.
       - key: DATABASE_URL
         fromDatabase:
           name: uduxpass-db
-          property: connectionString  # Full DSN with sslmode=require
+          property: connectionString
 
-      # ── JWT ── (set in Render dashboard, sync: false means NOT stored in yaml)
+      # User/admin/scanner/organizer JWTs.
       - key: JWT_SECRET
         sync: false
       - key: JWT_ACCESS_TTL
@@ -65,45 +43,45 @@ services:
       - key: JWT_REFRESH_TTL
         value: "604800"
 
-      # ── Ticket JWT RSA Keys ──
+      # Signed ticket QR keys.
       - key: TICKET_JWT_PRIVATE_KEY_PEM
         sync: false
       - key: TICKET_JWT_PUBLIC_KEY_PEM
         sync: false
 
-      # ── CORS ── (update after Vercel gives you the deployment URLs)
+      # Browser origins and canonical service URLs.
       - key: CORS_ALLOWED_ORIGINS
-        sync: false                   # Set to: https://uduxpass.vercel.app,https://uduxpass-scanner.vercel.app
-
-      # ── App URLs ──
+        sync: false
       - key: BASE_URL
-        sync: false                   # Set to: https://uduxpass-api.onrender.com
+        sync: false
       - key: FRONTEND_URL
-        sync: false                   # Set to: https://uduxpass.vercel.app
+        sync: false
       - key: SCANNER_URL
-        sync: false                   # Set to: https://uduxpass-scanner.vercel.app
+        sync: false
 
-      # ── Paystack ──
+      # Paystack live processing. Paystack signs callbacks with the secret key.
       - key: PAYSTACK_SECRET_KEY
         sync: false
       - key: PAYSTACK_PUBLIC_KEY
         sync: false
-      - key: PAYSTACK_WEBHOOK_SECRET
-        sync: false
       - key: PAYSTACK_MODE
-        value: test                   # Change to 'live' when going to production
+        value: live
 
-      # ── MoMo PSB ──
+      # MTN MoMo production processing and fail-closed callback authentication.
       - key: MOMO_API_KEY
         sync: false
-      - key: MOMO_USER_ID
+      - key: MOMO_API_USER
         sync: false
       - key: MOMO_SUBSCRIPTION_KEY
         sync: false
       - key: MOMO_ENVIRONMENT
-        value: sandbox                # Change to 'production' for live MoMo
+        value: production
+      - key: MOMO_CALLBACK_URL
+        sync: false
+      - key: MOMO_WEBHOOK_SECRET
+        sync: false
 
-      # ── SMTP ──
+      # Transactional email.
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT
@@ -116,25 +94,29 @@ services:
         value: noreply@uduxpass.com
       - key: SMTP_FROM_NAME
         value: uduXPass
+      - key: EMAIL_DELIVERY_DISABLED
+        value: "false"
 
-      # ── Storage ──
+      # Durable object storage. Do not use instance-local disk in production.
       - key: STORAGE_PROVIDER
-        value: local                  # Change to 'gcs' when configuring GCS bucket
-      - key: UPLOAD_DIR
-        value: ./uploads
-
-      # ── Redis (optional — enables payment idempotency SET NX guard) ──────────────
-      # Provision a Render Redis instance and paste its Internal URL here.
-      # When unset the DB unique partial index on payments(order_id) is the sole guard.
-      # To enable: uncomment the fromService block and provision uduxpass-redis below.
-      - key: REDIS_URL
+        value: gcs
+      - key: GCS_BUCKET
         sync: false
-        # fromService:
-        #   name: uduxpass-redis
-        #   type: redis
-        #   property: connectionString
+      - key: GCS_CREDENTIALS_JSON
+        sync: false
 
-      # ── Rate limiting ──
+      # Distributed locks, waiting room and rate limiting.
+      - key: REDIS_URL
+        fromService:
+          name: uduxpass-redis
+          type: redis
+          property: connectionString
+
+      # Authentication and operational controls.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: TOTP_ISSUER
+        value: uduXPass
       - key: BCRYPT_COST
         value: "12"
       - key: AUTH_RATE_LIMIT_RPM
@@ -144,22 +126,17 @@ services:
       - key: LOG_LEVEL
         value: info
 
-# ── Managed PostgreSQL 16 ───────────────────────────────────────────────────
+  - type: redis
+    name: uduxpass-redis
+    region: oregon
+    plan: starter
+    ipAllowList: []
+
+# Managed PostgreSQL. Access is restricted to Render's internal network.
 databases:
   - name: uduxpass-db
     databaseName: uduxpass
     user: uduxpass
     region: oregon
-    plan: starter                     # $7/month with daily backups; use 'free' for dev
-    ipAllowList: []                   # Allow only internal Render network (most secure)
-
-# ── Redis (optional — uncomment to provision) ────────────────────────────────
-# Render managed Redis. Uncomment this block, then switch the REDIS_URL env var
-# above from sync:false to fromService to wire it automatically.
-#
-# services:
-#   - type: redis
-#     name: uduxpass-redis
-#     region: oregon
-#     plan: starter                   # $10/month — 25MB RAM, no persistence
-#     ipAllowList: []                 # Internal Render network only
+    plan: starter
+    ipAllowList: []
