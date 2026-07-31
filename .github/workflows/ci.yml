@@ -119,7 +119,7 @@ jobs:
         run: npm ci
 
       - name: Production dependency audit
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --audit-level=high
 
       - name: TypeScript check
         run: npx tsc --noEmit
@@ -219,6 +219,11 @@ jobs:
           E2E_EVENT_SLUG: davido-timeless-lagos-e2e-test
         run: npm run e2e:ci
 
+      - name: Scan backend runtime log for private keys
+        if: always()
+        working-directory: backend
+        run: python3 ../scripts/security/scan_runtime_logs.py /tmp/uduxpass-backend.log
+
       - name: Backend log on failure
         if: failure()
         working-directory: backend
@@ -250,7 +255,7 @@ jobs:
         run: npm ci
 
       - name: Production dependency audit
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --audit-level=high
 
       - name: Unit tests
         run: npm test
@@ -366,6 +371,10 @@ jobs:
           E2E_LOG: /tmp/e2e-backend.log
         run: go test -tags e2e -v ./e2e/...
 
+      - name: Scan backend runtime log for private keys
+        if: always()
+        run: python3 ../scripts/security/scan_runtime_logs.py /tmp/e2e-backend.log
+
       - name: Backend log on failure
         if: failure()
         run: cat /tmp/e2e-backend.log
@@ -394,6 +403,8 @@ jobs:
           context: backend
           file: backend/Dockerfile
           push: false
+          sbom: true
+          provenance: mode=max
           cache-from: type=gha
           cache-to: type=gha,mode=max
           tags: uduxpass-backend:${{ github.sha }}
@@ -404,6 +415,8 @@ jobs:
           context: .
           file: Dockerfile.frontend
           push: false
+          sbom: true
+          provenance: mode=max
           build-args: |
             NEXT_PUBLIC_API_URL=https://api.uduxpass.com/api/v1
             NEXT_PUBLIC_APP_URL=https://uduxpass.com
@@ -417,6 +430,8 @@ jobs:
           context: uduxpass-scanner-app
           file: uduxpass-scanner-app/Dockerfile
           push: false
+          sbom: true
+          provenance: mode=max
           build-args: |
             VITE_API_BASE_URL=https://api.uduxpass.com
           cache-from: type=gha
