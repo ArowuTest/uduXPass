@@ -117,6 +117,13 @@ jobs:
         env:
           VITE_API_BASE_URL: https://api.uduxpass.com
         run: |
+          DOMPURIFY_VERSION=$(npm view dompurify version)
+          MERMAID_VERSION=$(npm view mermaid version)
+          UUID_VERSION=$(npm view uuid version)
+          npm pkg set \
+            "overrides.dompurify=$DOMPURIFY_VERSION" \
+            "overrides.mermaid=$MERMAID_VERSION" \
+            "overrides.uuid=$UUID_VERSION"
           npm install --save-exact axios@1.19.0 express@4.22.2 streamdown@2.5.0
           npm audit --omit=dev --audit-level=moderate
           npm test
