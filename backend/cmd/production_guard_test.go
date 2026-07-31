@@ -9,7 +9,13 @@ func validProductionEnvironment() map[string]string {
 	privatePEM := "-----" + "BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"
 	publicPEM := "-----" + "BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----"
 	return map[string]string{
-		"JWT_SECRET":                 strings.Repeat("a", 64),
+		"ENV":                        "production",
+		"JWT_SECRET":                 strings.Repeat("z", 64),
+		"JWT_USER_SECRET":            strings.Repeat("a", 64),
+		"JWT_ADMIN_SECRET":           strings.Repeat("b", 64),
+		"JWT_SCANNER_SECRET":         strings.Repeat("c", 64),
+		"JWT_ORGANIZER_SECRET":       strings.Repeat("d", 64),
+		"JWT_WAITING_ROOM_SECRET":    strings.Repeat("e", 64),
 		"DATABASE_URL":               "postgres://user:password@db.internal:5432/uduxpass?sslmode=require",
 		"TICKET_JWT_PRIVATE_KEY_PEM": privatePEM,
 		"TICKET_JWT_PUBLIC_KEY_PEM":  publicPEM,
@@ -113,5 +119,27 @@ func TestProductionConfigRejectsUnimplementedStorageAdapter(t *testing.T) {
 	errors := strings.Join(productionConfigErrors(getter(values)), "\n")
 	if !strings.Contains(errors, "STORAGE_PROVIDER must be gcs in production until another durable adapter is implemented") {
 		t.Fatalf("expected unsupported storage adapter to be rejected, got %s", errors)
+	}
+}
+
+func TestStagingConfigUsesSandboxPaymentModesButKeepsSecurityControls(t *testing.T) {
+	values := validProductionEnvironment()
+	values["ENV"] = "staging"
+	values["PAYSTACK_MODE"] = "test"
+	values["PAYSTACK_SECRET_KEY"] = "sk_test_example"
+	values["PAYSTACK_PUBLIC_KEY"] = "pk_test_example"
+	values["MOMO_ENVIRONMENT"] = "sandbox"
+	if errors := productionConfigErrors(getter(values)); len(errors) != 0 {
+		t.Fatalf("expected secure staging configuration, got %v", errors)
+	}
+}
+
+func TestProductionConfigRejectsSharedPrincipalSigningSecrets(t *testing.T) {
+	values := validProductionEnvironment()
+	values["JWT_ADMIN_SECRET"] = values["JWT_USER_SECRET"]
+	errors := strings.Join(productionConfigErrors(getter(values)), "\n")
+	if !strings.Contains(errors, "JWT_ADMIN_SECRET must be different from JWT_USER_SECRET") &&
+		!strings.Contains(errors, "JWT_USER_SECRET must be different from JWT_ADMIN_SECRET") {
+		t.Fatalf("expected duplicate signing secret to be rejected, got %s", errors)
 	}
 }

@@ -45,6 +45,20 @@ function principalForURL(url: string): Principal {
   return "user";
 }
 
+function cookieValue(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const prefix = `${encodeURIComponent(name)}=`;
+  for (const part of document.cookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) return decodeURIComponent(trimmed.slice(prefix.length));
+  }
+  return null;
+}
+
+function csrfTokenForPrincipal(principal: Principal): string | null {
+  return cookieValue(`${principal}_csrf_token`);
+}
+
 function tokenForPrincipal(principal: Principal): string | null {
   const state = useAuthStore.getState();
   if (principal === "admin") return state.adminToken;
@@ -80,7 +94,7 @@ async function refreshPrincipal(principal: Principal): Promise<string> {
   const response = await axios.post(
     `${API_PREFIX}${endpoint}`,
     {},
-    { withCredentials: true, headers: { "Content-Type": "application/json" } },
+    { withCredentials: true, headers: { "Content-Type": "application/json", ...(csrfTokenForPrincipal(principal) ? { "X-CSRF-Token": csrfTokenForPrincipal(principal)! } : {}) } },
   );
   const token: string | undefined = response.data?.data?.access_token;
   if (!token) throw new Error("refresh response did not contain an access token");
@@ -92,6 +106,8 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const principal = principalForURL(config.url ?? "");
   const token = tokenForPrincipal(principal);
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  const csrfToken = csrfTokenForPrincipal(principal);
+  if (csrfToken) config.headers["X-CSRF-Token"] = csrfToken;
   return config;
 });
 

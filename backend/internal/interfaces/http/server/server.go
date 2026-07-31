@@ -95,31 +95,40 @@ type Server struct {
 // NewServer creates a new HTTP server with proper dependency injection
 func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// Initialize services
+	// Separate signing domains prevent compromise of one principal type from
+	// becoming a universal token-forging capability. Development/test may fall
+	// back to JWT_SECRET; production-like environments require each value.
+	userJWTSecret := principalJWTSecret("JWT_USER_SECRET", config.JWTSecret)
+	adminJWTSecret := principalJWTSecret("JWT_ADMIN_SECRET", config.JWTSecret)
+	scannerJWTSecret := principalJWTSecret("JWT_SCANNER_SECRET", config.JWTSecret)
+	organizerJWTSecret := principalJWTSecret("JWT_ORGANIZER_SECRET", config.JWTSecret)
+	waitingRoomJWTSecret := principalJWTSecret("JWT_WAITING_ROOM_SECRET", config.JWTSecret)
+
 	// Fix #6: each principal type gets its own JWT service with a distinct audience claim
 	// so that a user token cannot be replayed against the admin or scanner validators.
 	jwtService := jwt.NewJWTServiceWithAudience(
-		config.JWTSecret,
+		userJWTSecret,
 		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
 		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
 		"uduxpass",
 		jwt.AudienceUser,
 	)
 	adminJWTService := jwt.NewJWTServiceWithAudience(
-		config.JWTSecret,
+		adminJWTSecret,
 		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
 		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
 		"uduxpass",
 		jwt.AudienceAdmin,
 	)
 	scannerJWTService := jwt.NewJWTServiceWithAudience(
-		config.JWTSecret,
+		scannerJWTSecret,
 		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
 		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
 		"uduxpass",
 		jwt.AudienceScanner,
 	)
 	organizerJWTService := jwt.NewJWTServiceWithAudience(
-		config.JWTSecret,
+		organizerJWTSecret,
 		envSecondsDuration("JWT_ACCESS_TTL", 15*time.Minute),
 		envSecondsDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
 		"uduxpass",
@@ -325,7 +334,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// Waiting room (admission control for high-demand on-sales). Uses Redis when present
 	// for multi-instance correctness; in-memory otherwise. Entry tokens are signed with the
 	// JWT secret so they validate across instances.
-	waitingRoomSvc := waitingroom.New(redisClient, cfg, config.JWTSecret)
+	waitingRoomSvc := waitingroom.New(redisClient, cfg, waitingRoomJWTSecret)
 	waitingRoomSvc.StartWorker(context.Background())
 
 	server := &Server{
@@ -535,10 +544,10 @@ func (s *Server) setupRoutes() {
 			}
 
 			// Token refresh
-			auth.POST("/refresh", s.authHandler.RefreshToken)
+			auth.POST("/refresh", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "refresh_token", handlers.UserCSRFCookieName()), s.authHandler.RefreshToken)
 
 			// GAP-1: User logout — clears HttpOnly refresh-token cookie
-			auth.POST("/logout", s.handleUserLogout)
+			auth.POST("/logout", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "refresh_token", handlers.UserCSRFCookieName()), s.handleUserLogout)
 		}
 
 		// Public events routes
@@ -647,9 +656,9 @@ func (s *Server) setupRoutes() {
 			organizerAuth := organizer.Group("/auth")
 			organizerAuth.Use(middleware.AuthRateLimit())
 			{
-				organizerAuth.POST("/logout", s.handleOrganizerPortalLogout)
+				organizerAuth.POST("/logout", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "organizer_refresh_token", handlers.OrganizerCSRFCookieName()), s.handleOrganizerPortalLogout)
 				organizerAuth.POST("/login", s.organizerHandler.Login)
-				organizerAuth.POST("/refresh", s.organizerHandler.RefreshToken)
+				organizerAuth.POST("/refresh", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "organizer_refresh_token", handlers.OrganizerCSRFCookieName()), s.organizerHandler.RefreshToken)
 			}
 
 			organizerProtected := organizer.Group("")
@@ -689,7 +698,7 @@ func (s *Server) setupRoutes() {
 			adminAuth.Use(middleware.AuthRateLimit())
 			{
 				adminAuth.POST("/login", s.adminHandler.Login)
-				adminAuth.POST("/refresh", s.adminHandler.RefreshToken)
+				adminAuth.POST("/refresh", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "admin_refresh_token", handlers.AdminCSRFCookieName()), s.adminHandler.RefreshToken)
 			}
 
 			// Admin auth protected routes (token required)
@@ -697,7 +706,7 @@ func (s *Server) setupRoutes() {
 			adminAuthProtected.Use(s.adminAuthMiddleware())
 			{
 				adminAuthProtected.GET("/me", s.adminHandler.GetProfile)
-				adminAuthProtected.POST("/logout", s.handleAdminPortalLogout)
+				adminAuthProtected.POST("/logout", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "admin_refresh_token", handlers.AdminCSRFCookieName()), s.handleAdminPortalLogout)
 				adminAuthProtected.POST("/change-password", s.handleAdminChangePassword)
 				// TOTP 2FA enrollment endpoints
 				adminAuthProtected.POST("/2fa/enroll", s.handleAdminTOTPEnroll)
@@ -712,6 +721,7 @@ func (s *Server) setupRoutes() {
 			// Sub-groups add RBAC permission checks on top of the auth gate (Fix #3)
 			adminProtected := admin.Group("")
 			adminProtected.Use(s.adminAuthMiddleware())
+			adminProtected.Use(middleware.AdminMutationAudit(s.dbManager.GetDB()))
 			{
 				// ── Event management ──────────────────────────────────────────────
 				eventsView := adminProtected.Group("")
@@ -835,6 +845,7 @@ func (s *Server) setupRoutes() {
 				adminMgmt.Use(s.rbacMiddleware.RequirePermission(entities.PermissionAdminManagement))
 				{
 					adminMgmt.GET("/admin-users", s.adminHandler.GetAdminUsers)
+					adminMgmt.POST("/admin-users", s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin), s.adminHandler.CreateAdminUser)
 				}
 
 				// ── Organizer management ──────────────────────────────────────────
@@ -1222,6 +1233,7 @@ func (s *Server) handleUserLogout(c *gin.Context) {
 		Secure:   isHTTPS,
 		SameSite: sameSite,
 	})
+	handlers.ClearUserCSRFCookie(c)
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "logged out"})
 }
 
@@ -2504,6 +2516,13 @@ func getEnv(key, defaultValue string) string {
 		return value
 	}
 	return defaultValue
+}
+
+func principalJWTSecret(name, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func envSecondsDuration(key string, fallback time.Duration) time.Duration {

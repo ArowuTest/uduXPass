@@ -1639,6 +1639,28 @@ func (h *AdminHandlerExtended) GetAdminUsers(c *gin.Context) {
 	})
 }
 
+// CreateAdminUser creates a new privileged portal account. The route is restricted
+// to a super-admin and the account is forced through the normal password-strength
+// validation and first-login password-change controls.
+func (h *AdminHandlerExtended) CreateAdminUser(c *gin.Context) {
+	var req admin.CreateAdminRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid admin account request"})
+		return
+	}
+	if err := validateStruct(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "validation failed", "details": err.Error()})
+		return
+	}
+
+	response, err := h.adminAuthService.CreateAdmin(c.Request.Context(), &req)
+	if err != nil {
+		handleError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"success": true, "data": response})
+}
+
 // GetOrganizers returns a list of all organizers
 func (h *AdminHandlerExtended) GetOrganizers(c *gin.Context) {
 	filter := repositories.OrganizerFilter{

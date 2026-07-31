@@ -230,6 +230,7 @@ func setRefreshTokenCookie(c *gin.Context, refreshToken string) {
 		Secure:   isHTTPS,
 		SameSite: sameSite,
 	})
+	setCSRFCookie(c, userCSRFCookieName)
 }
 
 func isCrossOriginRequest(c *gin.Context) bool {

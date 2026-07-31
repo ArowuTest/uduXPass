@@ -34,9 +34,30 @@ func productionConfigErrors(getenv func(string) string) []string {
 		}
 	}
 
-	jwtSecret := require("JWT_SECRET")
+	jwtSecret := strings.TrimSpace(getenv("JWT_SECRET"))
 	if jwtSecret != "" && len(jwtSecret) < 32 {
-		errors = append(errors, "JWT_SECRET must be at least 32 characters")
+		errors = append(errors, "JWT_SECRET must be at least 32 characters when configured")
+	}
+	jwtDomains := map[string]string{
+		"JWT_USER_SECRET":         require("JWT_USER_SECRET"),
+		"JWT_ADMIN_SECRET":        require("JWT_ADMIN_SECRET"),
+		"JWT_SCANNER_SECRET":      require("JWT_SCANNER_SECRET"),
+		"JWT_ORGANIZER_SECRET":    require("JWT_ORGANIZER_SECRET"),
+		"JWT_WAITING_ROOM_SECRET": require("JWT_WAITING_ROOM_SECRET"),
+	}
+	seenJWTSecrets := map[string]string{}
+	for name, value := range jwtDomains {
+		if value == "" {
+			continue
+		}
+		if len(value) < 32 {
+			errors = append(errors, name+" must be at least 32 characters")
+		}
+		if previous, exists := seenJWTSecrets[value]; exists {
+			errors = append(errors, name+" must be different from "+previous)
+		} else {
+			seenJWTSecrets[value] = name
+		}
 	}
 
 	require("DATABASE_URL")
@@ -78,23 +99,31 @@ func productionConfigErrors(getenv func(string) string) []string {
 		errors = append(errors, "WIPE_DEMO_DATA must not be enabled during normal production startup")
 	}
 
+	environment := strings.ToLower(strings.TrimSpace(getenv("ENV")))
+	isProduction := environment == "production"
 	paystackSecret := require("PAYSTACK_SECRET_KEY")
-	if paystackSecret != "" && !strings.HasPrefix(paystackSecret, "sk_live_") {
+	if paystackSecret != "" && isProduction && !strings.HasPrefix(paystackSecret, "sk_live_") {
 		errors = append(errors, "PAYSTACK_SECRET_KEY must be a live key in production")
 	}
 	paystackPublic := require("PAYSTACK_PUBLIC_KEY")
-	if paystackPublic != "" && !strings.HasPrefix(paystackPublic, "pk_live_") {
+	if paystackPublic != "" && isProduction && !strings.HasPrefix(paystackPublic, "pk_live_") {
 		errors = append(errors, "PAYSTACK_PUBLIC_KEY must be a live key in production")
 	}
-	if !strings.EqualFold(strings.TrimSpace(getenv("PAYSTACK_MODE")), "live") {
+	if isProduction && !strings.EqualFold(strings.TrimSpace(getenv("PAYSTACK_MODE")), "live") {
 		errors = append(errors, "PAYSTACK_MODE must be live in production")
+	}
+	if !isProduction && !strings.EqualFold(strings.TrimSpace(getenv("PAYSTACK_MODE")), "test") {
+		errors = append(errors, "PAYSTACK_MODE must be test in staging")
 	}
 
 	require("MOMO_API_KEY")
 	require("MOMO_API_USER")
 	require("MOMO_SUBSCRIPTION_KEY")
-	if !strings.EqualFold(strings.TrimSpace(getenv("MOMO_ENVIRONMENT")), "production") {
+	if isProduction && !strings.EqualFold(strings.TrimSpace(getenv("MOMO_ENVIRONMENT")), "production") {
 		errors = append(errors, "MOMO_ENVIRONMENT must be production")
+	}
+	if !isProduction && !strings.EqualFold(strings.TrimSpace(getenv("MOMO_ENVIRONMENT")), "sandbox") {
+		errors = append(errors, "MOMO_ENVIRONMENT must be sandbox in staging")
 	}
 	requireHTTPS("MOMO_CALLBACK_URL")
 	momoWebhookSecret := require("MOMO_WEBHOOK_SECRET")
@@ -144,7 +173,8 @@ func productionConfigErrors(getenv func(string) string) []string {
 }
 
 func init() {
-	if !strings.EqualFold(strings.TrimSpace(os.Getenv("ENV")), "production") {
+	environment := strings.ToLower(strings.TrimSpace(os.Getenv("ENV")))
+	if environment != "production" && environment != "staging" {
 		return
 	}
 	if errors := productionConfigErrors(os.Getenv); len(errors) > 0 {

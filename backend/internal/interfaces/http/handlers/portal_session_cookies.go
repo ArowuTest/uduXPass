@@ -63,6 +63,7 @@ func setPortalRefreshTokenCookie(c *gin.Context, name, path, token string) {
 		Secure:   isHTTPS,
 		SameSite: sameSite,
 	})
+	setCSRFCookie(c, csrfCookieNameForRefreshCookie(name))
 }
 
 func clearPortalRefreshTokenCookie(c *gin.Context, name, path string) {
@@ -82,6 +83,14 @@ func clearPortalRefreshTokenCookie(c *gin.Context, name, path string) {
 		Secure:   isHTTPS,
 		SameSite: sameSite,
 	})
+	clearCSRFCookie(c, csrfCookieNameForRefreshCookie(name))
+}
+
+func csrfCookieNameForRefreshCookie(name string) string {
+	if name == adminRefreshCookieName {
+		return adminCSRFCookieName
+	}
+	return organizerCSRFCookieName
 }
 
 func readPortalRefreshToken(c *gin.Context, name string) string {

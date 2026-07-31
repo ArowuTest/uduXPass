@@ -28,7 +28,7 @@ var adminActionPermissions = map[string][]entities.AdminPermission{
 		entities.PermissionEventPublish,
 		entities.PermissionAnalyticsView,
 	},
-	http.MethodPut + " /v1/admin/events/:id":     {entities.PermissionEventEdit},
+	http.MethodPut + " /v1/admin/events/:id":    {entities.PermissionEventEdit},
 	http.MethodDelete + " /v1/admin/events/:id": {entities.PermissionEventDelete},
 	http.MethodGet + " /v1/admin/events/:id/analytics": {
 		entities.PermissionAnalyticsView,
