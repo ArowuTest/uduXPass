@@ -15,21 +15,22 @@ type postgresTransaction struct {
 	ctx context.Context
 
 	// Repository instances
-	organizers     repositories.OrganizerRepository
-	tours          repositories.TourRepository
-	events         repositories.EventRepository
-	ticketTiers    repositories.TicketTierRepository
-	users          repositories.UserRepository
-	orders         repositories.OrderRepository
-	orderLines     repositories.OrderLineRepository
-	tickets        repositories.TicketRepository
-	payments       repositories.PaymentRepository
-	inventoryHolds repositories.InventoryHoldRepository
-	adminUsers     repositories.AdminUserRepository
-	scannerUsers   repositories.ScannerUserRepository
-	otpTokens      repositories.OTPTokenRepository
-	seats          repositories.SeatRepository
-	deliveryJobs   repositories.DeliveryJobRepository
+	organizers                 repositories.OrganizerRepository
+	tours                      repositories.TourRepository
+	events                     repositories.EventRepository
+	ticketTiers                repositories.TicketTierRepository
+	users                      repositories.UserRepository
+	orders                     repositories.OrderRepository
+	orderLines                 repositories.OrderLineRepository
+	tickets                    repositories.TicketRepository
+	payments                   repositories.PaymentRepository
+	inventoryHolds             repositories.InventoryHoldRepository
+	adminUsers                 repositories.AdminUserRepository
+	scannerUsers               repositories.ScannerUserRepository
+	otpTokens                  repositories.OTPTokenRepository
+	seats                      repositories.SeatRepository
+	deliveryJobs               repositories.DeliveryJobRepository
+	manualPaymentConfirmations repositories.ManualPaymentConfirmationRepository
 }
 
 // Commit commits the transaction
@@ -171,6 +172,15 @@ func (t *postgresTransaction) DeliveryJobs() repositories.DeliveryJobRepository 
 		t.deliveryJobs = NewDeliveryJobRepositoryWithTx(t.tx)
 	}
 	return t.deliveryJobs
+}
+
+// ManualPaymentConfirmations returns the insert-only audit repository
+// within the current payment transaction.
+func (t *postgresTransaction) ManualPaymentConfirmations() repositories.ManualPaymentConfirmationRepository {
+	if t.manualPaymentConfirmations == nil {
+		t.manualPaymentConfirmations = NewManualPaymentConfirmationRepositoryWithTx(t.tx)
+	}
+	return t.manualPaymentConfirmations
 }
 
 // postgresUnitOfWork implements the UnitOfWork interface

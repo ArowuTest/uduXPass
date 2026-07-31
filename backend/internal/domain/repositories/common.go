@@ -94,6 +94,10 @@ type Transaction interface {
 	// Creating the job in the payment transaction guarantees a committed paid
 	// order cannot lose its ticket-email work during a process crash.
 	DeliveryJobs() DeliveryJobRepository
+
+	// ManualPaymentConfirmations writes immutable privileged-payment evidence
+	// in the same transaction as order and ticket state.
+	ManualPaymentConfirmations() ManualPaymentConfirmationRepository
 }
 
 // RepositoryManager defines the interface for accessing all repositories

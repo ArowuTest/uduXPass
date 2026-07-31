@@ -7,6 +7,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -778,7 +779,11 @@ func (s *Server) setupRoutes() {
 					ordersGroup.GET("/orders/:id", s.adminHandler.GetOrder)
 					ordersGroup.PUT("/orders/:id", s.adminHandler.UpdateOrder)
 					ordersGroup.DELETE("/orders/:id", s.adminHandler.DeleteOrder)
-					ordersGroup.POST("/orders/:id/confirm-payment", s.handleAdminConfirmPayment)
+					ordersGroup.POST(
+						"/orders/:id/confirm-payment",
+						s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin),
+						s.handleAdminConfirmPayment,
+					)
 				}
 
 				// ── Ticket management ─────────────────────────────────────────────
@@ -2206,21 +2211,34 @@ func (s *Server) handlePaystackWebhook(c *gin.Context) {
 }
 
 func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
-	orderIDStr := c.Param("id")
-	orderID, err := uuid.Parse(orderIDStr)
+	orderID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid order ID"})
 		return
 	}
-	var body struct {
-		PaymentReference string  `json:"payment_reference"`
-		Amount           float64 `json:"amount"`
+	adminValue, exists := c.Get("admin_id")
+	adminID, ok := adminValue.(uuid.UUID)
+	if !exists || !ok || adminID == uuid.Nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Admin authentication required"})
+		return
 	}
-	_ = c.ShouldBindJSON(&body) // optional body fields
+	var body struct {
+		PaymentReference string  `json:"payment_reference" binding:"required"`
+		Amount           float64 `json:"amount" binding:"required"`
+		Reason           string  `json:"reason" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "payment_reference, amount and reason are required"})
+		return
+	}
 	resp, err := s.paymentService.ConfirmPaymentManually(c.Request.Context(), &paymentservice.ConfirmPaymentManuallyRequest{
 		OrderID:          orderID,
+		AdminID:          adminID,
 		PaymentReference: body.PaymentReference,
 		Amount:           body.Amount,
+		Reason:           body.Reason,
+		IPAddress:        c.ClientIP(),
+		UserAgent:        c.GetHeader("User-Agent"),
 	})
 	if err != nil {
 		statusCode := http.StatusInternalServerError
@@ -2228,6 +2246,8 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 			statusCode = http.StatusNotFound
 		} else if isValidationError(err) {
 			statusCode = http.StatusBadRequest
+		} else if errors.Is(err, entities.ErrConflictError) {
+			statusCode = http.StatusConflict
 		}
 		c.JSON(statusCode, gin.H{"error": err.Error()})
 		return

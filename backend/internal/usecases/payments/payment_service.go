@@ -946,8 +946,12 @@ func applyProviderTerminalStatus(payment *entities.Payment, event string, status
 // (e.g., in dev/test environments without a live payment gateway, or for cash payments).
 type ConfirmPaymentManuallyRequest struct {
 	OrderID          uuid.UUID `json:"order_id"`
+	AdminID          uuid.UUID `json:"admin_id"`
 	PaymentReference string    `json:"payment_reference"`
 	Amount           float64   `json:"amount"`
+	Reason           string    `json:"reason"`
+	IPAddress        string    `json:"ip_address"`
+	UserAgent        string    `json:"user_agent"`
 }
 
 // ConfirmPaymentManuallyResponse is the response after manual payment confirmation.
@@ -958,10 +962,44 @@ type ConfirmPaymentManuallyResponse struct {
 	Message          string    `json:"message"`
 }
 
-// ConfirmPaymentManually allows an admin to manually mark an order as paid and
-// trigger ticket generation. This bypasses the payment provider and is intended
-// for use in development/test environments or for cash/manual payment scenarios.
+// validateManualPaymentConfirmation enforces the financial and audit
+// invariants before any privileged state transition is written.
+func validateManualPaymentConfirmation(req *ConfirmPaymentManuallyRequest, order *entities.Order) error {
+	if req == nil {
+		return entities.NewValidationError("request", "manual payment confirmation is required")
+	}
+	if order == nil {
+		return entities.NewValidationError("order", "order is required")
+	}
+	req.PaymentReference = strings.TrimSpace(req.PaymentReference)
+	req.Reason = strings.TrimSpace(req.Reason)
+	req.IPAddress = strings.TrimSpace(req.IPAddress)
+	req.UserAgent = strings.TrimSpace(req.UserAgent)
+	if req.AdminID == uuid.Nil {
+		return entities.NewValidationError("admin_id", "authenticated admin is required")
+	}
+	if req.PaymentReference == "" || len(req.PaymentReference) > 128 {
+		return entities.NewValidationError("payment_reference", "payment reference is required and must not exceed 128 characters")
+	}
+	if len(req.Reason) < 10 || len(req.Reason) > 500 {
+		return entities.NewValidationError("reason", "reason must be between 10 and 500 characters")
+	}
+	if len(req.IPAddress) > 64 || len(req.UserAgent) > 512 {
+		return entities.NewValidationError("audit_context", "request audit context exceeds permitted length")
+	}
+	if req.Amount <= 0 || !amountMatches(order.TotalAmount, order.Currency, req.Amount, order.Currency) {
+		return entities.NewValidationError("amount", fmt.Sprintf("amount must exactly match order total %.2f %s", order.TotalAmount, order.Currency))
+	}
+	return nil
+}
+
+// ConfirmPaymentManually allows a super-admin to confirm a genuinely settled
+// cash/bank-transfer payment. The immutable evidence row, paid order, tickets,
+// inventory conversion and delivery job commit or roll back together.
 func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *ConfirmPaymentManuallyRequest) (*ConfirmPaymentManuallyResponse, error) {
+	if req == nil {
+		return nil, entities.NewValidationError("request", "manual payment confirmation is required")
+	}
 	// Begin transaction
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {
@@ -979,12 +1017,14 @@ func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *Confir
 	if !order.CanBePaid() {
 		return nil, entities.NewValidationError("status", "order is expired and cannot be confirmed")
 	}
-
-	// Mark order as paid
-	order.MarkPaid()
-	if req.PaymentReference != "" {
-		order.PaymentReference = &req.PaymentReference
+	if err := validateManualPaymentConfirmation(req, order); err != nil {
+		return nil, err
 	}
+
+	// Mark order as paid only after the independently supplied amount has been
+	// matched to the authoritative order total.
+	order.MarkPaid()
+	order.PaymentReference = &req.PaymentReference
 	if err := tx.Orders().Update(tx.Context(), order); err != nil {
 		return nil, fmt.Errorf("failed to update order: %w", err)
 	}
@@ -1009,9 +1049,25 @@ func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *Confir
 			return nil, fmt.Errorf("failed to enqueue ticket email: %w", err)
 		}
 	}
+	audit := entities.NewManualPaymentConfirmation(
+		order.ID,
+		req.AdminID,
+		req.PaymentReference,
+		req.Amount,
+		order.Currency,
+		req.Reason,
+		req.IPAddress,
+		req.UserAgent,
+	)
+	if err := tx.ManualPaymentConfirmations().Create(tx.Context(), audit); err != nil {
+		return nil, fmt.Errorf("failed to record manual payment evidence: %w", err)
+	}
 
-	// Count generated tickets
-	tickets, _ = tx.Tickets().GetByOrder(tx.Context(), order.ID)
+	// Count generated tickets without discarding a database error.
+	tickets, err = tx.Tickets().GetByOrder(tx.Context(), order.ID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to count generated tickets: %w", err)
+	}
 	ticketCount := len(tickets)
 
 	// Commit
