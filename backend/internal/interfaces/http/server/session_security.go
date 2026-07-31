@@ -32,10 +32,8 @@ func contextUUID(c *gin.Context, key string) (uuid.UUID, bool) {
 	}
 }
 
-// sessionRevocationTargetFor identifies successful credential/account mutations
-// that must invalidate every refresh session for the affected principal. The
-// mutation itself remains owned by the existing handler; this middleware closes
-// the otherwise easy-to-miss session invalidation boundary consistently.
+// sessionRevocationTargetFor identifies credential/account mutations that must
+// invalidate every refresh session for the affected principal.
 func sessionRevocationTargetFor(c *gin.Context) (sessionRevocationTarget, bool) {
 	switch c.FullPath() {
 	case "/v1/user/password":
@@ -58,25 +56,28 @@ func sessionRevocationTargetFor(c *gin.Context) (sessionRevocationTarget, bool) 
 	}
 }
 
-// SessionRevocationAfterAccountChange revokes all refresh sessions after a
-// successful password, role, status, or account mutation. The refresh-session
-// ledger shares PostgreSQL with the account repositories, so a failure here is a
-// critical security fault and is surfaced in logs and request errors.
-func (s *Server) SessionRevocationAfterAccountChange() gin.HandlerFunc {
+// SessionRevocationBeforeAccountChange revokes all refresh sessions before a
+// password, role, status, or account mutation executes. This is deliberately
+// fail-closed: if the session ledger is unavailable the sensitive mutation is
+// refused, preventing old refresh credentials from surviving the change.
+func (s *Server) SessionRevocationBeforeAccountChange() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Next()
-		if c.Writer.Status() < http.StatusOK || c.Writer.Status() >= http.StatusMultipleChoices {
+		target, ok := sessionRevocationTargetFor(c)
+		if !ok {
+			c.Next()
 			return
 		}
-		target, ok := sessionRevocationTargetFor(c)
-		if !ok || s.refreshSessions == nil {
+		if s.refreshSessions == nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "session security unavailable"})
 			return
 		}
 		if err := s.refreshSessions.RevokePrincipal(c.Request.Context(), target.principalType, target.principalID); err != nil {
-			log.Printf("[security-session] CRITICAL failed to revoke %s sessions for %s after %s %s: %v",
-				target.principalType, target.principalID, c.Request.Method, c.FullPath(), err)
-			_ = c.Error(err)
+			log.Printf("[security-session] refusing %s %s because %s session revocation failed for %s: %v",
+				c.Request.Method, c.FullPath(), target.principalType, target.principalID, err)
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "session security unavailable"})
+			return
 		}
+		c.Next()
 	}
 }
 
@@ -84,6 +85,10 @@ func (s *Server) revokeAllForContext(c *gin.Context, principalType, contextKey s
 	principalID, ok := contextUUID(c, contextKey)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "authenticated principal missing"})
+		return
+	}
+	if s.refreshSessions == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "session security unavailable"})
 		return
 	}
 	if err := s.refreshSessions.RevokePrincipal(c.Request.Context(), principalType, principalID); err != nil {
