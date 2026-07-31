@@ -52,12 +52,11 @@ jobs:
           go test ./... -short -timeout=180s
           go build -o /dev/null ./cmd
 
-      - name: Commit wired controls
+      - name: Commit wired application controls
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add \
-            .github/workflows/ci.yml \
             backend/internal/interfaces/http/server/server.go \
             backend/internal/interfaces/http/server/session_security.go \
             backend/internal/interfaces/http/server/session_security_test.go \
@@ -66,6 +65,6 @@ jobs:
             backend/internal/interfaces/http/middleware/admin_creation_authorization_test.go \
             scripts/security/scan_runtime_logs.py \
             scripts/security/apply_remaining_hardening.py
-          git diff --cached --quiet && { echo "No changes to commit"; exit 0; }
-          git commit -m "Wire session audit and dependency hardening"
+          git diff --cached --quiet && { echo "No application changes to commit"; exit 0; }
+          git commit -m "Wire session and sensitive-read hardening"
           git push origin HEAD:${{ github.event.pull_request.head.ref }}
