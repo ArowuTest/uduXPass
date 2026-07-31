@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Inspect migration and repository patterns
+      - name: Inspect migration, delivery and payment-control patterns
         shell: bash
         run: |
           set -euo pipefail
@@ -31,4 +31,8 @@ jobs:
           echo '=== DATABASE MANAGER ACCESSORS ==='
           sed -n '1,280p' backend/internal/infrastructure/database/postgres.go
           echo '=== STARTUP BACKGROUND JOBS ==='
-          grep -R -n -A100 -B20 'runOrderExpiryJob\|background initialization' backend/cmd
+          grep -R -n -A100 -B20 'runOrderExpiryJob\|background initialization' backend/cmd || true
+          echo '=== MANUAL PAYMENT CONFIRMATION ==='
+          grep -R -n -A140 -B30 'handleAdminConfirmPayment\|ConfirmPaymentManually' backend || true
+          echo '=== WEBHOOK SIGNATURE HANDLERS ==='
+          grep -R -n -A180 -B30 'handleMomoWebhook\|handlePaystackWebhook' backend/internal/interfaces/http/server || true
