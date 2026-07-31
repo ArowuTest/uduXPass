@@ -1,11 +1,12 @@
 name: Apply endpoint validation batch 1
 
 on:
-  push:
-    branches:
-      - work/full-endpoint-validation
+  pull_request:
+    branches: [main]
     paths:
       - "scripts/hardening/run_endpoint_validation_batch1.trigger"
+      - "scripts/hardening/apply_endpoint_validation_batch1.py"
+      - ".github/workflows/apply-endpoint-validation-batch1.yml"
 
 permissions:
   contents: write
@@ -16,6 +17,7 @@ concurrency:
 
 jobs:
   apply-validate-commit:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
