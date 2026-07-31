@@ -43,6 +43,20 @@ jobs:
           )
           git apply --check "${patch_excludes[@]}" /tmp/refresh-csp.patch
           git apply "${patch_excludes[@]}" /tmp/refresh-csp.patch
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("backend/internal/interfaces/http/server/server.go")
+          source = path.read_text()
+          if '\t"net/url"\n' not in source:
+              raise SystemExit("expected stale net/url import was not present")
+          source = source.replace('\t"net/url"\n', "", 1)
+          old = "sessions.NewStore(dbManager.GetDB(),"
+          new = "sessions.NewStore(dbManager.GetDB().DB,"
+          if old not in source:
+              raise SystemExit("expected sqlx refresh-store wiring was not present")
+          path.write_text(source.replace(old, new, 1))
+          PY
           gofmt -w \
             backend/e2e/e2e_test.go \
             backend/internal/interfaces/http/handlers/admin_handler_extended.go \
