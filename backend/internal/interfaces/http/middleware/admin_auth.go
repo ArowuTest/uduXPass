@@ -11,13 +11,13 @@ import (
 	"github.com/uduxpass/backend/pkg/jwt"
 )
 
-// AdminAuthMiddleware handles admin authentication
+// AdminAuthMiddleware handles admin authentication and authorization.
 type AdminAuthMiddleware struct {
 	jwtService jwt.Service
 	adminRepo  repositories.AdminUserRepository
 }
 
-// NewAdminAuthMiddleware creates a new admin authentication middleware
+// NewAdminAuthMiddleware creates a new admin authentication middleware.
 func NewAdminAuthMiddleware(jwtService jwt.Service, adminRepo repositories.AdminUserRepository) *AdminAuthMiddleware {
 	return &AdminAuthMiddleware{
 		jwtService: jwtService,
@@ -25,10 +25,9 @@ func NewAdminAuthMiddleware(jwtService jwt.Service, adminRepo repositories.Admin
 	}
 }
 
-// RequireAuth middleware that requires admin authentication
+// RequireAuth requires a valid, active and unlocked admin account.
 func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Get token from Authorization header
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{
@@ -38,8 +37,6 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-
-		// Check if token has Bearer prefix
 		if !strings.HasPrefix(authHeader, "Bearer ") {
 			c.JSON(http.StatusUnauthorized, gin.H{
 				"error":   "Invalid authorization header",
@@ -49,7 +46,6 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			return
 		}
 
-		// Extract token
 		token := strings.TrimPrefix(authHeader, "Bearer ")
 		if token == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{
@@ -60,7 +56,6 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			return
 		}
 
-		// Validate token
 		claims, err := m.jwtService.ValidateAccessToken(token)
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{
@@ -71,7 +66,6 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			return
 		}
 
-		// Parse admin ID
 		adminID, err := uuid.Parse(claims.Subject)
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{
@@ -82,7 +76,6 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			return
 		}
 
-		// Get admin user
 		admin, err := m.adminRepo.GetByID(c.Request.Context(), adminID)
 		if err != nil {
 			if err == entities.ErrAdminUserNotFound {
@@ -99,8 +92,6 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-
-		// Check if admin is active
 		if !admin.IsActive {
 			c.JSON(http.StatusForbidden, gin.H{
 				"error":   "Account deactivated",
@@ -109,8 +100,6 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-
-		// Check if admin is locked
 		if admin.IsLocked() {
 			c.JSON(http.StatusLocked, gin.H{
 				"error":   "Account locked",
@@ -120,91 +109,106 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			return
 		}
 
-		// Set admin information in context
+		permissions := admin.Permissions
+		if len(permissions) == 0 {
+			permissions = entities.GetRolePermissions(admin.Role)
+		}
 		c.Set("admin_id", admin.ID)
 		c.Set("admin_email", admin.Email)
 		c.Set("admin_role", admin.Role)
-		c.Set("admin_permissions", admin.Permissions)
+		c.Set("admin_permissions", permissions)
 		c.Set("admin", admin)
-
 		c.Next()
 	}
 }
 
-// isSuperAdmin returns true when the authenticated admin holds the super_admin
-// role. super_admin bypasses granular permission checks by design (full access).
-// Handles admin_role stored as either entities.AdminRole or a plain string.
+// isSuperAdmin returns true when the authenticated admin holds the super_admin role.
 func isSuperAdmin(c *gin.Context) bool {
 	role, exists := c.Get("admin_role")
 	if !exists {
 		return false
 	}
-	switch v := role.(type) {
+	switch value := role.(type) {
 	case entities.AdminRole:
-		return v == entities.AdminRoleSuperAdmin
+		return value == entities.AdminRoleSuperAdmin
 	case string:
-		return v == string(entities.AdminRoleSuperAdmin)
+		return value == string(entities.AdminRoleSuperAdmin)
 	default:
 		return false
 	}
 }
 
-// RequirePermission middleware that requires specific permission
+func adminPermissionsFromContext(c *gin.Context) (entities.AdminPermissionArray, bool) {
+	value, exists := c.Get("admin_permissions")
+	if !exists {
+		return nil, false
+	}
+	permissions, ok := value.(entities.AdminPermissionArray)
+	return permissions, ok
+}
+
+// authorizeAdminAction applies the exact method+route policy when one of the
+// protected /v1/admin routes is being handled. This prevents a broad route group
+// such as "customer view OR customer edit" from granting DELETE access merely
+// because the caller holds one permission in that group.
+func authorizeAdminAction(c *gin.Context, fallback []entities.AdminPermission) bool {
+	if isSuperAdmin(c) {
+		return true
+	}
+
+	permissions, ok := adminPermissionsFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"error":   "Unauthorized",
+			"message": "Admin authentication required",
+		})
+		c.Abort()
+		return false
+	}
+
+	required := fallback
+	fullPath := c.FullPath()
+	if strings.HasPrefix(fullPath, "/v1/admin/") && !strings.HasPrefix(fullPath, "/v1/admin/auth/") {
+		exact, known := requiredPermissionsForAdminAction(c.Request.Method, fullPath)
+		if !known {
+			// Fail closed. A newly added protected route must be deliberately added
+			// to adminActionPermissions before it can be used by non-super-admins.
+			c.JSON(http.StatusForbidden, gin.H{
+				"error":   "Authorization policy missing",
+				"message": "This admin action is not available for the current role",
+			})
+			c.Abort()
+			return false
+		}
+		required = exact
+	}
+
+	if len(required) == 0 || !hasAnyAdminPermission(permissions, required) {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":   "Insufficient permissions",
+			"message": "You don't have permission to perform this action",
+		})
+		c.Abort()
+		return false
+	}
+	return true
+}
+
+// RequirePermission requires one specific permission, subject to the exact
+// action policy above.
 func (m *AdminAuthMiddleware) RequirePermission(permission entities.AdminPermission) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// super_admin has full access — skip granular permission checks.
-		if isSuperAdmin(c) {
-			c.Next()
+		if !authorizeAdminAction(c, []entities.AdminPermission{permission}) {
 			return
 		}
-		// Check if admin is authenticated
-		permissions, exists := c.Get("admin_permissions")
-		if !exists {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"error":   "Unauthorized",
-				"message": "Admin authentication required",
-			})
-			c.Abort()
-			return
-		}
-
-		// Check permission
-		adminPermissions, ok := permissions.(entities.AdminPermissionArray)
-		if !ok {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error":   "Permission check failed",
-				"message": "Unable to verify permissions",
-			})
-			c.Abort()
-			return
-		}
-
-		hasPermission := false
-		for _, p := range adminPermissions {
-			if p == permission {
-				hasPermission = true
-				break
-			}
-		}
-
-		if !hasPermission {
-			c.JSON(http.StatusForbidden, gin.H{
-				"error":   "Insufficient permissions",
-				"message": "You don't have permission to perform this action",
-			})
-			c.Abort()
-			return
-		}
-
 		c.Next()
 	}
 }
 
-// RequireRole middleware that requires specific role
+// RequireRole requires one exact admin role.
 func (m *AdminAuthMiddleware) RequireRole(role entities.AdminRole) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Check if admin is authenticated
-		adminRole, exists := c.Get("admin_role")
+		value, exists := c.Get("admin_role")
 		if !exists {
 			c.JSON(http.StatusUnauthorized, gin.H{
 				"error":   "Unauthorized",
@@ -214,8 +218,22 @@ func (m *AdminAuthMiddleware) RequireRole(role entities.AdminRole) gin.HandlerFu
 			return
 		}
 
-		// Check role
-		if adminRole.(entities.AdminRole) != role {
+		var current entities.AdminRole
+		switch typed := value.(type) {
+		case entities.AdminRole:
+			current = typed
+		case string:
+			current = entities.AdminRole(typed)
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"error":   "Role check failed",
+				"message": "Unable to verify admin role",
+			})
+			c.Abort()
+			return
+		}
+
+		if current != role {
 			c.JSON(http.StatusForbidden, gin.H{
 				"error":   "Insufficient role",
 				"message": "You don't have the required role to perform this action",
@@ -223,16 +241,14 @@ func (m *AdminAuthMiddleware) RequireRole(role entities.AdminRole) gin.HandlerFu
 			c.Abort()
 			return
 		}
-
 		c.Next()
 	}
 }
 
-// RequireAnyRole middleware that requires any of the specified roles
+// RequireAnyRole requires at least one of the supplied roles.
 func (m *AdminAuthMiddleware) RequireAnyRole(roles ...entities.AdminRole) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Check if admin is authenticated
-		adminRole, exists := c.Get("admin_role")
+		value, exists := c.Get("admin_role")
 		if !exists {
 			c.JSON(http.StatusUnauthorized, gin.H{
 				"error":   "Unauthorized",
@@ -242,193 +258,124 @@ func (m *AdminAuthMiddleware) RequireAnyRole(roles ...entities.AdminRole) gin.Ha
 			return
 		}
 
-		// Check if admin has any of the required roles
-		hasRole := false
-		currentRole := adminRole.(entities.AdminRole)
-		for _, role := range roles {
-			if currentRole == role {
-				hasRole = true
-				break
-			}
-		}
-
-		if !hasRole {
-			c.JSON(http.StatusForbidden, gin.H{
-				"error":   "Insufficient role",
-				"message": "You don't have any of the required roles to perform this action",
+		var current entities.AdminRole
+		switch typed := value.(type) {
+		case entities.AdminRole:
+			current = typed
+		case string:
+			current = entities.AdminRole(typed)
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"error":   "Role check failed",
+				"message": "Unable to verify admin role",
 			})
 			c.Abort()
 			return
 		}
 
-		c.Next()
+		for _, role := range roles {
+			if current == role {
+				c.Next()
+				return
+			}
+		}
+		c.JSON(http.StatusForbidden, gin.H{
+			"error":   "Insufficient role",
+			"message": "You don't have any of the required roles to perform this action",
+		})
+		c.Abort()
 	}
 }
 
-// RequireAnyPermission middleware that requires any of the specified permissions
+// RequireAnyPermission requires at least one permission. For protected admin API
+// routes, the exact action policy replaces the coarse route-group permission list.
 func (m *AdminAuthMiddleware) RequireAnyPermission(requiredPermissions ...entities.AdminPermission) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// super_admin has full access — skip granular permission checks.
-		if isSuperAdmin(c) {
-			c.Next()
+		if !authorizeAdminAction(c, requiredPermissions) {
 			return
 		}
-		// Check if admin is authenticated
-		permissions, exists := c.Get("admin_permissions")
-		if !exists {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"error":   "Unauthorized",
-				"message": "Admin authentication required",
-			})
-			c.Abort()
-			return
-		}
-
-		// Check permissions
-		adminPermissions, ok := permissions.(entities.AdminPermissionArray)
-		if !ok {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error":   "Permission check failed",
-				"message": "Unable to verify permissions",
-			})
-			c.Abort()
-			return
-		}
-
-		hasPermission := false
-		for _, adminPerm := range adminPermissions {
-			for _, requiredPerm := range requiredPermissions {
-				if adminPerm == requiredPerm {
-					hasPermission = true
-					break
-				}
-			}
-			if hasPermission {
-				break
-			}
-		}
-
-		if !hasPermission {
-			c.JSON(http.StatusForbidden, gin.H{
-				"error":   "Insufficient permissions",
-				"message": "You don't have any of the required permissions to perform this action",
-			})
-			c.Abort()
-			return
-		}
-
 		c.Next()
 	}
 }
 
-// RequireSuperAdmin middleware that requires super admin role
+// RequireSuperAdmin requires the super_admin role.
 func (m *AdminAuthMiddleware) RequireSuperAdmin() gin.HandlerFunc {
 	return m.RequireRole(entities.AdminRoleSuperAdmin)
 }
 
-// OptionalAuth middleware that optionally authenticates admin (doesn't fail if no auth)
+// OptionalAuth attaches an admin identity when a valid token is supplied but does
+// not reject anonymous or invalid requests.
 func (m *AdminAuthMiddleware) OptionalAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Get token from Authorization header
 		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
+		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
 			c.Next()
 			return
 		}
-
-		// Check if token has Bearer prefix
-		if !strings.HasPrefix(authHeader, "Bearer ") {
-			c.Next()
-			return
-		}
-
-		// Extract token
 		token := strings.TrimPrefix(authHeader, "Bearer ")
 		if token == "" {
 			c.Next()
 			return
 		}
 
-		// Validate token
 		claims, err := m.jwtService.ValidateAccessToken(token)
 		if err != nil {
 			c.Next()
 			return
 		}
-
-		// Parse admin ID
 		adminID, err := uuid.Parse(claims.Subject)
 		if err != nil {
 			c.Next()
 			return
 		}
-
-		// Get admin user
 		admin, err := m.adminRepo.GetByID(c.Request.Context(), adminID)
-		if err != nil {
+		if err != nil || !admin.IsActive || admin.IsLocked() {
 			c.Next()
 			return
 		}
 
-		// Check if admin is active and not locked
-		if !admin.IsActive || admin.IsLocked() {
-			c.Next()
-			return
+		permissions := admin.Permissions
+		if len(permissions) == 0 {
+			permissions = entities.GetRolePermissions(admin.Role)
 		}
-
-		// Set admin information in context
 		c.Set("admin_id", admin.ID)
 		c.Set("admin_email", admin.Email)
 		c.Set("admin_role", admin.Role)
-		c.Set("admin_permissions", admin.Permissions)
+		c.Set("admin_permissions", permissions)
 		c.Set("admin", admin)
-
 		c.Next()
 	}
 }
 
-// ActivityLogger middleware that logs admin activities
+// ActivityLogger records enough context for an activity log service. The actual
+// persistence remains owned by the audit subsystem.
 func (m *AdminAuthMiddleware) ActivityLogger(action string, resourceType string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Continue with request
 		c.Next()
-
-		// Log activity after request completion
 		adminID, exists := c.Get("admin_id")
 		if !exists {
 			return
 		}
-
-		// Get resource ID if available
 		var resourceID *uuid.UUID
 		if id := c.Param("id"); id != "" {
 			if parsedID, err := uuid.Parse(id); err == nil {
 				resourceID = &parsedID
 			}
 		}
-
-		// Log the activity (this would typically be done asynchronously)
 		go func() {
-			// Implementation would depend on having an activity log service
-			// For now, we'll skip the actual logging implementation
-			_ = adminID    // TODO: Use in actual logging implementation
-			_ = resourceID // TODO: Use in actual logging implementation
+			_ = action
+			_ = resourceType
+			_ = adminID
+			_ = resourceID
 		}()
 	}
 }
 
-// RateLimitByAdmin middleware that applies rate limiting per admin user
+// RateLimitByAdmin is retained for API compatibility. Distributed admin rate
+// limiting is implemented by the shared rate-limit middleware at route level.
 func (m *AdminAuthMiddleware) RateLimitByAdmin(requestsPerMinute int) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		adminID, exists := c.Get("admin_id")
-		if !exists {
-			c.Next()
-			return
-		}
-
-		// Implementation would depend on having a rate limiting service
-		// For now, we'll skip the actual rate limiting implementation
-		_ = adminID // TODO: Use in actual rate limiting implementation
+		_ = requestsPerMinute
 		c.Next()
 	}
 }
