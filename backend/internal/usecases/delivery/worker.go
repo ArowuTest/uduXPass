@@ -1,0 +1,177 @@
+package delivery
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/uduxpass/backend/internal/domain/entities"
+	"github.com/uduxpass/backend/internal/domain/repositories"
+	"github.com/uduxpass/backend/internal/domain/services"
+)
+
+const (
+	defaultPollInterval = 5 * time.Second
+	defaultLeaseTimeout = 10 * time.Minute
+	defaultBatchSize    = 10
+)
+
+// Worker processes durable outbox jobs with an expiring database lease. It is
+// safe to run on multiple API instances; PostgreSQL SKIP LOCKED gives each job
+// to one worker at a time. Delivery is at least once.
+type Worker struct {
+	jobs       repositories.DeliveryJobRepository
+	orders     repositories.OrderRepository
+	tickets    repositories.TicketRepository
+	orderLines repositories.OrderLineRepository
+	events     repositories.EventRepository
+	email      services.EmailService
+	workerID   string
+	poll       time.Duration
+	lease      time.Duration
+	batchSize  int
+}
+
+func NewWorker(
+	jobs repositories.DeliveryJobRepository,
+	orders repositories.OrderRepository,
+	tickets repositories.TicketRepository,
+	orderLines repositories.OrderLineRepository,
+	events repositories.EventRepository,
+	email services.EmailService,
+) *Worker {
+	host, _ := os.Hostname()
+	if strings.TrimSpace(host) == "" {
+		host = "uduxpass"
+	}
+	return &Worker{
+		jobs:       jobs,
+		orders:     orders,
+		tickets:    tickets,
+		orderLines: orderLines,
+		events:     events,
+		email:      email,
+		workerID:   host + ":" + uuid.NewString(),
+		poll:       defaultPollInterval,
+		lease:      defaultLeaseTimeout,
+		batchSize:  defaultBatchSize,
+	}
+}
+
+// Run blocks until ctx is cancelled. A first batch is attempted immediately so
+// jobs left by a previous process do not wait for the first ticker interval.
+func (w *Worker) Run(ctx context.Context) {
+	if w == nil || w.jobs == nil {
+		return
+	}
+	w.processBatch(ctx)
+	ticker := time.NewTicker(w.poll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			w.processBatch(ctx)
+		}
+	}
+}
+
+func (w *Worker) processBatch(ctx context.Context) {
+	jobs, err := w.jobs.ClaimAvailable(ctx, w.workerID, w.batchSize, w.lease)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("[delivery] claim failed: %v", err)
+		}
+		return
+	}
+	for _, job := range jobs {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := w.process(ctx, job); err != nil {
+			dead := job.Attempts >= job.MaxAttempts
+			next := time.Now().UTC().Add(retryDelay(job.Attempts))
+			if markErr := w.jobs.MarkRetry(ctx, job.ID, next, safeError(err), dead); markErr != nil {
+				log.Printf("[delivery] failed to record retry job=%s: %v", job.ID, markErr)
+			}
+			continue
+		}
+		if err := w.jobs.MarkCompleted(ctx, job.ID); err != nil {
+			// The email may already have been sent. Leaving the lease to expire gives
+			// at-least-once semantics rather than silently losing the completion.
+			log.Printf("[delivery] failed to mark complete job=%s: %v", job.ID, err)
+		}
+	}
+}
+
+func (w *Worker) process(ctx context.Context, job *entities.DeliveryJob) error {
+	if job == nil {
+		return fmt.Errorf("nil delivery job")
+	}
+	switch job.Kind {
+	case entities.DeliveryJobKindTicketEmail:
+		return w.sendTicketEmail(ctx, job.AggregateID)
+	default:
+		return fmt.Errorf("unsupported delivery job kind %q", job.Kind)
+	}
+}
+
+func (w *Worker) sendTicketEmail(ctx context.Context, orderID uuid.UUID) error {
+	if w.email == nil {
+		return fmt.Errorf("email delivery service is not configured")
+	}
+	order, err := w.orders.GetByID(ctx, orderID)
+	if err != nil {
+		return fmt.Errorf("load order: %w", err)
+	}
+	tickets, err := w.tickets.GetByOrder(ctx, orderID)
+	if err != nil {
+		return fmt.Errorf("load tickets: %w", err)
+	}
+	if len(tickets) == 0 {
+		return fmt.Errorf("order has no committed tickets")
+	}
+	eventID, err := uuid.Parse(order.EventID)
+	if err != nil {
+		return fmt.Errorf("invalid order event id: %w", err)
+	}
+	event, err := w.events.GetByID(ctx, eventID)
+	if err != nil {
+		return fmt.Errorf("load event: %w", err)
+	}
+	lines, err := w.orderLines.GetByOrder(ctx, orderID)
+	if err != nil {
+		return fmt.Errorf("load order lines: %w", err)
+	}
+	if err := w.email.SendTicketPDFEmail(ctx, order, tickets, lines, event); err != nil {
+		return fmt.Errorf("send ticket email: %w", err)
+	}
+	return nil
+}
+
+func retryDelay(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	shift := attempt - 1
+	if shift > 6 {
+		shift = 6
+	}
+	return time.Minute * time.Duration(1<<shift)
+}
+
+func safeError(err error) string {
+	if err == nil {
+		return "unknown delivery error"
+	}
+	message := strings.TrimSpace(err.Error())
+	if len(message) > 1000 {
+		return message[:1000]
+	}
+	return message
+}
