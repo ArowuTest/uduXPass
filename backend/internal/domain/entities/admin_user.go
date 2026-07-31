@@ -89,6 +89,54 @@ const (
 	AdminPermissionTicketsValidate AdminPermission = "tickets_validate"
 )
 
+// IsValidAdminPermission reports whether a permission is part of the supported
+// server-side authorization vocabulary. It prevents arbitrary strings from being
+// persisted into privileged account records.
+func IsValidAdminPermission(permission AdminPermission) bool {
+	switch permission {
+	case PermissionSystemSettings,
+		PermissionUserManagement,
+		PermissionAdminManagement,
+		PermissionEventCreate,
+		PermissionEventEdit,
+		PermissionEventDelete,
+		PermissionEventPublish,
+		AdminPermissionEventsCreate,
+		AdminPermissionEventsUpdate,
+		AdminPermissionEventsDelete,
+		AdminPermissionEventsView,
+		PermissionOrganizerCreate,
+		PermissionOrganizerEdit,
+		PermissionOrganizerDelete,
+		PermissionOrganizerApprove,
+		PermissionOrderView,
+		PermissionOrderEdit,
+		PermissionOrderRefund,
+		PermissionOrderCancel,
+		PermissionPaymentView,
+		PermissionPaymentProcess,
+		PermissionPaymentRefund,
+		PermissionSupportTickets,
+		PermissionCustomerView,
+		PermissionCustomerEdit,
+		PermissionAnalyticsView,
+		PermissionReportsGenerate,
+		PermissionReportsExport,
+		PermissionScannerManage,
+		PermissionScannerView,
+		AdminPermissionUsersView,
+		AdminPermissionUsersUpdate,
+		AdminPermissionOrdersView,
+		AdminPermissionOrdersUpdate,
+		AdminPermissionScannersView,
+		AdminPermissionScannersUpdate,
+		AdminPermissionTicketsValidate:
+		return true
+	default:
+		return false
+	}
+}
+
 // AdminUser represents an administrative user with role-based permissions
 type AdminUser struct {
 	ID                 uuid.UUID            `json:"id" db:"id"`

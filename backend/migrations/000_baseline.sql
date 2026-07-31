@@ -2829,6 +2829,42 @@ ALTER TABLE ONLY public.tours
     ADD CONSTRAINT tours_organizer_id_fkey FOREIGN KEY (organizer_id) REFERENCES public.organizers(id) ON DELETE CASCADE;
 
 
+
+-- =============================================================================
+-- Canonical baseline compatibility through migration 039
+-- =============================================================================
+-- The historical schema accumulated a small number of objects through repair
+-- scripts and additive migrations that were absent from the original pg_dump.
+-- Fresh databases use this baseline instead of replaying those legacy files, so
+-- these definitions must be present here. Migrations 040 and later are executed
+-- normally by the strict migration runner.
+
+ALTER TABLE public.admin_users
+    ADD COLUMN IF NOT EXISTS failed_login_attempts integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS last_login_at timestamp with time zone;
+
+CREATE TABLE IF NOT EXISTS public.scanner_audit_logs (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL PRIMARY KEY,
+    scanner_id uuid NOT NULL REFERENCES public.scanner_users(id) ON DELETE CASCADE,
+    session_id uuid REFERENCES public.scanner_sessions(id) ON DELETE SET NULL,
+    action character varying(100) NOT NULL,
+    resource_type character varying(50),
+    resource_id uuid,
+    details jsonb DEFAULT '{}'::jsonb,
+    ip_address character varying(45),
+    user_agent text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_scanner_audit_logs_scanner_id
+    ON public.scanner_audit_logs (scanner_id);
+CREATE INDEX IF NOT EXISTS idx_scanner_audit_logs_session_id
+    ON public.scanner_audit_logs (session_id);
+CREATE INDEX IF NOT EXISTS idx_scanner_audit_logs_action
+    ON public.scanner_audit_logs (action);
+CREATE INDEX IF NOT EXISTS idx_scanner_audit_logs_created_at
+    ON public.scanner_audit_logs (created_at);
+
 --
 -- PostgreSQL database dump complete
 --

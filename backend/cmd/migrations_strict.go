@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-const baselineThroughVersion = "050"
+const baselineThroughVersion = "039"
 const migrationAdvisoryLockKey int64 = 774615123400
 
 var versionedMigrationPattern = regexp.MustCompile(`^([0-9]{3}[a-z]?)_.+\.sql$`)
@@ -231,9 +231,10 @@ func applyFreshBaseline(ctx context.Context, conn *sql.Conn, migrations []strict
 	if _, err := tx.ExecContext(ctx, stripOuterTransaction(baseline.SQL)); err != nil {
 		return fmt.Errorf("apply %s: %w", baseline.Filename, err)
 	}
-	// The baseline is a reviewed schema snapshot through migration 050. Record
+	// The baseline is a reviewed schema snapshot through migration 039. Record
 	// those historical files with their checksums without replaying their legacy
-	// DDL/seed statements. Newer migrations still execute normally below.
+	// DDL/seed statements. Migrations 040+ execute normally so the canonical
+	// baseline cannot silently drift from later schema changes.
 	for _, migration := range migrations {
 		if migration.Version == "000" || baselineIncludes(migration.Version) {
 			if err := recordMigration(ctx, tx, migration); err != nil {
@@ -253,12 +254,20 @@ func runMigrationsStrict(ctx context.Context, dsn string) error {
 	if err != nil {
 		return fmt.Errorf("open migration database: %w", err)
 	}
-	defer db.Close()
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			log.Printf("[migrate] failed to close database handle: %v", closeErr)
+		}
+	}()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire migration connection: %w", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			log.Printf("[migrate] failed to close migration connection: %v", closeErr)
+		}
+	}()
 	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, migrationAdvisoryLockKey); err != nil {
 		return fmt.Errorf("acquire migration lock: %w", err)
 	}

@@ -25,8 +25,8 @@ func TestMigrationVersionRequiresVersionedFilename(t *testing.T) {
 
 func TestBaselineCutoff(t *testing.T) {
 	t.Parallel()
-	if !baselineIncludes("001") || !baselineIncludes("050") || baselineIncludes("051") || baselineIncludes("000") {
-		t.Fatal("baseline cutoff must cover historical migrations 001..050 only")
+	if !baselineIncludes("001") || !baselineIncludes("039") || baselineIncludes("040") || baselineIncludes("000") {
+		t.Fatal("baseline cutoff must cover historical migrations 001..039 only")
 	}
 }
 

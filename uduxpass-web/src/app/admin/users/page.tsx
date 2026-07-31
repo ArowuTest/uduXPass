@@ -5,7 +5,7 @@
  * All features: search/filter, table, CRUD dialogs (create/edit/view), export, status management
  */
 import { useState, useEffect } from "react";
-import { Users, Search, Plus, Eye, Edit, Download, RefreshCw, Mail, Phone, Shield, Crown, UserCheck, X } from "lucide-react";
+import { Users, Search, Plus, Eye, RefreshCw, Mail, Phone, Shield, Crown, UserCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { adminFetch } from "@/lib/adminFetch";
 import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
@@ -18,7 +18,9 @@ interface AdminUser {
 const ROLE_C: Record<string, { bg: string; text: string; label: string }> = {
   super_admin: { bg: "rgba(139,92,246,0.15)", text: "#a78bfa", label: "Super Admin" },
   admin:       { bg: "rgba(59,130,246,0.15)",  text: "#60a5fa", label: "Admin" },
-  moderator:   { bg: "rgba(16,185,129,0.15)",  text: "#10b981", label: "Moderator" },
+  event_manager: { bg: "rgba(16,185,129,0.15)", text: "#10b981", label: "Event Manager" },
+  support:       { bg: "rgba(14,165,233,0.15)", text: "#38bdf8", label: "Support" },
+  analyst:       { bg: "rgba(100,116,139,0.15)", text: "#94a3b8", label: "Analyst" },
 };
 
 const fmtDate = (s?: string) => !s ? "Never" : new Date(s).toLocaleDateString("en-NG", { year: "numeric", month: "short", day: "numeric" });
@@ -27,7 +29,7 @@ const iS: React.CSSProperties  = { background: "#0f1729", borderColor: "rgba(255
 const iC = "w-full rounded-xl px-3 py-2.5 text-sm border focus:outline-none";
 const lC = "block text-xs font-medium mb-1 text-slate-400";
 
-type CreatePayload = { firstName: string; lastName: string; email: string; phone: string; role: string; password: string };
+type CreatePayload = { firstName: string; lastName: string; email: string; role: string; password: string };
 
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -37,10 +39,8 @@ export default function AdminUsersPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [selected, setSelected] = useState<AdminUser | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  const [editUser, setEditUser] = useState<AdminUser | null>(null);
-  const [form, setForm] = useState<CreatePayload>({ firstName: "", lastName: "", email: "", phone: "", role: "admin", password: "" });
+  const [form, setForm] = useState<CreatePayload>({ firstName: "", lastName: "", email: "", role: "admin", password: "" });
   const [submitting, setSubmitting] = useState(false);
-  const [exporting, setExporting] = useState(false);
 
   const fetchUsers = async () => {
     setLoading(true);
@@ -69,49 +69,31 @@ export default function AdminUsersPage() {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const url = editUser ? `/api/v1/admin/users/${editUser.id}` : "/api/v1/admin/users";
-      const method = editUser ? "PUT" : "POST";
-      const body = { ...form, ...(editUser && !form.password ? {} : {}) };
-      if (editUser && !form.password) delete (body as any).password;
-      const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const res = await adminFetch("/api/v1/admin/admin-users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          first_name: form.firstName.trim(),
+          last_name: form.lastName.trim(),
+          email: form.email.trim().toLowerCase(),
+          role: form.role,
+          password: form.password,
+        }),
+      });
       if (res.ok) {
-        toast.success(editUser ? "User updated!" : "User created!");
-        setShowCreate(false); setEditUser(null);
-        setForm({ firstName: "", lastName: "", email: "", phone: "", role: "admin", password: "" });
-        fetchUsers();
+        toast.success("Administrator created. They must change the temporary password at first login.");
+        setShowCreate(false);
+        setForm({ firstName: "", lastName: "", email: "", role: "admin", password: "" });
+        await fetchUsers();
       } else {
-        const d = await res.json().catch(() => ({}));
-        toast.error(d.error || "Failed");
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.details || data.error || "Failed to create administrator");
       }
-    } catch { toast.error("An error occurred"); }
-    finally { setSubmitting(false); }
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!confirm("Delete this user? This cannot be undone.")) return;
-    const res = await adminFetch(`/api/v1/admin/users/${id}`, { method: "DELETE" });
-    if (res.ok) { toast.success("User deleted"); fetchUsers(); }
-    else toast.error("Failed to delete user");
-  };
-
-  const handleExport = async () => {
-    setExporting(true);
-    try {
-      const res = await adminFetch("/api/v1/admin/users/export");
-      if (res.ok) {
-        const blob = await res.blob();
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement("a"); a.href = url;
-        a.download = `admin-users-${new Date().toISOString().split("T")[0]}.csv`; a.click();
-        window.URL.revokeObjectURL(url); toast.success("Exported!");
-      } else toast.error("Export failed");
-    } catch { toast.error("Export failed"); }
-    finally { setExporting(false); }
-  };
-
-  const openEdit = (u: AdminUser) => {
-    setForm({ firstName: u.first_name || "", lastName: u.last_name || "", email: u.email, phone: u.phone || "", role: u.role, password: "" });
-    setEditUser(u); setShowCreate(true);
+    } catch {
+      toast.error("Failed to create administrator");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const total = users.length;
@@ -130,9 +112,7 @@ export default function AdminUsersPage() {
         <div className="flex gap-2">
           <button onClick={fetchUsers} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
             style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}><RefreshCw size={14} /> Refresh</button>
-          <button onClick={handleExport} disabled={exporting} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
-            style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}><Download size={14} />{exporting ? "Exporting..." : "Export"}</button>
-          <button onClick={() => { setEditUser(null); setForm({ firstName: "", lastName: "", email: "", phone: "", role: "admin", password: "" }); setShowCreate(true); }}
+          <button onClick={() => { setForm({ firstName: "", lastName: "", email: "", role: "admin", password: "" }); setShowCreate(true); }}
             className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold" style={{ background: "#F59E0B", color: "#0f1729" }}>
             <Plus size={14} /> Add User
           </button>
@@ -166,7 +146,9 @@ export default function AdminUsersPage() {
           <option value="all">All Roles</option>
           <option value="super_admin">Super Admin</option>
           <option value="admin">Admin</option>
-          <option value="moderator">Moderator</option>
+          <option value="event_manager">Event Manager</option>
+          <option value="support">Support</option>
+          <option value="analyst">Analyst</option>
         </select>
         <select className="px-3 py-2.5 text-sm rounded-xl border" style={iS} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
           <option value="all">All Status</option>
@@ -232,10 +214,6 @@ export default function AdminUsersPage() {
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-1">
                           <button onClick={() => setSelected(u)} className="p-1.5 rounded-lg" style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}><Eye size={12} /></button>
-                          <button onClick={() => openEdit(u)} className="p-1.5 rounded-lg" style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}><Edit size={12} /></button>
-                          <button onClick={() => handleDelete(u.id)} className="p-1.5 rounded-lg" style={{ color: "#f87171", background: "rgba(239,68,68,0.08)" }}>
-                            <X size={12} />
-                          </button>
                         </div>
                       </td>
                     </tr>
@@ -251,12 +229,12 @@ export default function AdminUsersPage() {
       {/* Create/Edit Dialog */}
       {showCreate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(0,0,0,0.7)" }}
-          onClick={() => { setShowCreate(false); setEditUser(null); }}>
+          onClick={() => { setShowCreate(false); }}>
           <div className="w-full max-w-md rounded-2xl p-6" style={{ background: "#141e35", border: "1px solid rgba(255,255,255,0.1)" }}
             onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-5">
-              <h3 className="text-base font-bold" style={{ color: "#f1f5f9" }}>{editUser ? "Edit User" : "Add New User"}</h3>
-              <button onClick={() => { setShowCreate(false); setEditUser(null); }} style={{ color: "#64748b" }}><X size={18} /></button>
+              <h3 className="text-base font-bold" style={{ color: "#f1f5f9" }}>Add Administrator</h3>
+              <button onClick={() => { setShowCreate(false); }} style={{ color: "#64748b" }}><X size={18} /></button>
             </div>
             <form onSubmit={handleCreate} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
@@ -264,22 +242,25 @@ export default function AdminUsersPage() {
                 <div><label className={lC}>Last Name</label><input className={iC} style={iS} required value={form.lastName} onChange={e => setForm(p => ({ ...p, lastName: e.target.value }))} /></div>
               </div>
               <div><label className={lC}>Email</label><input type="email" className={iC} style={iS} required value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} /></div>
-              <div><label className={lC}>Phone</label><input className={iC} style={iS} value={form.phone} onChange={e => setForm(p => ({ ...p, phone: e.target.value }))} /></div>
-              <div><label className={lC}>Password {editUser && "(leave blank to keep current)"}</label>
-                <input type="password" className={iC} style={iS} required={!editUser} value={form.password} onChange={e => setForm(p => ({ ...p, password: e.target.value }))} /></div>
+              <div><label className={lC}>Temporary Password</label>
+                <input type="password" minLength={12} className={iC} style={iS} required value={form.password} onChange={e => setForm(p => ({ ...p, password: e.target.value }))} />
+                <p className="text-[11px] mt-1" style={{ color: "#64748b" }}>The administrator must change this password at first login.</p>
+              </div>
               <div>
                 <label className={lC}>Role</label>
                 <select className={iC} style={iS} value={form.role} onChange={e => setForm(p => ({ ...p, role: e.target.value }))}>
                   <option value="admin">Admin</option>
-                  <option value="moderator">Moderator</option>
+                  <option value="event_manager">Event Manager</option>
+          <option value="support">Support</option>
+          <option value="analyst">Analyst</option>
                   <option value="super_admin">Super Admin</option>
                 </select>
               </div>
               <div className="flex gap-2 pt-2">
-                <button type="button" onClick={() => { setShowCreate(false); setEditUser(null); }}
+                <button type="button" onClick={() => { setShowCreate(false); }}
                   className="flex-1 py-2.5 rounded-xl text-sm border" style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>Cancel</button>
                 <button type="submit" disabled={submitting} className="flex-1 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
-                  style={{ background: "#F59E0B", color: "#0f1729" }}>{submitting ? "Saving..." : editUser ? "Update User" : "Create User"}</button>
+                  style={{ background: "#F59E0B", color: "#0f1729" }}>{submitting ? "Creating..." : "Create Administrator"}</button>
               </div>
             </form>
           </div>
