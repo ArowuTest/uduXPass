@@ -103,6 +103,9 @@ jobs:
           NEXT_PUBLIC_APP_URL: http://localhost:3000
           NEXT_TELEMETRY_DISABLED: '1'
         run: |
+          POSTCSS_VERSION=$(npm view postcss version)
+          SHARP_VERSION=$(npm view sharp version)
+          npm pkg set "overrides.postcss=$POSTCSS_VERSION" "overrides.sharp=$SHARP_VERSION"
           npm install --save-exact next@16.2.12 eslint-config-next@16.2.12
           npm audit --omit=dev --audit-level=moderate
           npx tsc --noEmit
