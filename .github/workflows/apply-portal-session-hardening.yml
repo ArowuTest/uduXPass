@@ -35,6 +35,19 @@ jobs:
 
       - name: Apply exact changes
         run: |
+          # The credentials and TOTP login paths intentionally contain the same
+          # bearer-cookie removal block. Permit sequential one-at-a-time replacement
+          # while retaining the codemod's fail-fast behaviour for missing markers.
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('scripts/hardening/apply_portal_session_hardening.py')
+          text = path.read_text()
+          old = '''    if count != 1:\n        raise SystemExit(f"{path}: expected one match, found {count}: {old[:120]!r}")'''
+          new = '''    if count < 1:\n        raise SystemExit(f"{path}: expected at least one match, found {count}: {old[:120]!r}")'''
+          if old not in text:
+              raise SystemExit('codemod guard marker not found')
+          path.write_text(text.replace(old, new, 1))
+          PY
           python3 scripts/hardening/apply_portal_session_hardening.py
           python3 scripts/hardening/fix_portal_session_output.py
 
