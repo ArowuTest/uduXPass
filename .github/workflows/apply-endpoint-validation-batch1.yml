@@ -35,6 +35,19 @@ jobs:
       - name: Apply deterministic remediation
         run: python3 scripts/hardening/apply_endpoint_validation_batch1.py
 
+      - name: Make bounded reader explicit
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("backend/internal/interfaces/http/handlers/common.go")
+          text = path.read_text()
+          old = "\tc.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)\n\treturn io.ReadAll(c.Request.Body)"
+          new = "\tlimitedBody := http.MaxBytesReader(c.Writer, c.Request.Body, limit)\n\tc.Request.Body = limitedBody\n\treturn io.ReadAll(limitedBody)"
+          if text.count(old) != 1:
+              raise SystemExit("bounded reader anchor did not match exactly once")
+          path.write_text(text.replace(old, new))
+          PY
+
       - name: Format changed Go files
         run: |
           gofmt -w \
