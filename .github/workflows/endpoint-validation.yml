@@ -1,0 +1,41 @@
+name: Endpoint validation audit
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "scripts/security/audit_endpoint_validation.py"
+      - ".github/workflows/endpoint-validation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  endpoint-validation:
+    name: Endpoint validation boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Audit registered endpoint validation
+        id: audit
+        continue-on-error: true
+        run: python3 scripts/security/audit_endpoint_validation.py --report endpoint-validation-report.md
+
+      - name: Publish audit report
+        if: always()
+        run: cat endpoint-validation-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Enforce audit result
+        if: steps.audit.outcome != 'success'
+        run: |
+          echo "Endpoint validation audit found blocking request-boundary patterns." >&2
+          exit 1
