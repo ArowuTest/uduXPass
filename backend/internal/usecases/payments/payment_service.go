@@ -21,15 +21,7 @@ import (
 	"github.com/uduxpass/backend/pkg/ticketjwt"
 )
 
-// ticketEmailDispatchSem bounds how many ticket-PDF-email jobs run their DB reads
-// and SMTP send concurrently. Each confirmed payment spawns its own goroutine (kept,
-// since goroutines are cheap and this must never block the payment response), but a
-// burst of near-simultaneous confirmations during a sales spike previously meant
-// unbounded concurrent DB reads + SMTP dispatch all competing at once. Goroutines
-// beyond this limit simply wait on the semaphore rather than all firing together.
-var ticketEmailDispatchSem = make(chan struct{}, 20)
-
-// PaymentService handles payment processing use cases
+// PaymentService handles payment processing use cases// PaymentService handles payment processing use cases
 type PaymentService struct {
 	paymentRepo       repositories.PaymentRepository
 	orderRepo         repositories.OrderRepository
@@ -538,68 +530,18 @@ func (s *PaymentService) completeVerifiedPayment(ctx context.Context, paymentID 
 	if err := s.confirmInventoryHolds(tx.Context(), tx, order.ID); err != nil {
 		return nil, nil, false, err
 	}
+	if ticketsGenerated {
+		job := entities.NewDeliveryJob(entities.DeliveryJobKindTicketEmail, order.ID)
+		if err := tx.DeliveryJobs().Create(tx.Context(), job); err != nil {
+			return nil, nil, false, fmt.Errorf("failed to enqueue ticket email: %w", err)
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, nil, false, fmt.Errorf("failed to commit payment completion transaction: %w", err)
 	}
 
-	// Email only AFTER the commit lands, so we never send ticket PDFs for tickets
-	// a rollback erased. Fire-and-forget: a failed email must not fail a paid order.
-	if ticketsGenerated {
-		s.dispatchTicketEmail(*order)
-	}
 	return payment, order, ticketsGenerated, nil
-}
-
-// dispatchTicketEmail sends the ticket-PDF email in a bounded background goroutine.
-// Everything it needs is re-fetched with the plain repos (not a transaction), and
-// the tickets are read back from the DB — so it emails exactly what was committed.
-func (s *PaymentService) dispatchTicketEmail(order entities.Order) {
-	go func() {
-		// Catch any panic so a bad email can never take down the server.
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("error: panic in ticket PDF email goroutine order=%s recover=%v", order.Code, r)
-			}
-		}()
-
-		ticketEmailDispatchSem <- struct{}{}
-		defer func() { <-ticketEmailDispatchSem }()
-
-		bg := context.Background()
-
-		tickets, err := s.ticketRepo.GetByOrder(bg, order.ID)
-		if err != nil {
-			log.Printf("[WARN] failed to fetch committed tickets for order %s: %v", order.Code, err)
-			return
-		}
-		if len(tickets) == 0 {
-			log.Printf("[WARN] no committed tickets found for order %s — skipping email", order.Code)
-			return
-		}
-
-		eventUUID, err := uuid.Parse(order.EventID)
-		if err != nil {
-			log.Printf("warn: invalid event ID order=%s err=%v", order.Code, err)
-			return
-		}
-		event, err := s.eventRepo.GetByID(bg, eventUUID)
-		if err != nil {
-			log.Printf("[WARN] failed to fetch event for order %s: %v", order.Code, err)
-			return
-		}
-		orderLines, err := s.orderLineRepo.GetByOrderID(bg, order.ID)
-		if err != nil {
-			log.Printf("[WARN] failed to fetch order lines for order %s: %v", order.Code, err)
-			return
-		}
-
-		if err := s.emailService.SendTicketPDFEmail(bg, &order, tickets, orderLines, event); err != nil {
-			log.Printf("[ERROR] failed to send ticket PDF email for order %s: %v", order.Code, err)
-		} else {
-			log.Printf("[INFO] ticket PDF email sent for order %s (%d ticket(s))", order.Code, len(tickets))
-		}
-	}()
 }
 
 func (s *PaymentService) confirmInventoryHolds(ctx context.Context, tx repositories.Transaction, orderID uuid.UUID) error {
@@ -1051,13 +993,21 @@ func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *Confir
 	if err != nil {
 		return nil, fmt.Errorf("failed to check existing tickets: %w", err)
 	}
+	ticketsGenerated := false
 	if len(tickets) == 0 {
 		if err := s.generateTickets(tx.Context(), tx, order); err != nil {
 			return nil, fmt.Errorf("failed to generate tickets: %w", err)
 		}
+		ticketsGenerated = true
 	}
 	if err := s.confirmInventoryHolds(tx.Context(), tx, order.ID); err != nil {
 		return nil, err
+	}
+	if ticketsGenerated {
+		job := entities.NewDeliveryJob(entities.DeliveryJobKindTicketEmail, order.ID)
+		if err := tx.DeliveryJobs().Create(tx.Context(), job); err != nil {
+			return nil, fmt.Errorf("failed to enqueue ticket email: %w", err)
+		}
 	}
 
 	// Count generated tickets

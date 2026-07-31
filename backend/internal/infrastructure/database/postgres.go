@@ -49,6 +49,7 @@ type DatabaseManager struct {
 	categoryRepo      repositories.CategoryRepository
 	analyticsRepo     repositories.AnalyticsRepository
 	settingsRepo      repositories.SystemSettingsRepository
+	deliveryJobRepo   repositories.DeliveryJobRepository
 }
 
 func NewDatabaseManager(databaseURL string) (*DatabaseManager, error) {
@@ -115,6 +116,7 @@ func NewDatabaseManager(databaseURL string) (*DatabaseManager, error) {
 		categoryRepo:      postgres.NewCategoryRepository(db),
 		analyticsRepo:     postgres.NewAnalyticsRepository(db),
 		settingsRepo:      postgres.NewSystemSettingsRepository(db),
+		deliveryJobRepo:   postgres.NewDeliveryJobRepository(db),
 	}, nil
 }
 
@@ -173,6 +175,10 @@ func (dm *DatabaseManager) InventoryHolds() repositories.InventoryHoldRepository
 
 func (dm *DatabaseManager) OTPTokens() repositories.OTPTokenRepository {
 	return dm.otpTokenRepo
+}
+
+func (dm *DatabaseManager) DeliveryJobs() repositories.DeliveryJobRepository {
+	return dm.deliveryJobRepo
 }
 
 // Transaction support

@@ -29,6 +29,7 @@ type postgresTransaction struct {
 	scannerUsers   repositories.ScannerUserRepository
 	otpTokens      repositories.OTPTokenRepository
 	seats          repositories.SeatRepository
+	deliveryJobs   repositories.DeliveryJobRepository
 }
 
 // Commit commits the transaction
@@ -162,6 +163,14 @@ func (t *postgresTransaction) Seats() repositories.SeatRepository {
 		t.seats = &seatRepository{db: t.tx}
 	}
 	return t.seats
+}
+
+// DeliveryJobs returns the durable outbox repository within this transaction.
+func (t *postgresTransaction) DeliveryJobs() repositories.DeliveryJobRepository {
+	if t.deliveryJobs == nil {
+		t.deliveryJobs = NewDeliveryJobRepositoryWithTx(t.tx)
+	}
+	return t.deliveryJobs
 }
 
 // postgresUnitOfWork implements the UnitOfWork interface

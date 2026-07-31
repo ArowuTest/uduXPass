@@ -117,15 +117,10 @@ func productionConfigErrors(getenv func(string) string) []string {
 		if strings.TrimSpace(getenv("GCS_CREDENTIALS_JSON")) == "" && strings.TrimSpace(getenv("GCS_CREDENTIALS_FILE")) == "" {
 			errors = append(errors, "GCS_CREDENTIALS_JSON or GCS_CREDENTIALS_FILE must be configured")
 		}
-	case "s3":
-		require("S3_BUCKET")
-		require("S3_REGION")
-		require("S3_ACCESS_KEY_ID")
-		require("S3_SECRET_ACCESS_KEY")
 	case "", "local":
 		errors = append(errors, "STORAGE_PROVIDER=local is not permitted in production")
 	default:
-		errors = append(errors, "STORAGE_PROVIDER must be gcs or s3 in production")
+		errors = append(errors, "STORAGE_PROVIDER must be gcs in production until another durable adapter is implemented")
 	}
 
 	smsProvider := strings.ToLower(strings.TrimSpace(require("SMS_PROVIDER")))

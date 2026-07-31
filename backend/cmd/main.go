@@ -19,7 +19,9 @@ import (
 	"github.com/lib/pq"
 	appconfig "github.com/uduxpass/backend/internal/config"
 	"github.com/uduxpass/backend/internal/infrastructure/database"
+	"github.com/uduxpass/backend/internal/infrastructure/email"
 	"github.com/uduxpass/backend/internal/interfaces/http/server"
+	"github.com/uduxpass/backend/internal/usecases/delivery"
 	"github.com/uduxpass/backend/internal/usecases/orders"
 )
 
@@ -109,6 +111,23 @@ func main() {
 
 	srv := server.NewServer(config, dbManager)
 
+	deliveryCtx, stopDelivery := context.WithCancel(context.Background())
+	defer stopDelivery()
+	if !isTrue(os.Getenv("EMAIL_DELIVERY_DISABLED")) {
+		deliveryWorker := delivery.NewWorker(
+			dbManager.DeliveryJobs(),
+			dbManager.Orders(),
+			dbManager.Tickets(),
+			dbManager.OrderLines(),
+			dbManager.Events(),
+			email.NewSMTPEmailService(),
+		)
+		go deliveryWorker.Run(deliveryCtx)
+		log.Println("[delivery] durable ticket-email worker started")
+	} else {
+		log.Println("[delivery] email delivery disabled; jobs will remain pending")
+	}
+
 	addr := fmt.Sprintf("%s:%s", config.Host, config.Port)
 	log.Printf("Starting uduXPass API server on %s", addr)
 
@@ -144,6 +163,7 @@ func main() {
 	}()
 
 	<-quit
+	stopDelivery()
 	log.Println("Shutting down server — draining in-flight requests...")
 
 	// GCP autoscaling terminates instances constantly on scale-down, each via
