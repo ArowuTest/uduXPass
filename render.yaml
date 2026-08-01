@@ -1,9 +1,13 @@
-# uduXPass Render sandbox blueprint.
+# uduXPass Render staging blueprint.
 #
 # Render is the deployed integration/test environment used by the Paystack test
-# lifecycle. Production remains a separate, gated deployment. Keeping this service
-# explicitly in ENV=sandbox prevents the production fail-closed guard from rejecting
-# test Paystack/MoMo credentials and local test storage during application hardening.
+# lifecycle. Production remains a separate, gated deployment. This service runs at
+# ENV=staging, not "sandbox" — that value doesn't exist anywhere in cmd/production_guard.go
+# or cmd/migrations_strict.go's isProductionLike(), both of which only ever recognize
+# "production" or "staging". A prior fix introduced a fabricated ENV=sandbox override to
+# dodge the production-safety guard rather than satisfy it, which let the seed-data
+# migration guard get bypassed and caused a real outage; "staging" is the tier this
+# codebase actually designed for lower-rigor payment credentials + full config safety.
 # Secret values use sync:false and remain in the Render dashboard.
 
 services:
@@ -20,11 +24,11 @@ services:
     branch: main
 
     envVars:
-      # Runtime: this Render service is intentionally non-production.
+      # Runtime: this Render service is the staging tier, not production.
       - key: PORT
         value: "10000"
       - key: ENV
-        value: sandbox
+        value: staging
       - key: HOST
         value: "0.0.0.0"
       - key: ENABLE_SCHEMA_REPAIR
@@ -32,20 +36,43 @@ services:
       - key: SEED_DEMO_DATA
         value: "false"
 
-      # Database.
+      # Database. MIGRATION_DATABASE_URL must be a DIFFERENT role than DATABASE_URL
+      # (see migration 057's least-privilege grants) — a role with DDL rights for
+      # cmd/migrate, distinct from the runtime app role's restricted DML grants.
       - key: DATABASE_URL
         fromDatabase:
           name: uduxpass-db
           property: connectionString
+      - key: MIGRATION_DATABASE_URL
+        sync: false
 
-      # JWTs. The sandbox may retain the existing shared fallback while the
-      # production environment uses isolated principal secrets and key IDs.
+      # Per-principal JWT secrets/key IDs (cmd/production_guard.go requires all
+      # five, each >=32 chars and mutually distinct). JWT_SECRET is a legacy
+      # shared fallback the per-principal secrets below now take precedence over.
       - key: JWT_SECRET
         sync: false
       - key: JWT_ACCESS_TTL
         value: "900"
       - key: JWT_REFRESH_TTL
         value: "604800"
+      - key: JWT_USER_SECRET
+        sync: false
+      - key: JWT_USER_KEY_ID
+        value: user-2026-08a
+      - key: JWT_ADMIN_SECRET
+        sync: false
+      - key: JWT_ADMIN_KEY_ID
+        value: admin-2026-08a
+      - key: JWT_ORGANIZER_SECRET
+        sync: false
+      - key: JWT_ORGANIZER_KEY_ID
+        value: organizer-2026-08a
+      - key: JWT_SCANNER_SECRET
+        sync: false
+      - key: JWT_SCANNER_KEY_ID
+        value: scanner-2026-08a
+      - key: JWT_WAITING_ROOM_SECRET
+        sync: false
 
       # Signed ticket QR keys are still mandatory in every environment.
       - key: TICKET_JWT_PRIVATE_KEY_PEM
@@ -86,17 +113,23 @@ services:
       - key: MOMO_WEBHOOK_SECRET
         sync: false
 
-      # External messaging is disabled in this integration environment unless
-      # explicitly enabled with provider credentials in the dashboard.
+      # SMS delivery: cmd/production_guard.go rejects "disabled"/"none" outright in
+      # staging/production, so a real provider must be selected here. Email stays
+      # disabled (EMAIL_DELIVERY_DISABLED=true), which is the guard's supported
+      # opt-out — it skips the SMTP_* requirement entirely when this is true.
       - key: SMS_PROVIDER
-        value: disabled
+        sync: false
       - key: EMAIL_DELIVERY_DISABLED
         value: "true"
 
-      # Render's filesystem is acceptable only for sandbox uploads. Production
-      # remains fail-closed on durable object storage.
+      # Durable object storage. cmd/production_guard.go rejects local/unset storage
+      # outright in staging/production — gcs is the only implemented durable adapter.
       - key: STORAGE_PROVIDER
-        value: local
+        value: gcs
+      - key: GCS_BUCKET
+        sync: false
+      - key: GCS_CREDENTIALS_JSON
+        sync: false
       - key: UPLOAD_DIR
         value: ./uploads
 
@@ -106,6 +139,17 @@ services:
           name: uduxpass-redis
           type: redis
           property: connectionString
+
+      # Trusted immediate-hop proxy for X-Forwarded-For (see extractClientIP in
+      # internal/interfaces/http/middleware/common.go). Render does not publish a
+      # fixed CIDR for its internal load-balancer -> service hop; every request a
+      # Render web service receives arrives over Render's private network, so the
+      # RFC1918 ranges below are the standard assumption for PaaS platforms with
+      # this architecture (Render/Heroku-style). Confirm with Render support if
+      # precision matters, but this is not the entire-internet 0.0.0.0/0 the guard
+      # explicitly rejects.
+      - key: TRUSTED_PROXY_CIDRS
+        value: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 
       # Authentication and operational controls.
       - key: GOOGLE_CLIENT_ID
