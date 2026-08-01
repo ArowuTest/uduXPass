@@ -8,7 +8,8 @@ import { useState, useEffect } from "react";
 import { ShoppingCart, Search, Eye, Download, RefreshCw, Mail, Phone, CheckCircle, Clock, CreditCard, X } from "lucide-react";
 import { toast } from "sonner";
 import { adminFetch } from "@/lib/adminFetch";
-import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
+import CursorPagination from "@/components/pagination/CursorPagination";
+import { useCursorPagination } from "@/hooks/useCursorPagination";
 
 interface Order {
   id: string; code: string;
@@ -42,7 +43,7 @@ const STATUS_C: Record<string, { bg: string; text: string }> = {
 // it isn't a valid order_status value (payment failures leave an order "pending" or
 // "expired", never a distinct order-level "failed"); it was a dead filter option that
 // could never match a real row.
-const STATUS_OPTIONS = ["pending", "confirmed", "paid", "completed", "expired", "cancelled", "refunded"];
+const STATUS_OPTIONS = ["pending", "confirmed", "paid", "expired", "cancelled", "refunded"];
 
 function Badge({ status }: { status: string }) {
   const c = STATUS_C[status] || { bg: "rgba(255,255,255,0.1)", text: "#94a3b8" };
@@ -62,22 +63,31 @@ export default function AdminOrdersPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [selected, setSelected] = useState<Order | null>(null);
   const [exporting, setExporting] = useState(false);
+  const cursorPagination = useCursorPagination();
 
   // Fetch the full order set so search + status filter cover ALL orders (not just
   // one server page), then filter + paginate client-side.
   const fetchOrders = async () => {
     setLoading(true);
     try {
-      const res = await adminFetch(`/api/v1/admin/orders?limit=500`);
+      const qs = new URLSearchParams({ pagination: "cursor", limit: "25" });
+      if (cursorPagination.cursor) qs.set("cursor", cursorPagination.cursor);
+      if (search.trim()) qs.set("search", search.trim());
+      if (statusFilter !== "all") qs.set("status", statusFilter);
+      const res = await adminFetch(`/api/v1/admin/orders?${qs.toString()}`);
       if (res.ok) {
         const result = await res.json();
         setOrders(result.data?.orders || []);
+        cursorPagination.accept(result.data?.pagination ?? result.pagination);
       }
     } catch { toast.error("Failed to load orders"); }
     finally { setLoading(false); }
   };
 
-  useEffect(() => { fetchOrders(); }, []);
+  useEffect(() => {
+    const timer = window.setTimeout(fetchOrders, 250);
+    return () => window.clearTimeout(timer);
+  }, [cursorPagination.cursor, search, statusFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filtered = orders.filter(o => {
     const name = `${o.customer_first_name || ""} ${o.customer_last_name || ""}`.trim();
@@ -94,7 +104,6 @@ export default function AdminOrdersPage() {
     const matchStatus = statusFilter === "all" || o.status === statusFilter;
     return matchSearch && matchStatus;
   });
-  const pg = usePagination(filtered, 15);
 
   const handleAction = async (orderId: string, action: string) => {
     try {
@@ -175,10 +184,10 @@ export default function AdminOrdersPage() {
         <div className="relative flex-1 min-w-[200px]">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#475569" }} />
           <input className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border" style={{ ...iS, outline: "none" }}
-            placeholder="Search orders..." value={search} onChange={e => setSearch(e.target.value)} />
+            placeholder="Search orders..." value={search} onChange={e => { cursorPagination.reset(); setSearch(e.target.value); }} />
         </div>
         <select className="px-3 py-2.5 text-sm rounded-xl border" style={iS}
-          value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+          value={statusFilter} onChange={e => { cursorPagination.reset(); setStatusFilter(e.target.value); }}>
           <option value="all">All Status</option>
           {STATUS_OPTIONS.map(s => (
             <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>
@@ -208,7 +217,7 @@ export default function AdminOrdersPage() {
               <tbody>
                 {filtered.length === 0 ? (
                   <tr><td colSpan={8} className="text-center py-12 text-sm" style={{ color: "#64748b" }}>No orders found</td></tr>
-                ) : pg.pageItems.map(o => {
+                ) : filtered.map(o => {
                   const name = `${o.customer_first_name || ""} ${o.customer_last_name || ""}`.trim() || o.customer_email || (isComp(o) ? "Complimentary recipient" : "—");
                   return (
                     <tr key={o.id} className="border-b hover:bg-white/[0.02] transition-colors"
@@ -260,7 +269,7 @@ export default function AdminOrdersPage() {
 
         {/* Pagination — client-side over the filtered set */}
         <div className="px-5 pb-2">
-          <AdminPagination page={pg.page} totalPages={pg.totalPages} total={pg.total} pageSize={pg.pageSize} onPage={pg.setPage} />
+          <CursorPagination state={cursorPagination} loading={loading} />
         </div>
       </div>
 

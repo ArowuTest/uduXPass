@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +18,41 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
+	"github.com/uduxpass/backend/internal/domain/repositories"
 )
+
+type cursorEnvelope struct {
+	Version int       `json:"v"`
+	Kind    string    `json:"k"`
+	Time    time.Time `json:"t"`
+	ID      uuid.UUID `json:"i"`
+}
+
+// ParseCursorQuery decodes an opaque, versioned cursor and binds it to an
+// endpoint kind so cursors cannot accidentally be reused across list APIs.
+func ParseCursorQuery(c *gin.Context, kind string) (*repositories.CursorPosition, error) {
+	raw := c.Query("cursor")
+	if raw == "" {
+		return nil, nil
+	}
+	if len(raw) > 512 {
+		return nil, fmt.Errorf("cursor is too long")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid cursor encoding")
+	}
+	var envelope cursorEnvelope
+	if err := json.Unmarshal(payload, &envelope); err != nil || envelope.Version != 1 || envelope.Kind != kind || envelope.Time.IsZero() || envelope.ID == uuid.Nil {
+		return nil, fmt.Errorf("invalid cursor")
+	}
+	return &repositories.CursorPosition{Time: envelope.Time.UTC(), ID: envelope.ID}, nil
+}
+
+func EncodeCursor(kind string, at time.Time, id uuid.UUID) string {
+	payload, _ := json.Marshal(cursorEnvelope{Version: 1, Kind: kind, Time: at.UTC(), ID: id})
+	return base64.RawURLEncoding.EncodeToString(payload)
+}
 
 var validate *validator.Validate
 
@@ -107,6 +142,25 @@ func ParseBoundedIntQuery(c *gin.Context, name string, defaultValue, minimum, ma
 		return 0, fmt.Errorf("%s must be an integer between %d and %d", name, minimum, maximum)
 	}
 	return value, nil
+}
+
+// ParsePaginationQuery validates page and limit together so an individually valid
+// pair cannot produce an abusive SQL OFFSET. The maximum offset is expressed in
+// rows, which keeps the protection stable when an endpoint changes its page size.
+func ParsePaginationQuery(c *gin.Context, defaultPage, defaultLimit, maximumLimit, maximumOffset int) (int, int, error) {
+	limit, err := ParseBoundedIntQuery(c, "limit", defaultLimit, 1, maximumLimit)
+	if err != nil {
+		return 0, 0, err
+	}
+	if maximumOffset < 0 {
+		return 0, 0, fmt.Errorf("maximum pagination offset must not be negative")
+	}
+	maximumPage := maximumOffset/limit + 1
+	page, err := ParseBoundedIntQuery(c, "page", defaultPage, 1, maximumPage)
+	if err != nil {
+		return 0, 0, err
+	}
+	return page, limit, nil
 }
 
 // ParseBoundedStringQuery trims and bounds an optional query value.

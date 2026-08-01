@@ -705,7 +705,6 @@ func (r *scannerUserRepository) GetAuditLog(ctx context.Context, scannerID uuid.
 	}
 
 	whereClause := "WHERE " + strings.Join(conditions, " AND ")
-
 	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM scanner_audit_logs %s", whereClause)
 	var total int
 	err := r.db.GetContext(ctx, &total, countQuery, args...)
@@ -794,23 +793,36 @@ func (r *scannerUserRepository) GetValidationHistory(ctx context.Context, scanne
 	}
 
 	whereClause := "WHERE " + strings.Join(conditions, " AND ")
+	cursorMode := filter != nil && filter.Keyset
+	if filter != nil && filter.Cursor != nil {
+		conditions = append(conditions, fmt.Sprintf("(validation_timestamp, id) < ($%d, $%d)", argIndex, argIndex+1))
+		args = append(args, filter.Cursor.Time, filter.Cursor.ID)
+		argIndex += 2
+		whereClause = "WHERE " + strings.Join(conditions, " AND ")
+	}
 
 	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM ticket_validations %s", whereClause)
 	var total int
-	err := r.db.GetContext(ctx, &total, countQuery, args...)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to count validations: %w", err)
+	if !cursorMode {
+		err := r.db.GetContext(ctx, &total, countQuery, args...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to count validations: %w", err)
+		}
 	}
 
 	query := fmt.Sprintf(`
 		SELECT id, ticket_id, scanner_id, session_id, validation_result,
 			   validation_timestamp, notes, is_offline, client_validation_id
 		FROM ticket_validations %s
-		ORDER BY validation_timestamp DESC`, whereClause)
+		ORDER BY validation_timestamp DESC, id DESC`, whereClause)
 
 	if filter != nil && filter.Limit > 0 {
 		query += fmt.Sprintf(" LIMIT $%d", argIndex)
-		args = append(args, filter.Limit)
+		queryLimit := filter.Limit
+		if cursorMode {
+			queryLimit++
+		}
+		args = append(args, queryLimit)
 		argIndex++
 
 		if filter.GetOffset() > 0 {
@@ -820,12 +832,17 @@ func (r *scannerUserRepository) GetValidationHistory(ctx context.Context, scanne
 	}
 
 	var validations []*entities.TicketValidation
-	err = r.db.SelectContext(ctx, &validations, query, args...)
+	err := r.db.SelectContext(ctx, &validations, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get validation history: %w", err)
 	}
+	hasMore := cursorMode && len(validations) > filter.Limit
+	if hasMore {
+		validations = validations[:filter.Limit]
+	}
 
 	pagination := repositories.NewPaginationResult(filter.Page, filter.Limit, total)
+	pagination.HasMore = hasMore
 
 	return validations, pagination, nil
 }

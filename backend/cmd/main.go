@@ -59,13 +59,18 @@ func main() {
 		log.Fatalf("Failed to initialize database: %v", err)
 	}
 	defer func() { _ = dbManager.Close() }()
+	if environment == "production" || environment == "staging" {
+		if err := verifyRuntimeDatabaseRole(context.Background(), dbManager.GetDB().DB); err != nil {
+			log.Fatalf("unsafe runtime database role: %v", err)
+		}
+	}
 
 	// ── Run migrations + schema repair BEFORE serving traffic ────────────
 	// Fix #12: migrations run synchronously so the schema is fully up-to-date
 	// before the first request is accepted. A 30-second timeout prevents
 	// indefinite hangs on a cold database; Render health checks start after
 	// the process is up, so a brief startup delay is acceptable.
-	dsn := buildDSN()
+	dsn := buildMigrationDSN(environment)
 	migrCtx, migrCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer migrCancel()
 	if migrErr := runMigrationsCtx(migrCtx, dsn); migrErr != nil {
@@ -175,6 +180,24 @@ func main() {
 	} else {
 		log.Println("server drained cleanly")
 	}
+}
+
+// verifyRuntimeDatabaseRole prevents the API from starting with a migration
+// owner or another role capable of bypassing database authorization controls.
+func verifyRuntimeDatabaseRole(ctx context.Context, db *sql.DB) error {
+	var name string
+	var superuser, createRole, createDB, bypassRLS bool
+	err := db.QueryRowContext(ctx, `
+		SELECT rolname, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls
+		FROM pg_roles WHERE rolname = current_user
+	`).Scan(&name, &superuser, &createRole, &createDB, &bypassRLS)
+	if err != nil {
+		return fmt.Errorf("inspect current role: %w", err)
+	}
+	if superuser || createRole || createDB || bypassRLS {
+		return fmt.Errorf("role %q is privileged (superuser=%t createrole=%t createdb=%t bypassrls=%t)", name, superuser, createRole, createDB, bypassRLS)
+	}
+	return nil
 }
 
 // ── Auto-migration ─────────────────────────────────────────────────────────
@@ -443,6 +466,16 @@ func buildDSN() string {
 		getEnv("DB_NAME", "uduxpass_db"),
 		getEnv("DB_SSLMODE", "disable"),
 	)
+}
+
+func buildMigrationDSN(environment string) string {
+	if dsn := strings.TrimSpace(os.Getenv("MIGRATION_DATABASE_URL")); dsn != "" {
+		return dsn
+	}
+	if environment == "production" || environment == "staging" {
+		return ""
+	}
+	return buildDSN()
 }
 
 // ── Database init ──────────────────────────────────────────────────────────

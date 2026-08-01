@@ -172,9 +172,8 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse pagination parameters
-	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
-	if pageParseErr != nil || limitParseErr != nil {
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 20, 1_000, 10_000)
+	if paginationErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
 		return
 	}
@@ -225,7 +224,6 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 		handleError(c, err)
 		return
 	}
-
 	// Enrich each event with per-event stats via a single bulk query through the analytics repository.
 	statsRows, _ := h.analyticsRepo.GetBulkEventStats(ctx) // ignore error — stats are optional
 	statsMap := map[string]repositories.EventStatsRow{}
@@ -572,9 +570,8 @@ func (h *AdminHandlerExtended) GetUsers(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse pagination parameters
-	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
-	if pageParseErr != nil || limitParseErr != nil {
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 20, 1_000, 10_000)
+	if paginationErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
 		return
 	}
@@ -646,9 +643,10 @@ func (h *AdminHandlerExtended) GetOrders(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse pagination parameters
-	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
-	if pageParseErr != nil || limitParseErr != nil {
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 20, 1_000, 10_000)
+	cursor, cursorErr := ParseCursorQuery(c, "admin-orders")
+	keyset := cursor != nil || c.Query("pagination") == "cursor"
+	if paginationErr != nil || cursorErr != nil || (keyset && page != 1) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
 		return
 	}
@@ -662,15 +660,38 @@ func (h *AdminHandlerExtended) GetOrders(c *gin.Context) {
 
 	filter := repositories.OrderFilter{
 		BaseFilter: repositories.BaseFilter{
-			Page:  page,
-			Limit: limit,
+			Page: page, Limit: limit, SortOrder: repositories.SortOrderDesc,
+			Cursor: cursor, Keyset: keyset,
 		},
+	}
+	filter.Search = strings.TrimSpace(c.Query("search"))
+	if len(filter.Search) > 200 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "search is too long"})
+		return
+	}
+	if rawStatus := strings.TrimSpace(c.Query("status")); rawStatus != "" {
+		allowed := map[entities.OrderStatus]bool{
+			entities.OrderStatusPending: true, entities.OrderStatusConfirmed: true,
+			entities.OrderStatusPaid:    true,
+			entities.OrderStatusExpired: true, entities.OrderStatusCancelled: true,
+			entities.OrderStatusRefunded: true,
+		}
+		status := entities.OrderStatus(rawStatus)
+		if !allowed[status] {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "status is invalid"})
+			return
+		}
+		filter.Status = &status
 	}
 
 	orders, pagination, err := h.orderRepo.List(ctx, filter)
 	if err != nil {
 		handleError(c, err)
 		return
+	}
+	if pagination.HasMore && len(orders) > 0 {
+		last := orders[len(orders)-1]
+		pagination.NextCursor = EncodeCursor("admin-orders", last.CreatedAt, last.ID)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -768,9 +789,10 @@ func (h *AdminHandlerExtended) GetTickets(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse pagination parameters
-	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
-	if pageParseErr != nil || limitParseErr != nil {
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 20, 1_000, 10_000)
+	cursor, cursorErr := ParseCursorQuery(c, "admin-tickets")
+	keyset := cursor != nil || c.Query("pagination") == "cursor"
+	if paginationErr != nil || cursorErr != nil || (keyset && page != 1) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
 		return
 	}
@@ -784,8 +806,8 @@ func (h *AdminHandlerExtended) GetTickets(c *gin.Context) {
 
 	filter := repositories.TicketFilter{
 		BaseFilter: repositories.BaseFilter{
-			Page:  page,
-			Limit: limit,
+			Page: page, Limit: limit, Cursor: cursor,
+			Keyset: keyset,
 		},
 	}
 
@@ -816,11 +838,23 @@ func (h *AdminHandlerExtended) GetTickets(c *gin.Context) {
 	if sortOrder != "" {
 		filter.SortOrder = repositories.SortOrder(sortOrder)
 	}
+	if keyset && ((sortBy != "" && sortBy != "created_at") || (sortOrder != "" && sortOrder != "desc")) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cursor pagination requires created_at descending order"})
+		return
+	}
+	if keyset {
+		filter.SortBy = "created_at"
+		filter.SortOrder = repositories.SortOrderDesc
+	}
 
 	tickets, pagination, err := h.ticketRepo.List(ctx, filter)
 	if err != nil {
 		handleError(c, err)
 		return
+	}
+	if pagination.HasMore && len(tickets) > 0 {
+		last := tickets[len(tickets)-1]
+		pagination.NextCursor = EncodeCursor("admin-tickets", last.CreatedAt, last.ID)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -992,9 +1026,8 @@ func (h *AdminHandlerExtended) GetScannerUsers(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse pagination parameters
-	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
-	if pageParseErr != nil || limitParseErr != nil {
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 20, 1_000, 10_000)
+	if paginationErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
 		return
 	}
@@ -1199,13 +1232,12 @@ func (h *AdminHandlerExtended) GetScannerUserValidations(c *gin.Context) {
 		return
 	}
 
-	page, pageErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitErr := ParseBoundedIntQuery(c, "limit", 100, 1, 500)
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 100, 500, 10_000)
 	result, resultErr := ParseEnumQuery(c, "validation_result", 32,
 		"valid", "not_found", "invalid_signature", "malformed_claims", "wrong_event",
 		"already_redeemed", "voided", "invalid_status")
 	sessionID, sessionIDErr := ParseOptionalUUIDQuery(c, "session_id")
-	if pageErr != nil || limitErr != nil || resultErr != nil || sessionIDErr != nil {
+	if paginationErr != nil || resultErr != nil || sessionIDErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid validation-history filters"})
 		return
 	}
@@ -1575,9 +1607,8 @@ func (h *AdminHandlerExtended) ExportEvents(c *gin.Context) {
 func (h *AdminHandlerExtended) GetAdminUsers(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 100, 1, 1_000)
-	if pageParseErr != nil || limitParseErr != nil {
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 100, 1_000, 10_000)
+	if paginationErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
 		return
 	}
@@ -2263,9 +2294,8 @@ func (h *AdminHandlerExtended) CreateTour(c *gin.Context) {
 
 // ListTours handles GET /v1/admin/tours
 func (h *AdminHandlerExtended) ListTours(c *gin.Context) {
-	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 1_000)
-	if pageParseErr != nil || limitParseErr != nil {
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 20, 1_000, 10_000)
+	if paginationErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
 		return
 	}

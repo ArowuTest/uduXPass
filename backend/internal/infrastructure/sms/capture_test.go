@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -69,7 +70,8 @@ func TestCaptureSenderWritesPrivateJSONL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat capture file: %v", err)
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
+	// Windows does not expose Unix permission bits through os.FileMode.
+	if got := info.Mode().Perm(); runtime.GOOS != "windows" && got != 0o600 {
 		t.Fatalf("capture permissions = %o, want 600", got)
 	}
 	file, err := os.Open(path)

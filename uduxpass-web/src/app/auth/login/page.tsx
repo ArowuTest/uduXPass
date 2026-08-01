@@ -12,6 +12,7 @@ import { staggerContainer, staggerItem } from "@/lib/motion";
 import { authApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
+import { firstValidationError, loginSchema } from "@/lib/validation/auth";
 
 type Method = "phone" | "email";
 
@@ -102,10 +103,13 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsed = loginSchema.safeParse({ email, password });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setError(validationError); return; }
     setError("");
     setLoading(true);
     try {
-      const res = await authApi.login(email, password);
+      const res = await authApi.login(parsed.data!.email, parsed.data!.password);
       const { access_token } = res.data.data;
       finishSession(access_token);
       toast.success("Welcome back!");

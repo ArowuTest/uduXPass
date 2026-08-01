@@ -1,0 +1,11 @@
+# Never expose local credentials or private key material to editor agents.
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+backend/uploads/
+uduxpass-web/.next/
+**/node_modules/

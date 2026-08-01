@@ -231,8 +231,10 @@ func (h *OrderHandler) GetUserOrders(c *gin.Context) {
 	// Parse pagination parameters strictly; malformed or abusive values are not
 	// silently converted into defaults.
 	limit, limitErr := ParseBoundedIntQuery(c, "limit", 20, 1, 100)
-	offset, offsetErr := ParseBoundedIntQuery(c, "offset", 0, 0, 1_000_000)
-	if limitErr != nil || offsetErr != nil {
+	offset, offsetErr := ParseBoundedIntQuery(c, "offset", 0, 0, 10_000)
+	cursor, cursorErr := ParseCursorQuery(c, "buyer-orders")
+	keyset := cursor != nil || c.Query("pagination") == "cursor"
+	if limitErr != nil || offsetErr != nil || cursorErr != nil || (keyset && offset != 0) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "limit or offset is invalid"})
 		return
 	}
@@ -247,20 +249,22 @@ func (h *OrderHandler) GetUserOrders(c *gin.Context) {
 		})
 		return
 	}
-	orders, err := h.orderService.GetUserOrders(c.Request.Context(), userUUID2, limit, offset)
+	filter := repositories.OrderFilter{BaseFilter: repositories.BaseFilter{Page: offset/limit + 1, Limit: limit, SortOrder: repositories.SortOrderDesc, Cursor: cursor, Keyset: keyset}}
+	orders, pagination, err := h.orderService.GetUserOrdersPage(c.Request.Context(), userUUID2, filter)
 	if err != nil {
 		handleError(c, err)
 		return
+	}
+	if pagination.HasMore && len(orders) > 0 {
+		last := orders[len(orders)-1]
+		pagination.NextCursor = EncodeCursor("buyer-orders", last.CreatedAt, last.ID)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"orders": orders,
-			"pagination": gin.H{
-				"limit":  limit,
-				"offset": offset,
-			},
+			"orders":     orders,
+			"pagination": pagination,
 		},
 	})
 }

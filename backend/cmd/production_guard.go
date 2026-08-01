@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"sort"
@@ -66,7 +67,15 @@ func productionConfigErrors(getenv func(string) string) []string {
 		}
 	}
 
-	require("DATABASE_URL")
+	runtimeDatabaseURL := require("DATABASE_URL")
+	migrationDatabaseURL := require("MIGRATION_DATABASE_URL")
+	if runtimeURL, runtimeErr := url.Parse(runtimeDatabaseURL); runtimeErr == nil {
+		if migrationURL, migrationErr := url.Parse(migrationDatabaseURL); migrationErr == nil &&
+			runtimeURL.User != nil && migrationURL.User != nil &&
+			runtimeURL.User.Username() == migrationURL.User.Username() {
+			errors = append(errors, "DATABASE_URL and MIGRATION_DATABASE_URL must use different database roles")
+		}
+	}
 	privateKey := strings.TrimSpace(getenv("TICKET_JWT_PRIVATE_KEY_PEM"))
 	privateKeyFile := strings.TrimSpace(getenv("TICKET_JWT_PRIVATE_KEY_FILE"))
 	if privateKey == "" && privateKeyFile == "" {
@@ -150,6 +159,20 @@ func productionConfigErrors(getenv func(string) string) []string {
 		parsed, err := url.Parse(redisURL)
 		if err != nil || (parsed.Scheme != "redis" && parsed.Scheme != "rediss") || parsed.Host == "" {
 			errors = append(errors, "REDIS_URL must be a valid redis:// or rediss:// URL")
+		}
+	}
+	trustedProxyCIDRs := require("TRUSTED_PROXY_CIDRS")
+	for _, rawCIDR := range strings.Split(trustedProxyCIDRs, ",") {
+		cidr := strings.TrimSpace(rawCIDR)
+		if cidr == "" {
+			continue
+		}
+		if cidr == "0.0.0.0/0" || cidr == "::/0" {
+			errors = append(errors, "TRUSTED_PROXY_CIDRS must not trust the entire internet")
+			continue
+		}
+		if _, _, err := net.ParseCIDR(cidr); err != nil {
+			errors = append(errors, "TRUSTED_PROXY_CIDRS contains an invalid CIDR")
 		}
 	}
 

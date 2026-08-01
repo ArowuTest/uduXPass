@@ -7,6 +7,7 @@ import { KeyRound, Lock } from "lucide-react";
 import { Button, Input, Card, ErrorMessage } from "@/components/ui";
 import { organizerApi } from "@/api";
 import { toast } from "sonner";
+import { firstValidationError, passwordChangeSchema } from "@/lib/validation/auth";
 
 /**
  * Forced password-change screen. Shown on first login (admin sets an initial
@@ -25,11 +26,12 @@ export default function OrganizerChangePasswordPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (newPassword.length < 8) { setError("New password must be at least 8 characters"); return; }
-    if (newPassword !== confirmPassword) { setError("Passwords do not match"); return; }
+    const parsed = passwordChangeSchema.safeParse({ currentPassword, newPassword, confirmPassword });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setError(validationError); return; }
     setLoading(true);
     try {
-      await organizerApi.changePassword(currentPassword, newPassword);
+      await organizerApi.changePassword(parsed.data!.currentPassword, parsed.data!.newPassword);
       toast.success("Password changed — welcome aboard!");
       router.push("/organizer/dashboard");
     } catch (err: any) {

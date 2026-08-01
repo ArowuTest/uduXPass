@@ -11,6 +11,7 @@ import { staggerContainer, staggerItem } from "@/lib/motion";
 import { authApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
+import { firstValidationError, registrationSchema } from "@/lib/validation/auth";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -23,23 +24,16 @@ export default function RegisterPage() {
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm(f => ({ ...f, [k]: e.target.value }));
 
-  const validate = () => {
-    if (!form.first_name || !form.last_name) return "First and last name required";
-    if (!form.email.includes("@")) return "Enter a valid email address";
-    if (form.password.length < 8) return "Password must be at least 8 characters";
-    if (!/[!@#$%^&*(),.?":{}|<>]/.test(form.password)) return "Password must contain at least one special character";
-    if (form.password !== form.confirm) return "Passwords do not match";
-    return "";
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const err = validate();
+    const parsed = registrationSchema.safeParse(form);
+    const err = firstValidationError(parsed);
     if (err) { setError(err); return; }
     setError("");
     setLoading(true);
     try {
-      const res = await authApi.register(form.first_name, form.last_name, form.email, form.password);
+      const data = parsed.data!;
+      const res = await authApi.register(data.first_name, data.last_name, data.email, data.password);
       const authPayload = res.data?.data ?? res.data;
       const accessToken = authPayload?.access_token;
       if (!accessToken) {

@@ -234,6 +234,24 @@ func (h *AdminHandler) UpdateAdmin(c *gin.Context) {
 		})
 		return
 	}
+
+	// Privilege-bearing fields are never self-service. An administrator may edit
+	// their own name/email, but only a super-admin may change another account's
+	// role, explicit permissions, or active state. This remains enforced here
+	// even though the current router does not expose this legacy handler, so a
+	// future route registration cannot silently create a privilege-escalation bug.
+	privilegedChange := req.Role != nil || req.Permissions != nil || req.IsActive != nil
+	if privilegedChange {
+		currentRole, roleOK := c.Get("admin_role")
+		role, typeOK := currentRole.(entities.AdminRole)
+		if adminID == currentAdminID.(uuid.UUID) || !roleOK || !typeOK || role != entities.AdminRoleSuperAdmin {
+			c.JSON(http.StatusForbidden, ErrorResponse{
+				Error:   "Privileged fields cannot be changed",
+				Message: "Only a super-admin may change another administrator's role, permissions, or active state",
+			})
+			return
+		}
+	}
 	req.AdminID = adminID
 
 	response, err := h.adminAuthService.UpdateAdmin(c.Request.Context(), &req)
@@ -274,8 +292,7 @@ func (h *AdminHandler) ListAdmins(c *gin.Context) {
 		return
 	}
 
-	page, pageErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitErr := ParseBoundedIntQuery(c, "limit", 20, 1, 100)
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 20, 100, 10_000)
 	search, searchErr := ParseBoundedStringQuery(c, "search", 200)
 	sortBy, sortByErr := ParseEnumQuery(c, "sort_by", 32,
 		"created_at", "updated_at", "email", "first_name", "last_name", "role", "last_login")
@@ -285,7 +302,7 @@ func (h *AdminHandler) ListAdmins(c *gin.Context) {
 	status, statusErr := ParseEnumQuery(c, "status", 32, "active", "inactive", "locked", "suspended")
 	email, emailErr := ParseOptionalEmailQuery(c, "email")
 	active, activeErr := ParseOptionalBoolQuery(c, "is_active")
-	if pageErr != nil || limitErr != nil || searchErr != nil || sortByErr != nil ||
+	if paginationErr != nil || searchErr != nil || sortByErr != nil ||
 		sortDirectionErr != nil || roleErr != nil || statusErr != nil || emailErr != nil || activeErr != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{Error: "Invalid filters", Message: "One or more admin-list filters are invalid"})
 		return

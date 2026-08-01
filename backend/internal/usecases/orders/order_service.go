@@ -401,6 +401,10 @@ func (s *OrderService) GetUserOrders(ctx context.Context, userID uuid.UUID, limi
 	return s.orderRepo.GetByUserID(ctx, userID, limit, offset)
 }
 
+func (s *OrderService) GetUserOrdersPage(ctx context.Context, userID uuid.UUID, filter repositories.OrderFilter) ([]*entities.Order, *repositories.PaginationResult, error) {
+	return s.orderRepo.GetByUser(ctx, userID, filter)
+}
+
 // GetEventOrders retrieves orders for an event
 func (s *OrderService) GetEventOrders(ctx context.Context, eventID uuid.UUID, limit, offset int) ([]*entities.Order, error) {
 	return s.orderRepo.GetByEventID(ctx, eventID, limit, offset)

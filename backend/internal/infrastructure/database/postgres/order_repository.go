@@ -345,16 +345,31 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 
 	whereClause := strings.Join(whereConditions, " AND ")
 
-	// Count total records
+	// Cursor requests avoid the expensive COUNT and OFFSET work entirely.
+	cursorMode := filter.Keyset
+	if filter.Cursor != nil {
+		op := "<"
+		if strings.ToUpper(string(filter.SortOrder)) == "ASC" {
+			op = ">"
+		}
+		whereConditions = append(whereConditions, fmt.Sprintf("(o.created_at, o.id) %s ($%d, $%d)", op, argIndex, argIndex+1))
+		args = append(args, filter.Cursor.Time, filter.Cursor.ID)
+		argIndex += 2
+		whereClause = strings.Join(whereConditions, " AND ")
+	}
+
+	// Count total records for legacy page-number requests only.
 	countQuery := fmt.Sprintf(`
 		SELECT COUNT(*) 
 		FROM orders o 
 		JOIN events e ON o.event_id = e.id 
 		WHERE %s`, whereClause)
 
-	err := r.db.GetContext(ctx, &totalCount, countQuery, args...)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to count orders: %w", err)
+	if !cursorMode {
+		err := r.db.GetContext(ctx, &totalCount, countQuery, args...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to count orders: %w", err)
+		}
 	}
 
 	// Sorting — whitelist permitted columns to prevent SQL injection (Fix #2)
@@ -379,10 +394,14 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 	} else if strings.ToUpper(string(filter.SortOrder)) == "DESC" {
 		sortDir = "DESC"
 	}
-	orderBy := fmt.Sprintf("%s %s", sortCol, sortDir)
+	orderBy := fmt.Sprintf("%s %s, o.id %s", sortCol, sortDir, sortDir)
 
 	// Build main query with pagination
 	offset := (filter.Page - 1) * filter.Limit
+	queryLimit := filter.Limit
+	if cursorMode {
+		queryLimit++
+	}
 	query := fmt.Sprintf(`
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
@@ -396,11 +415,16 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 		ORDER BY %s 
 		LIMIT $%d OFFSET $%d`, whereClause, orderBy, argIndex, argIndex+1)
 
-	args = append(args, filter.Limit, offset)
+	args = append(args, queryLimit, offset)
 
-	err = r.db.SelectContext(ctx, &orders, query, args...)
+	err := r.db.SelectContext(ctx, &orders, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list orders: %w", err)
+	}
+
+	hasMore := cursorMode && len(orders) > filter.Limit
+	if hasMore {
+		orders = orders[:filter.Limit]
 	}
 
 	// Load order lines for every order in this page with one batched query instead
@@ -428,6 +452,7 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 		Limit:      filter.Limit,
 		Total:      totalCount,
 		TotalPages: totalPages,
+		HasMore:    hasMore,
 	}
 
 	return orders, pagination, nil

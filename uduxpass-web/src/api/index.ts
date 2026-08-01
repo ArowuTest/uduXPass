@@ -262,8 +262,8 @@ export const ordersApi = {
   },
   get:       (orderId: string) =>
     api.get(`/orders/${orderId}`),
-  getMyOrders: () =>
-    api.get("/user/orders"),
+  getMyOrders: (cursor?: string, limit = 20) =>
+    api.get("/user/orders", { params: { pagination: "cursor", limit, ...(cursor ? { cursor } : {}) } }),
   getById:   (orderId: string) =>
     api.get(`/orders/${orderId}`),
   cancel:    (orderId: string) =>
@@ -273,8 +273,8 @@ export const ordersApi = {
 
 /* ── Tickets endpoints ──────────────────────────────────────────────────── */
 export const ticketsApi = {
-  getMyTickets: () =>
-    api.get("/user/tickets"),
+  getMyTickets: (cursor?: string, limit = 100) =>
+    api.get("/user/tickets", { params: { pagination: "cursor", limit, ...(cursor ? { cursor } : {}) } }),
   getById: (ticketId: string) =>
     api.get(`/user/tickets/${ticketId}`),
 };
@@ -450,7 +450,7 @@ export const scannerApi = {
   getStats: (event_id?: string) =>
     api.get("/scanner/stats", { params: event_id ? { event_id } : {} }),
   getValidationHistory: (params?: {
-    page?: number; limit?: number;
+    cursor?: string; pagination?: "cursor"; limit?: number;
     session_id?: string; validation_result?: string;
     date_from?: string; date_to?: string;
   }) => api.get("/scanner/validation-history", { params }),

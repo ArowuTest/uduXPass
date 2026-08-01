@@ -10,6 +10,7 @@ import { staggerContainer, staggerItem } from "@/lib/motion";
 import { organizerApi } from "@/api";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store/auth";
+import { firstValidationError, loginSchema } from "@/lib/validation/auth";
 
 export default function OrganizerLoginPage() {
   const router = useRouter();
@@ -35,10 +36,13 @@ export default function OrganizerLoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsed = loginSchema.safeParse({ email, password });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setError(validationError); return; }
     setError("");
     setLoading(true);
     try {
-      const res = await organizerApi.login(email, password);
+      const res = await organizerApi.login(parsed.data!.email, parsed.data!.password);
       const { access_token, organizer } = res.data.data;
       useAuthStore.getState().setOrganizerToken(access_token);
       // The refresh token is a backend-managed HttpOnly cookie. Persist only a

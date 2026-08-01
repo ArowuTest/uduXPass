@@ -202,7 +202,6 @@ func (r *eventRepository) buildEventQuery(baseQuery string, filter repositories.
 		args = append(args, searchTerm)
 		argIndex++
 	}
-
 	if filter.EventDateFrom != nil {
 		query += fmt.Sprintf(" AND e.event_date >= $%d", argIndex)
 		args = append(args, *filter.EventDateFrom)
@@ -304,6 +303,7 @@ func publicEventDateWindowClause(filter repositories.PublicEventFilter, argIndex
 
 func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.PublicEventFilter) ([]*entities.Event, *repositories.PaginationResult, error) {
 	var events []*entities.Event
+	cursorMode := filter.Keyset
 
 	query := `
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
@@ -349,6 +349,14 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 		searchTerm := "%" + filter.Search + "%"
 		args = append(args, searchTerm)
 	}
+	if filter.Cursor != nil {
+		op := ">"
+		if filter.When == "completed" {
+			op = "<"
+		}
+		query += fmt.Sprintf(" AND (e.event_date, e.id) %s ($%d, $%d)", op, argIndex, argIndex+1)
+		args = append(args, filter.Cursor.Time, filter.Cursor.ID)
+	}
 
 	// Count total records with same filters
 	countQuery := "SELECT COUNT(*) FROM events e WHERE e.is_active = true AND e.status IN ('published', 'on_sale')"
@@ -375,22 +383,28 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 	}
 
 	var total int
-	err := r.db.GetContext(ctx, &total, countQuery, countArgs...)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to count public events: %w", err)
+	if !cursorMode {
+		err := r.db.GetContext(ctx, &total, countQuery, countArgs...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to count public events: %w", err)
+		}
 	}
 
 	// Add ordering and pagination — "completed" shows most-recently-ended first,
 	// "live" (default) shows soonest-upcoming first.
 	if filter.When == "completed" {
-		query += " ORDER BY e.event_date DESC"
+		query += " ORDER BY e.event_date DESC, e.id DESC"
 	} else {
-		query += " ORDER BY e.event_date ASC"
+		query += " ORDER BY e.event_date ASC, e.id ASC"
 	}
 
 	if filter.Limit > 0 {
 		query += fmt.Sprintf(" LIMIT $%d", len(args)+1)
-		args = append(args, filter.Limit)
+		queryLimit := filter.Limit
+		if cursorMode {
+			queryLimit++
+		}
+		args = append(args, queryLimit)
 
 		offset := (filter.Page - 1) * filter.Limit
 		if offset > 0 {
@@ -399,12 +413,17 @@ func (r *eventRepository) ListPublic(ctx context.Context, filter repositories.Pu
 		}
 	}
 
-	err = r.db.SelectContext(ctx, &events, query, args...)
+	err := r.db.SelectContext(ctx, &events, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list public events: %w", err)
 	}
+	hasMore := cursorMode && len(events) > filter.Limit
+	if hasMore {
+		events = events[:filter.Limit]
+	}
 
 	pagination := repositories.NewPaginationResult(filter.Page, filter.Limit, total)
+	pagination.HasMore = hasMore
 	return events, pagination, nil
 }
 

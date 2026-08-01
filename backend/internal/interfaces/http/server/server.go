@@ -426,6 +426,9 @@ func (s *Server) setupMiddleware() {
 		// Set CORS headers if origin is allowed
 		if allowOrigin != "" {
 			c.Writer.Header().Set("Access-Control-Allow-Origin", allowOrigin)
+			c.Writer.Header().Add("Vary", "Origin")
+			c.Writer.Header().Add("Vary", "Access-Control-Request-Method")
+			c.Writer.Header().Add("Vary", "Access-Control-Request-Headers")
 			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token, X-CSRF-Token")
 			c.Writer.Header().Set("Access-Control-Max-Age", "43200") // 12 hours
@@ -574,7 +577,7 @@ func (s *Server) setupRoutes() {
 		queue.Use(s.authMiddleware())
 		{
 			queue.GET("/:eventId/status", s.handleQueueStatus)
-			queue.POST("/:eventId/join", s.handleQueueJoin)
+			queue.POST("/:eventId/join", middleware.PrincipalRateLimit("queue-join", "user_id", 30, 40), s.handleQueueJoin)
 		}
 
 		// Payment routes
@@ -619,10 +622,10 @@ func (s *Server) setupRoutes() {
 				scannerProtected.POST("/session/start", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.StartSession)
 				scannerProtected.POST("/session/end", s.scannerHandler.EndSession)
 				scannerProtected.GET("/session/current", s.scannerHandler.GetCurrentSession)
-				scannerProtected.POST("/validate", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.ValidateTicket)
+				scannerProtected.POST("/validate", middleware.PrincipalRateLimit("scanner-validate", "scanner_id", 300, 400), s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.ValidateTicket)
 				// Offline support: pre-download manifest + batch-sync queued offline scans.
 				scannerProtected.GET("/events/:eventId/manifest", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.GetEventManifest)
-				scannerProtected.POST("/validate/batch", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.ValidateBatch)
+				scannerProtected.POST("/validate/batch", middleware.PrincipalRateLimit("scanner-batch", "scanner_id", 30, 40), s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.ValidateBatch)
 				scannerProtected.GET("/stats", s.scannerHandler.GetStats)
 				scannerProtected.GET("/validation-history", s.scannerHandler.GetValidationHistory)
 			}
@@ -656,7 +659,7 @@ func (s *Server) setupRoutes() {
 					organizerGated.GET("/dashboard", s.organizerHandler.GetDashboard)
 
 					organizerGated.GET("/events", s.organizerHandler.ListEvents)
-					organizerGated.POST("/events", s.organizerHandler.CreateEvent)
+					organizerGated.POST("/events", middleware.PrincipalRateLimit("organizer-event-write", "organizer_user_id", 30, 40), s.organizerHandler.CreateEvent)
 					organizerGated.GET("/events/:id", s.organizerHandler.GetEvent)
 					organizerGated.PATCH("/events/:id", s.organizerHandler.UpdateEvent)
 					organizerGated.POST("/events/:id/submit", s.organizerHandler.SubmitEventForReview)
@@ -727,7 +730,7 @@ func (s *Server) setupRoutes() {
 					eventsWrite.POST("/events", s.adminHandler.CreateEvent)
 					eventsWrite.PUT("/events/:id", s.adminHandler.UpdateEvent)
 					// Bulk-allocate complimentary tickets to a list of MSISDNs (partner events).
-					eventsWrite.POST("/events/:id/comp-tickets", s.handleAdminAllocateFreeTickets)
+					eventsWrite.POST("/events/:id/comp-tickets", middleware.PrincipalRateLimit("admin-comp-tickets", "admin_id", 20, 25), s.handleAdminAllocateFreeTickets)
 					eventsWrite.POST("/events/:id/ticket-tiers", s.adminHandler.CreateTicketTier)
 					eventsWrite.PATCH("/events/:id/ticket-tiers/:tier_id", s.adminHandler.UpdateTicketTier)
 				}
@@ -858,6 +861,7 @@ func (s *Server) setupRoutes() {
 					entities.PermissionReportsExport, entities.PermissionReportsGenerate,
 				))
 				exportGroup.Use(middleware.AdminSensitiveReadAudit(s.dbManager.GetDB()))
+				exportGroup.Use(middleware.PrincipalRateLimit("admin-export", "admin_id", 10, 12))
 				{
 					exportGroup.GET("/export/users", s.adminHandler.ExportUsers)
 					exportGroup.GET("/export/orders", s.adminHandler.ExportOrders)
@@ -883,6 +887,7 @@ func (s *Server) setupRoutes() {
 				uploadGroup.Use(s.rbacMiddleware.RequireAnyPermission(
 					entities.PermissionEventCreate, entities.PermissionEventEdit,
 				))
+				uploadGroup.Use(middleware.PrincipalRateLimit("admin-upload", "admin_id", 30, 40))
 				{
 					uploadGroup.POST("/upload", s.uploadHandler.UploadMedia)
 					uploadGroup.DELETE("/upload", s.uploadHandler.DeleteMedia)
@@ -1237,12 +1242,17 @@ func (s *Server) handleHealth(c *gin.Context) {
 func (s *Server) handleGetEvents(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	page, pageErr := handlers.ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitErr := handlers.ParseBoundedIntQuery(c, "limit", 20, 1, 100)
+	page, limit, paginationErr := handlers.ParsePaginationQuery(c, 1, 20, 100, 10_000)
 	search, searchErr := handlers.ParseBoundedStringQuery(c, "search", 200)
 	city, cityErr := handlers.ParseBoundedStringQuery(c, "city", 120)
 	when, whenErr := handlers.ParseEnumQuery(c, "when", 16, "completed")
-	if pageErr != nil || limitErr != nil || searchErr != nil || cityErr != nil || whenErr != nil {
+	cursorKind := "public-events-live"
+	if when == "completed" {
+		cursorKind = "public-events-completed"
+	}
+	cursor, cursorErr := handlers.ParseCursorQuery(c, cursorKind)
+	keyset := cursor != nil || c.Query("pagination") == "cursor"
+	if paginationErr != nil || searchErr != nil || cityErr != nil || whenErr != nil || cursorErr != nil || (keyset && page != 1) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event-list filters"})
 		return
 	}
@@ -1253,6 +1263,8 @@ func (s *Server) handleGetEvents(c *gin.Context) {
 		Limit:  limit,
 		Search: search,
 		City:   city,
+		Cursor: cursor,
+		Keyset: keyset,
 	}
 
 	// when=completed switches to the "ended, not yet archived" view — buyers can
@@ -1273,6 +1285,10 @@ func (s *Server) handleGetEvents(c *gin.Context) {
 		log.Printf("[events] GetPublicEvents error: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch events"})
 		return
+	}
+	if response.Pagination.HasMore && len(response.Events) > 0 {
+		last := response.Events[len(response.Events)-1]
+		response.Pagination.NextCursor = handlers.EncodeCursor(cursorKind, last.EventDate, last.ID)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -1730,13 +1746,29 @@ func (s *Server) handleGetUserTickets(c *gin.Context) {
 	if !ok {
 		return
 	}
-	tickets, _, err := s.dbManager.Tickets().GetByUser(c.Request.Context(), userID, repositories.TicketFilter{})
+	page, limit, paginationErr := handlers.ParsePaginationQuery(c, 1, 20, 100, 10_000)
+	cursor, cursorErr := handlers.ParseCursorQuery(c, "buyer-tickets")
+	if paginationErr != nil || cursorErr != nil || (cursor != nil && page != 1) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid pagination"})
+		return
+	}
+	keyset := cursor != nil || c.Query("pagination") == "cursor"
+	if keyset && page != 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cursor pagination cannot be combined with page"})
+		return
+	}
+	filter := repositories.TicketFilter{BaseFilter: repositories.BaseFilter{Page: page, Limit: limit, SortBy: "created_at", SortOrder: repositories.SortOrderDesc, Cursor: cursor, Keyset: keyset}}
+	tickets, pagination, err := s.dbManager.Tickets().GetByUser(c.Request.Context(), userID, filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch tickets"})
 		return
 	}
 	if tickets == nil {
 		tickets = []*entities.Ticket{}
+	}
+	if pagination.HasMore && len(tickets) > 0 {
+		last := tickets[len(tickets)-1]
+		pagination.NextCursor = handlers.EncodeCursor("buyer-tickets", last.CreatedAt, last.ID)
 	}
 	// TG-05: strip qr_code_data (full JWT) from the list response.
 	// The QR token is only returned by GET /user/tickets/:id so it is never
@@ -1770,7 +1802,7 @@ func (s *Server) handleGetUserTickets(c *gin.Context) {
 			RedeemedAt:   t.RedeemedAt,
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": items, "total": len(items)}})
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": items, "total": pagination.Total, "pagination": pagination}})
 }
 
 // handleGetUserTicketByID — TG-04 / DASH-01 fix.
@@ -2125,19 +2157,21 @@ func (s *Server) handleMomoWebhook(c *gin.Context) {
 	// When MOMO_WEBHOOK_SECRET is set we enforce it; otherwise we skip
 	// (matches sandbox behaviour where the header may be absent).
 	momoSecret := os.Getenv("MOMO_WEBHOOK_SECRET")
-	if momoSecret != "" {
-		sig := c.GetHeader("X-Callback-Signature")
-		if sig == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing X-Callback-Signature header"})
-			return
-		}
-		mac := hmac.New(sha256.New, []byte(momoSecret))
-		mac.Write(body)
-		expected := hex.EncodeToString(mac.Sum(nil))
-		if !hmac.Equal([]byte(sig), []byte(expected)) {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid signature"})
-			return
-		}
+	if momoSecret == "" {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Webhook endpoint not configured"})
+		return
+	}
+	sig := c.GetHeader("X-Callback-Signature")
+	if sig == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing X-Callback-Signature header"})
+		return
+	}
+	mac := hmac.New(sha256.New, []byte(momoSecret))
+	mac.Write(body)
+	expected := hex.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(sig), []byte(expected)) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid signature"})
+		return
 	}
 
 	var payload map[string]interface{}
@@ -2149,6 +2183,20 @@ func (s *Server) handleMomoWebhook(c *gin.Context) {
 	// MTN MoMo sends a "status" field ("SUCCESSFUL", "FAILED") and an
 	// "externalId" that we set to the order ID during RequestToPay.
 	event, _ := payload["status"].(string)
+	eventKey := firstWebhookString(payload, "transaction_id", "financialTransactionId", "reference", "externalId")
+	if eventKey == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing webhook transaction reference"})
+		return
+	}
+	receiptID, claimed, claimErr := s.claimWebhookReceipt(c.Request.Context(), "momo", eventKey, event, body)
+	if claimErr != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "webhook receipt store unavailable"})
+		return
+	}
+	if !claimed {
+		c.JSON(http.StatusOK, gin.H{"status": "duplicate"})
+		return
+	}
 	req := &paymentservice.WebhookRequest{
 		Provider: entities.PaymentMethodMoMo,
 		Event:    event,
@@ -2156,10 +2204,12 @@ func (s *Server) handleMomoWebhook(c *gin.Context) {
 	}
 
 	if _, err := s.paymentService.HandleWebhook(c.Request.Context(), req); err != nil {
+		s.finishWebhookReceipt(c.Request.Context(), receiptID, err)
 		// Always respond 200 to stop MoMo from retrying the callback.
-		c.JSON(http.StatusOK, gin.H{"status": "error", "message": "internal server error"})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "processing temporarily unavailable"})
 		return
 	}
+	s.finishWebhookReceipt(c.Request.Context(), receiptID, nil)
 
 	c.JSON(http.StatusOK, gin.H{"status": "success"})
 }
@@ -2177,14 +2227,9 @@ func (s *Server) handlePaystackWebhook(c *gin.Context) {
 	// A missing key is a misconfiguration, not a reason to accept unauthenticated webhooks.
 	paystackSecretKey := os.Getenv("PAYSTACK_SECRET_KEY")
 	if paystackSecretKey == "" {
-		env := os.Getenv("ENV")
-		if env == "production" || env == "staging" {
-			log.Println("CRITICAL: PAYSTACK_SECRET_KEY not set — rejecting webhook to prevent unauthenticated payment processing")
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Webhook endpoint not configured"})
-			return
-		}
-		// Development only: skip signature check with a clear warning
-		log.Println("WARNING: PAYSTACK_SECRET_KEY not set — skipping webhook signature verification (development mode only)")
+		log.Println("CRITICAL: PAYSTACK_SECRET_KEY not set — rejecting webhook to prevent unauthenticated payment processing")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Webhook endpoint not configured"})
+		return
 	} else {
 		signature := c.GetHeader("x-paystack-signature")
 		if signature == "" {
@@ -2206,6 +2251,24 @@ func (s *Server) handlePaystackWebhook(c *gin.Context) {
 		return
 	}
 	event, _ := payload["event"].(string)
+	data, dataOK := payload["data"].(map[string]interface{})
+	eventKey := ""
+	if dataOK {
+		eventKey = firstWebhookString(data, "reference", "id")
+	}
+	if eventKey == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Missing webhook reference"})
+		return
+	}
+	receiptID, claimed, claimErr := s.claimWebhookReceipt(c.Request.Context(), "paystack", eventKey, event, body)
+	if claimErr != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "webhook receipt store unavailable"})
+		return
+	}
+	if !claimed {
+		c.JSON(http.StatusOK, gin.H{"status": "duplicate"})
+		return
+	}
 	req := &paymentservice.WebhookRequest{
 		Provider: entities.PaymentMethodPaystack,
 		Event:    event,
@@ -2213,11 +2276,25 @@ func (s *Server) handlePaystackWebhook(c *gin.Context) {
 	}
 	_, err = s.paymentService.HandleWebhook(c.Request.Context(), req)
 	if err != nil {
+		s.finishWebhookReceipt(c.Request.Context(), receiptID, err)
 		// Always return 200 to Paystack to prevent retries
-		c.JSON(http.StatusOK, gin.H{"status": "error", "message": "internal server error"})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "processing temporarily unavailable"})
 		return
 	}
+	s.finishWebhookReceipt(c.Request.Context(), receiptID, nil)
 	c.JSON(http.StatusOK, gin.H{"status": "success"})
+}
+
+func firstWebhookString(data map[string]interface{}, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := data[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+		if number, ok := data[key].(float64); ok {
+			return strconv.FormatInt(int64(number), 10)
+		}
+	}
+	return ""
 }
 
 func (s *Server) handleAdminConfirmPayment(c *gin.Context) {

@@ -117,8 +117,8 @@ func (r *adminUserRepository) Update(ctx context.Context, admin *entities.AdminU
 		UPDATE admin_users
 		SET email = $2, password_hash = $3, first_name = $4, last_name = $5,
 			role = $6, permissions = $7, is_active = $8, two_factor_enabled = $9,
-			two_factor_secret = $10, failed_login_attempts = $11, login_attempts = $12,
-			locked_until = $13, last_login = $14, last_login_at = $15, updated_at = $16
+			two_factor_secret = $10, login_attempts = $11,
+			locked_until = $12, last_login = $13, updated_at = $14
 		WHERE id = $1`
 
 	admin.UpdatedAt = time.Now().UTC()

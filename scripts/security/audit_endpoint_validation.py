@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Static endpoint-validation audit for the uduXPass Go HTTP boundary.
+"""Static dangerous-pattern audit for the uduXPass Go HTTP boundary.
 
 The scanner is deliberately conservative: it reports every registered route and
 blocks request-handling patterns that bypass the repository's strict validation
 contract. Semantic validation remains covered by handler/unit/E2E tests; this gate
 prevents future regressions back to permissive decoding or unbounded reads.
+It is not proof of route-level authorization or semantic validation coverage.
 """
 
 from __future__ import annotations
@@ -155,7 +156,10 @@ def render_report(findings: list[Finding], route_rows: list[tuple[str, str, str,
     counts = Counter(f.severity for f in findings)
     method_counts = Counter(method for method, _, _, _ in route_rows)
     out: list[str] = [
-        "# Endpoint validation audit",
+        "# Endpoint dangerous-pattern audit",
+        "",
+        "> Scope: this lexical regression gate inventories routes and blocks known unsafe parsing patterns. "
+        "It does not prove route-level authorization, ownership checks, or complete semantic validation.",
         "",
         f"Registered route declarations found: **{len(route_rows)}**",
         f"Critical findings: **{counts['critical']}**",

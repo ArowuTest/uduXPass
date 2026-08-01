@@ -6,10 +6,32 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
 )
+
+func TestCursorRoundTripAndEndpointBinding(t *testing.T) {
+	at := time.Date(2026, 8, 1, 12, 30, 0, 123, time.UTC)
+	id := uuid.New()
+	cursor := EncodeCursor("buyer-orders", at, id)
+
+	position, err := ParseCursorQuery(semanticQueryContext("cursor="+cursor), "buyer-orders")
+	if err != nil {
+		t.Fatalf("cursor should round-trip: %v", err)
+	}
+	if position.ID != id || !position.Time.Equal(at) {
+		t.Fatalf("unexpected cursor position: %#v", position)
+	}
+	if _, err := ParseCursorQuery(semanticQueryContext("cursor="+cursor), "admin-orders"); err == nil {
+		t.Fatal("cursor must not be reusable across endpoints")
+	}
+	if _, err := ParseCursorQuery(semanticQueryContext("cursor=not-base64!"), "buyer-orders"); err == nil {
+		t.Fatal("malformed cursor must be rejected")
+	}
+}
 
 func semanticQueryContext(rawQuery string) *gin.Context {
 	request := httptest.NewRequest(http.MethodGet, "/?"+rawQuery, nil)
@@ -28,6 +50,40 @@ func TestParseBoundedIntQueryRejectsMalformedAndOutOfRange(t *testing.T) {
 	value, err := ParseBoundedIntQuery(semanticQueryContext("page=25"), "page", 1, 1, 100)
 	if err != nil || value != 25 {
 		t.Fatalf("unexpected bounded integer result value=%d err=%v", value, err)
+	}
+}
+
+func TestParsePaginationQueryRejectsExcessiveOffset(t *testing.T) {
+	context := semanticQueryContext("page=102&limit=100")
+	if _, _, err := ParsePaginationQuery(context, 1, 20, 100, 10_000); err == nil {
+		t.Fatal("expected excessive SQL offset to be rejected")
+	}
+
+	context = semanticQueryContext("page=101&limit=100")
+	page, limit, err := ParsePaginationQuery(context, 1, 20, 100, 10_000)
+	if err != nil || page != 101 || limit != 100 {
+		t.Fatalf("maximum permitted pagination rejected: page=%d limit=%d err=%v", page, limit, err)
+	}
+}
+
+func TestNormalizeOptionalStringRejectsWhitespaceRequiredValue(t *testing.T) {
+	required := "   "
+	if err := normalizeOptionalString(&required, true); err == nil {
+		t.Fatal("expected whitespace-only required value to be rejected")
+	}
+
+	optional := "  description  "
+	if err := normalizeOptionalString(&optional, false); err != nil || optional != "description" {
+		t.Fatalf("optional value was not normalized: value=%q err=%v", optional, err)
+	}
+}
+
+func TestValidateOrganizerEventMutationRejectsReversedSaleWindow(t *testing.T) {
+	start := time.Now().Add(48 * time.Hour)
+	end := start.Add(-time.Hour)
+	event := &entities.Event{SaleStart: &start, SaleEnd: &end}
+	if err := validateOrganizerEventMutation(event); err == nil {
+		t.Fatal("expected reversed organizer sale window to be rejected")
 	}
 }
 

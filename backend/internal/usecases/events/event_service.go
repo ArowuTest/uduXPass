@@ -348,16 +348,18 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 
 // GetPublicEventsRequest represents the request to get public events
 type GetPublicEventsRequest struct {
-	City          string     `json:"city,omitempty"`
-	Country       string     `json:"country,omitempty"`
-	TourID        *uuid.UUID `json:"tour_id,omitempty"`
-	Search        string     `json:"search,omitempty"`
-	EventDateFrom *time.Time `json:"event_date_from,omitempty"`
-	EventDateTo   *time.Time `json:"event_date_to,omitempty"`
-	Page          int        `json:"page"`
-	Limit         int        `json:"limit"`
-	SortBy        string     `json:"sort_by"`
-	SortOrder     string     `json:"sort_order"`
+	City          string                       `json:"city,omitempty"`
+	Country       string                       `json:"country,omitempty"`
+	TourID        *uuid.UUID                   `json:"tour_id,omitempty"`
+	Search        string                       `json:"search,omitempty"`
+	EventDateFrom *time.Time                   `json:"event_date_from,omitempty"`
+	EventDateTo   *time.Time                   `json:"event_date_to,omitempty"`
+	Page          int                          `json:"page"`
+	Limit         int                          `json:"limit"`
+	SortBy        string                       `json:"sort_by"`
+	SortOrder     string                       `json:"sort_order"`
+	Cursor        *repositories.CursorPosition `json:"-"`
+	Keyset        bool                         `json:"-"`
 	// When selects the date-window: "" (default)=live, "completed"=ended but not
 	// yet archived. CompletedWindowStart is required alongside "completed" — the
 	// handler computes it from the event_archive_after_days config value (the
@@ -380,6 +382,8 @@ func (s *EventService) GetPublicEvents(ctx context.Context, req *GetPublicEvents
 			Limit:     req.Limit,
 			SortBy:    req.SortBy,
 			SortOrder: repositories.SortOrder(req.SortOrder),
+			Cursor:    req.Cursor,
+			Keyset:    req.Keyset,
 		},
 		City:                 req.City,
 		Country:              req.Country,

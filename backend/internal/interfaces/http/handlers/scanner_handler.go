@@ -373,9 +373,10 @@ func (h *ScannerHandler) GetValidationHistory(c *gin.Context) {
 	}
 
 	// Parse pagination parameters
-	page, pageParseErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitParseErr := ParseBoundedIntQuery(c, "limit", 20, 1, 100)
-	if pageParseErr != nil || limitParseErr != nil {
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 20, 100, 10_000)
+	cursor, cursorErr := ParseCursorQuery(c, "scanner-validations")
+	keyset := cursor != nil || c.Query("pagination") == "cursor"
+	if paginationErr != nil || cursorErr != nil || (keyset && page != 1) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
 		return
 	}
@@ -383,8 +384,10 @@ func (h *ScannerHandler) GetValidationHistory(c *gin.Context) {
 	scannerUUID := scannerID.(uuid.UUID)
 	filter := &repositories.TicketValidationFilter{
 		BaseFilter: repositories.BaseFilter{
-			Page:  page,
-			Limit: limit,
+			Page:   page,
+			Limit:  limit,
+			Cursor: cursor,
+			Keyset: keyset,
 		},
 		ScannerID: &scannerUUID,
 	}
@@ -428,6 +431,10 @@ func (h *ScannerHandler) GetValidationHistory(c *gin.Context) {
 			"error":   err.Error(),
 		})
 		return
+	}
+	if pagination.HasMore && len(validations) > 0 {
+		last := validations[len(validations)-1]
+		pagination.NextCursor = EncodeCursor("scanner-validations", last.ValidationTimestamp, last.ID)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -499,9 +506,8 @@ func (h *ScannerHandler) GetEventManifest(c *gin.Context) {
 		return
 	}
 
-	page, pageErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
-	limit, limitErr := ParseBoundedIntQuery(c, "limit", 2000, 1, 5000)
-	if pageErr != nil || limitErr != nil {
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 2000, 5000, 10_000)
+	if paginationErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "page must be at least 1 and limit must be between 1 and 5000",

@@ -3,16 +3,21 @@ package repositories
 import (
 	"context"
 	"database/sql/driver"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 // PaginationResult represents pagination information
 type PaginationResult struct {
-	Page       int  `json:"page"`
-	Limit      int  `json:"limit"`
-	Total      int  `json:"total"`
-	TotalPages int  `json:"total_pages"`
-	HasNext    bool `json:"has_next"`
-	HasPrev    bool `json:"has_prev"`
+	Page       int    `json:"page"`
+	Limit      int    `json:"limit"`
+	Total      int    `json:"total"`
+	TotalPages int    `json:"total_pages"`
+	HasNext    bool   `json:"has_next"`
+	HasPrev    bool   `json:"has_prev"`
+	HasMore    bool   `json:"has_more,omitempty"`
+	NextCursor string `json:"next_cursor,omitempty"`
 }
 
 // NewPaginationResult creates a new pagination result
@@ -176,10 +181,19 @@ func (so SortOrder) Value() (driver.Value, error) {
 
 // BaseFilter provides common filtering options
 type BaseFilter struct {
-	Page      int       `json:"page"`
-	Limit     int       `json:"limit"`
-	SortBy    string    `json:"sort_by"`
-	SortOrder SortOrder `json:"sort_order"`
+	Page      int             `json:"page"`
+	Limit     int             `json:"limit"`
+	SortBy    string          `json:"sort_by"`
+	SortOrder SortOrder       `json:"sort_order"`
+	Cursor    *CursorPosition `json:"-"`
+	Keyset    bool            `json:"-"`
+}
+
+// CursorPosition is the stable keyset used by append-heavy list queries.
+// ID is the tie-breaker when multiple rows share the same timestamp.
+type CursorPosition struct {
+	Time time.Time
+	ID   uuid.UUID
 }
 
 // Validate validates the base filter

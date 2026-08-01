@@ -11,6 +11,8 @@
 import { useState, useEffect, useCallback } from "react";
 import { CheckCircle2, Clock, XCircle, Users, Ticket, ScanLine, Search } from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
+import CursorPagination from "@/components/pagination/CursorPagination";
+import { useCursorPagination } from "@/hooks/useCursorPagination";
 
 const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16, padding: 20 };
 const inpS: React.CSSProperties = { background: "#0f1729", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9" };
@@ -47,9 +49,7 @@ export default function AdminScanOpsPage() {
   const [tiers, setTiers] = useState<TierLite[]>([]);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [total, setTotal] = useState(0);
+  const cursorPagination = useCursorPagination();
   const [loading, setLoading] = useState(false);
 
   // Event picker
@@ -77,7 +77,8 @@ export default function AdminScanOpsPage() {
   const loadTickets = useCallback(() => {
     if (!eventId) return;
     setLoading(true);
-    const qs = new URLSearchParams({ event_id: eventId, page: String(page), limit: "20" });
+    const qs = new URLSearchParams({ event_id: eventId, pagination: "cursor", limit: "20", sort_by: "created_at", sort_order: "desc" });
+    if (cursorPagination.cursor) qs.set("cursor", cursorPagination.cursor);
     if (statusFilter) qs.set("status", statusFilter);
     if (tierId) qs.set("ticket_tier_id", tierId);
     if (search) qs.set("search", search);
@@ -87,12 +88,11 @@ export default function AdminScanOpsPage() {
         const items = d?.data?.tickets ?? d?.data ?? [];
         setTickets(Array.isArray(items) ? items : []);
         const pag = d?.data?.pagination ?? d?.pagination;
-        setTotalPages(pag?.total_pages ?? 1);
-        setTotal(pag?.total ?? (Array.isArray(items) ? items.length : 0));
+        cursorPagination.accept(pag);
       })
       .catch(() => setTickets([]))
       .finally(() => setLoading(false));
-  }, [eventId, page, statusFilter, tierId, search]);
+  }, [eventId, cursorPagination.cursor, statusFilter, tierId, search]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load the event's tiers for the tier filter; reset the selected tier on event change.
   useEffect(() => {
@@ -116,7 +116,7 @@ export default function AdminScanOpsPage() {
   useEffect(() => { loadStats(); }, [loadStats]);
   useEffect(() => { loadTickets(); }, [loadTickets]);
   // Reset to page 1 when the event or any filter changes.
-  useEffect(() => { setPage(1); }, [eventId, statusFilter, tierId, search]);
+  useEffect(() => { cursorPagination.reset(); }, [eventId, statusFilter, tierId, search]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const scannedIn = stats?.redeemed_tickets ?? 0;
   const sold = stats?.sold_tickets ?? 0;
@@ -199,7 +199,7 @@ export default function AdminScanOpsPage() {
       {/* Ticket list */}
       <div style={card}>
         <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
-          <h3 className="font-semibold text-sm" style={{ color: "#f1f5f9" }}>Tickets ({fmt(total)})</h3>
+          <h3 className="font-semibold text-sm" style={{ color: "#f1f5f9" }}>Tickets</h3>
           <div className="flex gap-1 p-1 rounded-xl" style={{ background: "#0f1729" }}>
             {STATUS_TABS.map(t => (
               <button key={t.key} onClick={() => setStatusFilter(t.key)}
@@ -264,18 +264,8 @@ export default function AdminScanOpsPage() {
           </table>
         </div>
 
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between gap-3 pt-4 mt-2">
-            <p className="text-xs" style={{ color: "#64748b" }}>Page {page} of {totalPages}</p>
-            <div className="flex items-center gap-2">
-              <button disabled={page <= 1} onClick={() => setPage(p => p - 1)}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold border disabled:opacity-40"
-                style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8" }}>← Previous</button>
-              <button disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold border disabled:opacity-40"
-                style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8" }}>Next →</button>
-            </div>
-          </div>
+        {(cursorPagination.canPrevious || cursorPagination.canNext) && (
+          <CursorPagination state={cursorPagination} loading={loading} />
         )}
       </div>
     </div>

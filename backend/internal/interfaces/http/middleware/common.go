@@ -39,15 +39,39 @@ func Init(rc *redisclient.Client) {
 // back to the in-memory limiter rather than fail-closed — rate limiting is
 // defense-in-depth here, not a correctness guarantee like payment idempotency,
 // so a Redis hiccup should degrade gracefully, not lock everyone out.
-func allow(ctx context.Context, redisKey string, limit int, window time.Duration, mem *rate.Limiter) bool {
+func allow(ctx context.Context, redisKey string, limit int, window time.Duration, mem *rate.Limiter) (bool, error) {
 	if sharedRedis != nil {
 		count, err := sharedRedis.IncrWithExpire(ctx, redisKey, window)
 		if err == nil {
-			return count <= int64(limit)
+			return count <= int64(limit), nil
 		}
-		log.Printf("warn: redis rate limit check failed, falling back to in-memory: %v", err)
+		log.Printf("warn: redis rate limit check failed: %v", err)
+		return false, err
 	}
-	return mem.Allow()
+	if requiresSharedRateLimiter() {
+		return false, fmt.Errorf("shared rate limiter is unavailable")
+	}
+	return mem.Allow(), nil
+}
+
+func requiresSharedRateLimiter() bool {
+	environment := strings.ToLower(strings.TrimSpace(os.Getenv("ENV")))
+	return environment == "production" || environment == "staging"
+}
+
+func enforceRateLimit(c *gin.Context, key string, limit int, window time.Duration, limiter *rate.Limiter, message string) bool {
+	allowed, err := allow(c.Request.Context(), key, limit, window, limiter)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "abuse protection temporarily unavailable", "retry_after": "30s"})
+		c.Abort()
+		return false
+	}
+	if !allowed {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": message, "retry_after": "60s"})
+		c.Abort()
+		return false
+	}
+	return true
 }
 
 // Logger creates a custom logger middleware
@@ -83,16 +107,10 @@ func RequestID() gin.HandlerFunc {
 
 // RateLimit creates a rate limiting middleware
 func RateLimit() gin.HandlerFunc {
-	// Create a rate limiter: 100 requests per minute
-	limiter := rate.NewLimiter(rate.Every(time.Minute/100), 100)
-
 	return func(c *gin.Context) {
-		if !limiter.Allow() {
-			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error":       "Rate limit exceeded",
-				"retry_after": "60s",
-			})
-			c.Abort()
+		ip := extractClientIP(c)
+		limiter := publicMutationLimiters.get(ip, rate.Every(time.Minute/100), 100)
+		if !enforceRateLimit(c, "ratelimit:public-mutation:"+ip, 100, time.Minute, limiter, "Rate limit exceeded") {
 			return
 		}
 		c.Next()
@@ -151,6 +169,28 @@ func (rl *ipRateLimiters) cleanup() {
 // authLimiters is the singleton per-IP registry for authentication endpoints.
 // 10 auth attempts per minute per IP; burst of 15 to allow quick retries.
 var authLimiters = newIPRateLimiters(5 * time.Minute)
+var publicMutationLimiters = newIPRateLimiters(5 * time.Minute)
+var principalLimiters = newIPRateLimiters(10 * time.Minute)
+
+// PrincipalRateLimit bounds expensive authenticated operations by account as
+// well as fleet-wide Redis state. The context key must be populated by auth
+// middleware before this middleware runs.
+func PrincipalRateLimit(bucket, contextKey string, requestsPerMinute, burst int) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		principal, exists := c.Get(contextKey)
+		if !exists || strings.TrimSpace(fmt.Sprint(principal)) == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "authenticated principal required"})
+			c.Abort()
+			return
+		}
+		key := bucket + ":" + fmt.Sprint(principal)
+		limiter := principalLimiters.get(key, rate.Every(time.Minute/time.Duration(requestsPerMinute)), burst)
+		if !enforceRateLimit(c, "ratelimit:principal:"+key, burst, time.Minute, limiter, "Too many requests. Please try again shortly.") {
+			return
+		}
+		c.Next()
+	}
+}
 
 func authRateLimitConfig() (int, int) {
 	requestsPerMinute := 10
@@ -173,12 +213,7 @@ func AuthRateLimit() gin.HandlerFunc {
 		ip := extractClientIP(c)
 		requestsPerMinute, burst := authRateLimitConfig()
 		limiter := authLimiters.get(ip, rate.Every(time.Minute/time.Duration(requestsPerMinute)), burst)
-		if !allow(c.Request.Context(), "ratelimit:auth:"+ip, burst, time.Minute, limiter) {
-			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error":       "Too many authentication attempts. Please try again in a minute.",
-				"retry_after": "60s",
-			})
-			c.Abort()
+		if !enforceRateLimit(c, "ratelimit:auth:"+ip, burst, time.Minute, limiter, "Too many authentication attempts. Please try again in a minute.") {
 			return
 		}
 		c.Next()
@@ -197,12 +232,7 @@ func CheckoutRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ip := extractClientIP(c)
 		limiter := checkoutLimiters.get(ip, rate.Every(time.Minute/30), 40)
-		if !allow(c.Request.Context(), "ratelimit:checkout:"+ip, 40, time.Minute, limiter) {
-			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error":       "Too many requests. Please slow down and try again shortly.",
-				"retry_after": "60s",
-			})
-			c.Abort()
+		if !enforceRateLimit(c, "ratelimit:checkout:"+ip, 40, time.Minute, limiter, "Too many requests. Please slow down and try again shortly.") {
 			return
 		}
 		c.Next()
@@ -212,6 +242,10 @@ func CheckoutRateLimit() gin.HandlerFunc {
 // extractClientIP returns the real client IP, respecting X-Forwarded-For
 // and X-Real-IP headers set by trusted proxies/load balancers.
 func extractClientIP(c *gin.Context) string {
+	remoteIP := directRemoteIP(c.Request.RemoteAddr)
+	if !isTrustedProxy(remoteIP) {
+		return remoteIP
+	}
 	// X-Forwarded-For is a chain "clientIP, proxy1, proxy2" — the LEFT-MOST entry is the
 	// original client. Previously we keyed on the whole header value, but proxy fleets
 	// (e.g. Render) append a per-request-varying hop, so the full string differed on every
@@ -227,11 +261,33 @@ func extractClientIP(c *gin.Context) string {
 		return strings.TrimSpace(xri)
 	}
 	// Fall back to direct connection IP
-	ip, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+	return remoteIP
+}
+
+func directRemoteIP(remoteAddr string) string {
+	ip, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
-		return c.Request.RemoteAddr
+		return strings.TrimSpace(remoteAddr)
 	}
 	return ip
+}
+
+func isTrustedProxy(remoteIP string) bool {
+	ip := net.ParseIP(remoteIP)
+	if ip == nil {
+		return false
+	}
+	for _, raw := range strings.Split(os.Getenv("TRUSTED_PROXY_CIDRS"), ",") {
+		cidr := strings.TrimSpace(raw)
+		if cidr == "" {
+			continue
+		}
+		_, network, err := net.ParseCIDR(cidr)
+		if err == nil && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrorHandler creates a centralized error handling middleware
@@ -287,9 +343,17 @@ func SecurityHeaders() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Header("X-Frame-Options", "DENY")
-		c.Header("X-XSS-Protection", "1; mode=block")
 		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
-		c.Header("Content-Security-Policy", "default-src 'self'")
+		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		c.Header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		path := c.Request.URL.Path
+		if strings.HasPrefix(path, "/v1/auth/") || strings.HasPrefix(path, "/v1/user/") ||
+			strings.HasPrefix(path, "/v1/admin/") || strings.HasPrefix(path, "/v1/scanner/") ||
+			strings.HasPrefix(path, "/v1/organizer/") || strings.HasPrefix(path, "/v1/payments/") ||
+			strings.HasPrefix(path, "/v1/orders/") {
+			c.Header("Cache-Control", "no-store, max-age=0")
+			c.Header("Pragma", "no-cache")
+		}
 		c.Next()
 	}
 }
@@ -309,9 +373,7 @@ func Timeout(timeout time.Duration) gin.HandlerFunc {
 // Recovery creates a custom recovery middleware
 func Recovery() gin.HandlerFunc {
 	return gin.CustomRecovery(func(c *gin.Context, recovered interface{}) {
-		if err, ok := recovered.(string); ok {
-			c.String(http.StatusInternalServerError, fmt.Sprintf("error: %s", err))
-		}
-		c.AbortWithStatus(http.StatusInternalServerError)
+		log.Printf("panic recovered request_id=%v", c.GetString("request_id"))
+		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 	})
 }

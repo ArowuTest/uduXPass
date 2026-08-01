@@ -614,6 +614,16 @@ func (r *ticketRepository) List(ctx context.Context, filter repositories.TicketF
 		args = append(args, *filter.RedeemedTo)
 		argIndex++
 	}
+	cursorMode := filter.Keyset
+	if filter.Cursor != nil {
+		op := ">"
+		if strings.ToUpper(string(filter.SortOrder)) == "DESC" {
+			op = "<"
+		}
+		whereConditions = append(whereConditions, fmt.Sprintf("(t.created_at, t.id) %s ($%d, $%d)", op, argIndex, argIndex+1))
+		args = append(args, filter.Cursor.Time, filter.Cursor.ID)
+		argIndex += 2
+	}
 
 	whereClause := strings.Join(whereConditions, " AND ")
 
@@ -623,9 +633,11 @@ func (r *ticketRepository) List(ctx context.Context, filter repositories.TicketF
 		%s
 		WHERE %s`, ticketJoinClause, whereClause)
 
-	err := r.db.GetContext(ctx, &totalCount, countQuery, args...)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to count tickets: %w", err)
+	if !cursorMode {
+		err := r.db.GetContext(ctx, &totalCount, countQuery, args...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to count tickets: %w", err)
+		}
 	}
 
 	// Whitelist permitted sort columns to prevent SQL injection (Fix #2)
@@ -646,7 +658,7 @@ func (r *ticketRepository) List(ctx context.Context, filter repositories.TicketF
 	if strings.ToUpper(string(filter.SortOrder)) == "DESC" {
 		sortDir = "DESC"
 	}
-	orderBy := sortCol + " " + sortDir
+	orderBy := sortCol + " " + sortDir + ", t.id " + sortDir
 
 	offset := (filter.Page - 1) * filter.Limit
 	query := fmt.Sprintf(`
@@ -658,11 +670,19 @@ func (r *ticketRepository) List(ctx context.Context, filter repositories.TicketF
 		LIMIT $%d OFFSET $%d`,
 		ticketSelectColumns, ticketJoinClause, whereClause, orderBy, argIndex, argIndex+1)
 
-	args = append(args, filter.Limit, offset)
+	queryLimit := filter.Limit
+	if cursorMode {
+		queryLimit++
+	}
+	args = append(args, queryLimit, offset)
 
-	err = r.db.SelectContext(ctx, &tickets, query, args...)
+	err := r.db.SelectContext(ctx, &tickets, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list tickets: %w", err)
+	}
+	hasMore := cursorMode && len(tickets) > filter.Limit
+	if hasMore {
+		tickets = tickets[:filter.Limit]
 	}
 
 	totalPages := (totalCount + filter.Limit - 1) / filter.Limit
@@ -671,6 +691,7 @@ func (r *ticketRepository) List(ctx context.Context, filter repositories.TicketF
 		Limit:      filter.Limit,
 		Total:      totalCount,
 		TotalPages: totalPages,
+		HasMore:    hasMore,
 	}
 
 	return tickets, pagination, nil

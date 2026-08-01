@@ -44,12 +44,17 @@ func TestTermiiSenderUsesTransactionalDNDChannel(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code":"ok","message":"Successfully Sent","message_id_str":"abc"}`))
 	}))
 	defer server.Close()
+	client := server.Client()
+	transport := client.Transport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec -- test server uses an ephemeral self-signed certificate
+	client.Transport = transport
 
 	sender := &TermiiSender{
 		endpoint: server.URL + "/api/sms/send",
 		apiKey:   "secret",
 		senderID: "uduXPass",
-		client:   server.Client(),
+		client:   client,
 	}
 	if err := sender.Send(context.Background(), "2348031234567", "Your code is 123456"); err != nil {
 		t.Fatalf("Send returned error: %v", err)
@@ -64,12 +69,17 @@ func TestTermiiSenderRejectsProviderFailure(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code":"error","message":"upstream unavailable"}`))
 	}))
 	defer server.Close()
+	client := server.Client()
+	transport := client.Transport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec -- test server uses an ephemeral self-signed certificate
+	client.Transport = transport
 
 	sender := &TermiiSender{
 		endpoint: server.URL,
 		apiKey:   "secret",
 		senderID: "uduXPass",
-		client:   server.Client(),
+		client:   client,
 	}
 	if err := sender.Send(context.Background(), "2348031234567", "Your code is 123456"); err == nil {
 		t.Fatal("expected provider failure")

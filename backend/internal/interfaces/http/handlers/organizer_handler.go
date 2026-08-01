@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -73,6 +74,24 @@ func callerOrganizerUserID(c *gin.Context) (uuid.UUID, bool) {
 	}
 	id, ok := v.(uuid.UUID)
 	return id, ok
+}
+
+func normalizeOptionalString(value *string, rejectBlank bool) error {
+	if value == nil {
+		return nil
+	}
+	*value = strings.TrimSpace(*value)
+	if rejectBlank && *value == "" {
+		return fmt.Errorf("value cannot be blank")
+	}
+	return nil
+}
+
+func validateOrganizerEventMutation(event *entities.Event) error {
+	if event.SaleStart != nil && event.SaleEnd != nil && event.SaleEnd.Before(*event.SaleStart) {
+		return fmt.Errorf("sale_end cannot be before sale_start")
+	}
+	return event.Validate()
 }
 
 // ── Auth ─────────────────────────────────────────────────────────────────────
@@ -425,6 +444,23 @@ func (h *OrganizerHandler) UpdateEvent(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid promo_video_url"})
 		return
 	}
+	if req.Name == nil && req.Description == nil && req.EventDate == nil && req.EventEndDate == nil &&
+		req.DoorsOpen == nil && req.VenueName == nil && req.VenueAddress == nil && req.VenueCity == nil &&
+		req.VenueState == nil && req.VenueCountry == nil && req.VenueCapacity == nil &&
+		req.EventImageURL == nil && req.PromoVideoURL == nil && req.SaleStart == nil && req.SaleEnd == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "at least one event field is required"})
+		return
+	}
+
+	for _, value := range []*string{req.Name, req.VenueName, req.VenueAddress, req.VenueCity, req.VenueCountry} {
+		if err := normalizeOptionalString(value, true); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "required event fields cannot be blank"})
+			return
+		}
+	}
+	for _, value := range []*string{req.Description, req.VenueState} {
+		_ = normalizeOptionalString(value, false)
+	}
 
 	if req.Name != nil {
 		event.Name = *req.Name
@@ -475,6 +511,10 @@ func (h *OrganizerHandler) UpdateEvent(c *gin.Context) {
 
 	if event.EventEndDate != nil && event.EventEndDate.Before(event.EventDate) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "event end date cannot be before the event start date"})
+		return
+	}
+	if err := validateOrganizerEventMutation(event); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
