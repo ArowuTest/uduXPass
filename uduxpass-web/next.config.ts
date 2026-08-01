@@ -26,6 +26,10 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy",            value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy",         value: "camera=(self), microphone=(), geolocation=()" },
           { key: "Strict-Transport-Security",  value: "max-age=31536000; includeSubDomains" },
+          // Google Identity Services uses popup postMessage. This preserves
+          // opener isolation while allowing the authenticated popup to report
+          // its credential back to the application window.
+          { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
         ],
       },
       /* ── Scanner PWA: allow camera via Feature-Policy ─────────── */
