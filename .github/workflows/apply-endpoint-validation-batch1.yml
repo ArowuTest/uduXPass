@@ -75,7 +75,9 @@ jobs:
           text, count = pattern.subn(replacement, text)
           if count != 1:
               raise SystemExit(f"remaining analytics date variant count={count}, expected 1")
-          path.write_text(text)
+          if text.count('\t"strconv"\n') != 1:
+              raise SystemExit("stale strconv import count did not match exactly once")
+          path.write_text(text.replace('\t"strconv"\n', ''))
           PY
 
       - name: Format changed Go files
