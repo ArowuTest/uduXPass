@@ -221,7 +221,6 @@ func (r *eventRepository) buildEventQuery(baseQuery string, filter repositories.
 	if filter.EffectiveEndBefore != nil {
 		query += fmt.Sprintf(" AND COALESCE(e.event_end_date, e.event_date) < $%d", argIndex)
 		args = append(args, *filter.EffectiveEndBefore)
-		argIndex++
 	}
 
 	return query, args
