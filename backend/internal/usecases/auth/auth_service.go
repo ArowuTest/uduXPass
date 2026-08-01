@@ -80,8 +80,8 @@ func (s *AuthService) otpParams(ctx context.Context) (length int, expiry time.Du
 type RegisterRequest struct {
 	Email          string `json:"email" validate:"required,email,max=254"`
 	Password       string `json:"password" validate:"required,min=8,max=128"`
-	FirstName      string `json:"firstName" validate:"required,min=1,max=100"`   // Accept camelCase from frontend
-	LastName       string `json:"lastName" validate:"required,min=1,max=100"`    // Accept camelCase from frontend
+	FirstName      string `json:"firstName" validate:"omitempty,min=1,max=100"`  // Accept camelCase from frontend
+	LastName       string `json:"lastName" validate:"omitempty,min=1,max=100"`   // Accept camelCase from frontend
 	FirstNameSnake string `json:"first_name" validate:"omitempty,min=1,max=100"` // Backwards-compatible alias
 	LastNameSnake  string `json:"last_name" validate:"omitempty,min=1,max=100"`  // Backwards-compatible alias
 	PhoneNumber    string `json:"phone_number" validate:"omitempty,max=32"`      // Optional

@@ -57,7 +57,7 @@ func (s *OrderService) holdDuration(ctx context.Context) time.Duration {
 
 // CreateOrderRequest represents a create order request
 type CreateOrderRequest struct {
-	UserID       uuid.UUID             `json:"-" validate:"required"`
+	UserID       uuid.UUID             `json:"-"`
 	EventID      uuid.UUID             `json:"event_id,omitempty"`                            // Optional: derived from first ticket tier if not provided
 	OrderLines   []CreateOrderLineItem `json:"order_lines,omitempty" validate:"max=100,dive"` // Standard field name
 	Items        []CreateOrderLineItem `json:"items,omitempty" validate:"max=100,dive"`       // Alias for order_lines (frontend compatibility)
@@ -123,6 +123,9 @@ type UpdateOrderRequest struct {
 
 // CreateOrder creates a new order with inventory holds
 func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest) (*CreateOrderResponse, error) {
+	if req == nil || req.UserID == uuid.Nil {
+		return nil, entities.NewValidationError("user_id", "authenticated user is required")
+	}
 	lines, err := normalizeOrderLines(req.GetOrderLines())
 	if err != nil {
 		return nil, err

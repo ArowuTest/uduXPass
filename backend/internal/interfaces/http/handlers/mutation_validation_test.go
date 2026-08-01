@@ -1,6 +1,12 @@
 package handlers
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/uduxpass/backend/internal/usecases/auth"
+	"github.com/uduxpass/backend/internal/usecases/orders"
+)
 
 func TestValidateTrustedHTTPURL(t *testing.T) {
 	if err := ValidateTrustedHTTPURL("https://app.example.com/orders/123", "https://app.example.com"); err != nil {
@@ -34,5 +40,31 @@ func TestValidateProviderReference(t *testing.T) {
 		if err := ValidateProviderReference(value); err == nil {
 			t.Fatalf("expected provider reference rejection for %q", value)
 		}
+	}
+}
+
+func TestCreateOrderBindingAllowsServerOwnedUserID(t *testing.T) {
+	body := `{"order_lines":[{"ticket_tier_id":"11111111-1111-4111-8111-111111111111","quantity":1}]}`
+	var request orders.CreateOrderRequest
+	if err := bindStrictJSON(testJSONContext(body), &request); err != nil {
+		t.Fatalf("client order body rejected before authenticated UserID assignment: %v", err)
+	}
+	if request.UserID != uuid.Nil {
+		t.Fatalf("client body populated server-owned UserID: %s", request.UserID)
+	}
+}
+
+func TestRegistrationSnakeCaseAliasesSurviveStrictBinding(t *testing.T) {
+	body := `{"email":"alias@example.com","password":"StrongPass!234","first_name":"Ada","last_name":"Lovelace"}`
+	var request auth.RegisterRequest
+	if err := bindStrictJSON(testJSONContext(body), &request); err != nil {
+		t.Fatalf("legacy registration aliases rejected by strict binding: %v", err)
+	}
+	if err := request.ValidateAliases(); err != nil {
+		t.Fatalf("valid aliases rejected: %v", err)
+	}
+	request.NormalizeAliases()
+	if request.FirstName != "Ada" || request.LastName != "Lovelace" {
+		t.Fatalf("aliases not normalized: first=%q last=%q", request.FirstName, request.LastName)
 	}
 }

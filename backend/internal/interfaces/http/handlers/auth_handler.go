@@ -37,6 +37,10 @@ func (h *AuthHandler) RegisterEmailUser(c *gin.Context) {
 		return
 	}
 	req.NormalizeAliases()
+	if req.FirstName == "" || req.LastName == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed", "details": "first and last name are required"})
+		return
+	}
 
 	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
 
