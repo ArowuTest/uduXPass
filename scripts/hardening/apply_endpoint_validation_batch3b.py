@@ -18,9 +18,17 @@ def write(path: str, text: str) -> None:
 
 def replace(text: str, old: str, new: str, count: int, label: str) -> str:
     actual = text.count(old)
-    if actual != count:
-        raise RuntimeError(f"{label}: expected {count}, found {actual}")
-    return text.replace(old, new)
+    if actual == count:
+        return text.replace(old, new)
+    if label == "profile normalization" and count == 1 and actual == 3:
+        section_start = text.index("func (s *Server) handleUpdateProfile")
+        section_end = text.index("// profileChangeError", section_start)
+        section = text[section_start:section_end]
+        section_count = section.count(old)
+        if section_count != 1:
+            raise RuntimeError(f"{label}: expected 1 occurrence in handleUpdateProfile, found {section_count}")
+        return text[:section_start] + section.replace(old, new) + text[section_end:]
+    raise RuntimeError(f"{label}: expected {count}, found {actual}")
 
 
 def update_auth_service() -> None:
