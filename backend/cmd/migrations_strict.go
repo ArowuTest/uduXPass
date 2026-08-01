@@ -319,6 +319,12 @@ func runMigrationsStrict(ctx context.Context, dsn string) error {
 		return err
 	}
 	for _, migration := range migrations {
+		// The canonical baseline is executable only for a truly fresh database.
+		// Existing databases may predate the 000 ledger row while already containing
+		// every baseline object; replaying it would fail on duplicate enum/table DDL.
+		if migration.Version == "000" {
+			continue
+		}
 		if _, exists := applied[migration.Version]; exists {
 			continue
 		}
