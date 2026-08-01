@@ -139,22 +139,36 @@ func productionConfigErrors(getenv func(string) string) []string {
 		errors = append(errors, "PAYSTACK_MODE must be test in staging")
 	}
 
-	require("MOMO_API_KEY")
-	require("MOMO_API_USER")
-	require("MOMO_SUBSCRIPTION_KEY")
-	if isProduction && !strings.EqualFold(strings.TrimSpace(getenv("MOMO_ENVIRONMENT")), "production") {
-		errors = append(errors, "MOMO_ENVIRONMENT must be production")
-	}
-	if !isProduction && !strings.EqualFold(strings.TrimSpace(getenv("MOMO_ENVIRONMENT")), "sandbox") {
+	// MoMo is a real, billable vendor integration. Requiring credentials for it
+	// at boot time in staging would force that vendor decision before it's
+	// actually needed — staging can run with MoMo entirely unconfigured (the
+	// provider call simply fails at payment time, not at boot) and pick this
+	// up later; production must have it fully wired.
+	if isProduction {
+		require("MOMO_API_KEY")
+		require("MOMO_API_USER")
+		require("MOMO_SUBSCRIPTION_KEY")
+		if !strings.EqualFold(strings.TrimSpace(getenv("MOMO_ENVIRONMENT")), "production") {
+			errors = append(errors, "MOMO_ENVIRONMENT must be production")
+		}
+		requireHTTPS("MOMO_CALLBACK_URL")
+		momoWebhookSecret := require("MOMO_WEBHOOK_SECRET")
+		if momoWebhookSecret != "" && len(momoWebhookSecret) < 32 {
+			errors = append(errors, "MOMO_WEBHOOK_SECRET must be at least 32 characters")
+		}
+	} else if momoEnv := strings.TrimSpace(getenv("MOMO_ENVIRONMENT")); momoEnv != "" && !strings.EqualFold(momoEnv, "sandbox") {
 		errors = append(errors, "MOMO_ENVIRONMENT must be sandbox in staging")
 	}
-	requireHTTPS("MOMO_CALLBACK_URL")
-	momoWebhookSecret := require("MOMO_WEBHOOK_SECRET")
-	if momoWebhookSecret != "" && len(momoWebhookSecret) < 32 {
-		errors = append(errors, "MOMO_WEBHOOK_SECRET must be at least 32 characters")
-	}
 
-	redisURL := require("REDIS_URL")
+	// Redis backs multi-instance rate limiting and the waiting room, but every
+	// call site (pkg/redisclient, middleware/common.go, usecases/waitingroom)
+	// is written to accept a nil client and fall back to DB-level guards or
+	// single-instance in-memory state. Production must have it; staging can
+	// defer provisioning it.
+	redisURL := strings.TrimSpace(getenv("REDIS_URL"))
+	if isProduction && redisURL == "" {
+		errors = append(errors, "REDIS_URL must be configured")
+	}
 	if redisURL != "" {
 		parsed, err := url.Parse(redisURL)
 		if err != nil || (parsed.Scheme != "redis" && parsed.Scheme != "rediss") || parsed.Host == "" {
@@ -176,6 +190,10 @@ func productionConfigErrors(getenv func(string) string) []string {
 		}
 	}
 
+	// GCS is a real GCP resource that has to be provisioned before it can be
+	// used. Production must be on durable storage; staging may run on the
+	// container's local disk until that resource exists, same reasoning as
+	// MoMo/Redis above.
 	storageProvider := strings.ToLower(strings.TrimSpace(require("STORAGE_PROVIDER")))
 	switch storageProvider {
 	case "gcs":
@@ -184,14 +202,27 @@ func productionConfigErrors(getenv func(string) string) []string {
 			errors = append(errors, "GCS_CREDENTIALS_JSON or GCS_CREDENTIALS_FILE must be configured")
 		}
 	case "", "local":
-		errors = append(errors, "STORAGE_PROVIDER=local is not permitted in production")
+		if isProduction {
+			errors = append(errors, "STORAGE_PROVIDER=local is not permitted in production")
+		}
 	default:
-		errors = append(errors, "STORAGE_PROVIDER must be gcs in production until another durable adapter is implemented")
+		if isProduction {
+			errors = append(errors, "STORAGE_PROVIDER must be gcs in production until another durable adapter is implemented")
+		}
 	}
 
+	// The "log" SMS provider (internal/infrastructure/sms/log.go) writes OTP
+	// codes to the process log stream instead of an external carrier — useful
+	// for staging before a real vendor is picked, but it prints plaintext
+	// codes and self-refuses to construct when ENV=production; enforce the
+	// same rule here so the failure surfaces as a clean boot-time message
+	// instead of a runtime construction error.
 	smsProvider := strings.ToLower(strings.TrimSpace(require("SMS_PROVIDER")))
 	if smsProvider == "none" || smsProvider == "disabled" {
-		errors = append(errors, "SMS_PROVIDER must select a configured provider in production")
+		errors = append(errors, "SMS_PROVIDER must select a configured provider in production or staging")
+	}
+	if isProduction && smsProvider == "log" {
+		errors = append(errors, "SMS_PROVIDER=log is not permitted in production")
 	}
 	// Provider-specific validation belongs to the registered adapter factory. This
 	// keeps the generic production guard open to future adapters without coupling

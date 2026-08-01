@@ -98,8 +98,10 @@ services:
       - key: PAYSTACK_MODE
         value: test
 
-      # MTN MoMo sandbox settings. Credentials are optional until that path is
-      # under integration test; the provider fails the payment request, not boot.
+      # MTN MoMo: vendor decision + credentials deferred to go-live, same as
+      # SMS/GCS above. cmd/production_guard.go only requires these when
+      # ENV=production; staging boots fine unconfigured — a MoMo payment
+      # attempt just fails at the provider call, not at boot.
       - key: MOMO_API_KEY
         sync: false
       - key: MOMO_API_USER
@@ -113,19 +115,26 @@ services:
       - key: MOMO_WEBHOOK_SECRET
         sync: false
 
-      # SMS delivery: cmd/production_guard.go rejects "disabled"/"none" outright in
-      # staging/production, so a real provider must be selected here. Email stays
-      # disabled (EMAIL_DELIVERY_DISABLED=true), which is the guard's supported
-      # opt-out — it skips the SMTP_* requirement entirely when this is true.
+      # SMS delivery: real vendor selection is deferred to go-live. "log" (see
+      # internal/infrastructure/sms/log.go) writes OTP codes to this service's
+      # Render log stream instead of an external carrier — readable from the
+      # dashboard's Logs tab, self-refuses to construct when ENV=production so
+      # it can never leak into a live deploy. Switch to a real provider (e.g.
+      # termii) with its own credentials before going live. Email stays
+      # disabled (EMAIL_DELIVERY_DISABLED=true), which cmd/production_guard.go
+      # treats as a supported opt-out from the SMTP_* requirement.
       - key: SMS_PROVIDER
-        sync: false
+        value: log
       - key: EMAIL_DELIVERY_DISABLED
         value: "true"
 
-      # Durable object storage. cmd/production_guard.go rejects local/unset storage
-      # outright in staging/production — gcs is the only implemented durable adapter.
+      # Durable object storage: GCS bucket provisioning is deferred to go-live.
+      # cmd/production_guard.go allows STORAGE_PROVIDER=local in staging only —
+      # it rejects it outright in production, where gcs is the only implemented
+      # durable adapter. Set STORAGE_PROVIDER=gcs and fill GCS_BUCKET/
+      # GCS_CREDENTIALS_JSON below when the bucket exists.
       - key: STORAGE_PROVIDER
-        value: gcs
+        value: local
       - key: GCS_BUCKET
         sync: false
       - key: GCS_CREDENTIALS_JSON
@@ -133,7 +142,12 @@ services:
       - key: UPLOAD_DIR
         value: ./uploads
 
-      # Distributed locks, waiting room and rate limiting.
+      # Distributed locks, waiting room and rate limiting. Every call site
+      # (pkg/redisclient, middleware rate limiter, waiting-room service)
+      # accepts a nil client and falls back to DB-level guards or in-memory
+      # state, so cmd/production_guard.go only requires this in production.
+      # No "uduxpass-redis" Render service currently exists in this account —
+      # this fromService reference is aspirational until one is provisioned.
       - key: REDIS_URL
         fromService:
           name: uduxpass-redis
