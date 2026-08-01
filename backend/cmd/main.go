@@ -59,11 +59,6 @@ func main() {
 		log.Fatalf("Failed to initialize database: %v", err)
 	}
 	defer func() { _ = dbManager.Close() }()
-	if environment == "production" || environment == "staging" {
-		if err := verifyRuntimeDatabaseRole(context.Background(), dbManager.GetDB().DB); err != nil {
-			log.Fatalf("unsafe runtime database role: %v", err)
-		}
-	}
 
 	// ── Run migrations + schema repair BEFORE serving traffic ────────────
 	// Fix #12: migrations run synchronously so the schema is fully up-to-date
@@ -75,7 +70,7 @@ func main() {
 	defer migrCancel()
 	if migrErr := runMigrationsCtx(migrCtx, dsn); migrErr != nil {
 		// Consistent with isProductionLike() (cmd/migrations_strict.go) and the
-		// runtime-database-role check above: staging is a real, persistent,
+		// runtime-database-role check below: staging is a real, persistent,
 		// safety-critical deployment tier and must never boot on a schema that
 		// failed to migrate, same as production. Only local/dev/test environments
 		// may continue past a migration failure.
@@ -83,6 +78,21 @@ func main() {
 			log.Fatalf("FATAL: migrations failed in %s: %v", environment, migrErr)
 		}
 		log.Printf("WARNING: migrations failed: %v", migrErr)
+	}
+
+	// The runtime-role privilege check runs AFTER migrations, not before.
+	// Migration 057 (database_least_privilege) is what actually strips
+	// CREATEROLE/CREATEDB/etc from the runtime role — checking beforehand
+	// creates a chicken-and-egg deadlock on any database whose role still
+	// carries Render's default provisioning privileges: the app refuses to
+	// boot before migrations run, but migration 057 (the fix) never gets a
+	// chance to run because boot already failed. Checking afterward lets 057
+	// self-heal a freshly-provisioned or previously-broken database, while
+	// still failing closed if the role is somehow still privileged after it.
+	if environment == "production" || environment == "staging" {
+		if err := verifyRuntimeDatabaseRole(context.Background(), dbManager.GetDB().DB); err != nil {
+			log.Fatalf("unsafe runtime database role: %v", err)
+		}
 	}
 	// One-shot maintenance: wipe demo/test data for go-live, then exit.
 	if isTrue(os.Getenv("WIPE_DEMO_DATA")) {
