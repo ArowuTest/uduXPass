@@ -51,7 +51,38 @@ func NewStore(db *sql.DB, ttl time.Duration) *Store {
 	if !relation.Valid || relation.String == "" {
 		panic("refresh session schema is unavailable: relation public.refresh_sessions does not exist")
 	}
+	if err := verifyRefreshSessionInsert(ctx, db); err != nil {
+		panic(fmt.Sprintf("refresh session schema is not writable by the runtime role: %v", err))
+	}
 	return store
+}
+
+// verifyRefreshSessionInsert exercises the exact login persistence boundary in a
+// transaction that is always rolled back. Merely checking to_regclass is not
+// sufficient: a legacy table can exist with missing columns, incompatible types,
+// row-security rules or inadequate runtime privileges and still make every valid
+// login fail with HTTP 500.
+func verifyRefreshSessionInsert(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin canary transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rawToken := "startup-canary-" + uuid.NewString()
+	_, err = tx.ExecContext(ctx, `
+        INSERT INTO refresh_sessions
+            (id, family_id, principal_type, principal_id, token_hash, expires_at, ip_address, user_agent)
+        VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,'')::inet,NULLIF($8,''))`,
+		uuid.New(), uuid.New(), PrincipalUser, uuid.New(), TokenHash(rawToken), time.Now().UTC().Add(time.Minute), "127.0.0.1", "uduxpass-startup-canary",
+	)
+	if err != nil {
+		return fmt.Errorf("insert canary refresh session: %w", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		return fmt.Errorf("rollback canary refresh session: %w", err)
+	}
+	return nil
 }
 
 func validPrincipalType(value string) bool {
