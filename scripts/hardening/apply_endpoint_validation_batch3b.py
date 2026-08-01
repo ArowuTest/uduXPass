@@ -127,9 +127,9 @@ def update_auth_handler() -> None:
 \t// Validate request
 \tif err := validateStruct(&req); err != nil {''',
         1,
-        "login email normalization",
+        "registration email normalization",
     )
-    text = replace(text, 'Phone string `json:"phone" validate:"required"`', 'Phone string `json:"phone" validate:"required,max=32"`', 1, "phone initiate limit")
+    text = replace(text, 'Phone string `json:"phone" validate:"required"`', 'Phone string `json:"phone" validate:"required,max=32"`', 2, "phone auth limits")
     text = replace(
         text,
         '''\tif err := validateStruct(&req); err != nil {
@@ -149,7 +149,7 @@ def update_auth_handler() -> None:
         "phone normalization",
     )
     old_phone_verify = '''\tvar req struct {
-\t\tPhone string `json:"phone" validate:"required"`
+\t\tPhone string `json:"phone" validate:"required,max=32"`
 \t\tOTP   string `json:"otp"`
 \t\tCode  string `json:"code"`
 \t}
@@ -326,7 +326,7 @@ def update_order_service() -> None:
 '''
     new = '''type CreateOrderRequest struct {
 \tUserID       uuid.UUID             `json:"-" validate:"required"`
-\tEventID      uuid.UUID             `json:"event_id,omitempty"`                         // Optional: derived from first ticket tier if not provided
+\tEventID      uuid.UUID             `json:"event_id,omitempty"`                            // Optional: derived from first ticket tier if not provided
 \tOrderLines   []CreateOrderLineItem `json:"order_lines,omitempty" validate:"max=100,dive"` // Standard field name
 \tItems        []CreateOrderLineItem `json:"items,omitempty" validate:"max=100,dive"`       // Alias for order_lines (frontend compatibility)
 \tCustomerInfo *CustomerInfo         `json:"customer_info,omitempty" validate:"omitempty"`
@@ -539,7 +539,6 @@ def update_server() -> None:
         1,
         "buyer password limits",
     )
-    # Validate queue path UUIDs before passing strings into Redis or token claims.
     for function in ("handleQueueJoin", "handleQueueStatus"):
         old = f'''func (s *Server) {function}(c *gin.Context) {{
 \tuid, ok := s.getUserID(c)
@@ -555,7 +554,6 @@ def update_server() -> None:
 '''
         text = replace(text, old, new, 1, f"{function} UUID validation")
     text = replace(text, 'c.Param("eventId"), uid.String()', 'eventID.String(), uid.String()', 2, "queue canonical event ID")
-    # Payment callback is restricted to the configured frontend origin.
     old_callback = '''\t// Set callback URL to frontend order confirmation page if not provided
 \tif req.CallbackURL == "" {
 \t\tfrontendURL := getEnv("FRONTEND_URL", "http://localhost:3000")
