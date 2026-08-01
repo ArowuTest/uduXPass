@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/uduxpass/backend/internal/usecases/admin"
 	"github.com/uduxpass/backend/internal/usecases/auth"
 	"github.com/uduxpass/backend/internal/usecases/orders"
 )
@@ -80,5 +81,26 @@ func TestCreateOrderRejectsConflictingAliases(t *testing.T) {
 	}
 	if err := request.Validate(); err == nil {
 		t.Fatal("expected conflicting order_lines/items aliases to be rejected")
+	}
+}
+
+func TestAdminTrustedIDsAreNotClientBound(t *testing.T) {
+	var password admin.ChangePasswordRequest
+	if err := bindStrictJSON(testJSONContext(`{"current_password":"CurrentPass!1","new_password":"NewPass!234"}`), &password); err != nil {
+		t.Fatalf("admin password body rejected before trusted AdminID assignment: %v", err)
+	}
+	if password.AdminID != uuid.Nil {
+		t.Fatalf("client populated server-owned password AdminID: %s", password.AdminID)
+	}
+	if err := bindStrictJSON(testJSONContext(`{"admin_id":"11111111-1111-4111-8111-111111111111","current_password":"CurrentPass!1","new_password":"NewPass!234"}`), &password); err == nil {
+		t.Fatal("expected spoofed admin_id field to be rejected")
+	}
+
+	var update admin.UpdateAdminRequest
+	if err := bindStrictJSON(testJSONContext(`{"first_name":"Updated"}`), &update); err != nil {
+		t.Fatalf("admin update body rejected before trusted path AdminID assignment: %v", err)
+	}
+	if update.AdminID != uuid.Nil {
+		t.Fatalf("client populated server-owned update AdminID: %s", update.AdminID)
 	}
 }

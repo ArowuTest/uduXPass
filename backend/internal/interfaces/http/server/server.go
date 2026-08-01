@@ -2405,9 +2405,9 @@ func (s *Server) handleAdminChangePassword(c *gin.Context) {
 		return
 	}
 	var body struct {
-		CurrentPassword string `json:"current_password" binding:"required"`
-		NewPassword     string `json:"new_password" binding:"required"`
-		ConfirmPassword string `json:"confirm_password"`
+		CurrentPassword string `json:"current_password" binding:"required,max=128"`
+		NewPassword     string `json:"new_password" binding:"required,min=8,max=128"`
+		ConfirmPassword string `json:"confirm_password" binding:"omitempty,min=8,max=128,eqfield=NewPassword"`
 	}
 	if err := handlers.BindStrictJSON(c, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "current_password and new_password are required"})
@@ -2594,11 +2594,15 @@ func (s *Server) handleAdminTOTPVerifyEnroll(c *gin.Context) {
 		return
 	}
 	var body struct {
-		TOTPCode string `json:"totp_code"`
-		Code     string `json:"code"`
+		TOTPCode string `json:"totp_code" binding:"omitempty,len=6,numeric"`
+		Code     string `json:"code" binding:"omitempty,len=6,numeric"`
 	}
 	if err := handlers.BindStrictJSON(c, &body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "totp_code is required"})
+		return
+	}
+	if body.TOTPCode != "" && body.Code != "" && body.TOTPCode != body.Code {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "conflicting TOTP code aliases"})
 		return
 	}
 	if body.TOTPCode == "" {
@@ -2627,8 +2631,8 @@ func (s *Server) handleAdminTOTPDisable(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Password string `json:"password"`
-		TOTPCode string `json:"totp_code"`
+		Password string `json:"password" binding:"required,max=128"`
+		TOTPCode string `json:"totp_code" binding:"required,len=6,numeric"`
 	}
 	if err := handlers.BindStrictJSON(c, &body); err != nil || body.Password == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "password and totp_code are required"})

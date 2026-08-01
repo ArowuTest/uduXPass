@@ -106,7 +106,7 @@ type CreateAdminResponse struct {
 
 // ChangePasswordRequest represents a change password request
 type ChangePasswordRequest struct {
-	AdminID         uuid.UUID `json:"admin_id" validate:"required"`
+	AdminID         uuid.UUID `json:"-"`
 	CurrentPassword string    `json:"current_password" validate:"required,max=128"`
 	NewPassword     string    `json:"new_password" validate:"required,min=8,max=128"`
 }
@@ -286,6 +286,9 @@ func (s *AdminAuthService) CreateAdmin(ctx context.Context, req *CreateAdminRequ
 
 // ChangePassword changes an admin's password
 func (s *AdminAuthService) ChangePassword(ctx context.Context, req *ChangePasswordRequest) error {
+	if req == nil || req.AdminID == uuid.Nil {
+		return entities.NewValidationError("admin_id", "authenticated admin is required")
+	}
 	// Get admin
 	admin, err := s.adminRepo.GetByID(ctx, req.AdminID)
 	if err != nil {
@@ -478,12 +481,12 @@ func (s *AdminAuthService) ActivateAdmin(ctx context.Context, adminID uuid.UUID)
 
 // UpdateAdminRequest represents an update admin request
 type UpdateAdminRequest struct {
-	AdminID     uuid.UUID                  `json:"admin_id" validate:"required"`
-	FirstName   *string                    `json:"first_name,omitempty"`
-	LastName    *string                    `json:"last_name,omitempty"`
-	Email       *string                    `json:"email,omitempty"`
-	Role        *entities.AdminRole        `json:"role,omitempty"`
-	Permissions []entities.AdminPermission `json:"permissions,omitempty"`
+	AdminID     uuid.UUID                  `json:"-"`
+	FirstName   *string                    `json:"first_name,omitempty" validate:"omitempty,min=1,max=100"`
+	LastName    *string                    `json:"last_name,omitempty" validate:"omitempty,min=1,max=100"`
+	Email       *string                    `json:"email,omitempty" validate:"omitempty,email,max=254"`
+	Role        *entities.AdminRole        `json:"role,omitempty" validate:"omitempty,oneof=super_admin admin event_manager support analyst"`
+	Permissions []entities.AdminPermission `json:"permissions,omitempty" validate:"max=64,dive,required"`
 	IsActive    *bool                      `json:"is_active,omitempty"`
 }
 
@@ -535,6 +538,9 @@ func (s *AdminAuthService) GetAdmin(ctx context.Context, adminID uuid.UUID) (*en
 
 // UpdateAdmin updates an admin user
 func (s *AdminAuthService) UpdateAdmin(ctx context.Context, req *UpdateAdminRequest) (*UpdateAdminResponse, error) {
+	if req == nil || req.AdminID == uuid.Nil {
+		return nil, entities.NewValidationError("admin_id", "target admin is required")
+	}
 	// Get existing admin
 	admin, err := s.adminRepo.GetByID(ctx, req.AdminID)
 	if err != nil {
@@ -687,7 +693,7 @@ func (s *AdminAuthService) GetAdminStats(ctx context.Context) (*AdminStatsRespon
 
 // TOTPEnrollRequest starts the TOTP enrollment flow for an admin.
 type TOTPEnrollRequest struct {
-	AdminID uuid.UUID `json:"admin_id" validate:"required"`
+	AdminID uuid.UUID `json:"-"`
 }
 
 // TOTPEnrollResponse contains the QR code URL and secret for the authenticator app.
@@ -701,13 +707,16 @@ type TOTPEnrollResponse struct {
 
 // TOTPVerifyEnrollRequest confirms enrollment by verifying the first TOTP code.
 type TOTPVerifyEnrollRequest struct {
-	AdminID  uuid.UUID `json:"admin_id" validate:"required"`
-	TOTPCode string    `json:"totp_code" validate:"required,len=6"`
+	AdminID  uuid.UUID `json:"-"`
+	TOTPCode string    `json:"totp_code" validate:"required,len=6,numeric"`
 }
 
 // EnrollTOTP generates a new TOTP secret for an admin and saves it to the DB.
 // The admin must then call VerifyTOTPEnrollment with a valid code to activate 2FA.
 func (s *AdminAuthService) EnrollTOTP(ctx context.Context, req *TOTPEnrollRequest) (*TOTPEnrollResponse, error) {
+	if req == nil || req.AdminID == uuid.Nil {
+		return nil, entities.NewValidationError("admin_id", "authenticated admin is required")
+	}
 	admin, err := s.adminRepo.GetByID(ctx, req.AdminID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get admin: %w", err)
@@ -741,6 +750,9 @@ func (s *AdminAuthService) EnrollTOTP(ctx context.Context, req *TOTPEnrollReques
 // VerifyTOTPEnrollment confirms a TOTP enrollment by verifying the first code.
 // Only after this call is two_factor_enabled set to true.
 func (s *AdminAuthService) VerifyTOTPEnrollment(ctx context.Context, req *TOTPVerifyEnrollRequest) error {
+	if req == nil || req.AdminID == uuid.Nil {
+		return entities.NewValidationError("admin_id", "authenticated admin is required")
+	}
 	admin, err := s.adminRepo.GetByID(ctx, req.AdminID)
 	if err != nil {
 		return fmt.Errorf("failed to get admin: %w", err)
