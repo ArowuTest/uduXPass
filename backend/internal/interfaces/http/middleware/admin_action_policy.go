@@ -130,7 +130,8 @@ var adminActionPermissions = map[string][]entities.AdminPermission{
 	},
 
 	// Admin and organizer account administration.
-	http.MethodGet + " /v1/admin/admin-users": {entities.PermissionAdminManagement},
+	http.MethodGet + " /v1/admin/admin-users":  {entities.PermissionAdminManagement},
+	http.MethodPost + " /v1/admin/admin-users": {entities.PermissionAdminManagement},
 	http.MethodGet + " /v1/admin/organizers": {
 		entities.PermissionOrganizerCreate,
 		entities.PermissionOrganizerEdit,

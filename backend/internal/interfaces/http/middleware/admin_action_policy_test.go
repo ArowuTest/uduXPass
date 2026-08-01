@@ -98,6 +98,7 @@ func TestAdminActionPolicyCoversSensitiveRoutes(t *testing.T) {
 		{http.MethodDelete, "/v1/admin/scanner-users/:id"},
 		{http.MethodPost, "/v1/admin/scanner-users/:id/reset-password"},
 		{http.MethodDelete, "/v1/admin/scanner-users/:id/events/:eventId"},
+		{http.MethodPost, "/v1/admin/admin-users"},
 		{http.MethodPatch, "/v1/admin/organizers/:id/status"},
 		{http.MethodPost, "/v1/admin/organizers/:id/reset-password"},
 		{http.MethodPut, "/v1/admin/settings"},

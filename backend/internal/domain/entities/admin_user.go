@@ -139,23 +139,24 @@ func IsValidAdminPermission(permission AdminPermission) bool {
 
 // AdminUser represents an administrative user with role-based permissions
 type AdminUser struct {
-	ID                 uuid.UUID            `json:"id" db:"id"`
-	Email              string               `json:"email" db:"email"`
-	PasswordHash       string               `json:"-" db:"password_hash"`
-	FirstName          string               `json:"first_name" db:"first_name"`
-	LastName           string               `json:"last_name" db:"last_name"`
-	Role               AdminRole            `json:"role" db:"role"`
-	Permissions        AdminPermissionArray `json:"permissions" db:"permissions"`
-	IsActive           bool                 `json:"is_active" db:"is_active"`
-	LastLogin          *time.Time           `json:"last_login,omitempty" db:"last_login"`
-	LoginAttempts      int                  `json:"login_attempts" db:"login_attempts"`
-	LockedUntil        *time.Time           `json:"locked_until,omitempty" db:"locked_until"`
-	MustChangePassword bool                 `json:"must_change_password" db:"must_change_password"`
-	TwoFactorEnabled   bool                 `json:"two_factor_enabled" db:"two_factor_enabled"`
-	TwoFactorSecret    *string              `json:"-" db:"two_factor_secret"`
-	CreatedBy          *uuid.UUID           `json:"created_by,omitempty" db:"created_by"`
-	CreatedAt          time.Time            `json:"created_at" db:"created_at"`
-	UpdatedAt          time.Time            `json:"updated_at" db:"updated_at"`
+	ID                  uuid.UUID            `json:"id" db:"id"`
+	Email               string               `json:"email" db:"email"`
+	PasswordHash        string               `json:"-" db:"password_hash"`
+	FirstName           string               `json:"first_name" db:"first_name"`
+	LastName            string               `json:"last_name" db:"last_name"`
+	Role                AdminRole            `json:"role" db:"role"`
+	Permissions         AdminPermissionArray `json:"permissions" db:"permissions"`
+	PermissionsExplicit bool                 `json:"-" db:"permissions_explicit"`
+	IsActive            bool                 `json:"is_active" db:"is_active"`
+	LastLogin           *time.Time           `json:"last_login,omitempty" db:"last_login"`
+	LoginAttempts       int                  `json:"login_attempts" db:"login_attempts"`
+	LockedUntil         *time.Time           `json:"locked_until,omitempty" db:"locked_until"`
+	MustChangePassword  bool                 `json:"must_change_password" db:"must_change_password"`
+	TwoFactorEnabled    bool                 `json:"two_factor_enabled" db:"two_factor_enabled"`
+	TwoFactorSecret     *string              `json:"-" db:"two_factor_secret"`
+	CreatedBy           *uuid.UUID           `json:"created_by,omitempty" db:"created_by"`
+	CreatedAt           time.Time            `json:"created_at" db:"created_at"`
+	UpdatedAt           time.Time            `json:"updated_at" db:"updated_at"`
 }
 
 // Error definitions
@@ -168,19 +169,20 @@ var (
 func NewAdminUser(email, firstName, lastName string, role AdminRole, createdBy *uuid.UUID) *AdminUser {
 	now := time.Now()
 	admin := &AdminUser{
-		ID:                 uuid.New(),
-		Email:              email,
-		FirstName:          firstName,
-		LastName:           lastName,
-		Role:               role,
-		Permissions:        GetRolePermissions(role),
-		IsActive:           true,
-		LoginAttempts:      0,
-		MustChangePassword: true,
-		TwoFactorEnabled:   false,
-		CreatedBy:          createdBy,
-		CreatedAt:          now,
-		UpdatedAt:          now,
+		ID:                  uuid.New(),
+		Email:               email,
+		FirstName:           firstName,
+		LastName:            lastName,
+		Role:                role,
+		Permissions:         GetRolePermissions(role),
+		PermissionsExplicit: true,
+		IsActive:            true,
+		LoginAttempts:       0,
+		MustChangePassword:  true,
+		TwoFactorEnabled:    false,
+		CreatedBy:           createdBy,
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}
 	return admin
 }

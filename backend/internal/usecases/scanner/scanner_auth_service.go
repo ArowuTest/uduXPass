@@ -211,6 +211,30 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 		s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, result, notes, occurredAt, isOffline, clientValidationID)
 	}
 
+	// A scanner may only validate tickets for the event its own active session
+	// was started against (StartSession already checked GetAssignedEvents for
+	// that event). Callers pass sessionID/eventID from client-supplied request
+	// data, so without this check a scanner assigned to Event A could redeem or
+	// invalidate tickets for any other Event B simply by naming it in the
+	// request body. Re-deriving the session server-side (rather than trusting
+	// the caller's sessionID/eventID directly) closes that gap for every caller
+	// of this method, present and future.
+	activeSession, sessErr := s.repoManager.ScannerUsers().GetActiveSession(ctx, scannerID)
+	if sessErr != nil || activeSession == nil || activeSession.ID != sessionID {
+		response.Success = true
+		response.Valid = false
+		response.Message = "No active scanning session for this scanner"
+		recInvalid("no_active_session")
+		return response, nil
+	}
+	if activeSession.EventID != eventID {
+		response.Success = true
+		response.Valid = false
+		response.Message = "Scanner is not authorized to validate tickets for this event"
+		recInvalid("event_not_assigned")
+		return response, nil
+	}
+
 	claims, err := s.verifyTicketJWT(ticketCode)
 	if err != nil {
 		serialPattern := regexp.MustCompile(`(?i)^(?:TIX|UDUX)-[A-Z0-9]{6}-[A-Z0-9]{6}$`)

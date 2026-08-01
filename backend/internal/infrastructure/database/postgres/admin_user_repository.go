@@ -40,15 +40,15 @@ func (r *adminUserRepository) Create(ctx context.Context, admin *entities.AdminU
 	query := `
 		INSERT INTO admin_users (
 			id, email, password_hash, first_name, last_name, role, permissions,
-			is_active, two_factor_enabled, failed_login_attempts, login_attempts,
-			created_at, updated_at
+			permissions_explicit, is_active, two_factor_enabled, failed_login_attempts,
+			login_attempts, created_at, updated_at
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
 		)`
 
 	_, err := r.db.ExecContext(ctx, query,
 		admin.ID, admin.Email, admin.PasswordHash, admin.FirstName, admin.LastName,
-		admin.Role, admin.Permissions, admin.IsActive, admin.TwoFactorEnabled,
+		admin.Role, admin.Permissions, true, admin.IsActive, admin.TwoFactorEnabled,
 		admin.LoginAttempts, admin.CreatedAt, admin.UpdatedAt,
 	)
 
@@ -71,7 +71,7 @@ func (r *adminUserRepository) Create(ctx context.Context, admin *entities.AdminU
 func (r *adminUserRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.AdminUser, error) {
 	query := `
 		SELECT id, email, password_hash, first_name, last_name, role, permissions,
-			   is_active, two_factor_enabled, two_factor_secret,
+			   permissions_explicit, is_active, two_factor_enabled, two_factor_secret,
 			   login_attempts, locked_until, last_login, created_at, updated_at
 		FROM admin_users
 		WHERE id = $1`
@@ -93,7 +93,7 @@ func (r *adminUserRepository) GetByID(ctx context.Context, id uuid.UUID) (*entit
 func (r *adminUserRepository) GetByEmail(ctx context.Context, email string) (*entities.AdminUser, error) {
 	query := `
 		SELECT id, email, password_hash, first_name, last_name, role, permissions,
-			   is_active, two_factor_enabled, two_factor_secret,
+			   permissions_explicit, is_active, two_factor_enabled, two_factor_secret,
 			   login_attempts, locked_until, last_login, created_at, updated_at
 		FROM admin_users
 		WHERE email = $1`
@@ -426,9 +426,10 @@ func (r *adminUserRepository) UpdateRole(ctx context.Context, id uuid.UUID, role
 		return fmt.Errorf("authorize privileged role update: %w", err)
 	}
 	query := `
-		UPDATE admin_users 
-		SET role = $2, 
+		UPDATE admin_users
+		SET role = $2,
 			permissions = $3,
+			permissions_explicit = true,
 			updated_at = NOW()
 		WHERE id = $1`
 
@@ -456,8 +457,9 @@ func (r *adminUserRepository) UpdatePermissions(ctx context.Context, id uuid.UUI
 		return fmt.Errorf("authorize privileged permission update: %w", err)
 	}
 	query := `
-		UPDATE admin_users 
+		UPDATE admin_users
 		SET permissions = $2,
+			permissions_explicit = true,
 			updated_at = NOW()
 		WHERE id = $1`
 

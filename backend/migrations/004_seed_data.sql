@@ -5,11 +5,16 @@
 -- ORGANIZERS
 -- ============================================================================
 
-INSERT INTO organizers (id, name, email, phone, website, description, logo_url, is_verified, is_active, created_at, updated_at)
+-- 2026-08-01: organizers.slug has been NOT NULL since 000_baseline.sql, but this
+-- INSERT never listed it — meaning this migration could never have succeeded
+-- against the current schema (any fresh dev/test/CI database, or a production
+-- database that ever attempted a real run, hits the same not-null violation).
+-- Added slug (unique, kebab-case, matching the pattern used by tours/events below).
+INSERT INTO organizers (id, name, slug, email, phone, website, description, logo_url, is_verified, is_active, created_at, updated_at)
 VALUES
-    ('a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d'::uuid, 'Afro Nation Entertainment', 'contact@afronation.com', '+234-803-123-4567', 'https://afronation.com', 'Leading African music festival organizer bringing world-class entertainment experiences', 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=200', true, true, NOW(), NOW()),
-    ('b2c3d4e5-f6a7-5b6c-9d0e-1f2a3b4c5d6e'::uuid, 'Lagos Live Events', 'info@lagoslive.ng', '+234-805-234-5678', 'https://lagoslive.ng', 'Premier event production company specializing in concerts and festivals in Lagos', 'https://images.unsplash.com/photo-1514320291840-2e0a9bf2a9ae?w=200', true, true, NOW(), NOW()),
-    ('c3d4e5f6-a7b8-6c7d-0e1f-2a3b4c5d6e7f'::uuid, 'Naija Vibes Productions', 'hello@naijavibes.com', '+234-807-345-6789', 'https://naijavibes.com', 'Innovative event organizers creating unforgettable music experiences across Nigeria', 'https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?w=200', true, true, NOW(), NOW())
+    ('a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d'::uuid, 'Afro Nation Entertainment', 'afro-nation-entertainment', 'contact@afronation.com', '+234-803-123-4567', 'https://afronation.com', 'Leading African music festival organizer bringing world-class entertainment experiences', 'https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?w=200', true, true, NOW(), NOW()),
+    ('b2c3d4e5-f6a7-5b6c-9d0e-1f2a3b4c5d6e'::uuid, 'Lagos Live Events', 'lagos-live-events', 'info@lagoslive.ng', '+234-805-234-5678', 'https://lagoslive.ng', 'Premier event production company specializing in concerts and festivals in Lagos', 'https://images.unsplash.com/photo-1514320291840-2e0a9bf2a9ae?w=200', true, true, NOW(), NOW()),
+    ('c3d4e5f6-a7b8-6c7d-0e1f-2a3b4c5d6e7f'::uuid, 'Naija Vibes Productions', 'naija-vibes-productions', 'hello@naijavibes.com', '+234-807-345-6789', 'https://naijavibes.com', 'Innovative event organizers creating unforgettable music experiences across Nigeria', 'https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?w=200', true, true, NOW(), NOW())
 ON CONFLICT (id) DO NOTHING;
 
 -- ============================================================================

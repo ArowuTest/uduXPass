@@ -379,9 +379,14 @@ func (s *Server) setupMiddleware() {
 	// Security response headers (ISSUE-011 fix: was defined but never applied)
 	s.router.Use(middleware.SecurityHeaders())
 
-	// Revoke refresh sessions before credential/account mutations. Failure is
-	// fail-closed so old sessions cannot survive a sensitive change.
-	s.router.Use(s.SessionRevocationBeforeAccountChange())
+	// NOTE: SessionRevocationBeforeAccountChange is deliberately NOT registered
+	// here as a global router.Use(). It depends on user_id/admin_id/organizer_user_id
+	// already being set in the gin.Context, which only happens once the relevant
+	// group's auth middleware has run. Gin executes engine-level middleware (this
+	// setupMiddleware call) before any group-level middleware added later in
+	// setupRoutes, so a global registration here would always run before auth and
+	// silently never find a principal to revoke. It is instead attached per-group,
+	// immediately after each group's auth middleware, in setupRoutes.
 
 	// CORS middleware — ISSUE-012 fix: wildcard only in development, never production
 	s.router.Use(func(c *gin.Context) {
@@ -558,6 +563,7 @@ func (s *Server) setupRoutes() {
 		// Protected user routes
 		user := v1.Group("/user")
 		user.Use(s.authMiddleware())
+		user.Use(s.SessionRevocationBeforeAccountChange())
 		{
 			user.GET("/profile", s.handleGetProfile)
 			user.PUT("/profile", s.handleUpdateProfile)
@@ -659,6 +665,7 @@ func (s *Server) setupRoutes() {
 
 			organizerProtected := organizer.Group("")
 			organizerProtected.Use(s.organizerAuthMiddleware.RequireAuth())
+			organizerProtected.Use(s.SessionRevocationBeforeAccountChange())
 			{
 				// Password change is allowed even before the forced first-login reset
 				// completes — it's how that reset happens.
@@ -701,6 +708,7 @@ func (s *Server) setupRoutes() {
 			// Admin auth protected routes (token required)
 			adminAuthProtected := admin.Group("/auth")
 			adminAuthProtected.Use(s.adminAuthMiddleware())
+			adminAuthProtected.Use(s.SessionRevocationBeforeAccountChange())
 			{
 				adminAuthProtected.GET("/me", s.adminHandler.GetProfile)
 				adminAuthProtected.POST("/logout", middleware.BrowserCSRFCookieGuard(s.config.CORSAllowedOrigins, s.config.Environment, "admin_refresh_token", handlers.AdminCSRFCookieName()), s.handleAdminPortalLogout)
@@ -719,6 +727,7 @@ func (s *Server) setupRoutes() {
 			// Sub-groups add RBAC permission checks on top of the auth gate (Fix #3)
 			adminProtected := admin.Group("")
 			adminProtected.Use(s.adminAuthMiddleware())
+			adminProtected.Use(s.SessionRevocationBeforeAccountChange())
 			adminProtected.Use(middleware.AdminMutationAudit(s.dbManager.GetDB()))
 			{
 				// ── Event management ──────────────────────────────────────────────
@@ -909,15 +918,15 @@ func (s *Server) setupRoutes() {
 		}
 	}
 
-	// Admin routes without /v1 prefix for compatibility
-	adminCompat := s.router.Group("/admin")
-	adminCompat.Use(s.adminAuthMiddleware())
-	{
-		adminCompat.GET("/analytics/dashboard", s.adminHandler.GetDashboard)
-		adminCompat.GET("/events", s.adminHandler.GetEvents)
-		adminCompat.GET("/users", s.adminHandler.GetUsers)
-		adminCompat.GET("/orders", s.adminHandler.GetOrders)
-	}
+	// NOTE: a "backward-compatible" /admin/* route group (no /v1 prefix, no
+	// prefix, no /v1) used to live here, guarded only by adminAuthMiddleware()
+	// with none of the RequireAnyPermission checks the equivalent /v1/admin/*
+	// routes have — any authenticated admin, regardless of role or granted
+	// permissions, could read the full user/order data set through it. The
+	// web admin's api client always calls through API_PREFIX = `${origin}/v1`
+	// (see uduxpass-web/src/api/index.ts), so nothing ever actually depended
+	// on the bare path; it was dead, unguarded surface and has been removed
+	// rather than patched with the missing permission checks.
 }
 
 // Middleware functions

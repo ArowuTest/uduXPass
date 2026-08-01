@@ -109,8 +109,14 @@ func (m *AdminAuthMiddleware) RequireAuth() gin.HandlerFunc {
 			return
 		}
 
+		// Only fall back to role-default permissions when this row's permissions
+		// have never been explicitly written by the application (legacy/seed
+		// rows). Once Create/UpdateRole/UpdatePermissions has touched a row,
+		// PermissionsExplicit is true and an empty array means exactly what it
+		// says — e.g. an admin deliberately locked down to zero permissions —
+		// so it must never be silently re-escalated back to role defaults here.
 		permissions := admin.Permissions
-		if len(permissions) == 0 {
+		if len(permissions) == 0 && !admin.PermissionsExplicit {
 			permissions = entities.GetRolePermissions(admin.Role)
 		}
 		c.Set("admin_id", admin.ID)
@@ -334,8 +340,14 @@ func (m *AdminAuthMiddleware) OptionalAuth() gin.HandlerFunc {
 			return
 		}
 
+		// Only fall back to role-default permissions when this row's permissions
+		// have never been explicitly written by the application (legacy/seed
+		// rows). Once Create/UpdateRole/UpdatePermissions has touched a row,
+		// PermissionsExplicit is true and an empty array means exactly what it
+		// says — e.g. an admin deliberately locked down to zero permissions —
+		// so it must never be silently re-escalated back to role defaults here.
 		permissions := admin.Permissions
-		if len(permissions) == 0 {
+		if len(permissions) == 0 && !admin.PermissionsExplicit {
 			permissions = entities.GetRolePermissions(admin.Role)
 		}
 		c.Set("admin_id", admin.ID)

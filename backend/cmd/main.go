@@ -74,8 +74,13 @@ func main() {
 	migrCtx, migrCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer migrCancel()
 	if migrErr := runMigrationsCtx(migrCtx, dsn); migrErr != nil {
-		if environment == "production" {
-			log.Fatalf("FATAL: migrations failed in production: %v", migrErr)
+		// Consistent with isProductionLike() (cmd/migrations_strict.go) and the
+		// runtime-database-role check above: staging is a real, persistent,
+		// safety-critical deployment tier and must never boot on a schema that
+		// failed to migrate, same as production. Only local/dev/test environments
+		// may continue past a migration failure.
+		if environment == "production" || environment == "staging" {
+			log.Fatalf("FATAL: migrations failed in %s: %v", environment, migrErr)
 		}
 		log.Printf("WARNING: migrations failed: %v", migrErr)
 	}

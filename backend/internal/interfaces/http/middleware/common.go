@@ -317,26 +317,16 @@ func ErrorHandler() gin.HandlerFunc {
 	}
 }
 
-// CORS creates a CORS middleware with custom configuration
-func CORS() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		origin := c.Request.Header.Get("Origin")
-
-		// Allow all origins for development
-		// In production, you should restrict this to your frontend domains
-		c.Header("Access-Control-Allow-Origin", origin)
-		c.Header("Access-Control-Allow-Credentials", "true")
-		c.Header("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With")
-		c.Header("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE, PATCH")
-
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(http.StatusNoContent)
-			return
-		}
-
-		c.Next()
-	}
-}
+// NOTE: an unused CORS() middleware used to live here. It reflected the
+// request Origin verbatim into Access-Control-Allow-Origin while also
+// setting Access-Control-Allow-Credentials: true — a credentialed wildcard
+// CORS hole. It had zero call sites (real CORS enforcement is the
+// origin-allowlisted middleware wired inline in server.go's setupMiddleware,
+// which correctly denies Allow-Credentials whenever the configured origin
+// list is a literal "*"), so it was dead code sitting in the same file this
+// hardening pass otherwise secured — a landmine for anyone who later wires
+// router.Use(middleware.CORS()) back in for a "quick local fix". Removed
+// rather than left in place.
 
 // SecurityHeaders adds security headers to responses
 func SecurityHeaders() gin.HandlerFunc {

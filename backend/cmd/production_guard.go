@@ -113,10 +113,10 @@ func productionConfigErrors(getenv func(string) string) []string {
 	requireHTTPS("SCANNER_URL")
 
 	if strings.EqualFold(strings.TrimSpace(getenv("SEED_DEMO_DATA")), "true") {
-		errors = append(errors, "SEED_DEMO_DATA must be false in production")
+		errors = append(errors, "SEED_DEMO_DATA must be false in production or staging")
 	}
 	if strings.EqualFold(strings.TrimSpace(getenv("ENABLE_SCHEMA_REPAIR")), "true") {
-		errors = append(errors, "ENABLE_SCHEMA_REPAIR must be false in production")
+		errors = append(errors, "ENABLE_SCHEMA_REPAIR must be false in production or staging")
 	}
 	if strings.EqualFold(strings.TrimSpace(getenv("WIPE_DEMO_DATA")), "true") {
 		errors = append(errors, "WIPE_DEMO_DATA must not be enabled during normal production startup")
