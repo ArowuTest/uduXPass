@@ -2,37 +2,55 @@ name: Deployed E2E
 
 on:
   workflow_dispatch:
+    inputs:
+      run_full_hosted_checkout:
+        description: "Enforce the real Paystack card → ticket → scanner lifecycle (may be blocked by Paystack/Cloudflare on GitHub-hosted runners)"
+        required: false
+        type: boolean
+        default: false
   push:
     branches:
       - main
     paths:
       - ".github/workflows/deployed-e2e.yml"
+      - "backend/cmd/**"
+      - "backend/migrations/**"
+      - "backend/internal/domain/**"
+      - "backend/internal/infrastructure/database/**"
       - "backend/internal/infrastructure/email/**"
+      - "backend/internal/infrastructure/payments/**"
+      - "backend/internal/interfaces/http/**"
+      - "backend/internal/usecases/auth/**"
+      - "backend/internal/usecases/delivery/**"
+      - "backend/internal/usecases/orders/**"
       - "backend/internal/usecases/payments/**"
-      - "backend/internal/interfaces/http/server/server.go"
-      - "uduxpass-web/src/api/**"
-      - "uduxpass-web/src/app/checkout/**"
-      - "uduxpass-web/src/app/dashboard/**"
-      - "uduxpass-web/src/app/events/**"
-      - "uduxpass-web/src/app/orders/[id]/page.tsx"
-      - "uduxpass-web/src/app/tickets/**"
-      - "uduxpass-web/src/lib/utils.ts"
-      - "uduxpass-web/tests/e2e/deployed-paystack-lifecycle.spec.ts"
+      - "uduxpass-web/**"
+      - "uduxpass-scanner-app/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deployed-e2e-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  paystack-lifecycle:
-    name: Paystack Ticket Lifecycle
+  deployed-critical-gates:
+    name: Deployed Critical Gates
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: uduxpass-web
 
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          node-version: "22"
+          persist-credentials: false
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "22.23.1"
           cache: npm
           cache-dependency-path: uduxpass-web/package-lock.json
 
@@ -42,13 +60,9 @@ jobs:
       - name: Install browser
         run: npx playwright install --with-deps chromium
 
-      # The previous fixed `sleep 90` raced the deploy: a push triggers this
-      # workflow immediately, but Vercel (web) and Render (Go API rebuild + restart)
-      # take ~5-7 min to actually go live. Running during that window hit a
-      # restarting/cold backend, so the very first interaction (admin login) failed
-      # and the test stalled on /admin/login. Instead, poll the real services until
-      # the API health, the web app, AND the admin-login endpoint are all steadily
-      # green (3 consecutive passes), which also warms Render's cold start.
+      # A push triggers this workflow before Vercel and Render have necessarily
+      # deployed the same revision. Require the API, exact web revision and admin
+      # authentication to be steadily healthy before any browser assertion starts.
       - name: Wait for deployed services to be ready
         env:
           E2E_API_URL: https://uduxpass-api.onrender.com
@@ -82,13 +96,47 @@ jobs:
             echo "::error::Deployed services did not become ready in time" >&2
             exit 1
           fi
-          sleep 5  # small settle buffer after readiness
+          sleep 5
 
-      - name: Run deployed Paystack lifecycle gate
+      - name: Run strict deployed smoke gates
         env:
           UDUXPASS_DEPLOYED_E2E: "YES"
           E2E_BASE_URL: https://uduxpass-web.vercel.app
           E2E_API_URL: https://uduxpass-api.onrender.com
           E2E_SCANNER_URL: https://uduxpass-scanner.vercel.app
           E2E_EVENT_SLUG: davido-timeless-lagos-e2e-test
-        run: npm run e2e:deployed
+          E2E_ADMIN_EMAIL: tunde@uduxpass.com
+          E2E_ADMIN_PASSWORD: Admin@123
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/deployed-smoke
+        run: npm run e2e:deployed:smoke -- --output=test-results/deployed-smoke
+
+      # This is deliberately separate from the always-on smoke gate. When the
+      # input is selected, RUN_HOSTED_CHECKOUT=YES removes the old non-fatal
+      # Cloudflare catch: card entry, return, ticket generation and scanner
+      # validation must all complete or the workflow fails.
+      - name: Run full hosted Paystack lifecycle
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_full_hosted_checkout }}
+        env:
+          UDUXPASS_DEPLOYED_E2E: "YES"
+          RUN_HOSTED_CHECKOUT: "YES"
+          E2E_BASE_URL: https://uduxpass-web.vercel.app
+          E2E_API_URL: https://uduxpass-api.onrender.com
+          E2E_SCANNER_URL: https://uduxpass-scanner.vercel.app
+          E2E_EVENT_SLUG: davido-timeless-lagos-e2e-test
+          E2E_ADMIN_EMAIL: tunde@uduxpass.com
+          E2E_ADMIN_PASSWORD: Admin@123
+          E2E_SCANNER_USERNAME: bisi
+          E2E_SCANNER_PASSWORD: Scanner@123
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/deployed-full
+        run: npm run e2e:deployed:full -- --output=test-results/deployed-full
+
+      - name: Upload Playwright evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deployed-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            uduxpass-web/playwright-report/
+            uduxpass-web/test-results/
+          if-no-files-found: warn
+          retention-days: 14
