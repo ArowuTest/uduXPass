@@ -61,19 +61,22 @@ jobs:
       - name: Install browser
         run: npx playwright install --with-deps chromium
 
-      # A push triggers this workflow before Vercel and Render have necessarily
-      # finished deploying. Readiness probes must be side-effect free: the old
-      # loop performed an admin login every 10 seconds, creating refresh sessions
-      # and hiding the response body whenever authentication failed. Authentication
-      # is now exercised exactly once by the strict browser gate below, where its
-      # status and response body are retained in the Playwright evidence.
+      # Render keeps the previous healthy revision serving while a new revision is
+      # still deploying. A plain /health probe can therefore be green against stale
+      # code. Wait for the exact Vercel revision and require one successful admin
+      # login before starting browser tests. Failed login probes create no durable
+      # refresh session; the first successful probe ends the loop immediately, so
+      # this proves the session INSERT boundary without generating a login storm.
       - name: Wait for deployed services to be ready
         env:
           E2E_API_URL: https://uduxpass-api.onrender.com
           E2E_BASE_URL: https://uduxpass-web.vercel.app
+          E2E_ADMIN_EMAIL: tunde@uduxpass.com
+          E2E_ADMIN_PASSWORD: Admin@123
         run: |
-          echo "Waiting for API health + exact web revision to be steadily ready (max ~10 min)..."
+          echo "Waiting for API health, exact web revision and functional session issuance (max ~10 min)..."
           green=0
+          ready=0
           for i in $(seq 1 60); do
             api_body=$(mktemp)
             api=$(curl -sS -m 30 -o "$api_body" -w "%{http_code}" "$E2E_API_URL/health" || echo 000)
@@ -83,24 +86,49 @@ jobs:
             else
               web="stale"
             fi
-            echo "attempt $i: api=$api web=$web (green streak=$green)"
+
+            login="not-probed"
+            login_body=""
             if [ "$api" = "200" ] && [ "$web" = "200@$GITHUB_SHA" ]; then
               green=$((green+1))
-              rm -f "$api_body"
-              [ "$green" -ge 3 ] && { echo "Services steadily ready."; break; }
+              if [ "$green" -ge 3 ]; then
+                login_file=$(mktemp)
+                login=$(curl -sS -m 30 -o "$login_file" -w "%{http_code}" \
+                  -X POST "$E2E_API_URL/v1/admin/auth/login" \
+                  -H "Content-Type: application/json" \
+                  -d "{\"email\":\"$E2E_ADMIN_EMAIL\",\"password\":\"$E2E_ADMIN_PASSWORD\"}" || echo 000)
+                login_body=$(head -c 2000 "$login_file" || true)
+                rm -f "$login_file"
+                if [ "$login" = "200" ]; then
+                  ready=1
+                else
+                  green=0
+                fi
+              fi
             else
               green=0
-              if [ "$api" != "200" ]; then
-                echo "API health response:"
-                head -c 2000 "$api_body" || true
-                echo
-              fi
-              rm -f "$api_body"
+            fi
+
+            echo "attempt $i: api=$api web=$web adminLogin=$login (green streak=$green)"
+            if [ "$api" != "200" ]; then
+              echo "API health response:"
+              head -c 2000 "$api_body" || true
+              echo
+            fi
+            rm -f "$api_body"
+
+            if [ -n "$login_body" ] && [ "$login" != "200" ]; then
+              echo "Admin login readiness response:"
+              printf '%s\n' "$login_body"
+            fi
+            if [ "$ready" -eq 1 ]; then
+              echo "Services and refresh-session persistence are ready."
+              break
             fi
             sleep 10
           done
-          if [ "$green" -lt 3 ]; then
-            echo "::error::Deployed services did not become ready in time" >&2
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::Deployed services did not become functionally ready in time" >&2
             exit 1
           fi
           sleep 5
