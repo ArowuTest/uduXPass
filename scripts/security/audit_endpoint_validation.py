@@ -17,7 +17,8 @@ import sys
 from collections import Counter
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-HTTP_ROOT = ROOT / "backend" / "internal" / "interfaces" / "http"
+BACKEND_ROOT = ROOT / "backend" / "internal"
+HTTP_ROOT = BACKEND_ROOT / "interfaces" / "http"
 SERVER_FILE = HTTP_ROOT / "server" / "server.go"
 
 
@@ -58,6 +59,10 @@ CRITICAL_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ),
 )
 
+SERVER_OWNED_REQUIRED_RE = re.compile(
+    r'`(?=[^`]*json:"-")(?=[^`]*(?:binding|validate):"[^"]*\brequired\b)[^`]*`'
+)
+
 REVIEWED_WARNING_EXCEPTIONS: dict[tuple[str, str], str] = {
     ("multipart-form-file", "backend/internal/interfaces/http/handlers/upload_handler.go"): "Multipart parsing is preceded by MaxBytesReader and storage-layer MIME/content validation.",
     ("query-parser", "backend/internal/interfaces/http/middleware/admin_sensitive_read_audit.go"): "This middleware records bounded query-key names for audit evidence; it does not interpret endpoint input.",
@@ -93,13 +98,17 @@ def relative(path: pathlib.Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
-def iter_go_files() -> list[pathlib.Path]:
+def iter_http_go_files() -> list[pathlib.Path]:
     return sorted(path for path in HTTP_ROOT.rglob("*.go") if not path.name.endswith("_test.go"))
+
+
+def iter_backend_go_files() -> list[pathlib.Path]:
+    return sorted(path for path in BACKEND_ROOT.rglob("*.go") if not path.name.endswith("_test.go"))
 
 
 def scan_patterns() -> list[Finding]:
     findings: list[Finding] = []
-    for path in iter_go_files():
+    for path in iter_http_go_files():
         lines = path.read_text(encoding="utf-8").splitlines()
         for number, line in enumerate(lines, start=1):
             for rule, pattern, advice in CRITICAL_RULES:
@@ -113,6 +122,23 @@ def scan_patterns() -> list[Finding]:
                         findings.append(Finding("reviewed", rule, rel, number, f"{line.strip()} — {reviewed}"))
                     else:
                         findings.append(Finding("warning", rule, rel, number, f"{line.strip()} — {advice}"))
+
+    # Server-owned fields are assigned from authentication, path parameters or
+    # trusted middleware after JSON binding. Marking json:"-" fields as required
+    # makes every legitimate client request fail before that assignment occurs.
+    for path in iter_backend_go_files():
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines, start=1):
+            if SERVER_OWNED_REQUIRED_RE.search(line):
+                findings.append(
+                    Finding(
+                        "critical",
+                        "server-owned-required-field",
+                        relative(path),
+                        number,
+                        f"{line.strip()} — Validate server-owned identity in the handler/service after trusted assignment, not in client JSON binding.",
+                    )
+                )
     return findings
 
 
