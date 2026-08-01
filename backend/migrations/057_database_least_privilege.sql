@@ -8,7 +8,20 @@ REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'uduxpass_user') THEN
-        ALTER ROLE uduxpass_user NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+        -- Best-effort: strip elevated attributes from the runtime role.
+        -- On some managed Postgres platforms (e.g. Render's Basic tier),
+        -- even a CREATEROLE-holding migration role cannot ALTER a
+        -- pre-existing role it didn't create and doesn't have ADMIN OPTION
+        -- on — only the platform's own reserved superuser can (PG16
+        -- tightened CREATEROLE semantics to require this). Degrade to a
+        -- warning rather than aborting every migration after this one; the
+        -- schema-level REVOKE/GRANT statements below and above are the
+        -- actual privilege boundary and don't require this to succeed.
+        BEGIN
+            ALTER ROLE uduxpass_user NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+        EXCEPTION WHEN insufficient_privilege THEN
+            RAISE WARNING 'could not strip privileged attributes from uduxpass_user (insufficient privilege — expected on managed Postgres platforms without direct superuser access); schema-level grants still apply';
+        END;
         GRANT USAGE ON SCHEMA public TO uduxpass_user;
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO uduxpass_user;
         GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO uduxpass_user;

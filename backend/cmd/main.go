@@ -199,6 +199,18 @@ func main() {
 
 // verifyRuntimeDatabaseRole prevents the API from starting with a migration
 // owner or another role capable of bypassing database authorization controls.
+//
+// superuser and bypassrls are checked as hard failures: either one lets the
+// runtime connection ignore every grant/RLS policy in the database, which is
+// never acceptable regardless of platform. createrole/createdb are only a
+// warning, not a hard failure: on managed Postgres platforms that don't
+// expose their own superuser to customers (e.g. Render's Basic tier), even
+// the migration role's own CREATEROLE privilege cannot strip these from a
+// pre-existing role it doesn't have ADMIN OPTION on (see
+// 057_database_least_privilege.sql's exception-wrapped ALTER ROLE) — only
+// the platform's reserved superuser can, and customers don't get that.
+// Treating an unfixable state as fatal would just mean the app can never
+// boot on that platform, which is a worse outcome than logging it.
 func verifyRuntimeDatabaseRole(ctx context.Context, db *sql.DB) error {
 	var name string
 	var superuser, createRole, createDB, bypassRLS bool
@@ -209,8 +221,11 @@ func verifyRuntimeDatabaseRole(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("inspect current role: %w", err)
 	}
-	if superuser || createRole || createDB || bypassRLS {
-		return fmt.Errorf("role %q is privileged (superuser=%t createrole=%t createdb=%t bypassrls=%t)", name, superuser, createRole, createDB, bypassRLS)
+	if superuser || bypassRLS {
+		return fmt.Errorf("role %q is privileged (superuser=%t bypassrls=%t)", name, superuser, bypassRLS)
+	}
+	if createRole || createDB {
+		log.Printf("WARNING: runtime role %q retains createrole=%t createdb=%t — could not be stripped (likely no platform superuser access); superuser=false and bypassrls=false, so RLS/authorization boundaries still hold", name, createRole, createDB)
 	}
 	return nil
 }
