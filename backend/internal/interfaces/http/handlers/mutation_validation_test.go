@@ -68,3 +68,17 @@ func TestRegistrationSnakeCaseAliasesSurviveStrictBinding(t *testing.T) {
 		t.Fatalf("aliases not normalized: first=%q last=%q", request.FirstName, request.LastName)
 	}
 }
+
+func TestCreateOrderRejectsConflictingAliases(t *testing.T) {
+	line := orders.CreateOrderLineItem{
+		TicketTierID: uuid.MustParse("11111111-1111-4111-8111-111111111111"),
+		Quantity:     1,
+	}
+	request := orders.CreateOrderRequest{
+		OrderLines: []orders.CreateOrderLineItem{line},
+		Items:      []orders.CreateOrderLineItem{line},
+	}
+	if err := request.Validate(); err == nil {
+		t.Fatal("expected conflicting order_lines/items aliases to be rejected")
+	}
+}

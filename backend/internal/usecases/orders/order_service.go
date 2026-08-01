@@ -126,6 +126,9 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	if req == nil || req.UserID == uuid.Nil {
 		return nil, entities.NewValidationError("user_id", "authenticated user is required")
 	}
+	if err := req.Validate(); err != nil {
+		return nil, entities.NewValidationError("order_lines", err.Error())
+	}
 	lines, err := normalizeOrderLines(req.GetOrderLines())
 	if err != nil {
 		return nil, err
