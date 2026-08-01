@@ -24,8 +24,10 @@ function buildContentSecurityPolicy(nonce: string): string {
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${development ? " 'unsafe-eval'" : ""} https://accounts.google.com`,
     `style-src 'self' 'nonce-${nonce}' https://fonts.googleapis.com https://accounts.google.com`,
-    // React component libraries still use style attributes. This exception is
-    // deliberately scoped to attributes; script execution has no unsafe-inline.
+    // Google Identity Services and framework/component runtimes create style
+    // elements dynamically without access to the request nonce. Scope the inline
+    // exception to CSS elements/attributes only; script-src remains nonce-based.
+    "style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
     "style-src-attr 'unsafe-inline'",
     "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data: blob: https://images.unsplash.com https://res.cloudinary.com https://storage.googleapis.com https://*.googleusercontent.com https://accounts.google.com",
