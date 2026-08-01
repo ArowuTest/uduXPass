@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,20 +60,23 @@ func (s *AdminAuthService) lockoutDurationFor(ctx context.Context) time.Duration
 
 // AdminLoginRequest represents an admin login request
 type AdminLoginRequest struct {
-	Email     string `json:"email"`
-	Username  string `json:"username"` // Alias for email
-	Password  string `json:"password" validate:"required"`
-	TOTPCode  string `json:"totp_code"` // Required when two_factor_enabled = true
-	IPAddress string `json:"ip_address,omitempty"`
-	UserAgent string `json:"user_agent,omitempty"`
+	Email     string `json:"email" validate:"omitempty,email,max=254"`
+	Username  string `json:"username" validate:"omitempty,max=254"` // Alias for email
+	Password  string `json:"password" validate:"required,max=128"`
+	TOTPCode  string `json:"totp_code" validate:"omitempty,len=6,numeric"` // Required when two_factor_enabled = true
+	IPAddress string `json:"-"`
+	UserAgent string `json:"-"`
 }
 
 // GetEmail returns email from either field
 func (r *AdminLoginRequest) GetEmail() string {
-	if r.Email != "" {
-		return r.Email
+	if r.Email != "" && r.Username != "" && !strings.EqualFold(strings.TrimSpace(r.Email), strings.TrimSpace(r.Username)) {
+		return ""
 	}
-	return r.Username
+	if r.Email != "" {
+		return strings.ToLower(strings.TrimSpace(r.Email))
+	}
+	return strings.ToLower(strings.TrimSpace(r.Username))
 }
 
 // AdminLoginResponse represents an admin login response
@@ -86,12 +90,12 @@ type AdminLoginResponse struct {
 
 // CreateAdminRequest represents a create admin request
 type CreateAdminRequest struct {
-	Email       string                     `json:"email" validate:"required,email"`
-	Password    string                     `json:"password" validate:"required,min=8"`
-	FirstName   string                     `json:"first_name" validate:"required"`
-	LastName    string                     `json:"last_name" validate:"required"`
+	Email       string                     `json:"email" validate:"required,email,max=254"`
+	Password    string                     `json:"password" validate:"required,min=8,max=128"`
+	FirstName   string                     `json:"first_name" validate:"required,min=1,max=100"`
+	LastName    string                     `json:"last_name" validate:"required,min=1,max=100"`
 	Role        entities.AdminRole         `json:"role" validate:"required"`
-	Permissions []entities.AdminPermission `json:"permissions,omitempty"`
+	Permissions []entities.AdminPermission `json:"permissions,omitempty" validate:"max=64,dive,required"`
 }
 
 // CreateAdminResponse represents a create admin response
@@ -103,13 +107,13 @@ type CreateAdminResponse struct {
 // ChangePasswordRequest represents a change password request
 type ChangePasswordRequest struct {
 	AdminID         uuid.UUID `json:"admin_id" validate:"required"`
-	CurrentPassword string    `json:"current_password" validate:"required"`
-	NewPassword     string    `json:"new_password" validate:"required,min=8"`
+	CurrentPassword string    `json:"current_password" validate:"required,max=128"`
+	NewPassword     string    `json:"new_password" validate:"required,min=8,max=128"`
 }
 
 // RefreshTokenRequest represents a refresh token request
 type RefreshTokenRequest struct {
-	RefreshToken string `json:"refresh_token" validate:"required"`
+	RefreshToken string `json:"refresh_token" validate:"required,min=32,max=8192"`
 }
 
 // Login authenticates an admin user
@@ -222,6 +226,12 @@ func isCreatableAdminRole(role entities.AdminRole) bool {
 
 // CreateAdmin creates a new admin user
 func (s *AdminAuthService) CreateAdmin(ctx context.Context, req *CreateAdminRequest) (*CreateAdminResponse, error) {
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	req.FirstName = strings.TrimSpace(req.FirstName)
+	req.LastName = strings.TrimSpace(req.LastName)
+	if req.FirstName == "" || req.LastName == "" {
+		return nil, entities.NewValidationError("name", "first and last name are required")
+	}
 	if !isCreatableAdminRole(req.Role) {
 		return nil, entities.NewValidationError("role", "invalid administrative role")
 	}

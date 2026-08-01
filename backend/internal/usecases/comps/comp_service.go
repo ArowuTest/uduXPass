@@ -96,6 +96,20 @@ type AllocateResponse struct {
 // does not roll back the whole batch. Duplicate allocations (same phone already
 // holding a ticket for this event) are skipped, and re-uploading is safe.
 func (s *CompService) AllocateFreeTickets(ctx context.Context, req *AllocateRequest) (*AllocateResponse, error) {
+	if req == nil || req.EventID == uuid.Nil || req.TicketTierID == uuid.Nil || req.AdminID == uuid.Nil {
+		return nil, entities.NewValidationError("allocation", "event, tier and issuing admin are required")
+	}
+	if len(req.PhoneNumbers) == 0 || len(req.PhoneNumbers) > 5000 {
+		return nil, entities.NewValidationError("phone_numbers", "provide between 1 and 5000 recipients")
+	}
+	if len(req.Note) > 500 {
+		return nil, entities.NewValidationError("note", "note exceeds 500 characters")
+	}
+	for _, raw := range req.PhoneNumbers {
+		if len(strings.TrimSpace(raw)) > 64 {
+			return nil, entities.NewValidationError("phone_numbers", "recipient number exceeds 64 characters")
+		}
+	}
 	if s.signer == nil {
 		return nil, fmt.Errorf("ticket signer not configured")
 	}

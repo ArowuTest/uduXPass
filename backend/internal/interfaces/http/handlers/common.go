@@ -279,6 +279,55 @@ func ValidateOptionalHTTPURL(value *string) error {
 	return nil
 }
 
+// ValidateTrustedHTTPURL requires an absolute HTTP(S) URL on the same origin as
+// the configured application base. It prevents payment callback open redirects.
+func ValidateTrustedHTTPURL(value, trustedBase string) error {
+	if strings.TrimSpace(value) == "" || strings.TrimSpace(trustedBase) == "" {
+		return fmt.Errorf("URL and trusted base are required")
+	}
+	candidate, err := url.ParseRequestURI(strings.TrimSpace(value))
+	if err != nil || candidate.Host == "" || candidate.User != nil || (candidate.Scheme != "http" && candidate.Scheme != "https") {
+		return fmt.Errorf("URL must be an absolute HTTP or HTTPS URL without credentials")
+	}
+	trusted, err := url.ParseRequestURI(strings.TrimSpace(trustedBase))
+	if err != nil || trusted.Host == "" || trusted.User != nil || (trusted.Scheme != "http" && trusted.Scheme != "https") {
+		return fmt.Errorf("trusted base URL is invalid")
+	}
+	if !strings.EqualFold(candidate.Scheme, trusted.Scheme) || !strings.EqualFold(candidate.Host, trusted.Host) {
+		return fmt.Errorf("URL must use the trusted application origin")
+	}
+	return nil
+}
+
+// ValidatePaymentCustomerFields bounds browser-supplied identity fields. Empty
+// fields are allowed because the authenticated order is the authoritative source.
+func ValidatePaymentCustomerFields(email, phone, firstName, lastName string) error {
+	if len(email) > 254 || len(phone) > 32 || len(firstName) > 100 || len(lastName) > 100 {
+		return fmt.Errorf("customer information exceeds allowed length")
+	}
+	if email != "" && validate.Var(email, "email,max=254") != nil {
+		return fmt.Errorf("customer email is invalid")
+	}
+	return nil
+}
+
+// ValidateProviderReference bounds an opaque payment-provider reference and
+// permits only the conservative characters used by supported providers.
+func ValidateProviderReference(value string) error {
+	value = strings.TrimSpace(value)
+	if len(value) == 0 || len(value) > 128 {
+		return fmt.Errorf("payment reference must contain between 1 and 128 characters")
+	}
+	for _, char := range value {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+			(char >= '0' && char <= '9') || char == '-' || char == '_' || char == '.' {
+			continue
+		}
+		return fmt.Errorf("payment reference contains unsupported characters")
+	}
+	return nil
+}
+
 // BindStringMapJSON preserves the intentionally dynamic admin-settings
 // contract while retaining body limits, one-value decoding and strict
 // string values. The settings registry validates every submitted key.

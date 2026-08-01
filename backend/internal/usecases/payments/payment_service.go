@@ -85,10 +85,10 @@ func NewPaymentService(
 // InitiatePaymentRequest represents the request to initiate payment
 type InitiatePaymentRequest struct {
 	OrderID       uuid.UUID              `json:"order_id" validate:"required"`
-	UserID        uuid.UUID              `json:"user_id"` // required for email verification gate
-	PaymentMethod entities.PaymentMethod `json:"payment_method" validate:"required"`
+	UserID        uuid.UUID              `json:"-"` // set from authenticated context
+	PaymentMethod entities.PaymentMethod `json:"payment_method" validate:"required,oneof=paystack momo"`
 	CustomerInfo  PaymentCustomerInfo    `json:"customer_info" validate:"required"`
-	CallbackURL   string                 `json:"callback_url,omitempty"`
+	CallbackURL   string                 `json:"callback_url,omitempty" validate:"omitempty,max=2048"`
 }
 
 // InitiatePaymentResponse represents the response from payment initiation

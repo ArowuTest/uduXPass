@@ -78,14 +78,29 @@ func (s *AuthService) otpParams(ctx context.Context) (length int, expiry time.Du
 
 // RegisterRequest represents a user registration request
 type RegisterRequest struct {
-	Email          string `json:"email" validate:"required,email"`
-	Password       string `json:"password" validate:"required,min=8"`
-	FirstName      string `json:"firstName" validate:"required"`     // Accept camelCase from frontend
-	LastName       string `json:"lastName" validate:"required"`      // Accept camelCase from frontend
-	FirstNameSnake string `json:"first_name" validate:"omitempty"`   // Backwards-compatible alias
-	LastNameSnake  string `json:"last_name" validate:"omitempty"`    // Backwards-compatible alias
-	PhoneNumber    string `json:"phone_number" validate:"omitempty"` // Optional
-	Phone          string `json:"phone" validate:"omitempty"`        // Optional - Alias for phone_number
+	Email          string `json:"email" validate:"required,email,max=254"`
+	Password       string `json:"password" validate:"required,min=8,max=128"`
+	FirstName      string `json:"firstName" validate:"required,min=1,max=100"`   // Accept camelCase from frontend
+	LastName       string `json:"lastName" validate:"required,min=1,max=100"`    // Accept camelCase from frontend
+	FirstNameSnake string `json:"first_name" validate:"omitempty,min=1,max=100"` // Backwards-compatible alias
+	LastNameSnake  string `json:"last_name" validate:"omitempty,min=1,max=100"`  // Backwards-compatible alias
+	PhoneNumber    string `json:"phone_number" validate:"omitempty,max=32"`      // Optional
+	Phone          string `json:"phone" validate:"omitempty,max=32"`             // Optional - Alias for phone_number
+}
+
+// ValidateAliases rejects ambiguous requests that provide conflicting canonical
+// and compatibility fields.
+func (r *RegisterRequest) ValidateAliases() error {
+	if r.FirstName != "" && r.FirstNameSnake != "" && strings.TrimSpace(r.FirstName) != strings.TrimSpace(r.FirstNameSnake) {
+		return entities.NewValidationError("first_name", "conflicting first-name aliases")
+	}
+	if r.LastName != "" && r.LastNameSnake != "" && strings.TrimSpace(r.LastName) != strings.TrimSpace(r.LastNameSnake) {
+		return entities.NewValidationError("last_name", "conflicting last-name aliases")
+	}
+	if r.Phone != "" && r.PhoneNumber != "" && strings.TrimSpace(r.Phone) != strings.TrimSpace(r.PhoneNumber) {
+		return entities.NewValidationError("phone", "conflicting phone aliases")
+	}
+	return nil
 }
 
 // NormalizeAliases accepts both current camelCase and legacy snake_case clients.
@@ -96,6 +111,11 @@ func (r *RegisterRequest) NormalizeAliases() {
 	if r.LastName == "" {
 		r.LastName = r.LastNameSnake
 	}
+	r.Email = strings.ToLower(strings.TrimSpace(r.Email))
+	r.FirstName = strings.TrimSpace(r.FirstName)
+	r.LastName = strings.TrimSpace(r.LastName)
+	r.Phone = strings.TrimSpace(r.Phone)
+	r.PhoneNumber = strings.TrimSpace(r.PhoneNumber)
 }
 
 // GetPhone returns the phone number from either field
@@ -108,8 +128,8 @@ func (r *RegisterRequest) GetPhone() string {
 
 // LoginRequest represents a user login request
 type LoginRequest struct {
-	Email    string `json:"email" validate:"required,email"`
-	Password string `json:"password" validate:"required"`
+	Email    string `json:"email" validate:"required,email,max=254"`
+	Password string `json:"password" validate:"required,max=128"`
 }
 
 // AuthResponse represents an authentication response

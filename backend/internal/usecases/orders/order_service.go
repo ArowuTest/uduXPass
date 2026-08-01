@@ -57,11 +57,11 @@ func (s *OrderService) holdDuration(ctx context.Context) time.Duration {
 
 // CreateOrderRequest represents a create order request
 type CreateOrderRequest struct {
-	UserID       uuid.UUID             `json:"user_id" validate:"required"`
-	EventID      uuid.UUID             `json:"event_id"`    // Optional: derived from first ticket tier if not provided
-	OrderLines   []CreateOrderLineItem `json:"order_lines"` // Standard field name
-	Items        []CreateOrderLineItem `json:"items"`       // Alias for order_lines (frontend compatibility)
-	CustomerInfo *CustomerInfo         `json:"customer_info,omitempty"`
+	UserID       uuid.UUID             `json:"-" validate:"required"`
+	EventID      uuid.UUID             `json:"event_id,omitempty"`                            // Optional: derived from first ticket tier if not provided
+	OrderLines   []CreateOrderLineItem `json:"order_lines,omitempty" validate:"max=100,dive"` // Standard field name
+	Items        []CreateOrderLineItem `json:"items,omitempty" validate:"max=100,dive"`       // Alias for order_lines (frontend compatibility)
+	CustomerInfo *CustomerInfo         `json:"customer_info,omitempty" validate:"omitempty"`
 }
 
 // GetOrderLines returns the effective order lines, preferring order_lines over items
@@ -74,8 +74,15 @@ func (r *CreateOrderRequest) GetOrderLines() []CreateOrderLineItem {
 
 // Validate checks that the request has at least one order line
 func (r *CreateOrderRequest) Validate() error {
-	if len(r.GetOrderLines()) == 0 {
+	if len(r.OrderLines) > 0 && len(r.Items) > 0 {
+		return fmt.Errorf("provide either order_lines or items, not both")
+	}
+	lines := r.GetOrderLines()
+	if len(lines) == 0 {
 		return fmt.Errorf("at least one order line item is required")
+	}
+	if len(lines) > 100 {
+		return fmt.Errorf("no more than 100 order line items are allowed")
 	}
 	return nil
 }
@@ -83,7 +90,7 @@ func (r *CreateOrderRequest) Validate() error {
 // CreateOrderLineItem represents an order line item
 type CreateOrderLineItem struct {
 	TicketTierID uuid.UUID `json:"ticket_tier_id" validate:"required"`
-	Quantity     int       `json:"quantity" validate:"required,min=1"`
+	Quantity     int       `json:"quantity" validate:"required,min=1,max=1000"`
 }
 
 type normalizedOrderLine struct {
@@ -93,10 +100,10 @@ type normalizedOrderLine struct {
 
 // CustomerInfo represents customer information
 type CustomerInfo struct {
-	FirstName string `json:"first_name"`
-	LastName  string `json:"last_name"`
-	Email     string `json:"email"`
-	Phone     string `json:"phone"`
+	FirstName string `json:"first_name" validate:"omitempty,max=100"`
+	LastName  string `json:"last_name" validate:"omitempty,max=100"`
+	Email     string `json:"email" validate:"omitempty,email,max=254"`
+	Phone     string `json:"phone" validate:"omitempty,max=32"`
 }
 
 // CreateOrderResponse represents a create order response
@@ -109,9 +116,9 @@ type CreateOrderResponse struct {
 
 // UpdateOrderRequest represents an update order request
 type UpdateOrderRequest struct {
-	Status    *entities.OrderStatus `json:"status,omitempty"`
+	Status    *entities.OrderStatus `json:"status,omitempty" validate:"omitempty,oneof=pending payment_pending paid confirmed cancelled expired refunded partially_refunded"`
 	PaymentID *uuid.UUID            `json:"payment_id,omitempty"`
-	Notes     *string               `json:"notes,omitempty"`
+	Notes     *string               `json:"notes,omitempty" validate:"omitempty,max=2000"`
 }
 
 // CreateOrder creates a new order with inventory holds

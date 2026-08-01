@@ -1496,11 +1496,18 @@ func (s *Server) handleUpdateProfile(c *gin.Context) {
 	// changed through the dedicated OTP-verified flows (email/phone request+confirm),
 	// never silently here — this closes the unverified-overwrite takeover vector.
 	var req struct {
-		FirstName string `json:"first_name"`
-		LastName  string `json:"last_name"`
+		FirstName string `json:"first_name" binding:"omitempty,min=1,max=100"`
+		LastName  string `json:"last_name" binding:"omitempty,min=1,max=100"`
 	}
 	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		return
+	}
+
+	req.FirstName = strings.TrimSpace(req.FirstName)
+	req.LastName = strings.TrimSpace(req.LastName)
+	if req.FirstName == "" && req.LastName == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "at least one profile field is required"})
 		return
 	}
 
@@ -1555,7 +1562,7 @@ func (s *Server) handleRequestEmailChange(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Email string `json:"email"`
+		Email string `json:"email" binding:"required,email,max=254"`
 	}
 	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "email is required"})
@@ -1575,8 +1582,8 @@ func (s *Server) handleConfirmEmailChange(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Email string `json:"email"`
-		OTP   string `json:"otp"`
+		Email string `json:"email" binding:"required,email,max=254"`
+		OTP   string `json:"otp" binding:"required,min=4,max=12,numeric"`
 	}
 	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "email and otp are required"})
@@ -1596,7 +1603,7 @@ func (s *Server) handleRequestPhoneChange(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Phone string `json:"phone"`
+		Phone string `json:"phone" binding:"required,max=32"`
 	}
 	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "phone is required"})
@@ -1616,8 +1623,8 @@ func (s *Server) handleConfirmPhoneChange(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Phone string `json:"phone"`
-		OTP   string `json:"otp"`
+		Phone string `json:"phone" binding:"required,max=32"`
+		OTP   string `json:"otp" binding:"required,min=4,max=12,numeric"`
 	}
 	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "phone and otp are required"})
@@ -1650,9 +1657,9 @@ func (s *Server) handleUpdatePassword(c *gin.Context) {
 	}
 
 	var req struct {
-		CurrentPassword string `json:"current_password" binding:"required"`
-		NewPassword     string `json:"new_password"     binding:"required"`
-		ConfirmPassword string `json:"confirm_password" binding:"required"`
+		CurrentPassword string `json:"current_password" binding:"required,max=128"`
+		NewPassword     string `json:"new_password" binding:"required,min=8,max=128"`
+		ConfirmPassword string `json:"confirm_password" binding:"required,min=8,max=128,eqfield=NewPassword"`
 	}
 	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "current_password, new_password and confirm_password are required"})
@@ -1924,7 +1931,12 @@ func (s *Server) handleQueueJoin(c *gin.Context) {
 	if !ok {
 		return
 	}
-	st, err := s.waitingRoom.Join(c.Request.Context(), c.Param("eventId"), uid.String())
+	eventID, eventIDErr := uuid.Parse(c.Param("eventId"))
+	if eventIDErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid event ID"})
+		return
+	}
+	st, err := s.waitingRoom.Join(c.Request.Context(), eventID.String(), uid.String())
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "waiting room unavailable"})
 		return
@@ -1938,7 +1950,12 @@ func (s *Server) handleQueueStatus(c *gin.Context) {
 	if !ok {
 		return
 	}
-	st, err := s.waitingRoom.Status(c.Request.Context(), c.Param("eventId"), uid.String())
+	eventID, eventIDErr := uuid.Parse(c.Param("eventId"))
+	if eventIDErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid event ID"})
+		return
+	}
+	st, err := s.waitingRoom.Status(c.Request.Context(), eventID.String(), uid.String())
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "waiting room unavailable"})
 		return
@@ -1965,10 +1982,13 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 	} else {
 		return
 	}
-	// Set callback URL to frontend order confirmation page if not provided
+	// Set or validate the callback URL against the configured frontend origin.
+	frontendURL := strings.TrimRight(getEnv("FRONTEND_URL", "http://localhost:3000"), "/")
 	if req.CallbackURL == "" {
-		frontendURL := getEnv("FRONTEND_URL", "http://localhost:3000")
 		req.CallbackURL = frontendURL + "/orders/" + req.OrderID.String()
+	} else if err := handlers.ValidateTrustedHTTPURL(req.CallbackURL, frontendURL); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "callback_url must use the configured frontend origin"})
+		return
 	}
 	// Populate CustomerInfo from the order when not provided in the request
 	if req.CustomerInfo.Email == "" && req.OrderID != uuid.Nil {
@@ -1997,6 +2017,10 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 			}
 		}
 	}
+	if err := handlers.ValidatePaymentCustomerFields(req.CustomerInfo.Email, req.CustomerInfo.Phone, req.CustomerInfo.FirstName, req.CustomerInfo.LastName); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid customer information"})
+		return
+	}
 	resp, err := s.paymentService.InitiatePayment(c.Request.Context(), &req)
 	if err != nil {
 		statusCode := http.StatusInternalServerError
@@ -2024,6 +2048,10 @@ func (s *Server) handleVerifyPayment(c *gin.Context) {
 	// Strategy: try UUID parse first; on failure look up by provider_transaction_id.
 	paymentID, parseErr := uuid.Parse(paymentIDStr)
 	if parseErr != nil {
+		if err := handlers.ValidateProviderReference(paymentIDStr); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid payment reference"})
+			return
+		}
 		// Not a UUID — treat as a provider reference (e.g. Paystack trxref)
 		payment, err := s.dbManager.Payments().GetByReference(ctx, paymentIDStr)
 		if err != nil {
@@ -2052,8 +2080,8 @@ func (s *Server) handleVerifyPayment(c *gin.Context) {
 // time, never trusted from a prior call to this endpoint.
 func (s *Server) handleMomoEligibility(c *gin.Context) {
 	var req struct {
-		EventID string `json:"event_id" binding:"required"`
-		Phone   string `json:"phone" binding:"required"`
+		EventID string `json:"event_id" binding:"required,uuid"`
+		Phone   string `json:"phone" binding:"required,max=32"`
 	}
 	if err := handlers.BindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "event_id and phone are required"})

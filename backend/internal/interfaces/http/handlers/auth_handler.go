@@ -32,7 +32,13 @@ func (h *AuthHandler) RegisterEmailUser(c *gin.Context) {
 		})
 		return
 	}
+	if err := req.ValidateAliases(); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed", "details": err.Error()})
+		return
+	}
 	req.NormalizeAliases()
+
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
 
 	// Validate request
 	if err := validateStruct(&req); err != nil {
@@ -112,7 +118,7 @@ func (h *AuthHandler) LoginEmailUser(c *gin.Context) {
 // and returning users — the account is created on first successful verification.
 func (h *AuthHandler) InitiatePhoneAuth(c *gin.Context) {
 	var req struct {
-		Phone string `json:"phone" validate:"required"`
+		Phone string `json:"phone" validate:"required,max=32"`
 	}
 	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
@@ -122,6 +128,7 @@ func (h *AuthHandler) InitiatePhoneAuth(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "a valid phone number is required"})
 		return
 	}
+	req.Phone = strings.TrimSpace(req.Phone)
 
 	if err := h.authService.InitiatePhoneAuth(c.Request.Context(), req.Phone); err != nil {
 		handleError(c, err)
@@ -139,17 +146,26 @@ func (h *AuthHandler) InitiatePhoneAuth(c *gin.Context) {
 // (creating the user on first verification), mirroring the email login response.
 func (h *AuthHandler) VerifyPhoneAuth(c *gin.Context) {
 	var req struct {
-		Phone string `json:"phone" validate:"required"`
-		OTP   string `json:"otp"`
-		Code  string `json:"code"`
+		Phone string `json:"phone" validate:"required,max=32"`
+		OTP   string `json:"otp" validate:"omitempty,min=4,max=12,numeric"`
+		Code  string `json:"code" validate:"omitempty,min=4,max=12,numeric"`
 	}
 	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
 		return
 	}
+	req.Phone = strings.TrimSpace(req.Phone)
+	if req.OTP != "" && req.Code != "" && req.OTP != req.Code {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "conflicting otp aliases"})
+		return
+	}
 	code := req.OTP
 	if code == "" {
 		code = req.Code
+	}
+	if code == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "verification code is required"})
+		return
 	}
 
 	response, err := h.authService.VerifyPhoneAuth(c.Request.Context(), req.Phone, code)
@@ -182,16 +198,24 @@ func (h *AuthHandler) VerifyMoMoOTP(c *gin.Context) { h.VerifyPhoneAuth(c) }
 // session — same response shape as email/phone login.
 func (h *AuthHandler) GoogleAuth(c *gin.Context) {
 	var req struct {
-		Credential string `json:"credential"`
-		IDToken    string `json:"id_token"`
+		Credential string `json:"credential" validate:"omitempty,min=16,max=16384"`
+		IDToken    string `json:"id_token" validate:"omitempty,min=16,max=16384"`
 	}
 	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request format"})
 		return
 	}
+	if req.Credential != "" && req.IDToken != "" && req.Credential != req.IDToken {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "conflicting Google token aliases"})
+		return
+	}
 	token := req.Credential
 	if token == "" {
 		token = req.IDToken
+	}
+	if token == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Google credential is required"})
+		return
 	}
 
 	response, err := h.authService.LoginWithGoogle(c.Request.Context(), token)
@@ -222,7 +246,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 	// 2. Fall back to JSON body (scanner PWA, mobile app, API clients)
 	if refreshToken == "" {
 		var req struct {
-			RefreshToken string `json:"refresh_token"`
+			RefreshToken string `json:"refresh_token" validate:"omitempty,min=32,max=8192"`
 		}
 		if err := BindOptionalStrictJSON(c, &req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid refresh request"})
