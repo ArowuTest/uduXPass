@@ -42,6 +42,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
       <head>
+        {/* A non-secret deployment marker lets smoke tests wait for the exact
+            Vercel revision instead of racing a previous healthy deployment. */}
+        <meta
+          name="uduxpass-build-revision"
+          content={process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.GITHUB_SHA ?? "local"}
+        />
         {/* No-flash theme init: set data-theme before first paint from the saved
             choice (default dark — the brand is dark-first). */}
         <script
