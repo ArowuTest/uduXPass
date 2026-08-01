@@ -71,6 +71,8 @@ func (h *AuthHandler) LoginEmailUser(c *gin.Context) {
 		return
 	}
 
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+
 	// Validate request
 	if err := validateStruct(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
