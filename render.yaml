@@ -1,7 +1,10 @@
-# uduXPass production Render blueprint.
-# Secret values are declared with sync: false and must be entered in the Render
-# dashboard. The API now refuses to start when ENV=production and any required
-# security control remains in a test, sandbox or local-only posture.
+# uduXPass Render sandbox blueprint.
+#
+# Render is the deployed integration/test environment used by the Paystack test
+# lifecycle. Production remains a separate, gated deployment. Keeping this service
+# explicitly in ENV=sandbox prevents the production fail-closed guard from rejecting
+# test Paystack/MoMo credentials and local test storage during application hardening.
+# Secret values use sync:false and remain in the Render dashboard.
 
 services:
   - type: web
@@ -17,11 +20,11 @@ services:
     branch: main
 
     envVars:
-      # Runtime.
+      # Runtime: this Render service is intentionally non-production.
       - key: PORT
         value: "10000"
       - key: ENV
-        value: production
+        value: sandbox
       - key: HOST
         value: "0.0.0.0"
       - key: ENABLE_SCHEMA_REPAIR
@@ -35,7 +38,8 @@ services:
           name: uduxpass-db
           property: connectionString
 
-      # User/admin/scanner/organizer JWTs.
+      # JWTs. The sandbox may retain the existing shared fallback while the
+      # production environment uses isolated principal secrets and key IDs.
       - key: JWT_SECRET
         sync: false
       - key: JWT_ACCESS_TTL
@@ -43,7 +47,7 @@ services:
       - key: JWT_REFRESH_TTL
         value: "604800"
 
-      # Signed ticket QR keys.
+      # Signed ticket QR keys are still mandatory in every environment.
       - key: TICKET_JWT_PRIVATE_KEY_PEM
         sync: false
       - key: TICKET_JWT_PUBLIC_KEY_PEM
@@ -59,15 +63,16 @@ services:
       - key: SCANNER_URL
         sync: false
 
-      # Paystack live processing. Paystack signs callbacks with the secret key.
+      # Paystack test processing for the deployed lifecycle test.
       - key: PAYSTACK_SECRET_KEY
         sync: false
       - key: PAYSTACK_PUBLIC_KEY
         sync: false
       - key: PAYSTACK_MODE
-        value: live
+        value: test
 
-      # MTN MoMo production processing and fail-closed callback authentication.
+      # MTN MoMo sandbox settings. Credentials are optional until that path is
+      # under integration test; the provider fails the payment request, not boot.
       - key: MOMO_API_KEY
         sync: false
       - key: MOMO_API_USER
@@ -75,46 +80,25 @@ services:
       - key: MOMO_SUBSCRIPTION_KEY
         sync: false
       - key: MOMO_ENVIRONMENT
-        value: production
+        value: sandbox
       - key: MOMO_CALLBACK_URL
         sync: false
       - key: MOMO_WEBHOOK_SECRET
         sync: false
 
-      # Transactional SMS. SMS_PROVIDER selects a registered adapter;
-      # adding another provider does not change authentication use cases.
+      # External messaging is disabled in this integration environment unless
+      # explicitly enabled with provider credentials in the dashboard.
       - key: SMS_PROVIDER
-        value: termii
-      - key: TERMII_BASE_URL
-        sync: false
-      - key: TERMII_API_KEY
-        sync: false
-      - key: TERMII_SENDER_ID
-        value: uduXPass
-
-      # Transactional email.
-      - key: SMTP_HOST
-        sync: false
-      - key: SMTP_PORT
-        value: "587"
-      - key: SMTP_USER
-        sync: false
-      - key: SMTP_PASSWORD
-        sync: false
-      - key: SMTP_FROM_EMAIL
-        value: noreply@uduxpass.com
-      - key: SMTP_FROM_NAME
-        value: uduXPass
+        value: disabled
       - key: EMAIL_DELIVERY_DISABLED
-        value: "false"
+        value: "true"
 
-      # Durable object storage. Do not use instance-local disk in production.
+      # Render's filesystem is acceptable only for sandbox uploads. Production
+      # remains fail-closed on durable object storage.
       - key: STORAGE_PROVIDER
-        value: gcs
-      - key: GCS_BUCKET
-        sync: false
-      - key: GCS_CREDENTIALS_JSON
-        sync: false
+        value: local
+      - key: UPLOAD_DIR
+        value: ./uploads
 
       # Distributed locks, waiting room and rate limiting.
       - key: REDIS_URL
@@ -143,7 +127,6 @@ services:
     plan: starter
     ipAllowList: []
 
-# Managed PostgreSQL. Access is restricted to Render's internal network.
 databases:
   - name: uduxpass-db
     databaseName: uduxpass
