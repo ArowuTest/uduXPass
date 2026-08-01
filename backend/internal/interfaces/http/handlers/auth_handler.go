@@ -28,12 +28,12 @@ func (h *AuthHandler) RegisterEmailUser(c *gin.Context) {
 	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request format",
-			"details": err.Error(),
+			"details": "request body is invalid",
 		})
 		return
 	}
 	if err := req.ValidateAliases(); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed", "details": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Validation failed", "details": "request fields are invalid"})
 		return
 	}
 	req.NormalizeAliases()
@@ -48,7 +48,7 @@ func (h *AuthHandler) RegisterEmailUser(c *gin.Context) {
 	if err := validateStruct(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Validation failed",
-			"details": err.Error(),
+			"details": "request body is invalid",
 		})
 		return
 	}
@@ -76,7 +76,7 @@ func (h *AuthHandler) LoginEmailUser(c *gin.Context) {
 	if err := bindStrictJSON(c, &req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Invalid request format",
-			"details": err.Error(),
+			"details": "request body is invalid",
 		})
 		return
 	}
@@ -87,7 +87,7 @@ func (h *AuthHandler) LoginEmailUser(c *gin.Context) {
 	if err := validateStruct(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "Validation failed",
-			"details": err.Error(),
+			"details": "request fields are invalid",
 		})
 		return
 	}

@@ -16,6 +16,8 @@ import { RefreshCw, Save, Shield, KeyRound, QrCode } from "lucide-react";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
 import QRCode from "react-qr-code";
+import { otpSchema } from "@/lib/validation/forms";
+import { firstValidationError } from "@/lib/validation/auth";
 
 type Kind = "int" | "float" | "bool" | "string" | "duration_minutes";
 interface Setting {
@@ -115,10 +117,12 @@ export default function AdminSettingsPage() {
   };
 
   const handleTotpVerify = async () => {
-    if (totpCode.length !== 6) { toast.error("Enter the 6-digit code"); return; }
+    const parsed = otpSchema.safeParse(totpCode);
+    const validationError = firstValidationError(parsed);
+    if (validationError) { toast.error(validationError); return; }
     setTotpLoading(true);
     try {
-      const res = await fetch("/api/v1/admin/auth/totp/verify", { method: "POST", headers: { ...authHeader, "Content-Type": "application/json" }, body: JSON.stringify({ code: totpCode }) });
+      const res = await fetch("/api/v1/admin/auth/totp/verify", { method: "POST", headers: { ...authHeader, "Content-Type": "application/json" }, body: JSON.stringify({ code: parsed.data }) });
       const body = await res.json();
       if (res.ok) { toast.success("2FA enabled successfully!"); setTotpSetup(null); setTotpCode(""); }
       else toast.error(body.error || "Invalid code — try again");

@@ -169,6 +169,11 @@ func (r *eventRepository) buildEventQuery(baseQuery string, filter repositories.
 		args = append(args, *filter.Status)
 		argIndex++
 	}
+	if len(filter.Statuses) > 0 {
+		query += fmt.Sprintf(" AND e.status::text = ANY($%d)", argIndex)
+		args = append(args, pq.Array(filter.Statuses))
+		argIndex++
+	}
 
 	if filter.CreatedByRole != "" {
 		query += fmt.Sprintf(" AND e.created_by_role = $%d", argIndex)
@@ -211,6 +216,12 @@ func (r *eventRepository) buildEventQuery(baseQuery string, filter repositories.
 	if filter.EventDateTo != nil {
 		query += fmt.Sprintf(" AND e.event_date <= $%d", argIndex)
 		args = append(args, *filter.EventDateTo)
+		argIndex++
+	}
+	if filter.EffectiveEndBefore != nil {
+		query += fmt.Sprintf(" AND COALESCE(e.event_end_date, e.event_date) < $%d", argIndex)
+		args = append(args, *filter.EffectiveEndBefore)
+		argIndex++
 	}
 
 	return query, args
@@ -228,43 +239,61 @@ func (r *eventRepository) List(ctx context.Context, filter repositories.EventFil
 		FROM events e`
 
 	query, args := r.buildEventQuery(baseQuery, filter)
+	cursorMode := filter.Keyset
+	if filter.Cursor != nil {
+		op := "<"
+		if strings.ToUpper(string(filter.SortOrder)) == "ASC" {
+			op = ">"
+		}
+		query += fmt.Sprintf(" AND (e.created_at, e.id) %s ($%d, $%d)", op, len(args)+1, len(args)+2)
+		args = append(args, filter.Cursor.Time, filter.Cursor.ID)
+	}
 
 	// Add ordering — whitelist permitted columns to prevent SQL injection (Fix #2)
-	sortCol := "e.event_date"
-	switch filter.SortBy {
-	case "id":
-		sortCol = "e.id"
-	case "title", "name":
-		sortCol = "e.name"
-	case "event_date":
+	sortCol := "e.created_at"
+	if !cursorMode {
 		sortCol = "e.event_date"
-	case "created_at":
-		sortCol = "e.created_at"
-	case "updated_at":
-		sortCol = "e.updated_at"
-	case "status":
-		sortCol = "e.status"
+		switch filter.SortBy {
+		case "id":
+			sortCol = "e.id"
+		case "title", "name":
+			sortCol = "e.name"
+		case "event_date":
+			sortCol = "e.event_date"
+		case "created_at":
+			sortCol = "e.created_at"
+		case "updated_at":
+			sortCol = "e.updated_at"
+		case "status":
+			sortCol = "e.status"
+		}
 	}
 	sortDir := "DESC"
 	if strings.ToUpper(string(filter.SortOrder)) == "ASC" {
 		sortDir = "ASC"
 	}
-	query += " ORDER BY " + sortCol + " " + sortDir
+	query += " ORDER BY " + sortCol + " " + sortDir + ", e.id " + sortDir
 
 	// Count total records
 	countQuery := "SELECT COUNT(*) FROM events e"
 	countQuery, countArgs := r.buildEventQuery(countQuery, filter)
 
 	var total int
-	err := r.db.GetContext(ctx, &total, countQuery, countArgs...)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to count events: %w", err)
+	if !cursorMode {
+		err := r.db.GetContext(ctx, &total, countQuery, countArgs...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to count events: %w", err)
+		}
 	}
 
 	// Add pagination
 	if filter.Limit > 0 {
 		query += fmt.Sprintf(" LIMIT $%d", len(args)+1)
-		args = append(args, filter.Limit)
+		queryLimit := filter.Limit
+		if cursorMode {
+			queryLimit++
+		}
+		args = append(args, queryLimit)
 
 		offset := (filter.Page - 1) * filter.Limit
 		if offset > 0 {
@@ -273,12 +302,17 @@ func (r *eventRepository) List(ctx context.Context, filter repositories.EventFil
 		}
 	}
 
-	err = r.db.SelectContext(ctx, &events, query, args...)
+	err := r.db.SelectContext(ctx, &events, query, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to list events: %w", err)
 	}
 
+	hasMore := cursorMode && len(events) > filter.Limit
+	if hasMore {
+		events = events[:filter.Limit]
+	}
 	pagination := repositories.NewPaginationResult(filter.Page, filter.Limit, total)
+	pagination.HasMore = hasMore
 	return events, pagination, nil
 }
 

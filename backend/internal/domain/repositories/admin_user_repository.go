@@ -37,6 +37,7 @@ type AdminUserRepository interface {
 	UnlockAccount(ctx context.Context, id uuid.UUID) error
 
 	// Permission operations
+	UpdateRole(ctx context.Context, id uuid.UUID, role entities.AdminRole) error
 	UpdatePermissions(ctx context.Context, id uuid.UUID, permissions []entities.AdminPermission) error
 	HasPermission(ctx context.Context, id uuid.UUID, permission entities.AdminPermission) (bool, error)
 

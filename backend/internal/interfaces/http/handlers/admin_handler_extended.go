@@ -173,7 +173,9 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 
 	// Parse pagination parameters
 	page, limit, paginationErr := ParsePaginationQuery(c, 1, 20, 1_000, 10_000)
-	if paginationErr != nil {
+	cursor, cursorErr := ParseCursorQuery(c, "admin-events")
+	keyset := cursor != nil || c.Query("pagination") == "cursor"
+	if paginationErr != nil || cursorErr != nil || (keyset && page != 1) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "page or limit is invalid"})
 		return
 	}
@@ -189,8 +191,8 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 	// Fetch events list from the event repository (all statuses for admin)
 	filter := repositories.EventFilter{
 		BaseFilter: repositories.BaseFilter{
-			Page:  page,
-			Limit: limit,
+			Page: page, Limit: limit, SortBy: "created_at", SortOrder: repositories.SortOrderDesc,
+			Cursor: cursor, Keyset: keyset,
 		},
 	}
 	// Server-side filters are strict so malformed UUIDs, dates or enums never
@@ -200,10 +202,11 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 		"draft", "published", "on_sale", "sold_out", "cancelled", "completed")
 	organizerID, organizerIDErr := ParseOptionalUUIDQuery(c, "organizer_id")
 	createdByRole, createdByRoleErr := ParseEnumQuery(c, "created_by_role", 16, "admin", "organizer")
+	view, viewErr := ParseEnumQuery(c, "view", 32, "all", "live", "draft", "organizer_drafts", "past")
 	submitted, submittedErr := ParseOptionalBoolQuery(c, "submitted_for_review")
 	dateFrom, dateFromErr := ParseOptionalDateQuery(c, "event_date_from")
 	dateTo, dateToErr := ParseOptionalDateQuery(c, "event_date_to")
-	if searchErr != nil || statusErr != nil || organizerIDErr != nil || createdByRoleErr != nil ||
+	if searchErr != nil || statusErr != nil || organizerIDErr != nil || createdByRoleErr != nil || viewErr != nil ||
 		submittedErr != nil || dateFromErr != nil || dateToErr != nil ||
 		(dateFrom != nil && dateTo != nil && dateFrom.After(*dateTo)) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event filters"})
@@ -219,10 +222,30 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 	filter.SubmittedForReview = submitted
 	filter.EventDateFrom = dateFrom
 	filter.EventDateTo = dateTo
+	switch view {
+	case "live":
+		filter.Statuses = []entities.EventStatus{entities.EventStatusPublished, entities.EventStatusOnSale}
+	case "draft":
+		status := entities.EventStatusDraft
+		filter.Status = &status
+	case "organizer_drafts":
+		status := entities.EventStatusDraft
+		filter.Status = &status
+		filter.CreatedByRole = "organizer"
+		submitted := true
+		filter.SubmittedForReview = &submitted
+	case "past":
+		now := time.Now().UTC()
+		filter.EffectiveEndBefore = &now
+	}
 	eventList, pagination, err := h.eventRepo.List(ctx, filter)
 	if err != nil {
 		handleError(c, err)
 		return
+	}
+	if pagination.HasMore && len(eventList) > 0 {
+		last := eventList[len(eventList)-1]
+		pagination.NextCursor = EncodeCursor("admin-events", last.CreatedAt, last.ID)
 	}
 	// Enrich each event with per-event stats via a single bulk query through the analytics repository.
 	statsRows, _ := h.analyticsRepo.GetBulkEventStats(ctx) // ignore error — stats are optional

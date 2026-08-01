@@ -33,7 +33,7 @@ func (h *ScannerHandler) Login(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "Invalid request format",
-			"error":   err.Error(),
+			"error":   "request body is invalid",
 		})
 		return
 	}
@@ -50,7 +50,7 @@ func (h *ScannerHandler) Login(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"success": false,
 			"message": "Authentication failed",
-			"error":   err.Error(),
+			"error":   "invalid credentials",
 		})
 		return
 	}
@@ -83,7 +83,7 @@ func (h *ScannerHandler) RefreshToken(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"success": false,
 			"message": "Token refresh failed",
-			"error":   err.Error(),
+			"error":   "invalid refresh token",
 		})
 		return
 	}
@@ -120,7 +120,7 @@ func (h *ScannerHandler) Logout(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"message": "Logout failed",
-			"error":   err.Error(),
+			"error":   "request could not be completed",
 		})
 		return
 	}
@@ -147,7 +147,7 @@ func (h *ScannerHandler) GetProfile(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"message": "Failed to get scanner profile",
-			"error":   err.Error(),
+			"error":   "request could not be completed",
 		})
 		return
 	}
@@ -174,7 +174,7 @@ func (h *ScannerHandler) GetAssignedEvents(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"message": "Failed to get assigned events",
-			"error":   err.Error(),
+			"error":   "request could not be completed",
 		})
 		return
 	}
@@ -203,7 +203,7 @@ func (h *ScannerHandler) StartSession(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "Invalid request format",
-			"error":   err.Error(),
+			"error":   "request body is invalid",
 		})
 		return
 	}
@@ -223,7 +223,7 @@ func (h *ScannerHandler) StartSession(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"message": "Failed to start session",
-			"error":   errMsg,
+			"error":   "request could not be completed",
 		})
 		return
 	}
@@ -261,7 +261,7 @@ func (h *ScannerHandler) EndSession(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"message": "Failed to end session",
-			"error":   err.Error(),
+			"error":   "request could not be completed",
 		})
 		return
 	}
@@ -288,7 +288,7 @@ func (h *ScannerHandler) ValidateTicket(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "Invalid request format",
-			"error":   err.Error(),
+			"error":   "request body is invalid",
 		})
 		return
 	}
@@ -318,7 +318,7 @@ func (h *ScannerHandler) ValidateTicket(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"message": "Ticket validation failed",
-			"error":   err.Error(),
+			"error":   "request could not be completed",
 		})
 		return
 	}
@@ -350,7 +350,7 @@ func (h *ScannerHandler) GetStats(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"message": "Failed to get scanner statistics",
-			"error":   err.Error(),
+			"error":   "request could not be completed",
 		})
 		return
 	}
@@ -428,7 +428,7 @@ func (h *ScannerHandler) GetValidationHistory(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"message": "Failed to get validation history",
-			"error":   err.Error(),
+			"error":   "request could not be completed",
 		})
 		return
 	}
@@ -584,7 +584,7 @@ func (h *ScannerHandler) ValidateBatch(c *gin.Context) {
 		} `json:"validations" binding:"required"`
 	}
 	if err := bindStrictJSON(c, &req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request format", "error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request format", "error": "request body is invalid"})
 		return
 	}
 	if len(req.Validations) == 0 || len(req.Validations) > 200 {

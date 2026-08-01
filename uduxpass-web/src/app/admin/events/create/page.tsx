@@ -7,6 +7,8 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2, ArrowLeft, Calendar, MapPin, Ticket, CreditCard, Image as ImageIcon, Radio } from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
+import { eventDraftSchema, ticketTierSchema } from "@/lib/validation/forms";
+import { firstValidationError } from "@/lib/validation/auth";
 
 interface Category { id: string; name: string; slug: string }
 interface Organizer { id: string; name: string; email: string; is_active: boolean }
@@ -100,13 +102,22 @@ export default function AdminEventCreatePage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError("");
-    if (!eventData.title.trim()) { setSubmitError("Please enter an event title"); return; }
+    const eventValidation = eventDraftSchema.safeParse({
+      name: eventData.title, description: eventData.description, eventDate: eventData.startDate,
+      eventEndDate: eventData.endDate, venueName: eventData.venueName,
+      venueAddress: eventData.venueAddress || eventData.venueName, venueCity: eventData.venueCity,
+      venueState: eventData.venueState, venueCountry: eventData.venueCountry,
+      venueCapacity: eventData.venueCapacity, eventImageUrl: eventData.eventImageUrl,
+      promoVideoUrl: eventData.promoVideoUrl,
+    });
+    const eventError = firstValidationError(eventValidation);
+    if (eventError) { setSubmitError(eventError); return; }
     if (!eventData.category) { setSubmitError("Please select a category"); return; }
-    if (!eventData.venueName.trim()) { setSubmitError("Please enter a venue name"); return; }
-    if (!eventData.venueCity.trim()) { setSubmitError("Please enter a city"); return; }
     if (!selectedOrganizerId) { setSubmitError("No organizer available — create one first."); return; }
-    const validTiers = eventData.ticketTiers.filter(t => t.name.trim() && t.price && parseFloat(t.price) > 0);
-    if (!validTiers.length) { setSubmitError("Please add at least one valid ticket tier with name and price"); return; }
+    const parsedTiers = eventData.ticketTiers.map(t => ticketTierSchema.safeParse(t));
+    const tierError = parsedTiers.find(result => !result.success);
+    if (tierError) { setSubmitError(firstValidationError(tierError) || "Ticket tier is invalid"); return; }
+    const validTiers = eventData.ticketTiers;
     setSubmitting(true);
     try {
       const body: Record<string, unknown> = {

@@ -54,6 +54,19 @@ type Config struct {
 	CORSAllowedOrigins string
 }
 
+func publicServiceError(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "request is invalid"
+	case http.StatusNotFound:
+		return "resource not found"
+	case http.StatusConflict:
+		return "request conflicts with the current resource state"
+	default:
+		return "request could not be completed"
+	}
+}
+
 // Server represents the HTTP server
 type Server struct {
 	config     *Config
@@ -2065,7 +2078,7 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 			// client-actionable, not a server fault. Return 409 instead of a misleading 500.
 			statusCode = http.StatusConflict
 		}
-		c.JSON(statusCode, gin.H{"error": err.Error()})
+		c.JSON(statusCode, gin.H{"error": publicServiceError(statusCode)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
@@ -2099,7 +2112,7 @@ func (s *Server) handleVerifyPayment(c *gin.Context) {
 		if isNotFoundError(err) {
 			statusCode = http.StatusNotFound
 		}
-		c.JSON(statusCode, gin.H{"error": err.Error()})
+		c.JSON(statusCode, gin.H{"error": publicServiceError(statusCode)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
@@ -2131,7 +2144,7 @@ func (s *Server) handleMomoEligibility(c *gin.Context) {
 		if isNotFoundError(err) {
 			statusCode = http.StatusNotFound
 		}
-		c.JSON(statusCode, gin.H{"error": err.Error()})
+		c.JSON(statusCode, gin.H{"error": publicServiceError(statusCode)})
 		return
 	}
 
@@ -2336,7 +2349,7 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 		} else if errors.Is(err, entities.ErrConflictError) {
 			statusCode = http.StatusConflict
 		}
-		c.JSON(statusCode, gin.H{"error": err.Error()})
+		c.JSON(statusCode, gin.H{"error": publicServiceError(statusCode)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})

@@ -10,7 +10,8 @@ import { adminFetch } from "@/lib/adminFetch";
 import {
   Calendar, MapPin, Plus, Search, Eye, Edit, RefreshCw, Sparkles,
 } from "lucide-react";
-import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
+import CursorPagination from "@/components/pagination/CursorPagination";
+import { useCursorPagination } from "@/hooks/useCursorPagination";
 
 interface Event {
   id: string;
@@ -95,6 +96,7 @@ export default function AdminEventsPage() {
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<TabKey>("all");
   const [organizerFilter, setOrganizerFilter] = useState("all");
+  const cursorPagination = useCursorPagination();
 
   const fetchEvents = async () => {
     setLoading(true);
@@ -102,10 +104,15 @@ export default function AdminEventsPage() {
     try {
       // Fetch the full set once and filter/paginate client-side — matches the
       // Users/Orders/Organizers pattern so search covers every event, not one page.
-      const res = await adminFetch("/api/v1/admin/events?limit=1000");
+      const qs = new URLSearchParams({ limit: "24", pagination: "cursor", view: tab });
+      if (cursorPagination.cursor) qs.set("cursor", cursorPagination.cursor);
+      if (search.trim()) qs.set("search", search.trim());
+      if (organizerFilter !== "all") qs.set("organizer_id", organizerFilter);
+      const res = await adminFetch(`/api/v1/admin/events?${qs.toString()}`);
       if (res.ok) {
         const result = await res.json();
         setEvents(result.data?.events || result.data || []);
+        cursorPagination.accept(result.data?.pagination ?? result.pagination);
       } else {
         setError(`API error ${res.status}`);
       }
@@ -117,7 +124,6 @@ export default function AdminEventsPage() {
   };
 
   useEffect(() => {
-    fetchEvents();
     adminFetch("/api/v1/admin/organizers")
       .then(r => r.json())
       .then(d => {
@@ -126,6 +132,11 @@ export default function AdminEventsPage() {
       })
       .catch(() => setOrganizers([]));
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(fetchEvents, 250);
+    return () => window.clearTimeout(timer);
+  }, [cursorPagination.cursor, search, tab, organizerFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const now = useMemo(() => Date.now(), []);
 
@@ -152,10 +163,6 @@ export default function AdminEventsPage() {
     }
     return matchSearch && matchOrganizer && matchTab;
   });
-
-  const pg = usePagination(filtered, 12);
-  // Reset to page 1 whenever a filter changes.
-  useEffect(() => { pg.setPage(1); }, [search, tab, organizerFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const organizerDraftCount = events.filter(e => e.status === "draft" && e.created_by_role === "organizer" && !!e.submitted_for_review_at).length;
 
@@ -195,7 +202,7 @@ export default function AdminEventsPage() {
       {/* Tabs */}
       <div className="flex gap-1 p-1 rounded-xl w-fit flex-wrap" style={{ background: "#141e35" }}>
         {TABS.map(t => (
-          <button key={t.key} onClick={() => setTab(t.key)}
+          <button key={t.key} onClick={() => { cursorPagination.reset(); setTab(t.key); }}
             className="px-3.5 py-2 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5"
             style={{ background: tab === t.key ? "#F59E0B" : "transparent", color: tab === t.key ? "#0f1729" : "#64748b" }}>
             {t.key === "organizer_drafts" && <Sparkles size={12} />}
@@ -219,11 +226,11 @@ export default function AdminEventsPage() {
             style={{ ...inpS, outline: "none" }}
             placeholder="Search events..."
             value={search}
-            onChange={e => setSearch(e.target.value)}
+            onChange={e => { cursorPagination.reset(); setSearch(e.target.value); }}
           />
         </div>
         <select className="px-3 py-2.5 text-sm rounded-xl border" style={inpS}
-          value={organizerFilter} onChange={e => setOrganizerFilter(e.target.value)}>
+          value={organizerFilter} onChange={e => { cursorPagination.reset(); setOrganizerFilter(e.target.value); }}>
           <option value="all">All organizers</option>
           {organizers.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
@@ -259,7 +266,7 @@ export default function AdminEventsPage() {
         </div>
       ) : (
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {pg.pageItems.map(ev => (
+          {filtered.map(ev => (
             <div key={ev.id} style={card} className="hover:border-[rgba(245,158,11,0.3)] transition-colors">
               <div className="flex items-start justify-between mb-3">
                 <div className="flex-1 min-w-0 mr-2">
@@ -328,7 +335,7 @@ export default function AdminEventsPage() {
       )}
 
       {!loading && filtered.length > 0 && (
-        <AdminPagination page={pg.page} totalPages={pg.totalPages} total={pg.total} pageSize={pg.pageSize} onPage={pg.setPage} />
+        <CursorPagination state={cursorPagination} loading={loading} />
       )}
     </div>
   );

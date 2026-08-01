@@ -25,6 +25,8 @@ import { adminApi } from "@/api";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store/auth";
 import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
+import { passwordResetSchema, scannerCreateSchema, scannerEditSchema } from "@/lib/validation/forms";
+import { firstValidationError } from "@/lib/validation/auth";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -235,18 +237,17 @@ export default function AdminScannersPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.username || !form.password || !form.name || !form.email) {
-      setModalError("Username, password, name and email are required");
-      return;
-    }
+    const parsed = scannerCreateSchema.safeParse(form);
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setModalError(validationError); return; }
     setModalLoading(true);
     try {
       await adminApi.createScannerUser({
-        username: form.username,
-        password: form.password,
-        name: form.name,
-        email: form.email,
-        role: form.role,
+        username: parsed.data!.username,
+        password: parsed.data!.password,
+        name: parsed.data!.name,
+        email: parsed.data!.email,
+        role: parsed.data!.role,
       });
       toast.success(`Scanner @${form.username} created`);
       closeModal();
@@ -259,12 +260,15 @@ export default function AdminScannersPage() {
   const handleEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected) return;
+    const parsed = scannerEditSchema.safeParse(form);
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setModalError(validationError); return; }
     setModalLoading(true);
     try {
       await adminApi.updateScannerUser(selected.id, {
-        name: form.name,
-        email: form.email,
-        role: form.role,
+        name: parsed.data!.name,
+        email: parsed.data!.email,
+        role: parsed.data!.role,
       });
       toast.success("Scanner updated");
       closeModal();
@@ -276,11 +280,13 @@ export default function AdminScannersPage() {
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selected || !newPw) return;
-    if (newPw.length < 8) { setModalError("Password must be at least 8 characters"); return; }
+    if (!selected) return;
+    const parsed = passwordResetSchema.safeParse({ password: newPw, confirmPassword: newPw });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setModalError(validationError); return; }
     setModalLoading(true);
     try {
-      await adminApi.resetScannerPassword(selected.id, newPw);
+      await adminApi.resetScannerPassword(selected.id, parsed.data!.password);
       toast.success("Password reset successfully");
       closeModal();
     } catch (err: any) {

@@ -557,12 +557,6 @@ func (s *AdminAuthService) UpdateAdmin(ctx context.Context, req *UpdateAdminRequ
 	if req.Email != nil {
 		admin.Email = *req.Email
 	}
-	if req.Role != nil {
-		admin.Role = *req.Role
-	}
-	if req.Permissions != nil {
-		admin.Permissions = req.Permissions
-	}
 	if req.IsActive != nil {
 		admin.IsActive = *req.IsActive
 	}
@@ -573,6 +567,19 @@ func (s *AdminAuthService) UpdateAdmin(ctx context.Context, req *UpdateAdminRequ
 	err = s.adminRepo.Update(ctx, admin)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update admin: %w", err)
+	}
+	if req.Role != nil {
+		if err := s.adminRepo.UpdateRole(ctx, admin.ID, *req.Role); err != nil {
+			return nil, fmt.Errorf("failed to update admin role: %w", err)
+		}
+		admin.Role = *req.Role
+		admin.Permissions = entities.GetRolePermissions(*req.Role)
+	}
+	if req.Permissions != nil {
+		if err := s.adminRepo.UpdatePermissions(ctx, admin.ID, req.Permissions); err != nil {
+			return nil, fmt.Errorf("failed to update admin permissions: %w", err)
+		}
+		admin.Permissions = req.Permissions
 	}
 
 	return &UpdateAdminResponse{

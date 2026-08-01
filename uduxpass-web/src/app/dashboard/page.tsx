@@ -12,6 +12,8 @@ import { staggerContainer, staggerItem } from "@/lib/motion";
 import { authApi, ordersApi, ticketsApi, userApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
+import { profileNameSchema } from "@/lib/validation/forms";
+import { firstValidationError } from "@/lib/validation/auth";
 
 type Tab = "tickets" | "orders" | "profile";
 
@@ -126,10 +128,13 @@ export default function DashboardPage() {
   };
 
   const handleSaveProfile = async () => {
+    const parsed = profileNameSchema.safeParse({ firstName: editFirst, lastName: editLast });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { toast.error(validationError); return; }
     setSaving(true);
     try {
-      await userApi.updateProfile({ first_name: editFirst, last_name: editLast });
-      setProfile(p => p ? { ...p, first_name: editFirst, last_name: editLast } : p);
+      await userApi.updateProfile({ first_name: parsed.data!.firstName, last_name: parsed.data!.lastName });
+      setProfile(p => p ? { ...p, first_name: parsed.data!.firstName, last_name: parsed.data!.lastName } : p);
       setEditMode(false);
       toast.success("Profile updated");
     } catch { toast.error("Update failed"); }

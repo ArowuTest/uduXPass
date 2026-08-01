@@ -497,7 +497,7 @@ func handleError(c *gin.Context, err error) {
 
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error":   "Internal server error",
-			"message": err.Error(),
+			"message": "The request could not be completed",
 		})
 	}
 }

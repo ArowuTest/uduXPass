@@ -25,7 +25,7 @@ func (h *CategoryHandler) GetCategories(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"error":   "Failed to fetch categories",
-			"message": err.Error(),
+			"message": "The request could not be completed",
 		})
 		return
 	}

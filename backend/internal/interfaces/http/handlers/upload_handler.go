@@ -106,7 +106,7 @@ func (h *UploadHandler) UploadMedia(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"error":   "Upload failed",
-			"message": err.Error(),
+			"message": "The file could not be stored",
 		})
 		return
 	}
@@ -138,7 +138,7 @@ func (h *UploadHandler) DeleteMedia(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
 			"error":   "Delete failed",
-			"message": err.Error(),
+			"message": "The file could not be deleted",
 		})
 		return
 	}

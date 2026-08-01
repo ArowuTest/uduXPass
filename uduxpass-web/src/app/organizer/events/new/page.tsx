@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Save } from "lucide-react";
 import { organizerFetch } from "@/lib/organizerFetch";
 import { toast } from "sonner";
+import { eventDraftSchema } from "@/lib/validation/forms";
+import { firstValidationError } from "@/lib/validation/auth";
 
 const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16, padding: 24 };
 const inpS: React.CSSProperties = { background: "#0f1729", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9" };
@@ -26,25 +28,25 @@ export default function NewOrganizerEventPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    if (!form.name || !form.eventDate || !form.venueName || !form.venueAddress || !form.venueCity || !form.venueCountry) {
-      setError("Name, date, and full venue details are required");
-      return;
-    }
+    const parsed = eventDraftSchema.safeParse(form);
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setError(validationError); return; }
+    const data = parsed.data!;
     setSaving(true);
     try {
       const body: Record<string, unknown> = {
-        name: form.name,
-        description: form.description || undefined,
-        event_date: new Date(form.eventDate).toISOString(),
-        event_end_date: form.eventEndDate ? new Date(form.eventEndDate).toISOString() : undefined,
-        venue_name: form.venueName,
-        venue_address: form.venueAddress,
-        venue_city: form.venueCity,
-        venue_state: form.venueState || undefined,
-        venue_country: form.venueCountry,
-        venue_capacity: form.venueCapacity ? parseInt(form.venueCapacity, 10) : undefined,
-        event_image_url: form.eventImageUrl || undefined,
-        promo_video_url: form.promoVideoUrl || undefined,
+        name: data.name,
+        description: data.description || undefined,
+        event_date: new Date(data.eventDate).toISOString(),
+        event_end_date: data.eventEndDate ? new Date(data.eventEndDate).toISOString() : undefined,
+        venue_name: data.venueName,
+        venue_address: data.venueAddress,
+        venue_city: data.venueCity,
+        venue_state: data.venueState || undefined,
+        venue_country: data.venueCountry,
+        venue_capacity: data.venueCapacity ? parseInt(data.venueCapacity, 10) : undefined,
+        event_image_url: data.eventImageUrl || undefined,
+        promo_video_url: data.promoVideoUrl || undefined,
       };
       const res = await organizerFetch("/api/v1/organizer/events", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),

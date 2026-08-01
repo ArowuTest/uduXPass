@@ -7,7 +7,8 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Calendar, MapPin, Plus, Search, Eye } from "lucide-react";
 import { organizerFetch } from "@/lib/organizerFetch";
-import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
+import CursorPagination from "@/components/pagination/CursorPagination";
+import { useCursorPagination } from "@/hooks/useCursorPagination";
 
 interface Event {
   id: string;
@@ -47,21 +48,32 @@ export default function OrganizerEventsPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const cursorPagination = useCursorPagination();
 
   useEffect(() => {
-    organizerFetch("/api/v1/organizer/events?limit=500")
+    const qs = new URLSearchParams({ limit: "24", pagination: "cursor" });
+    if (cursorPagination.cursor) qs.set("cursor", cursorPagination.cursor);
+    if (search.trim()) qs.set("search", search.trim());
+    if (statusFilter !== "all") qs.set("status", statusFilter);
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      organizerFetch(`/api/v1/organizer/events?${qs.toString()}`)
       .then(r => r.json())
-      .then(d => setEvents(d?.data?.events ?? []))
+      .then(d => {
+        setEvents(d?.data?.events ?? []);
+        cursorPagination.accept(d?.data?.pagination ?? d?.pagination);
+      })
       .catch(() => setEvents([]))
       .finally(() => setLoading(false));
-  }, []);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [cursorPagination.cursor, search, statusFilter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filtered = events.filter(ev => {
     const matchSearch = !search || ev.name.toLowerCase().includes(search.toLowerCase()) || (ev.venue_name || "").toLowerCase().includes(search.toLowerCase());
     const matchStatus = statusFilter === "all" || ev.status === statusFilter;
     return matchSearch && matchStatus;
   });
-  const pg = usePagination(filtered, 12);
 
   return (
     <div className="space-y-6">
@@ -80,10 +92,10 @@ export default function OrganizerEventsPage() {
         <div className="relative flex-1 min-w-[200px]">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#475569" }} />
           <input className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border" style={inpS}
-            placeholder="Search your events..." value={search} onChange={e => setSearch(e.target.value)} />
+            placeholder="Search your events..." value={search} onChange={e => { cursorPagination.reset(); setSearch(e.target.value); }} />
         </div>
         <select className="px-3 py-2.5 text-sm rounded-xl border" style={inpS}
-          value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+          value={statusFilter} onChange={e => { cursorPagination.reset(); setStatusFilter(e.target.value); }}>
           <option value="all">All Status</option>
           <option value="draft">Draft</option>
           <option value="published">Published</option>
@@ -112,7 +124,7 @@ export default function OrganizerEventsPage() {
         </div>
       ) : (
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {pg.pageItems.map(ev => (
+          {filtered.map(ev => (
             <div key={ev.id} style={card} className="hover:border-[rgba(245,158,11,0.3)] transition-colors cursor-pointer"
               onClick={() => router.push(`/organizer/events/${ev.id}`)}>
               <div className="flex items-start justify-between mb-3">
@@ -139,7 +151,7 @@ export default function OrganizerEventsPage() {
       )}
 
       {!loading && filtered.length > 0 && (
-        <AdminPagination page={pg.page} totalPages={pg.totalPages} total={pg.total} pageSize={pg.pageSize} onPage={pg.setPage} />
+        <CursorPagination state={cursorPagination} loading={loading} />
       )}
     </div>
   );

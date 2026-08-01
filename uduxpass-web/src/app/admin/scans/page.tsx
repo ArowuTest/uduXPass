@@ -54,7 +54,7 @@ export default function AdminScanOpsPage() {
 
   // Event picker
   useEffect(() => {
-    adminFetch("/api/v1/admin/events?limit=200")
+    adminFetch("/api/v1/admin/events?limit=100&pagination=cursor")
       .then(r => r.json())
       .then(d => {
         const items = d?.data?.events ?? d?.data ?? [];

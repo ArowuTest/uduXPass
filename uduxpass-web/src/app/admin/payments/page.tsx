@@ -34,7 +34,7 @@ export default function AdminPaymentsPage() {
   const fetchPayments = async () => {
     setLoading(true); setError(null);
     try {
-      const res = await adminFetch("/api/v1/admin/orders?limit=500");
+      const res = await adminFetch("/api/v1/admin/orders?limit=100&pagination=cursor");
       if (res.ok) { const r = await res.json(); setPayments(r.data?.orders || []); }
       else setError("Failed to load payment data");
     } catch { setError("Network error while loading payments"); }

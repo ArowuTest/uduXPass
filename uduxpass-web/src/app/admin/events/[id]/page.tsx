@@ -8,6 +8,8 @@ import { useRouter, useParams } from "next/navigation";
 import { ArrowLeft, Calendar, MapPin, Users, DollarSign, Globe, Save } from "lucide-react";
 import { toast } from "sonner";
 import { adminFetch } from "@/lib/adminFetch";
+import { adminEventUpdateSchema, discountSchema, livestreamSchema, ticketTierSchema } from "@/lib/validation/forms";
+import { firstValidationError } from "@/lib/validation/auth";
 
 interface Event {
   id: string; name: string; description: string; startDate: string;
@@ -137,15 +139,15 @@ export default function AdminEventDetailPage() {
   const handleAddTier = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!event) return;
-    if (!newTier.name.trim() || newTier.price === "" || newTier.quota === "") {
-      toast.error("Name, price and quantity are required"); return;
-    }
+    const parsed = ticketTierSchema.safeParse({ name: newTier.name, price: newTier.price, quantity: newTier.quota, maxPerOrder: newTier.maxPerOrder || 10 });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { toast.error(validationError); return; }
     setTierBusy(true);
     try {
       const body: Record<string, unknown> = {
-        name: newTier.name.trim(),
-        price: parseFloat(newTier.price) || 0,
-        quota: parseInt(newTier.quota, 10) || 0,
+        name: parsed.data!.name,
+        price: parsed.data!.price,
+        quota: parsed.data!.quantity,
       };
       if (newTier.maxPerOrder) body.max_per_order = parseInt(newTier.maxPerOrder, 10);
       const res = await adminFetch(`/api/v1/admin/events/${event.id}/ticket-tiers`, {
@@ -166,15 +168,15 @@ export default function AdminEventDetailPage() {
 
   const handleUpdateTier = async (tierId: string) => {
     if (!event) return;
-    if (!editTier.name.trim() || editTier.price === "" || editTier.quota === "") {
-      toast.error("Name, price and quantity are required"); return;
-    }
+    const parsed = ticketTierSchema.safeParse({ name: editTier.name, price: editTier.price, quantity: editTier.quota, maxPerOrder: editTier.maxPerOrder || 10 });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { toast.error(validationError); return; }
     setTierBusy(true);
     try {
       const body: Record<string, unknown> = {
-        name: editTier.name.trim(),
-        price: parseFloat(editTier.price) || 0,
-        quota: parseInt(editTier.quota, 10) || 0,
+        name: parsed.data!.name,
+        price: parsed.data!.price,
+        quota: parsed.data!.quantity,
       };
       if (editTier.maxPerOrder) body.max_per_order = parseInt(editTier.maxPerOrder, 10);
       const res = await adminFetch(`/api/v1/admin/events/${event.id}/ticket-tiers/${tierId}`, {
@@ -215,16 +217,20 @@ export default function AdminEventDetailPage() {
 
   const handleSaveDetails = async () => {
     if (!event) return;
+    const parsed = adminEventUpdateSchema.safeParse(details);
+    const validationError = firstValidationError(parsed);
+    if (validationError) { toast.error(validationError); return; }
+    const data = parsed.data!;
     setSavingDetails(true);
     try {
       const body: Record<string, unknown> = {
-        name: details.name,
-        description: details.description,
-        venue_name: details.venueName,
-        venue_city: details.venueCity,
-        venue_address: details.venueAddress,
-        event_image_url: details.imageUrl,
-        promo_video_url: details.promoVideoUrl,
+        name: data.name,
+        description: data.description,
+        venue_name: data.venueName,
+        venue_city: data.venueCity,
+        venue_address: data.venueAddress,
+        event_image_url: data.imageUrl,
+        promo_video_url: data.promoVideoUrl,
       };
       if (details.eventDate) body.event_date = new Date(details.eventDate).toISOString();
       body.event_end_date = details.eventEndDate ? new Date(details.eventEndDate).toISOString() : null;
@@ -261,14 +267,17 @@ export default function AdminEventDetailPage() {
 
   const handleSaveLivestream = async () => {
     if (!event) return;
+    const parsed = livestreamSchema.safeParse(livestream);
+    const validationError = firstValidationError(parsed);
+    if (validationError) { toast.error(validationError); return; }
     setSavingLivestream(true);
     try {
       await adminFetch(`/api/v1/admin/events/${event.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          has_livestream: livestream.hasLivestream,
-          livestream_url: livestream.hasLivestream ? livestream.livestreamUrl : "",
+          has_livestream: parsed.data!.hasLivestream,
+          livestream_url: parsed.data!.hasLivestream ? parsed.data!.livestreamUrl : "",
         }),
       });
       toast.success("Livestream settings saved!");
@@ -278,14 +287,17 @@ export default function AdminEventDetailPage() {
 
   const handleSaveMomoDiscount = async () => {
     if (!event) return;
+    const parsed = discountSchema.safeParse({ enabled: momoDiscount.enabled, percent: momoDiscount.percent || 0 });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { toast.error(validationError); return; }
     setSavingMomoDiscount(true);
     try {
       await adminFetch(`/api/v1/admin/events/${event.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          momo_discount_enabled: momoDiscount.enabled,
-          momo_discount_percent: momoDiscount.enabled ? (parseFloat(momoDiscount.percent) || 0) : 0,
+          momo_discount_enabled: parsed.data!.enabled,
+          momo_discount_percent: parsed.data!.enabled ? parsed.data!.percent : 0,
         }),
       });
       toast.success("MoMo discount settings saved!");

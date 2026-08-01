@@ -264,11 +264,20 @@ func (h *OrganizerHandler) ListEvents(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
+	_, limit, paginationErr := ParsePaginationQuery(c, 1, 25, 100, 10_000)
+	cursor, cursorErr := ParseCursorQuery(c, "organizer-events")
+	if paginationErr != nil || cursorErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cursor or limit is invalid"})
+		return
+	}
 	filter := repositories.EventFilter{
 		// Always scoped to the caller's own organizer — a client-supplied organizer_id
 		// (there isn't one in this DTO) could never override this.
 		OrganizerID: &organizerID,
-		BaseFilter:  repositories.BaseFilter{Page: 1, Limit: 500},
+		BaseFilter: repositories.BaseFilter{
+			Page: 1, Limit: limit, SortBy: "created_at", SortOrder: repositories.SortOrderDesc,
+			Cursor: cursor, Keyset: true,
+		},
 	}
 	search, searchErr := ParseBoundedStringQuery(c, "search", 200)
 	statusStr, statusErr := ParseEnumQuery(c, "status", 32,
@@ -287,11 +296,19 @@ func (h *OrganizerHandler) ListEvents(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list events"})
 		return
 	}
+	if pagination.HasMore && len(events) > 0 {
+		last := events[len(events)-1]
+		pagination.NextCursor = EncodeCursor("organizer-events", last.CreatedAt, last.ID)
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"events": events, "pagination": pagination}})
 }
 
 // loadOwnEvent fetches an event and 403s if it doesn't belong to the caller. Returns
 // (nil, false) after writing the response — callers should just `return` on false.
+func organizerOwnsEvent(event *entities.Event, organizerID uuid.UUID) bool {
+	return event != nil && event.OrganizerID != nil && *event.OrganizerID == organizerID
+}
+
 func (h *OrganizerHandler) loadOwnEvent(c *gin.Context) (*entities.Event, bool) {
 	organizerID, ok := callerOrganizerID(c)
 	if !ok {
@@ -308,7 +325,7 @@ func (h *OrganizerHandler) loadOwnEvent(c *gin.Context) (*entities.Event, bool) 
 		c.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return nil, false
 	}
-	if event.OrganizerID == nil || *event.OrganizerID != organizerID {
+	if !organizerOwnsEvent(event, organizerID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "you do not have access to this event"})
 		return nil, false
 	}
@@ -750,14 +767,39 @@ func (h *OrganizerHandler) ListOrders(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
+	_, limit, paginationErr := ParsePaginationQuery(c, 1, 25, 100, 10_000)
+	cursor, cursorErr := ParseCursorQuery(c, "organizer-orders")
+	if paginationErr != nil || cursorErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cursor or limit is invalid"})
+		return
+	}
 	filter := repositories.OrderFilter{
 		OrganizerID: &organizerID,
-		BaseFilter:  repositories.BaseFilter{Page: 1, Limit: 500},
+		BaseFilter: repositories.BaseFilter{
+			Page: 1, Limit: limit, SortOrder: repositories.SortOrderDesc,
+			Cursor: cursor, Keyset: true,
+		},
+	}
+	search, searchErr := ParseBoundedStringQuery(c, "search", 200)
+	statusValue, statusErr := ParseEnumQuery(c, "status", 32,
+		"pending", "confirmed", "paid", "expired", "cancelled", "refunded")
+	if searchErr != nil || statusErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "search or status is invalid"})
+		return
+	}
+	filter.Search = search
+	if statusValue != "" {
+		status := entities.OrderStatus(statusValue)
+		filter.Status = &status
 	}
 	orders, pagination, err := h.orderRepo.List(c.Request.Context(), filter)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list orders"})
 		return
+	}
+	if pagination.HasMore && len(orders) > 0 {
+		last := orders[len(orders)-1]
+		pagination.NextCursor = EncodeCursor("organizer-orders", last.CreatedAt, last.ID)
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"orders": orders, "pagination": pagination}})
 }

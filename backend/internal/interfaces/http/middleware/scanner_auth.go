@@ -42,7 +42,7 @@ func ScannerAuthMiddleware(jwtSecret string) gin.HandlerFunc {
 			c.JSON(http.StatusUnauthorized, gin.H{
 				"success": false,
 				"message": "Invalid or expired token",
-				"error":   err.Error(),
+				"error":   "invalid scanner token",
 			})
 			c.Abort()
 			return

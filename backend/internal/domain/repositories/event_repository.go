@@ -71,6 +71,7 @@ type EventFilter struct {
 	OrganizerID *uuid.UUID
 	TourID      *uuid.UUID
 	Status      *entities.EventStatus
+	Statuses    []entities.EventStatus
 	City        string
 	Country     string
 	IsActive    *bool
@@ -85,10 +86,11 @@ type EventFilter struct {
 	SubmittedForReview *bool
 
 	// Date filtering
-	EventDateFrom *time.Time
-	EventDateTo   *time.Time
-	SaleStart     *time.Time
-	SaleEnd       *time.Time
+	EventDateFrom      *time.Time
+	EventDateTo        *time.Time
+	EffectiveEndBefore *time.Time
+	SaleStart          *time.Time
+	SaleEnd            *time.Time
 
 	// Include related data
 	IncludeTour        bool

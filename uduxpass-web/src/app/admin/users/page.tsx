@@ -8,6 +8,8 @@ import { Users, Search, Plus, Eye, RefreshCw, Mail, Phone, Shield, Crown, UserCh
 import { toast } from "sonner";
 import { adminFetch } from "@/lib/adminFetch";
 import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
+import { adminUserCreateSchema } from "@/lib/validation/forms";
+import { firstValidationError } from "@/lib/validation/auth";
 
 interface AdminUser {
   id: string; first_name: string; last_name: string; email: string;
@@ -66,17 +68,20 @@ export default function AdminUsersPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsed = adminUserCreateSchema.safeParse(form);
+    const validationError = firstValidationError(parsed);
+    if (validationError) { toast.error(validationError); return; }
     setSubmitting(true);
     try {
       const res = await adminFetch("/api/v1/admin/admin-users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          first_name: form.firstName.trim(),
-          last_name: form.lastName.trim(),
-          email: form.email.trim().toLowerCase(),
-          role: form.role,
-          password: form.password,
+          first_name: parsed.data!.firstName,
+          last_name: parsed.data!.lastName,
+          email: parsed.data!.email.toLowerCase(),
+          role: parsed.data!.role,
+          password: parsed.data!.password,
         }),
       });
       if (res.ok) {

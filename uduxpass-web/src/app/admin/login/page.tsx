@@ -11,6 +11,8 @@ import { staggerContainer, staggerItem } from "@/lib/motion";
 import { adminApi } from "@/api";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store/auth";
+import { adminLoginSchema } from "@/lib/validation/forms";
+import { firstValidationError } from "@/lib/validation/auth";
 
 type Step = "credentials" | "totp";
 
@@ -43,10 +45,13 @@ export default function AdminLoginPage() {
 
   const handleCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsed = adminLoginSchema.safeParse({ email, password });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setError(validationError); return; }
     setError("");
     setLoading(true);
     try {
-      const res = await adminApi.login(email, password);
+      const res = await adminApi.login(parsed.data!.email, parsed.data!.password);
       useAuthStore.getState().setAdminToken(res.data.data.access_token);
       // Refresh credentials are set by the API as HttpOnly cookies. Only this
       // non-sensitive display label is persisted in the web origin.
@@ -71,11 +76,13 @@ export default function AdminLoginPage() {
 
   const handleTOTP = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (totp.length !== 6) { setError("Enter the 6-digit code"); return; }
+    const parsed = adminLoginSchema.safeParse({ email, password, totp });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setError(validationError); return; }
     setError("");
     setLoading(true);
     try {
-      const res = await adminApi.login(email, password, totp);
+      const res = await adminApi.login(parsed.data!.email, parsed.data!.password, parsed.data!.totp);
       useAuthStore.getState().setAdminToken(res.data.data.access_token);
       // Refresh credentials are set by the API as HttpOnly cookies. Only this
       // non-sensitive display label is persisted in the web origin.

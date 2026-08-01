@@ -12,6 +12,8 @@ import { staggerContainer, staggerItem } from "@/lib/motion";
 import { authApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import { toast } from "sonner";
+import { nigeriaPhoneSchema, otpSchema } from "@/lib/validation/forms";
+import { firstValidationError } from "@/lib/validation/auth";
 
 type Step = "phone" | "otp";
 
@@ -44,10 +46,12 @@ function VerifyOTPPageInner() {
     e.preventDefault();
     setError("");
     const normalized = normalizePhone(phone);
-    if (normalized.length < 13) { setError("Enter a valid Nigerian phone number"); return; }
+    const parsed = nigeriaPhoneSchema.safeParse(normalized);
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setError(validationError); return; }
     setLoading(true);
     try {
-      await authApi.sendOTP(normalized);
+      await authApi.sendOTP(parsed.data!);
       setStep("otp");
       setCooldown(60);
       toast.success("OTP sent! Check your SMS.");
@@ -60,12 +64,16 @@ function VerifyOTPPageInner() {
 
   const handleVerifyOTP = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (otp.replace(/\D/g, "").length < 6) { setError("Enter the 6-digit OTP"); return; }
+    const parsedOTP = otpSchema.safeParse(otp);
+    const validationError = firstValidationError(parsedOTP);
+    if (validationError) { setError(validationError); return; }
     setError("");
     setLoading(true);
     try {
       const normalized = normalizePhone(phone);
-      const res = await authApi.verifyOTP(normalized, otp);
+      const parsedPhone = nigeriaPhoneSchema.safeParse(normalized);
+      if (!parsedPhone.success) { setError("Enter a valid Nigerian phone number"); return; }
+      const res = await authApi.verifyOTP(parsedPhone.data, parsedOTP.data!);
       const { access_token } = res.data.data;
       setTokens(access_token);
       toast.success("Verified!");

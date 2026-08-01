@@ -12,6 +12,8 @@ import {
 import { adminFetch } from "@/lib/adminFetch";
 import { Button, Input, ErrorMessage } from "@/components/ui";
 import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
+import { organizerCreateSchema, organizerEditSchema, passwordResetSchema } from "@/lib/validation/forms";
+import { firstValidationError } from "@/lib/validation/auth";
 import { toast } from "sonner";
 
 const inpS: React.CSSProperties = { background: "#141e35", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9", outline: "none" };
@@ -92,17 +94,12 @@ export default function AdminOrganizersPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!createForm.name || !createForm.slug || !createForm.email || createForm.password.length < 8) {
-      setModalError("Name, slug, email and a password (min 8 chars) are required");
-      return;
-    }
-    if (createForm.password !== createForm.confirmPassword) {
-      setModalError("Passwords do not match");
-      return;
-    }
+    const parsed = organizerCreateSchema.safeParse(createForm);
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setModalError(validationError); return; }
     setModalLoading(true);
     try {
-      const { confirmPassword: _confirmPassword, ...payload } = createForm;
+      const { confirmPassword: _confirmPassword, ...payload } = parsed.data!;
       const res = await adminFetch("/api/v1/admin/organizers", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
@@ -121,10 +118,13 @@ export default function AdminOrganizersPage() {
   const handleEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected) return;
+    const parsed = organizerEditSchema.safeParse(editForm);
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setModalError(validationError); return; }
     setModalLoading(true);
     try {
       const res = await adminFetch(`/api/v1/admin/organizers/${selected.id}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(editForm),
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parsed.data),
       });
       if (res.ok) { toast.success("Organizer updated"); closeModal(); fetchOrganizers(); }
       else { const d = await res.json().catch(() => ({})); setModalError(d?.error || "Update failed"); }
@@ -134,12 +134,14 @@ export default function AdminOrganizersPage() {
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selected || newPw.length < 8) { setModalError("Password must be at least 8 characters"); return; }
-    if (newPw !== confirmNewPw) { setModalError("Passwords do not match"); return; }
+    if (!selected) return;
+    const parsed = passwordResetSchema.safeParse({ password: newPw, confirmPassword: confirmNewPw });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { setModalError(validationError); return; }
     setModalLoading(true);
     try {
       const res = await adminFetch(`/api/v1/admin/organizers/${selected.id}/reset-password`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: newPw }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: parsed.data!.password }),
       });
       if (res.ok) { toast.success("Password reset — they'll be asked to change it at next login"); closeModal(); }
       else { const d = await res.json().catch(() => ({})); setModalError(d?.error || "Failed to reset password"); }

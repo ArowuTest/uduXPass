@@ -48,7 +48,7 @@ func (r *adminUserRepository) Create(ctx context.Context, admin *entities.AdminU
 
 	_, err := r.db.ExecContext(ctx, query,
 		admin.ID, admin.Email, admin.PasswordHash, admin.FirstName, admin.LastName,
-		admin.Role, pq.Array(admin.Permissions), admin.IsActive, admin.TwoFactorEnabled,
+		admin.Role, admin.Permissions, admin.IsActive, admin.TwoFactorEnabled,
 		admin.LoginAttempts, admin.CreatedAt, admin.UpdatedAt,
 	)
 
@@ -125,7 +125,7 @@ func (r *adminUserRepository) Update(ctx context.Context, admin *entities.AdminU
 
 	result, err := r.db.ExecContext(ctx, query,
 		admin.ID, admin.Email, admin.PasswordHash, admin.FirstName, admin.LastName,
-		admin.Role, pq.Array(admin.Permissions), admin.IsActive, admin.TwoFactorEnabled,
+		admin.Role, admin.Permissions, admin.IsActive, admin.TwoFactorEnabled,
 		admin.TwoFactorSecret, admin.LoginAttempts,
 		admin.LockedUntil, admin.LastLogin, admin.UpdatedAt,
 	)
@@ -411,6 +411,20 @@ func (r *adminUserRepository) UnlockAccount(ctx context.Context, id uuid.UUID) e
 
 // UpdateRole updates an admin user's role
 func (r *adminUserRepository) UpdateRole(ctx context.Context, id uuid.UUID, role entities.AdminRole) error {
+	beginner, ok := r.db.(interface {
+		BeginTxx(context.Context, *sql.TxOptions) (*sqlx.Tx, error)
+	})
+	if !ok {
+		return fmt.Errorf("privileged role update requires a database transaction owner")
+	}
+	tx, err := beginner.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin privileged role update: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err = tx.ExecContext(ctx, `SELECT set_config('app.admin_privilege_change', 'true', true)`); err != nil {
+		return fmt.Errorf("authorize privileged role update: %w", err)
+	}
 	query := `
 		UPDATE admin_users 
 		SET role = $2, 
@@ -419,20 +433,38 @@ func (r *adminUserRepository) UpdateRole(ctx context.Context, id uuid.UUID, role
 		WHERE id = $1`
 
 	permissions := entities.GetRolePermissions(role)
-	_, err := r.db.ExecContext(ctx, query, id, role, pq.Array(permissions))
-	return err
+	if _, err = tx.ExecContext(ctx, query, id, role, entities.FromSlice(permissions)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // UpdatePermissions updates an admin user's permissions
 func (r *adminUserRepository) UpdatePermissions(ctx context.Context, id uuid.UUID, permissions []entities.AdminPermission) error {
+	beginner, ok := r.db.(interface {
+		BeginTxx(context.Context, *sql.TxOptions) (*sqlx.Tx, error)
+	})
+	if !ok {
+		return fmt.Errorf("privileged permission update requires a database transaction owner")
+	}
+	tx, err := beginner.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin privileged permission update: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err = tx.ExecContext(ctx, `SELECT set_config('app.admin_privilege_change', 'true', true)`); err != nil {
+		return fmt.Errorf("authorize privileged permission update: %w", err)
+	}
 	query := `
 		UPDATE admin_users 
 		SET permissions = $2,
 			updated_at = NOW()
 		WHERE id = $1`
 
-	_, err := r.db.ExecContext(ctx, query, id, pq.Array(permissions))
-	return err
+	if _, err = tx.ExecContext(ctx, query, id, entities.FromSlice(permissions)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // GetAdminsByRole gets all admins with a specific role

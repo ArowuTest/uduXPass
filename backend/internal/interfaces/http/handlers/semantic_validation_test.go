@@ -33,6 +33,22 @@ func TestCursorRoundTripAndEndpointBinding(t *testing.T) {
 	}
 }
 
+func TestOrganizerEventOwnershipDeniesCrossTenantAccess(t *testing.T) {
+	ownerID := uuid.New()
+	otherID := uuid.New()
+	event := &entities.Event{OrganizerID: &ownerID}
+
+	if !organizerOwnsEvent(event, ownerID) {
+		t.Fatal("the owning organizer should be authorized")
+	}
+	if organizerOwnsEvent(event, otherID) {
+		t.Fatal("a different organizer must not be authorized")
+	}
+	if organizerOwnsEvent(&entities.Event{}, ownerID) || organizerOwnsEvent(nil, ownerID) {
+		t.Fatal("unassigned and missing events must not be authorized")
+	}
+}
+
 func semanticQueryContext(rawQuery string) *gin.Context {
 	request := httptest.NewRequest(http.MethodGet, "/?"+rawQuery, nil)
 	context, _ := gin.CreateTestContext(httptest.NewRecorder())

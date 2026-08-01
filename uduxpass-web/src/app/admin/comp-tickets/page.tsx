@@ -4,6 +4,8 @@
 import { useEffect, useState } from "react";
 import { adminApi } from "@/api";
 import { toast } from "sonner";
+import { compAllocationSchema } from "@/lib/validation/forms";
+import { firstValidationError } from "@/lib/validation/auth";
 
 interface AllocResult {
   total: number;
@@ -82,21 +84,20 @@ export default function CompTicketsPage() {
   const numbers = parseNumbers(numbersText);
 
   const handleSubmit = async () => {
-    if (!eventId || !tierId) {
-      toast.error("Select an event and ticket tier");
-      return;
-    }
-    if (numbers.length === 0) {
-      toast.error("Enter at least one phone number");
-      return;
-    }
+    const normalizedNumbers = numbers.map(value => {
+      const digits = value.replace(/\D/g, "");
+      return digits.startsWith("0") ? `234${digits.slice(1)}` : digits;
+    });
+    const parsed = compAllocationSchema.safeParse({ eventId, tierId, phoneNumbers: normalizedNumbers, note });
+    const validationError = firstValidationError(parsed);
+    if (validationError) { toast.error(validationError); return; }
     setLoading(true);
     setResult(null);
     try {
-      const res = await adminApi.allocateCompTickets(eventId, {
-        ticket_tier_id: tierId,
-        phone_numbers: numbers,
-        note: note || undefined,
+      const res = await adminApi.allocateCompTickets(parsed.data!.eventId, {
+        ticket_tier_id: parsed.data!.tierId,
+        phone_numbers: parsed.data!.phoneNumbers,
+        note: parsed.data!.note || undefined,
       });
       const data: AllocResult = res.data?.data ?? res.data;
       setResult(data);
