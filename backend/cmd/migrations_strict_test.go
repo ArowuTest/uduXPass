@@ -23,6 +23,18 @@ func TestMigrationVersionRequiresVersionedFilename(t *testing.T) {
 	}
 }
 
+func TestKnownLegacyLedgerVersionIsNarrowlyScoped(t *testing.T) {
+	t.Parallel()
+	if !isKnownLegacyLedgerVersion("add") || !isKnownLegacyLedgerVersion(" ADD ") {
+		t.Fatal("historical add_categories ledger row must be recognized")
+	}
+	for _, unknown := range []string{"", "legacy", "053", "drop", "seed"} {
+		if isKnownLegacyLedgerVersion(unknown) {
+			t.Fatalf("unexpected legacy ledger allowance for %q", unknown)
+		}
+	}
+}
+
 func TestBaselineCutoff(t *testing.T) {
 	t.Parallel()
 	if !baselineIncludes("001") || !baselineIncludes("039") || baselineIncludes("040") || baselineIncludes("000") {
