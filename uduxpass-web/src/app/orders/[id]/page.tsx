@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState, Suspense } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useParams } from "next/navigation";
+import { useRouter, useSearchParams, useParams } from "next/navigation";
 import Link from "next/link";
+import axios from "axios";
 import { motion } from "framer-motion";
 import { CheckCircle2, Download, Share2, Ticket, ChevronRight, QrCode, Sparkles, Mail } from "lucide-react";
 import { Button, Card, Spinner } from "@/components/ui";
@@ -19,6 +19,19 @@ interface OrderData {
   id: string; code: string; event_name: string; event_date: string;
   event_venue: string; total_amount: number; tickets: TicketItem[];
   payment_method: string; paid_at: string;
+  status?: string;
+  order?: { status?: string };
+}
+
+type LoadFailure = {
+  kind: "session" | "pending" | "not_found" | "temporary";
+  message: string;
+};
+
+const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+function statusOf(error: unknown): number | undefined {
+  return axios.isAxiosError(error) ? error.response?.status : undefined;
 }
 
 function OrderConfirmationInner() {
@@ -32,7 +45,7 @@ function OrderConfirmationInner() {
   const [order, setOrder] = useState<OrderData | null>(null);
   const [loading, setLoading] = useState(true);
   const [authReady, setAuthReady] = useState(false);
-  const [error, setError] = useState(false);
+  const [failure, setFailure] = useState<LoadFailure | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -46,16 +59,24 @@ function OrderConfirmationInner() {
         const authPayload = res.data?.data ?? res.data;
         if (!authPayload?.access_token) throw new Error("missing access token");
         if (!cancelled) {
+          // Access tokens remain memory-only. The backend-managed HttpOnly refresh
+          // cookie is the durable credential across the Paystack navigation.
           setAccessToken(authPayload.access_token);
-          // Keep the access_token cookie in sync so Edge Middleware continues to allow access.
-          const maxAge = 24 * 60 * 60;
-          document.cookie = `access_token=${authPayload.access_token}; path=/; max-age=${maxAge}; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
           setAuthReady(true);
         }
-      } catch {
-        if (!cancelled) {
-          setAuthReady(true);
-        }
+      } catch (error: unknown) {
+        if (cancelled) return;
+        const status = statusOf(error);
+        setLoading(false);
+        setFailure(status === 401 || status === 403
+          ? {
+              kind: "session",
+              message: "Your payment return could not restore your session. Sign in again to confirm this same order — do not make another payment.",
+            }
+          : {
+              kind: "temporary",
+              message: "Payment confirmation is temporarily unavailable. Your order has been kept; do not pay again. Retry when the service is available.",
+            });
       }
     }
     void ensureSession();
@@ -64,22 +85,73 @@ function OrderConfirmationInner() {
 
   useEffect(() => {
     if (!authReady) return;
+    let cancelled = false;
+
     const fetchOrder = async () => {
-      if (!orderId) { setError(true); setLoading(false); return; }
+      if (!orderId) {
+        setFailure({ kind: "not_found", message: "This payment return did not contain a valid order reference." });
+        setLoading(false);
+        return;
+      }
+
       try {
         let confirmedOrderId = orderId;
+        let verificationStatus = "";
+
+        // Paystack can redirect before its webhook is delivered. Verify for a short,
+        // bounded period so the buyer normally sees an immediate ticket without
+        // creating a second order or charge when settlement is still propagating.
         if (paymentReference) {
-          const verifyRes = await paymentsApi.verify(paymentReference);
-          confirmedOrderId = verifyRes.data?.data?.order_id ?? confirmedOrderId;
+          for (let attempt = 0; attempt < 6; attempt += 1) {
+            const verifyRes = await paymentsApi.verify(paymentReference);
+            const verification = verifyRes.data?.data;
+            confirmedOrderId = verification?.order_id ?? confirmedOrderId;
+            verificationStatus = String(verification?.order_status ?? verification?.status ?? "").toLowerCase();
+            if (verificationStatus === "paid" || verificationStatus === "confirmed" || verificationStatus === "completed") break;
+            if (attempt < 5) await wait(2_000);
+          }
         }
+
         const res = await ordersApi.getById(confirmedOrderId);
-        setOrder(res.data.data);
-      } catch {
-        setError(true);
+        if (cancelled) return;
+        const data = res.data?.data as OrderData;
+        const authoritativeStatus = String(data?.order?.status ?? data?.status ?? verificationStatus).toLowerCase();
+        const paid = authoritativeStatus === "paid" || authoritativeStatus === "confirmed" || authoritativeStatus === "completed";
+
+        if (!paid || !Array.isArray(data?.tickets) || data.tickets.length === 0) {
+          setFailure({
+            kind: "pending",
+            message: "Your payment return was received, but ticket confirmation is still processing. Do not pay again. Retry this page shortly or check My Orders.",
+          });
+          return;
+        }
+        setOrder(data);
+      } catch (error: unknown) {
+        if (cancelled) return;
+        const status = statusOf(error);
+        if (status === 401 || status === 403) {
+          setFailure({
+            kind: "session",
+            message: "Your session expired while confirming payment. Sign in again to continue with this same order — do not make another payment.",
+          });
+        } else if (status === 404) {
+          setFailure({
+            kind: "not_found",
+            message: "We could not match this payment return to an order. Check My Orders before trying anything again.",
+          });
+        } else {
+          setFailure({
+            kind: "temporary",
+            message: "Payment confirmation is temporarily unavailable. Your order has been kept; do not pay again. Retry when the service is available.",
+          });
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      finally { setLoading(false); }
     };
-    fetchOrder();
+
+    void fetchOrder();
+    return () => { cancelled = true; };
   }, [authReady, orderId, paymentReference]);
 
   const handleShare = async () => {
@@ -90,11 +162,24 @@ function OrderConfirmationInner() {
     } catch { toast.error("Share failed"); }
   };
 
+  const signInAndReturn = () => {
+    const returnPath = `${window.location.pathname}${window.location.search}`;
+    router.push(`${ROUTES.LOGIN}?redirect=${encodeURIComponent(returnPath)}`);
+  };
+
   if (loading) return <div className="min-h-screen flex items-center justify-center"><Spinner className="w-10 h-10" /></div>;
-  if (error || !order) return (
+  if (failure || !order) return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 text-center px-4">
-      <p className="text-[var(--color-text-muted)]">Order not found or could not be loaded.</p>
-      <Button variant="outline" onClick={() => router.push(ROUTES.DASHBOARD)}>Back to Dashboard</Button>
+      <h1 className="text-xl font-black">Payment confirmation not complete</h1>
+      <p className="max-w-lg text-[var(--color-text-muted)]">{failure?.message ?? "The order could not be loaded."}</p>
+      <div className="flex flex-wrap justify-center gap-3">
+        {failure?.kind === "session" ? (
+          <Button variant="primary" onClick={signInAndReturn}>Sign in and continue</Button>
+        ) : (
+          <Button variant="primary" onClick={() => window.location.reload()}>Retry confirmation</Button>
+        )}
+        <Button variant="outline" onClick={() => router.push(ROUTES.DASHBOARD)}>Open My Orders</Button>
+      </div>
     </div>
   );
 
@@ -102,7 +187,6 @@ function OrderConfirmationInner() {
     <main className="min-h-screen bg-[var(--color-bg-primary)] pt-16 pb-12 px-4">
       <Navbar />
       <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="max-w-lg mx-auto pt-6">
-        {/* Success banner */}
         <motion.div variants={staggerItem} className="text-center mb-10">
           <motion.div
             initial={{ scale: 0, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
@@ -115,9 +199,6 @@ function OrderConfirmationInner() {
           <p className="text-[var(--color-text-muted)]">Tickets confirmed. Check your email for a copy.</p>
         </motion.div>
 
-        {/* Email-delivery notice — signups aren't force email-verified, so remind the
-            buyer their tickets live in the dashboard and to verify email for delivery.
-            Phone accounts are secured via OTP login and don't need this. */}
         <motion.div variants={staggerItem}
           className="mb-8 flex items-start gap-3 rounded-2xl border border-[var(--color-accent-500)]/30 bg-[var(--color-accent-500)]/10 p-4 text-sm">
           <Mail className="w-5 h-5 flex-shrink-0 text-[var(--color-accent-400)] mt-0.5" />
@@ -129,7 +210,6 @@ function OrderConfirmationInner() {
           </div>
         </motion.div>
 
-        {/* Order Card */}
         <motion.div variants={staggerItem}>
           <Card glow className="p-0 overflow-hidden">
             <div className="bg-gradient-to-br from-[var(--color-primary)]/20 via-[var(--color-primary)]/5 to-transparent p-6 border-b border-[var(--color-border)]">
@@ -170,7 +250,6 @@ function OrderConfirmationInner() {
           </Card>
         </motion.div>
 
-        {/* Actions */}
         <motion.div variants={staggerItem} className="space-y-3 mt-6">
           <Button variant="primary" className="w-full" onClick={() => router.push(ROUTES.DASHBOARD)}>
             <Ticket className="w-4 h-4 mr-2" /> View My Tickets
