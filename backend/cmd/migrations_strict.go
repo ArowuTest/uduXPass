@@ -19,6 +19,15 @@ const migrationAdvisoryLockKey int64 = 774615123400
 
 var versionedMigrationPattern = regexp.MustCompile(`^([0-9]{3}[a-z]?)_.+\.sql$`)
 
+// The original migration runner recorded add_categories.sql as version "add"
+// before numeric/checksum enforcement existed. That compatibility file was later
+// removed from the executable chain, but the historical ledger row remains on
+// long-lived databases. It is known, non-executable history and must not block all
+// newer security migrations. Unknown orphaned versions remain fatal.
+var knownLegacyLedgerVersions = map[string]struct{}{
+	"add": {},
+}
+
 type strictMigration struct {
 	Version  string
 	Filename string
@@ -47,6 +56,11 @@ func migrationVersion(filename string) (string, bool) {
 
 func baselineIncludes(version string) bool {
 	return version != "000" && version <= baselineThroughVersion
+}
+
+func isKnownLegacyLedgerVersion(version string) bool {
+	_, ok := knownLegacyLedgerVersions[strings.ToLower(strings.TrimSpace(version))]
+	return ok
 }
 
 // stripOuterTransaction removes an optional top-level BEGIN/COMMIT wrapper from
@@ -171,6 +185,10 @@ func verifyOrBackfillApplied(ctx context.Context, conn *sql.Conn, migrations []s
 	for version, ledger := range applied {
 		migration, exists := byVersion[version]
 		if !exists {
+			if isKnownLegacyLedgerVersion(version) {
+				log.Printf("[migrate] retaining known pre-versioning ledger row %s", version)
+				continue
+			}
 			return fmt.Errorf("applied migration %s has no corresponding SQL file", version)
 		}
 		if ledger.Checksum == "" {
