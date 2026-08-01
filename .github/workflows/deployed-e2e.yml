@@ -24,6 +24,7 @@ on:
       - "backend/internal/usecases/delivery/**"
       - "backend/internal/usecases/orders/**"
       - "backend/internal/usecases/payments/**"
+      - "backend/internal/usecases/sessions/**"
       - "uduxpass-web/**"
       - "uduxpass-scanner-app/**"
 
@@ -61,34 +62,40 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       # A push triggers this workflow before Vercel and Render have necessarily
-      # deployed the same revision. Require the API, exact web revision and admin
-      # authentication to be steadily healthy before any browser assertion starts.
+      # finished deploying. Readiness probes must be side-effect free: the old
+      # loop performed an admin login every 10 seconds, creating refresh sessions
+      # and hiding the response body whenever authentication failed. Authentication
+      # is now exercised exactly once by the strict browser gate below, where its
+      # status and response body are retained in the Playwright evidence.
       - name: Wait for deployed services to be ready
         env:
           E2E_API_URL: https://uduxpass-api.onrender.com
           E2E_BASE_URL: https://uduxpass-web.vercel.app
-          E2E_ADMIN_EMAIL: tunde@uduxpass.com
-          E2E_ADMIN_PASSWORD: Admin@123
         run: |
-          echo "Waiting for API + exact web revision + admin auth to be ready (max ~10 min)..."
+          echo "Waiting for API health + exact web revision to be steadily ready (max ~10 min)..."
           green=0
           for i in $(seq 1 60); do
-            api=$(curl -s -m 30 -o /dev/null -w "%{http_code}" "$E2E_API_URL/health" || echo 000)
-            web_body=$(curl -s -m 30 "$E2E_BASE_URL/" || true)
+            api_body=$(mktemp)
+            api=$(curl -sS -m 30 -o "$api_body" -w "%{http_code}" "$E2E_API_URL/health" || echo 000)
+            web_body=$(curl -sS -m 30 "$E2E_BASE_URL/" || true)
             if printf '%s' "$web_body" | grep -Fq "name=\"uduxpass-build-revision\" content=\"$GITHUB_SHA\""; then
               web="200@$GITHUB_SHA"
             else
               web="stale"
             fi
-            login=$(curl -s -m 30 -o /dev/null -w "%{http_code}" -X POST "$E2E_API_URL/v1/admin/auth/login" \
-              -H "Content-Type: application/json" \
-              -d "{\"email\":\"$E2E_ADMIN_EMAIL\",\"password\":\"$E2E_ADMIN_PASSWORD\"}" || echo 000)
-            echo "attempt $i: api=$api web=$web adminLogin=$login (green streak=$green)"
-            if [ "$api" = "200" ] && [ "$web" = "200@$GITHUB_SHA" ] && [ "$login" = "200" ]; then
+            echo "attempt $i: api=$api web=$web (green streak=$green)"
+            if [ "$api" = "200" ] && [ "$web" = "200@$GITHUB_SHA" ]; then
               green=$((green+1))
+              rm -f "$api_body"
               [ "$green" -ge 3 ] && { echo "Services steadily ready."; break; }
             else
               green=0
+              if [ "$api" != "200" ]; then
+                echo "API health response:"
+                head -c 2000 "$api_body" || true
+                echo
+              fi
+              rm -f "$api_body"
             fi
             sleep 10
           done

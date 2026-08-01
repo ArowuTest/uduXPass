@@ -79,7 +79,7 @@ test.describe("deployed critical-path smoke gates", () => {
     );
     await page.getByRole("button", { name: "Create Account" }).click();
     const registerResponse = await registerResponsePromise;
-    expect(registerResponse.ok(), await safeResponseText(registerResponse)).toBe(true);
+    await requireOK(registerResponse, "Buyer registration");
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
     await verifyBuyerEmail(request, email);
@@ -97,7 +97,7 @@ test.describe("deployed critical-path smoke gates", () => {
     await page.getByTestId("event-checkout-cta").click();
     await expect(page.getByRole("heading", { name: /Review & Pay/i })).toBeVisible({ timeout: 60_000 });
     const orderResponse = await orderResponsePromise;
-    expect(orderResponse.ok(), await safeResponseText(orderResponse)).toBe(true);
+    await requireOK(orderResponse, "Order creation");
     const orderPayload = await orderResponse.json();
     const orderData = orderPayload?.data?.order ?? orderPayload?.data ?? orderPayload?.order ?? orderPayload;
     const orderId = String(orderData?.id ?? orderData?.order_id ?? "");
@@ -109,7 +109,7 @@ test.describe("deployed critical-path smoke gates", () => {
     await expect(page.getByTestId("pay-now-button")).toContainText(/Pay /, { timeout: 60_000 });
     await page.getByTestId("pay-now-button").click();
     const paymentResponse = await paymentResponsePromise;
-    expect(paymentResponse.ok(), await safeResponseText(paymentResponse)).toBe(true);
+    await requireOK(paymentResponse, "Paystack initiation");
     const paymentPayload = await paymentResponse.json();
     const paymentData = paymentPayload?.data ?? paymentPayload;
     const authorizationURL = String(paymentData?.authorization_url ?? "");
@@ -144,7 +144,12 @@ async function loginAdmin(page: Page) {
   if (/\/admin(?:\/dashboard)?\/?$/i.test(page.url())) return;
   await page.getByLabel("Email", { exact: true }).fill(adminEmail);
   await page.getByLabel("Password", { exact: true }).fill(adminPassword);
+  const loginResponsePromise = page.waitForResponse((response) =>
+    response.url().includes("/v1/admin/auth/login") && response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: /Sign In/i }).click();
+  const loginResponse = await loginResponsePromise;
+  await requireOK(loginResponse, "Admin browser login");
   await expect(page).toHaveURL(/\/admin(?:\/dashboard)?\/?$/, { timeout: 30_000 });
 }
 
@@ -159,7 +164,7 @@ async function resolveEvent(request: APIRequestContext) {
   }
 
   const response = await request.get(`${apiURL}/v1/events?limit=50`);
-  expect(response.ok(), await response.text()).toBe(true);
+  await requireOK(response, "Resolve deployed event");
   const body = await response.json();
   const events = (body.data?.events ?? []) as Array<{
     name?: string;
@@ -181,7 +186,7 @@ async function adminToken(request: APIRequestContext) {
   const response = await request.post(`${apiURL}/v1/admin/auth/login`, {
     data: { email: adminEmail, password: adminPassword },
   });
-  expect(response.ok(), await response.text()).toBe(true);
+  await requireOK(response, "Admin API login");
   const body = await response.json();
   const token = body.access_token ?? body.data?.access_token;
   expect(token, "Admin login did not return an access token").toBeTruthy();
@@ -193,7 +198,7 @@ async function verifyBuyerEmail(request: APIRequestContext, email: string) {
   const usersResponse = await request.get(`${apiURL}/v1/admin/users?search=${encodeURIComponent(email)}&limit=20`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  expect(usersResponse.ok(), await usersResponse.text()).toBe(true);
+  await requireOK(usersResponse, "Find registered buyer");
   const usersBody = await usersResponse.json();
   const users = usersBody.data?.users ?? usersBody.data ?? [];
   const user = Array.isArray(users) ? users.find((item: { email?: string }) => item.email === email) : undefined;
@@ -201,7 +206,7 @@ async function verifyBuyerEmail(request: APIRequestContext, email: string) {
   const verifyResponse = await request.post(`${apiURL}/v1/admin/users/${user.id}/verify-email`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  expect(verifyResponse.ok(), await verifyResponse.text()).toBe(true);
+  await requireOK(verifyResponse, "Verify buyer email");
 }
 
 async function cleanupScanner(request: APIRequestContext, username: string) {
@@ -223,6 +228,15 @@ async function cleanupScanner(request: APIRequestContext, username: string) {
   } catch {
     // Best-effort cleanup must not hide the original assertion failure.
   }
+}
+
+async function requireOK(
+  response: { ok: () => boolean; status: () => number; url: () => string; text: () => Promise<string> },
+  operation: string,
+) {
+  if (response.ok()) return;
+  const body = await safeResponseText(response);
+  throw new Error(`${operation} failed: HTTP ${response.status()} ${response.url()}\n${body}`);
 }
 
 async function safeResponseText(response: { text: () => Promise<string> }) {

@@ -32,7 +32,26 @@ type Store struct {
 }
 
 func NewStore(db *sql.DB, ttl time.Duration) *Store {
-	return &Store{db: db, ttl: ttl}
+	store := &Store{db: db, ttl: ttl}
+	if db == nil {
+		return store
+	}
+
+	// Refresh sessions are part of the login transaction boundary: every
+	// successful login must persist the newly issued refresh-token fingerprint.
+	// A missing relation therefore turns valid credentials into HTTP 500s. Verify
+	// the physical schema after migrations and fail startup instead of advertising
+	// a healthy API whose authentication endpoints cannot create sessions.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var relation sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('public.refresh_sessions')`).Scan(&relation); err != nil {
+		panic(fmt.Sprintf("verify refresh session schema: %v", err))
+	}
+	if !relation.Valid || relation.String == "" {
+		panic("refresh session schema is unavailable: relation public.refresh_sessions does not exist")
+	}
+	return store
 }
 
 func validPrincipalType(value string) bool {
