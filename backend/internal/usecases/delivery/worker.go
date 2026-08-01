@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/domain/services"
@@ -85,6 +87,14 @@ func (w *Worker) processBatch(ctx context.Context) {
 	jobs, err := w.jobs.ClaimAvailable(ctx, w.workerID, w.batchSize, w.lease)
 	if err != nil {
 		if ctx.Err() == nil {
+			// The delivery outbox participates in the same transaction that marks
+			// an order paid and creates tickets. Continuing to advertise a healthy
+			// API while this relation is absent can leave externally paid orders
+			// pending. Crash the process so the platform reports the deployment as
+			// unhealthy instead of hiding a transaction-critical schema failure.
+			if isUndefinedRelation(err) {
+				panic(fmt.Sprintf("delivery outbox schema is unavailable: %v", err))
+			}
 			log.Printf("[delivery] claim failed: %v", err)
 		}
 		return
@@ -107,6 +117,11 @@ func (w *Worker) processBatch(ctx context.Context) {
 			log.Printf("[delivery] failed to mark complete job=%s: %v", job.ID, err)
 		}
 	}
+}
+
+func isUndefinedRelation(err error) bool {
+	var pqErr *pq.Error
+	return errors.As(err, &pqErr) && pqErr.Code == "42P01"
 }
 
 func (w *Worker) process(ctx context.Context, job *entities.DeliveryJob) error {
