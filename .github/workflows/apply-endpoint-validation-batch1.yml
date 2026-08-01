@@ -32,7 +32,22 @@ jobs:
           cache-dependency-path: backend/go.sum
 
       - name: Apply final mutation remediation
-        run: python3 scripts/hardening/apply_endpoint_validation_batch3b.py
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("scripts/hardening/apply_endpoint_validation_batch3b.py")
+          text = path.read_text()
+          old = '''        1,
+        "login email normalization",
+    )'''
+          new = '''        2,
+        "buyer email normalization",
+    )'''
+          if text.count(old) != 1:
+              raise SystemExit("buyer email normalization transformer anchor did not match")
+          path.write_text(text.replace(old, new))
+          PY
+          python3 scripts/hardening/apply_endpoint_validation_batch3b.py
 
       - name: Format changed Go files
         run: |
