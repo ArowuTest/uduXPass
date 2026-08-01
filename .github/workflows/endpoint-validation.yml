@@ -6,15 +6,14 @@ on:
     paths:
       - "backend/**"
       - "scripts/security/audit_endpoint_validation.py"
-      - "scripts/hardening/apply_endpoint_validation_batch3b.py"
       - ".github/workflows/endpoint-validation.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   endpoint-validation:
@@ -40,111 +39,3 @@ jobs:
         run: |
           echo "Endpoint validation audit found blocking request-boundary patterns." >&2
           exit 1
-
-  apply-final-mutation-batch:
-    name: Validate final mutation batch
-    if: github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: work/full-endpoint-validation
-          fetch-depth: 0
-
-      - name: Determine whether batch is already applied
-        id: preflight
-        run: |
-          if grep -q 'func ValidateTrustedHTTPURL' backend/internal/interfaces/http/handlers/common.go; then
-            echo "apply=false" >> "$GITHUB_OUTPUT"
-            echo "Final mutation batch is already present; validation-only run."
-          else
-            echo "apply=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
-        if: steps.preflight.outputs.apply == 'true'
-        with:
-          go-version-file: backend/go.mod
-          cache: true
-          cache-dependency-path: backend/go.sum
-
-      - name: Apply final mutation remediation
-        if: steps.preflight.outputs.apply == 'true'
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("scripts/hardening/apply_endpoint_validation_batch3b.py")
-          text = path.read_text()
-          old = '''        1,
-        "login email normalization",
-    )'''
-          new = '''        2,
-        "buyer email normalization",
-    )'''
-          if text.count(old) != 1:
-              raise SystemExit("buyer email normalization transformer anchor did not match")
-          path.write_text(text.replace(old, new))
-          PY
-          python3 scripts/hardening/apply_endpoint_validation_batch3b.py
-
-      - name: Format changed Go files
-        if: steps.preflight.outputs.apply == 'true'
-        run: |
-          gofmt -w \
-            backend/internal/usecases/auth/auth_service.go \
-            backend/internal/usecases/admin/admin_auth_service.go \
-            backend/internal/usecases/orders/order_service.go \
-            backend/internal/usecases/payments/payment_service.go \
-            backend/internal/usecases/comps/comp_service.go \
-            backend/internal/interfaces/http/handlers/auth_handler.go \
-            backend/internal/interfaces/http/handlers/common.go \
-            backend/internal/interfaces/http/handlers/mutation_validation_test.go \
-            backend/internal/interfaces/http/server/server.go
-
-      - name: Enforce clean route audit
-        if: steps.preflight.outputs.apply == 'true'
-        run: |
-          python3 scripts/security/audit_endpoint_validation.py --report endpoint-validation-report.md
-          grep -q 'Critical findings: \*\*0\*\*' endpoint-validation-report.md
-          grep -q 'Review warnings: \*\*0\*\*' endpoint-validation-report.md
-
-      - name: Vet backend
-        if: steps.preflight.outputs.apply == 'true'
-        working-directory: backend
-        run: go vet ./...
-
-      - name: Unit and race tests
-        if: steps.preflight.outputs.apply == 'true'
-        working-directory: backend
-        env:
-          ENV: test
-          JWT_SECRET: test-secret-do-not-use
-          TICKET_JWT_PRIVATE_KEY_PEM: ""
-          PAYSTACK_SECRET_KEY: test_sk
-          PAYSTACK_PUBLIC_KEY: test_pk
-        run: go test ./... -short -race -timeout=180s
-
-      - name: Build backend command
-        if: steps.preflight.outputs.apply == 'true'
-        working-directory: backend
-        run: go build -o /dev/null ./cmd
-
-      - name: Commit validated mutation controls
-        if: steps.preflight.outputs.apply == 'true'
-        run: |
-          git config user.name "uduxpass-hardening-bot"
-          git config user.email "noreply@uduxpass.local"
-          git add \
-            backend/internal/usecases/auth/auth_service.go \
-            backend/internal/usecases/admin/admin_auth_service.go \
-            backend/internal/usecases/orders/order_service.go \
-            backend/internal/usecases/payments/payment_service.go \
-            backend/internal/usecases/comps/comp_service.go \
-            backend/internal/interfaces/http/handlers/auth_handler.go \
-            backend/internal/interfaces/http/handlers/common.go \
-            backend/internal/interfaces/http/handlers/mutation_validation_test.go \
-            backend/internal/interfaces/http/server/server.go
-          git diff --cached --quiet && { echo "No source changes produced" >&2; exit 1; }
-          git commit -m "Validate authentication order and payment mutations"
-          git push origin HEAD:work/full-endpoint-validation
