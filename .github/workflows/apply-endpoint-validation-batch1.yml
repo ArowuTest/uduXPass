@@ -33,9 +33,6 @@ jobs:
 
       - name: Apply buyer and admin query remediation
         run: |
-          # The two analytics handlers have the same logic with one whitespace
-          # variant. Let the deterministic transformer handle the first, then
-          # replace the remaining equivalent block by structure.
           python3 - <<'PY'
           from pathlib import Path
           path = Path("scripts/hardening/apply_endpoint_validation_batch3a.py")
@@ -78,6 +75,12 @@ jobs:
           if text.count('\t"strconv"\n') != 1:
               raise SystemExit("stale strconv import count did not match exactly once")
           path.write_text(text.replace('\t"strconv"\n', ''))
+
+          server_path = Path("backend/internal/interfaces/http/server/server.go")
+          server = server_path.read_text()
+          if server.count('\t"encoding/json"\n') != 1:
+              raise SystemExit("stale encoding/json import count did not match exactly once")
+          server_path.write_text(server.replace('\t"encoding/json"\n', ''))
           PY
 
       - name: Format changed Go files
