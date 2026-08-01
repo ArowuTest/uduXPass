@@ -32,7 +32,51 @@ jobs:
           cache-dependency-path: backend/go.sum
 
       - name: Apply buyer and admin query remediation
-        run: python3 scripts/hardening/apply_endpoint_validation_batch3a.py
+        run: |
+          # The two analytics handlers have the same logic with one whitespace
+          # variant. Let the deterministic transformer handle the first, then
+          # replace the remaining equivalent block by structure.
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("scripts/hardening/apply_endpoint_validation_batch3a.py")
+          text = path.read_text()
+          old = 'text = replace(text, date_block, date_block_new, 2, "analytics date ranges")'
+          new = 'text = replace(text, date_block, date_block_new, 1, "analytics date range primary")'
+          if text.count(old) != 1:
+              raise SystemExit("analytics transformer count anchor did not match")
+          path.write_text(text.replace(old, new))
+          PY
+          python3 scripts/hardening/apply_endpoint_validation_batch3a.py
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          path = Path("backend/internal/interfaces/http/handlers/admin_handler_extended.go")
+          text = path.read_text()
+          pattern = re.compile(
+              r'\tstartDateStr := c\.Query\("start_date"\)\n'
+              r'\tendDateStr := c\.Query\("end_date"\)\n\n?'
+              r'\tstartDate := time\.Now\(\)\.AddDate\(0, -1, 0\)\n'
+              r'\tendDate := time\.Now\(\)\n'
+              r'\tif startDateStr != "" \{\n'
+              r'\t\tif t, err := time\.Parse\("2006-01-02", startDateStr\); err == nil \{\n'
+              r'\t\t\tstartDate = t\n\t\t\}\n\t\}\n'
+              r'\tif endDateStr != "" \{\n'
+              r'\t\tif t, err := time\.Parse\("2006-01-02", endDateStr\); err == nil \{\n'
+              r'\t\t\tendDate = t\n\t\t\}\n\t\}\n'
+          )
+          replacement = (
+              '\tstartDate, endDate, dateErr := ParseDateRangeQuery(c, "start_date", "end_date",\n'
+              '\t\ttime.Now().AddDate(0, -1, 0), time.Now())\n'
+              '\tif dateErr != nil {\n'
+              '\t\tc.JSON(http.StatusBadRequest, gin.H{"error": "invalid analytics date range"})\n'
+              '\t\treturn\n'
+              '\t}\n'
+          )
+          text, count = pattern.subn(replacement, text)
+          if count != 1:
+              raise SystemExit(f"remaining analytics date variant count={count}, expected 1")
+          path.write_text(text)
+          PY
 
       - name: Format changed Go files
         run: |
