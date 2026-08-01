@@ -1,24 +1,24 @@
-name: Apply endpoint validation batch 3a
+name: Apply endpoint validation batch 3b
 
 on:
   pull_request:
     branches: [main]
     paths:
-      - "scripts/hardening/apply_endpoint_validation_batch3a.py"
+      - "scripts/hardening/apply_endpoint_validation_batch3b.py"
       - ".github/workflows/apply-endpoint-validation-batch1.yml"
 
 permissions:
   contents: write
 
 concurrency:
-  group: endpoint-validation-batch3a
+  group: endpoint-validation-batch3b
   cancel-in-progress: false
 
 jobs:
   apply-validate-commit:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -31,76 +31,29 @@ jobs:
           cache: true
           cache-dependency-path: backend/go.sum
 
-      - name: Apply buyer and admin query remediation
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("scripts/hardening/apply_endpoint_validation_batch3a.py")
-          text = path.read_text()
-          old = 'text = replace(text, date_block, date_block_new, 2, "analytics date ranges")'
-          new = 'text = replace(text, date_block, date_block_new, 1, "analytics date range primary")'
-          if text.count(old) != 1:
-              raise SystemExit("analytics transformer count anchor did not match")
-          path.write_text(text.replace(old, new))
-          PY
-          python3 scripts/hardening/apply_endpoint_validation_batch3a.py
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          path = Path("backend/internal/interfaces/http/handlers/admin_handler_extended.go")
-          text = path.read_text()
-          pattern = re.compile(
-              r'\tstartDateStr := c\.Query\("start_date"\)\n'
-              r'\tendDateStr := c\.Query\("end_date"\)\n\n?'
-              r'\tstartDate := time\.Now\(\)\.AddDate\(0, -1, 0\)\n'
-              r'\tendDate := time\.Now\(\)\n'
-              r'\tif startDateStr != "" \{\n'
-              r'\t\tif t, err := time\.Parse\("2006-01-02", startDateStr\); err == nil \{\n'
-              r'\t\t\tstartDate = t\n\t\t\}\n\t\}\n'
-              r'\tif endDateStr != "" \{\n'
-              r'\t\tif t, err := time\.Parse\("2006-01-02", endDateStr\); err == nil \{\n'
-              r'\t\t\tendDate = t\n\t\t\}\n\t\}\n'
-          )
-          replacement = (
-              '\tstartDate, endDate, dateErr := ParseDateRangeQuery(c, "start_date", "end_date",\n'
-              '\t\ttime.Now().AddDate(0, -1, 0), time.Now())\n'
-              '\tif dateErr != nil {\n'
-              '\t\tc.JSON(http.StatusBadRequest, gin.H{"error": "invalid analytics date range"})\n'
-              '\t\treturn\n'
-              '\t}\n'
-          )
-          text, count = pattern.subn(replacement, text)
-          if count != 1:
-              raise SystemExit(f"remaining analytics date variant count={count}, expected 1")
-          if text.count('\t"strconv"\n') != 1:
-              raise SystemExit("stale strconv import count did not match exactly once")
-          path.write_text(text.replace('\t"strconv"\n', ''))
-
-          server_path = Path("backend/internal/interfaces/http/server/server.go")
-          server = server_path.read_text()
-          if server.count('\t"encoding/json"\n') != 1:
-              raise SystemExit("stale encoding/json import count did not match exactly once")
-          server_path.write_text(server.replace('\t"encoding/json"\n', ''))
-          PY
+      - name: Apply final mutation remediation
+        run: python3 scripts/hardening/apply_endpoint_validation_batch3b.py
 
       - name: Format changed Go files
         run: |
           gofmt -w \
+            backend/internal/usecases/auth/auth_service.go \
+            backend/internal/usecases/admin/admin_auth_service.go \
+            backend/internal/usecases/orders/order_service.go \
+            backend/internal/usecases/payments/payment_service.go \
+            backend/internal/usecases/comps/comp_service.go \
+            backend/internal/interfaces/http/handlers/auth_handler.go \
             backend/internal/interfaces/http/handlers/common.go \
-            backend/internal/interfaces/http/handlers/admin_handler.go \
-            backend/internal/interfaces/http/handlers/admin_handler_extended.go \
-            backend/internal/interfaces/http/handlers/admin_query_validation_test.go \
+            backend/internal/interfaces/http/handlers/mutation_validation_test.go \
             backend/internal/interfaces/http/server/server.go
 
       - name: Enforce endpoint validation audit
         run: python3 scripts/security/audit_endpoint_validation.py --report endpoint-validation-report.md
 
-      - name: Require no unresolved warnings
+      - name: Require clean route audit
         run: |
-          if ! grep -q 'Review warnings: \*\*0\*\*' endpoint-validation-report.md; then
-            echo "Unresolved endpoint validation warnings remain" >&2
-            exit 1
-          fi
+          grep -q 'Critical findings: \*\*0\*\*' endpoint-validation-report.md
+          grep -q 'Review warnings: \*\*0\*\*' endpoint-validation-report.md
 
       - name: Vet backend
         working-directory: backend
@@ -120,17 +73,20 @@ jobs:
         working-directory: backend
         run: go build -o /dev/null ./cmd
 
-      - name: Commit validated query controls
+      - name: Commit validated mutation controls
         run: |
           git config user.name "uduxpass-hardening-bot"
           git config user.email "noreply@uduxpass.local"
           git add \
+            backend/internal/usecases/auth/auth_service.go \
+            backend/internal/usecases/admin/admin_auth_service.go \
+            backend/internal/usecases/orders/order_service.go \
+            backend/internal/usecases/payments/payment_service.go \
+            backend/internal/usecases/comps/comp_service.go \
+            backend/internal/interfaces/http/handlers/auth_handler.go \
             backend/internal/interfaces/http/handlers/common.go \
-            backend/internal/interfaces/http/handlers/admin_handler.go \
-            backend/internal/interfaces/http/handlers/admin_handler_extended.go \
-            backend/internal/interfaces/http/handlers/admin_query_validation_test.go \
-            backend/internal/interfaces/http/server/server.go \
-            scripts/security/audit_endpoint_validation.py
+            backend/internal/interfaces/http/handlers/mutation_validation_test.go \
+            backend/internal/interfaces/http/server/server.go
           git diff --cached --quiet && { echo "No source changes produced" >&2; exit 1; }
-          git commit -m "Validate buyer and admin query semantics"
+          git commit -m "Validate authentication order and payment mutations"
           git push origin HEAD:work/full-endpoint-validation
