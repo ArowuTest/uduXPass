@@ -58,6 +58,13 @@ CRITICAL_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ),
 )
 
+REVIEWED_WARNING_EXCEPTIONS: dict[tuple[str, str], str] = {
+    ("multipart-form-file", "backend/internal/interfaces/http/handlers/upload_handler.go"): "Multipart parsing is preceded by MaxBytesReader and storage-layer MIME/content validation.",
+    ("query-parser", "backend/internal/interfaces/http/middleware/admin_sensitive_read_audit.go"): "This middleware records bounded query-key names for audit evidence; it does not interpret endpoint input.",
+    ("raw-json-unmarshal", "backend/internal/interfaces/http/server/jwt_rotation_config.go"): "This parses a bounded process environment variable at startup, not an HTTP request.",
+}
+
+
 WARNING_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "raw-json-unmarshal",
@@ -100,7 +107,12 @@ def scan_patterns() -> list[Finding]:
                     findings.append(Finding("critical", rule, relative(path), number, f"{line.strip()} — {advice}"))
             for rule, pattern, advice in WARNING_RULES:
                 if pattern.search(line):
-                    findings.append(Finding("warning", rule, relative(path), number, f"{line.strip()} — {advice}"))
+                    rel = relative(path)
+                    reviewed = REVIEWED_WARNING_EXCEPTIONS.get((rule, rel))
+                    if reviewed:
+                        findings.append(Finding("reviewed", rule, rel, number, f"{line.strip()} — {reviewed}"))
+                    else:
+                        findings.append(Finding("warning", rule, rel, number, f"{line.strip()} — {advice}"))
     return findings
 
 
@@ -122,6 +134,7 @@ def render_report(findings: list[Finding], route_rows: list[tuple[str, str, str,
         f"Registered route declarations found: **{len(route_rows)}**",
         f"Critical findings: **{counts['critical']}**",
         f"Review warnings: **{counts['warning']}**",
+        f"Reviewed safe exceptions: **{counts['reviewed']}**",
         "",
         "## Route inventory",
         "",
@@ -132,7 +145,7 @@ def render_report(findings: list[Finding], route_rows: list[tuple[str, str, str,
         out.append(f"| `{method}` | `{path}` | `{group}` | {line} |")
     out.extend(["", "Route declarations by method: " + ", ".join(f"{m}={method_counts[m]}" for m in sorted(method_counts)), ""])
 
-    for severity in ("critical", "warning"):
+    for severity in ("critical", "warning", "reviewed"):
         selected = [f for f in findings if f.severity == severity]
         out.extend([f"## {severity.title()} findings", ""])
         if not selected:

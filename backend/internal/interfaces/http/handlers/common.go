@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -160,6 +161,104 @@ func ParseDateOnlyQuery(c *gin.Context, name string) (*string, error) {
 	}
 	canonical := parsed.Format("2006-01-02")
 	return &canonical, nil
+}
+
+// ParseOptionalDateQuery returns an optional validated date at UTC midnight.
+func ParseOptionalDateQuery(c *gin.Context, name string) (*time.Time, error) {
+	value, err := ParseDateOnlyQuery(c, name)
+	if err != nil || value == nil {
+		return nil, err
+	}
+	parsed, err := time.Parse("2006-01-02", *value)
+	if err != nil {
+		return nil, fmt.Errorf("%s must use YYYY-MM-DD", name)
+	}
+	return &parsed, nil
+}
+
+// ParseDateRangeQuery validates an optional date range and applies defaults for
+// omitted bounds. The range is inclusive and must not run backwards.
+func ParseDateRangeQuery(c *gin.Context, startName, endName string, defaultStart, defaultEnd time.Time) (time.Time, time.Time, error) {
+	start, err := ParseOptionalDateQuery(c, startName)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	end, err := ParseOptionalDateQuery(c, endName)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if start != nil {
+		defaultStart = *start
+	}
+	if end != nil {
+		defaultEnd = *end
+	}
+	if defaultStart.After(defaultEnd) {
+		return time.Time{}, time.Time{}, fmt.Errorf("%s cannot be after %s", startName, endName)
+	}
+	return defaultStart, defaultEnd, nil
+}
+
+// ParseOptionalBoolQuery accepts only the canonical true/false spellings.
+func ParseOptionalBoolQuery(c *gin.Context, name string) (*bool, error) {
+	value, err := ParseBoundedStringQuery(c, name, 5)
+	if err != nil || value == "" {
+		return nil, err
+	}
+	var parsed bool
+	switch value {
+	case "true":
+		parsed = true
+	case "false":
+		parsed = false
+	default:
+		return nil, fmt.Errorf("%s must be true or false", name)
+	}
+	return &parsed, nil
+}
+
+// ParseOptionalEmailQuery validates and bounds an optional email filter.
+func ParseOptionalEmailQuery(c *gin.Context, name string) (*string, error) {
+	value, err := ParseBoundedStringQuery(c, name, 254)
+	if err != nil || value == "" {
+		return nil, err
+	}
+	if err := validate.Var(value, "email,max=254"); err != nil {
+		return nil, fmt.Errorf("%s must be a valid email address", name)
+	}
+	return &value, nil
+}
+
+// ParseRequiredUUIDQuery validates a required UUID query parameter.
+func ParseRequiredUUIDQuery(c *gin.Context, name string) (uuid.UUID, error) {
+	value, err := ParseOptionalUUIDQuery(c, name)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if value == nil {
+		return uuid.Nil, fmt.Errorf("%s is required", name)
+	}
+	return *value, nil
+}
+
+// DecodeSingleJSONBytes applies the one-value JSON contract to an already
+// bounded byte slice. Webhook maps permit dynamic keys; fixed schemas may reject
+// unknown fields.
+func DecodeSingleJSONBytes(body []byte, destination any, rejectUnknown bool) error {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if rejectUnknown {
+		decoder.DisallowUnknownFields()
+	}
+	if err := decoder.Decode(destination); err != nil {
+		return err
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return fmt.Errorf("request body must contain exactly one JSON value")
+		}
+		return err
+	}
+	return nil
 }
 
 // ValidateOptionalHTTPURL permits only absolute HTTP(S) URLs without embedded

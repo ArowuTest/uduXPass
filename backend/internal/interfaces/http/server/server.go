@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1238,23 +1237,15 @@ func (s *Server) handleHealth(c *gin.Context) {
 func (s *Server) handleGetEvents(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	// Parse query parameters
-	page := 1
-	if pageStr := c.Query("page"); pageStr != "" {
-		if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
-			page = p
-		}
+	page, pageErr := handlers.ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitErr := handlers.ParseBoundedIntQuery(c, "limit", 20, 1, 100)
+	search, searchErr := handlers.ParseBoundedStringQuery(c, "search", 200)
+	city, cityErr := handlers.ParseBoundedStringQuery(c, "city", 120)
+	when, whenErr := handlers.ParseEnumQuery(c, "when", 16, "completed")
+	if pageErr != nil || limitErr != nil || searchErr != nil || cityErr != nil || whenErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event-list filters"})
+		return
 	}
-
-	limit := 20
-	if limitStr := c.Query("limit"); limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 && l <= 100 {
-			limit = l
-		}
-	}
-
-	search := c.Query("search")
-	city := c.Query("city")
 
 	// Use event service to get public events
 	req := &events.GetPublicEventsRequest{
@@ -1267,7 +1258,7 @@ func (s *Server) handleGetEvents(c *gin.Context) {
 	// when=completed switches to the "ended, not yet archived" view — buyers can
 	// still see these events (read-only) but they no longer show in the default
 	// "live" listing. The archive cutoff is admin-configurable.
-	if c.Query("when") == "completed" {
+	if when == "completed" {
 		req.When = "completed"
 		archiveDays := 30
 		if s.cfg != nil {
@@ -1907,7 +1898,7 @@ func (s *Server) handleCreateOrder(c *gin.Context) {
 		EventID string `json:"event_id"`
 	}
 	if len(body) > 0 {
-		if err := json.Unmarshal(body, &peek); err != nil {
+		if err := handlers.DecodeSingleJSONBytes(body, &peek, false); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid order request"})
 			return
 		}
@@ -2122,7 +2113,7 @@ func (s *Server) handleMomoWebhook(c *gin.Context) {
 	}
 
 	var payload map[string]interface{}
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := handlers.DecodeSingleJSONBytes(body, &payload, false); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json payload"})
 		return
 	}
@@ -2182,7 +2173,7 @@ func (s *Server) handlePaystackWebhook(c *gin.Context) {
 	}
 
 	var payload map[string]interface{}
-	if err := json.Unmarshal(body, &payload); err != nil {
+	if err := handlers.DecodeSingleJSONBytes(body, &payload, false); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid payload"})
 		return
 	}

@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -275,45 +274,39 @@ func (h *AdminHandler) ListAdmins(c *gin.Context) {
 		return
 	}
 
-	// Parse query parameters into the request — all filter fields forwarded
-	req := &admin.ListAdminsRequest{
-		Page:          1,
-		Limit:         20,
-		Search:        c.Query("search"),
-		SortBy:        c.Query("sort_by"),
-		SortDirection: c.Query("sort_direction"),
+	page, pageErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitErr := ParseBoundedIntQuery(c, "limit", 20, 1, 100)
+	search, searchErr := ParseBoundedStringQuery(c, "search", 200)
+	sortBy, sortByErr := ParseEnumQuery(c, "sort_by", 32,
+		"created_at", "updated_at", "email", "first_name", "last_name", "role", "last_login")
+	sortDirection, sortDirectionErr := ParseEnumQuery(c, "sort_direction", 4, "asc", "desc")
+	role, roleErr := ParseEnumQuery(c, "role", 32,
+		"super_admin", "admin", "event_manager", "support", "analyst", "scanner_operator")
+	status, statusErr := ParseEnumQuery(c, "status", 32, "active", "inactive", "locked", "suspended")
+	email, emailErr := ParseOptionalEmailQuery(c, "email")
+	active, activeErr := ParseOptionalBoolQuery(c, "is_active")
+	if pageErr != nil || limitErr != nil || searchErr != nil || sortByErr != nil ||
+		sortDirectionErr != nil || roleErr != nil || statusErr != nil || emailErr != nil || activeErr != nil {
+		c.JSON(http.StatusBadRequest, ErrorResponse{Error: "Invalid filters", Message: "One or more admin-list filters are invalid"})
+		return
 	}
 
-	if role := c.Query("role"); role != "" {
+	req := &admin.ListAdminsRequest{
+		Page:          page,
+		Limit:         limit,
+		Search:        search,
+		SortBy:        sortBy,
+		SortDirection: sortDirection,
+		Email:         email,
+		IsActive:      active,
+	}
+	if role != "" {
 		adminRole := entities.AdminRole(role)
 		req.Role = &adminRole
 	}
-
-	if status := c.Query("status"); status != "" {
+	if status != "" {
 		adminStatus := entities.AdminStatus(status)
 		req.Status = &adminStatus
-	}
-
-	if email := c.Query("email"); email != "" {
-		req.Email = &email
-	}
-
-	if active := c.Query("is_active"); active != "" {
-		if b, err := strconv.ParseBool(active); err == nil {
-			req.IsActive = &b
-		}
-	}
-
-	if limit := c.Query("limit"); limit != "" {
-		if l, err := strconv.Atoi(limit); err == nil && l > 0 {
-			req.Limit = l
-		}
-	}
-
-	if page := c.Query("page"); page != "" {
-		if p, err := strconv.Atoi(page); err == nil && p > 0 {
-			req.Page = p
-		}
 	}
 
 	response, err := h.adminAuthService.ListAdmins(c.Request.Context(), req)

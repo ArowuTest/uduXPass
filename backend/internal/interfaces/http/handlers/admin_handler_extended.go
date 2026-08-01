@@ -6,7 +6,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -195,39 +194,32 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 			Limit: limit,
 		},
 	}
-	// Server-side search (name/venue/city) so pickers scale past a single page of events.
-	if search := c.Query("search"); search != "" {
-		filter.Search = search
+	// Server-side filters are strict so malformed UUIDs, dates or enums never
+	// silently broaden a privileged result set.
+	search, searchErr := ParseBoundedStringQuery(c, "search", 200)
+	statusStr, statusErr := ParseEnumQuery(c, "status", 32,
+		"draft", "published", "on_sale", "sold_out", "cancelled", "completed")
+	organizerID, organizerIDErr := ParseOptionalUUIDQuery(c, "organizer_id")
+	createdByRole, createdByRoleErr := ParseEnumQuery(c, "created_by_role", 16, "admin", "organizer")
+	submitted, submittedErr := ParseOptionalBoolQuery(c, "submitted_for_review")
+	dateFrom, dateFromErr := ParseOptionalDateQuery(c, "event_date_from")
+	dateTo, dateToErr := ParseOptionalDateQuery(c, "event_date_to")
+	if searchErr != nil || statusErr != nil || organizerIDErr != nil || createdByRoleErr != nil ||
+		submittedErr != nil || dateFromErr != nil || dateToErr != nil ||
+		(dateFrom != nil && dateTo != nil && dateFrom.After(*dateTo)) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event filters"})
+		return
 	}
-	if statusStr := c.Query("status"); statusStr != "" {
+	filter.Search = search
+	if statusStr != "" {
 		status := entities.EventStatus(statusStr)
 		filter.Status = &status
 	}
-	if orgIDStr := c.Query("organizer_id"); orgIDStr != "" {
-		if orgID, err := uuid.Parse(orgIDStr); err == nil {
-			filter.OrganizerID = &orgID
-		}
-	}
-	// "admin" | "organizer" — powers the admin "Organizer Drafts" review tab.
-	if createdByRole := c.Query("created_by_role"); createdByRole != "" {
-		filter.CreatedByRole = createdByRole
-	}
-	// "true" | "false" — gates the two-stage organizer submit flow: only genuinely
-	// submitted events should be treated as the admin's actionable review queue.
-	if submitted := c.Query("submitted_for_review"); submitted != "" {
-		val := submitted == "true"
-		filter.SubmittedForReview = &val
-	}
-	if from := c.Query("event_date_from"); from != "" {
-		if t, err := time.Parse("2006-01-02", from); err == nil {
-			filter.EventDateFrom = &t
-		}
-	}
-	if to := c.Query("event_date_to"); to != "" {
-		if t, err := time.Parse("2006-01-02", to); err == nil {
-			filter.EventDateTo = &t
-		}
-	}
+	filter.OrganizerID = organizerID
+	filter.CreatedByRole = createdByRole
+	filter.SubmittedForReview = submitted
+	filter.EventDateFrom = dateFrom
+	filter.EventDateTo = dateTo
 	eventList, pagination, err := h.eventRepo.List(ctx, filter)
 	if err != nil {
 		handleError(c, err)
@@ -797,50 +789,31 @@ func (h *AdminHandlerExtended) GetTickets(c *gin.Context) {
 		},
 	}
 
-	// Apply status filter — critical for admin reconciliation (Bug #3 fix)
-	if statusStr := c.Query("status"); statusStr != "" {
+	statusStr, statusErr := ParseEnumQuery(c, "status", 16, "active", "redeemed", "voided")
+	eventID, eventIDErr := ParseOptionalUUIDQuery(c, "event_id")
+	tierID, tierIDErr := ParseOptionalUUIDQuery(c, "ticket_tier_id")
+	userID, userIDErr := ParseOptionalUUIDQuery(c, "user_id")
+	orderID, orderIDErr := ParseOptionalUUIDQuery(c, "order_id")
+	search, searchErr := ParseBoundedStringQuery(c, "search", 200)
+	sortBy, sortByErr := ParseEnumQuery(c, "sort_by", 32,
+		"created_at", "updated_at", "serial_number", "status", "event_date", "event_name", "tier_name")
+	sortOrder, sortOrderErr := ParseEnumQuery(c, "sort_order", 4, "asc", "desc")
+	if statusErr != nil || eventIDErr != nil || tierIDErr != nil || userIDErr != nil ||
+		orderIDErr != nil || searchErr != nil || sortByErr != nil || sortOrderErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid ticket filters"})
+		return
+	}
+	if statusStr != "" {
 		status := entities.TicketStatus(statusStr)
 		filter.Status = &status
 	}
-
-	// Apply event filter
-	if eventIDStr := c.Query("event_id"); eventIDStr != "" {
-		if eventID, err := uuid.Parse(eventIDStr); err == nil {
-			filter.EventID = &eventID
-		}
-	}
-
-	// Apply ticket-tier filter (used by Scan Ops to slice by tier)
-	if tierIDStr := c.Query("ticket_tier_id"); tierIDStr != "" {
-		if tierID, err := uuid.Parse(tierIDStr); err == nil {
-			filter.TicketTierID = &tierID
-		}
-	}
-
-	// Apply user filter
-	if userIDStr := c.Query("user_id"); userIDStr != "" {
-		if userID, err := uuid.Parse(userIDStr); err == nil {
-			filter.UserID = &userID
-		}
-	}
-
-	// Apply order filter
-	if orderIDStr := c.Query("order_id"); orderIDStr != "" {
-		if orderID, err := uuid.Parse(orderIDStr); err == nil {
-			filter.OrderID = &orderID
-		}
-	}
-
-	// Apply search filter
-	if search := c.Query("search"); search != "" {
-		filter.Search = search
-	}
-
-	// Apply sort parameters
-	if sortBy := c.Query("sort_by"); sortBy != "" {
-		filter.SortBy = sortBy
-	}
-	if sortOrder := c.Query("sort_order"); sortOrder != "" {
+	filter.EventID = eventID
+	filter.TicketTierID = tierID
+	filter.UserID = userID
+	filter.OrderID = orderID
+	filter.Search = search
+	filter.SortBy = sortBy
+	if sortOrder != "" {
 		filter.SortOrder = repositories.SortOrder(sortOrder)
 	}
 
@@ -944,20 +917,11 @@ func (h *AdminHandlerExtended) GetSalesAnalytics(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse optional date range filters
-	startDateStr := c.Query("start_date")
-	endDateStr := c.Query("end_date")
-
-	startDate := time.Now().AddDate(0, -1, 0)
-	endDate := time.Now()
-	if startDateStr != "" {
-		if t, err := time.Parse("2006-01-02", startDateStr); err == nil {
-			startDate = t
-		}
-	}
-	if endDateStr != "" {
-		if t, err := time.Parse("2006-01-02", endDateStr); err == nil {
-			endDate = t
-		}
+	startDate, endDate, dateErr := ParseDateRangeQuery(c, "start_date", "end_date",
+		time.Now().AddDate(0, -1, 0), time.Now())
+	if dateErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid analytics date range"})
+		return
 	}
 
 	salesResult, err := h.analyticsRepo.GetSalesAnalytics(ctx, startDate, endDate)
@@ -987,19 +951,11 @@ func (h *AdminHandlerExtended) GetUserAnalytics(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Parse optional date range (default: last 30 days)
-	startDateStr := c.Query("start_date")
-	endDateStr := c.Query("end_date")
-	startDate := time.Now().AddDate(0, -1, 0)
-	endDate := time.Now()
-	if startDateStr != "" {
-		if t, err := time.Parse("2006-01-02", startDateStr); err == nil {
-			startDate = t
-		}
-	}
-	if endDateStr != "" {
-		if t, err := time.Parse("2006-01-02", endDateStr); err == nil {
-			endDate = t
-		}
+	startDate, endDate, dateErr := ParseDateRangeQuery(c, "start_date", "end_date",
+		time.Now().AddDate(0, -1, 0), time.Now())
+	if dateErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid analytics date range"})
+		return
 	}
 
 	userResult, err := h.analyticsRepo.GetUserAnalytics(ctx, startDate, endDate)
@@ -1243,27 +1199,19 @@ func (h *AdminHandlerExtended) GetScannerUserValidations(c *gin.Context) {
 		return
 	}
 
-	filter := &repositories.TicketValidationFilter{}
-	filter.Page = 1
-	filter.Limit = 100
-	if v := c.Query("page"); v != "" {
-		if n, perr := strconv.Atoi(v); perr == nil && n > 0 {
-			filter.Page = n
-		}
+	page, pageErr := ParseBoundedIntQuery(c, "page", 1, 1, 1_000_000)
+	limit, limitErr := ParseBoundedIntQuery(c, "limit", 100, 1, 500)
+	result, resultErr := ParseEnumQuery(c, "validation_result", 32,
+		"valid", "not_found", "invalid_signature", "malformed_claims", "wrong_event",
+		"already_redeemed", "voided", "invalid_status")
+	sessionID, sessionIDErr := ParseOptionalUUIDQuery(c, "session_id")
+	if pageErr != nil || limitErr != nil || resultErr != nil || sessionIDErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid validation-history filters"})
+		return
 	}
-	if v := c.Query("limit"); v != "" {
-		if n, perr := strconv.Atoi(v); perr == nil && n > 0 && n <= 500 {
-			filter.Limit = n
-		}
-	}
-	if v := c.Query("validation_result"); v != "" {
-		filter.ValidationResult = v
-	}
-	if v := c.Query("session_id"); v != "" {
-		if sid, perr := uuid.Parse(v); perr == nil {
-			filter.SessionID = &sid
-		}
-	}
+	filter := &repositories.TicketValidationFilter{ValidationResult: result, SessionID: sessionID}
+	filter.Page = page
+	filter.Limit = limit
 
 	validations, pagination, err := h.scannerUserRepo.GetValidationHistory(c.Request.Context(), scannerID, filter)
 	if err != nil {
@@ -1486,11 +1434,10 @@ func (h *AdminHandlerExtended) UpdateSettings(c *gin.Context) {
 func (h *AdminHandlerExtended) ExportOrders(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	var eventIDPtr *uuid.UUID
-	if eventIDStr := c.Query("event_id"); eventIDStr != "" {
-		if parsed, err := uuid.Parse(eventIDStr); err == nil {
-			eventIDPtr = &parsed
-		}
+	eventIDPtr, eventIDErr := ParseOptionalUUIDQuery(c, "event_id")
+	if eventIDErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event_id"})
+		return
 	}
 
 	orderRows, err := h.analyticsRepo.ExportOrders(ctx, eventIDPtr)
@@ -1525,16 +1472,12 @@ func (h *AdminHandlerExtended) ExportOrders(c *gin.Context) {
 func (h *AdminHandlerExtended) ExportTickets(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	eventIDStr := c.Query("event_id")
-	if eventIDStr == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "event_id query parameter required"})
-		return
-	}
-	eventID, err := uuid.Parse(eventIDStr)
+	eventID, err := ParseRequiredUUIDQuery(c, "event_id")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid event_id"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "valid event_id query parameter required"})
 		return
 	}
+	eventIDStr := eventID.String()
 
 	// An empty filter previously left Limit at its List()-applied default of 100,
 	// silently truncating the CSV for any event that sold more than 100 tickets.
@@ -2333,21 +2276,19 @@ func (h *AdminHandlerExtended) ListTours(c *gin.Context) {
 		limit = 20
 	}
 
+	search, searchErr := ParseBoundedStringQuery(c, "search", 200)
+	organizerID, organizerIDErr := ParseOptionalUUIDQuery(c, "organizer_id")
+	active, activeErr := ParseOptionalBoolQuery(c, "is_active")
+	if searchErr != nil || organizerIDErr != nil || activeErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid tour filters"})
+		return
+	}
 	filter := repositories.TourFilter{}
 	filter.Page = page
 	filter.Limit = limit
-	filter.Search = c.Query("search")
-
-	if orgIDStr := c.Query("organizer_id"); orgIDStr != "" {
-		if id, err := uuid.Parse(orgIDStr); err == nil {
-			filter.OrganizerID = &id
-		}
-	}
-
-	if activeStr := c.Query("is_active"); activeStr != "" {
-		active := activeStr == "true"
-		filter.IsActive = &active
-	}
+	filter.Search = search
+	filter.OrganizerID = organizerID
+	filter.IsActive = active
 
 	tours, pagination, err := h.tourRepo.List(c.Request.Context(), filter)
 	if err != nil {
