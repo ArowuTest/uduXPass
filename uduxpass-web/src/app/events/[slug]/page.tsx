@@ -7,9 +7,15 @@ interface Params { params: Promise<{ slug: string }> }
 
 async function fetchEvent(slug: string) {
   try {
+    // no-store: this response carries live ticket-tier availability
+    // (available = quota - sold). The client component renders the SSR
+    // snapshot as-is and does not re-fetch when initialEvent is present, so a
+    // cached response here showed stale "N of M remaining" after a purchase
+    // (e.g. DB at 197 sold-adjusted while the page still showed 199). Stock is
+    // real-time inventory and must never be served from the ISR data cache.
     const res = await fetch(
       apiV1(`/events/${slug}`),
-      { next: { revalidate: 60 } }
+      { cache: "no-store" }
     );
     if (!res.ok) return null;
     const json = await res.json();
