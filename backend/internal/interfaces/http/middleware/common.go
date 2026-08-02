@@ -54,9 +54,21 @@ func allow(ctx context.Context, redisKey string, limit int, window time.Duration
 	return mem.Allow(), nil
 }
 
+// requiresSharedRateLimiter reports whether a missing/unreachable shared
+// Redis must fail the request closed (production) rather than degrade to
+// the in-memory per-instance limiter. Staging intentionally does not require
+// this — cmd/production_guard.go only requires REDIS_URL in production, and
+// every other Redis-backed code path (pkg/redisclient, the waiting-room
+// service) already treats a nil client as "not configured, fall back"
+// rather than fatal. Before this fix, staging without REDIS_URL configured
+// (the default now that Redis is deferred to go-live) made every request
+// behind AuthRateLimit/PrincipalRateLimit — including login — 503
+// unconditionally, since allow() surfaces "unavailable" as an error rather
+// than a plain rate-limit rejection precisely so this function could decide
+// whether that's fatal.
 func requiresSharedRateLimiter() bool {
 	environment := strings.ToLower(strings.TrimSpace(os.Getenv("ENV")))
-	return environment == "production" || environment == "staging"
+	return environment == "production"
 }
 
 func enforceRateLimit(c *gin.Context, key string, limit int, window time.Duration, limiter *rate.Limiter, message string) bool {
