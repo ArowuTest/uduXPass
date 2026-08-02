@@ -525,6 +525,13 @@ func (s *OrderService) CancelOrder(ctx context.Context, orderID uuid.UUID, reaso
 	if order.Status == entities.OrderStatusCancelled {
 		return fmt.Errorf("order is already cancelled")
 	}
+	// A paid order must never be silently cancelled — that would strand the
+	// buyer's captured funds and their issued tickets. Paid orders are unwound
+	// via the refund flow (which refunds the provider, voids tickets, and returns
+	// capacity), not cancellation.
+	if order.Status == entities.OrderStatusPaid {
+		return entities.NewBusinessRuleError("cancel_not_allowed", "a paid order cannot be cancelled; issue a refund instead", nil)
+	}
 
 	order.Status = entities.OrderStatusCancelled
 	order.CancelledAt = &[]time.Time{time.Now()}[0]

@@ -814,6 +814,7 @@ func (s *Server) setupRoutes() {
 						s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin),
 						s.handleAdminRefundOrder,
 					)
+					ordersGroup.POST("/orders/:id/cancel", s.handleAdminCancelOrder)
 				}
 
 				// ── Payment resolution (paid-after-expiry queue) ──────────────────
@@ -879,7 +880,11 @@ func (s *Server) setupRoutes() {
 				adminMgmt.Use(s.rbacMiddleware.RequirePermission(entities.PermissionAdminManagement))
 				{
 					adminMgmt.GET("/admin-users", s.adminHandler.GetAdminUsers)
+					adminMgmt.GET("/admin-users/:id", s.adminHandler.GetAdminUser)
 					adminMgmt.POST("/admin-users", s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin), s.adminHandler.CreateAdminUser)
+					adminMgmt.PUT("/admin-users/:id", s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin), s.adminHandler.UpdateAdminUser)
+					adminMgmt.PATCH("/admin-users/:id/status", s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin), s.adminHandler.SetAdminUserStatus)
+					adminMgmt.POST("/admin-users/:id/reset-password", s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin), s.adminHandler.ResetAdminUserPassword)
 				}
 
 				// ── Organizer management ──────────────────────────────────────────
@@ -1980,6 +1985,29 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 
 // getUserID is a helper that extracts and parses the user ID from the gin context.
 // It writes the appropriate error response and returns false on failure.
+// adminActorID resolves the authenticated admin's ID from the gin context. The
+// auth middleware stores admin_id as the token's string subject (claims.UserID),
+// so a direct uuid.UUID type assertion fails — handlers must parse it. Tolerates
+// both a string and an already-parsed uuid.UUID for safety.
+func (s *Server) adminActorID(c *gin.Context) (uuid.UUID, bool) {
+	v, exists := c.Get("admin_id")
+	if !exists {
+		return uuid.Nil, false
+	}
+	switch id := v.(type) {
+	case uuid.UUID:
+		return id, id != uuid.Nil
+	case string:
+		parsed, err := uuid.Parse(id)
+		if err != nil {
+			return uuid.Nil, false
+		}
+		return parsed, parsed != uuid.Nil
+	default:
+		return uuid.Nil, false
+	}
+}
+
 func (s *Server) getUserID(c *gin.Context) (uuid.UUID, bool) {
 	val, exists := c.Get("user_id")
 	if !exists {
@@ -2437,9 +2465,8 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid order ID"})
 		return
 	}
-	adminValue, exists := c.Get("admin_id")
-	adminID, ok := adminValue.(uuid.UUID)
-	if !exists || !ok || adminID == uuid.Nil {
+	adminID, ok := s.adminActorID(c)
+	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Admin authentication required"})
 		return
 	}
@@ -2485,9 +2512,8 @@ func (s *Server) handleAdminRefundOrder(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid order ID"})
 		return
 	}
-	adminValue, exists := c.Get("admin_id")
-	adminID, ok := adminValue.(uuid.UUID)
-	if !exists || !ok || adminID == uuid.Nil {
+	adminID, ok := s.adminActorID(c)
+	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Admin authentication required"})
 		return
 	}
@@ -2505,6 +2531,38 @@ func (s *Server) handleAdminRefundOrder(c *gin.Context) {
 			statusCode = http.StatusNotFound
 		} else if isValidationError(err) {
 			statusCode = http.StatusBadRequest
+		} else if businessErr, ok := err.(*entities.BusinessRuleError); ok {
+			statusCode = http.StatusConflict
+			message = businessErr.Message
+		}
+		if message == "" {
+			message = publicServiceError(statusCode)
+		}
+		c.JSON(statusCode, gin.H{"error": message})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// handleAdminCancelOrder cancels a PENDING order: releases its held inventory and
+// sets status=cancelled. Paid orders are rejected (they must be refunded instead).
+func (s *Server) handleAdminCancelOrder(c *gin.Context) {
+	orderID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid order ID"})
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if c.Request.ContentLength != 0 {
+		_ = handlers.BindStrictJSON(c, &body) // reason is optional
+	}
+	if err := s.orderService.CancelOrder(c.Request.Context(), orderID, strings.TrimSpace(body.Reason)); err != nil {
+		statusCode := http.StatusInternalServerError
+		message := ""
+		if isNotFoundError(err) {
+			statusCode = http.StatusNotFound
 		} else if businessErr, ok := err.(*entities.BusinessRuleError); ok {
 			statusCode = http.StatusConflict
 			message = businessErr.Message
@@ -2550,9 +2608,8 @@ func (s *Server) handleAdminResolvePayment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid payment ID"})
 		return
 	}
-	adminValue, exists := c.Get("admin_id")
-	adminID, ok := adminValue.(uuid.UUID)
-	if !exists || !ok || adminID == uuid.Nil {
+	adminID, ok := s.adminActorID(c)
+	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Admin authentication required"})
 		return
 	}

@@ -89,6 +89,9 @@ var adminActionPermissions = map[string][]entities.AdminPermission{
 	http.MethodPost + " /v1/admin/orders/:id/refund": {
 		entities.PermissionOrderRefund,
 	},
+	http.MethodPost + " /v1/admin/orders/:id/cancel": {
+		entities.PermissionOrderCancel,
+	},
 	http.MethodGet + " /v1/admin/payments/resolution": {
 		entities.PermissionOrderView,
 		entities.PermissionOrderRefund,
@@ -140,8 +143,12 @@ var adminActionPermissions = map[string][]entities.AdminPermission{
 	},
 
 	// Admin and organizer account administration.
-	http.MethodGet + " /v1/admin/admin-users":  {entities.PermissionAdminManagement},
-	http.MethodPost + " /v1/admin/admin-users": {entities.PermissionAdminManagement},
+	http.MethodGet + " /v1/admin/admin-users":                     {entities.PermissionAdminManagement},
+	http.MethodPost + " /v1/admin/admin-users":                    {entities.PermissionAdminManagement},
+	http.MethodGet + " /v1/admin/admin-users/:id":                 {entities.PermissionAdminManagement},
+	http.MethodPut + " /v1/admin/admin-users/:id":                 {entities.PermissionAdminManagement},
+	http.MethodPatch + " /v1/admin/admin-users/:id/status":        {entities.PermissionAdminManagement},
+	http.MethodPost + " /v1/admin/admin-users/:id/reset-password": {entities.PermissionAdminManagement},
 	http.MethodGet + " /v1/admin/organizers": {
 		entities.PermissionOrganizerCreate,
 		entities.PermissionOrganizerEdit,

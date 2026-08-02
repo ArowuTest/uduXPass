@@ -1710,6 +1710,137 @@ func (h *AdminHandlerExtended) CreateAdminUser(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": response})
 }
 
+// adminActorIDFromCtx resolves the acting admin's ID from context. The auth
+// middleware stores admin_id as the token's string subject, so parse it (also
+// tolerates an already-parsed uuid.UUID).
+func adminActorIDFromCtx(c *gin.Context) uuid.UUID {
+	if v, ok := c.Get("admin_id"); ok {
+		switch id := v.(type) {
+		case uuid.UUID:
+			return id
+		case string:
+			if parsed, err := uuid.Parse(id); err == nil {
+				return parsed
+			}
+		}
+	}
+	return uuid.Nil
+}
+
+// GetAdminUser returns a single admin account.
+func (h *AdminHandlerExtended) GetAdminUser(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid admin ID"})
+		return
+	}
+	admin, err := h.adminUserRepo.GetByID(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Admin user not found"})
+		return
+	}
+	admin.PasswordHash = "" // never expose
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": admin})
+}
+
+// UpdateAdminUser edits an admin's name/role. Changing a role resets the account's
+// permissions to that role's defaults (handled by the service). An admin cannot
+// change their own role (prevents self-escalation / self-lockout).
+func (h *AdminHandlerExtended) UpdateAdminUser(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid admin ID"})
+		return
+	}
+	var body struct {
+		FirstName *string             `json:"first_name"`
+		LastName  *string             `json:"last_name"`
+		Role      *entities.AdminRole `json:"role"`
+	}
+	if err := bindStrictJSON(c, &body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid update request"})
+		return
+	}
+	if body.Role != nil && adminActorIDFromCtx(c) == id {
+		c.JSON(http.StatusForbidden, gin.H{"error": "You cannot change your own role"})
+		return
+	}
+	resp, err := h.adminAuthService.UpdateAdmin(c.Request.Context(), &admin.UpdateAdminRequest{
+		AdminID:   id,
+		FirstName: body.FirstName,
+		LastName:  body.LastName,
+		Role:      body.Role,
+	})
+	if err != nil {
+		handleError(c, err)
+		return
+	}
+	if resp.Admin != nil {
+		resp.Admin.PasswordHash = ""
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp.Admin})
+}
+
+// SetAdminUserStatus activates or deactivates an admin account. An admin cannot
+// deactivate themselves (prevents self-lockout).
+func (h *AdminHandlerExtended) SetAdminUserStatus(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid admin ID"})
+		return
+	}
+	var body struct {
+		IsActive bool `json:"is_active"`
+	}
+	if err := bindStrictJSON(c, &body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "is_active is required"})
+		return
+	}
+	if !body.IsActive && adminActorIDFromCtx(c) == id {
+		c.JSON(http.StatusForbidden, gin.H{"error": "You cannot deactivate your own account"})
+		return
+	}
+	ctx := c.Request.Context()
+	if body.IsActive {
+		err = h.adminAuthService.ActivateAdmin(ctx, id)
+	} else {
+		err = h.adminAuthService.DeactivateAdmin(ctx, id)
+	}
+	if err != nil {
+		handleError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// ResetAdminUserPassword sets a new temporary password for an admin and forces a
+// change at next login.
+func (h *AdminHandlerExtended) ResetAdminUserPassword(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid admin ID"})
+		return
+	}
+	var body struct {
+		Password string `json:"password" binding:"required,min=8"`
+	}
+	if err := bindStrictJSON(c, &body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "password (min 8 chars) is required"})
+		return
+	}
+	ctx := c.Request.Context()
+	if err := h.adminAuthService.ResetPassword(ctx, id, body.Password); err != nil {
+		handleError(c, err)
+		return
+	}
+	// Force a change on next login (ResetPassword sets the hash but not the flag).
+	if admin, gerr := h.adminUserRepo.GetByID(ctx, id); gerr == nil && !admin.MustChangePassword {
+		admin.MustChangePassword = true
+		_ = h.adminUserRepo.Update(ctx, admin)
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
 // GetOrganizers returns a list of all organizers
 func (h *AdminHandlerExtended) GetOrganizers(c *gin.Context) {
 	filter := repositories.OrganizerFilter{
