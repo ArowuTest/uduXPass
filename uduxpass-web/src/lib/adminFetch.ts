@@ -20,7 +20,9 @@ const API_ORIGIN = (process.env.NEXT_PUBLIC_API_URL ?? "")
 function normalizeApiUrl(url: string): string {
   if (/^https?:\/\//i.test(url)) return url;
   const canonicalPath = url.replace(/^\/api\/v1(?=\/|$)/, "/v1");
-  return `${API_ORIGIN}${canonicalPath}`;
+  // Browser: same-origin relative /v1/* (proxied to the backend by next.config
+  // rewrites) so auth cookies are first-party. Server (SSR): absolute origin.
+  return typeof window === "undefined" ? `${API_ORIGIN}${canonicalPath}` : canonicalPath;
 }
 
 /** Resolve the current admin token from Zustand memory first, then cookie fallback (Fix #8) */

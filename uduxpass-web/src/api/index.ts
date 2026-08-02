@@ -17,7 +17,13 @@ import { useAuthStore } from "@/store/auth";
 const API_ORIGIN = (process.env.NEXT_PUBLIC_API_URL ?? "")
   .replace(/\/(?:api\/)?v1\/?$/, "")
   .replace(/\/$/, "");
-const API_PREFIX = `${API_ORIGIN}/v1`;
+// In the browser, call the API through the frontend's OWN origin (same-origin
+// "/v1/*", proxied to the backend by next.config.ts rewrites) so the HttpOnly
+// refresh-token cookie is first-party and actually sent on the return from
+// Paystack — a third-party cookie (frontend/API on unrelated domains) is
+// blocked by browsers. On the server (SSR / build) there is no same-origin, so
+// use the absolute backend origin.
+const API_PREFIX = typeof window === "undefined" ? `${API_ORIGIN}/v1` : "/v1";
 
 type Principal = "user" | "admin" | "organizer";
 

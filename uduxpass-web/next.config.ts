@@ -52,6 +52,20 @@ const nextConfig: NextConfig = {
         source: "/api/v1/:path*",
         destination: `${apiOrigin}/v1/:path*`,
       },
+      // Same-origin proxy for the browser API client. Calls to the frontend's
+      // OWN origin at /v1/* are proxied server-side to the backend, so the
+      // HttpOnly refresh-token cookie the backend sets (Path=/v1/auth) is
+      // first-party to this domain — browsers send it on the cross-navigation
+      // return from Paystack. A cross-origin cookie (frontend on vercel.app,
+      // API on onrender.com — unrelated registrable domains) is a third-party
+      // cookie, blocked by default in Incognito/Safari and increasingly in
+      // normal Chrome, which broke post-payment session restore. Routing /v1/*
+      // (not /api/v1/*) keeps the browser request path identical to the cookie
+      // Path so the tight /v1/auth scoping is preserved with no backend change.
+      {
+        source: "/v1/:path*",
+        destination: `${apiOrigin}/v1/:path*`,
+      },
     ];
   },
 
