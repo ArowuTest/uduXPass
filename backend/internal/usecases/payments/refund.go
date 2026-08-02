@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
@@ -13,35 +14,32 @@ import (
 // RefundOrder refunds a paid order end-to-end: it issues a provider refund
 // (Paystack) or records a manual-payout intent (MoMo has no self-serve refund
 // API), transitions the payment and order to refunded, voids every ticket so it
-// can never be scanned, and returns the sold capacity to the sellable pool so the
-// seats can be resold.
+// can never be scanned, and returns capacity for the UN-redeemed seats to the
+// sellable pool so they can be resold.
 //
-// The whole operation runs in one transaction with FOR UPDATE locks on the
-// payment and order. It is idempotent: an already-refunded order is a no-op.
+// Ordering matters for money safety (see the pre-launch review): the provider
+// refund is a NETWORK call and is issued BEFORE opening the DB transaction, so
+// we never hold row locks or a pooled connection across provider I/O, and a DB
+// failure while finalizing can never roll back a refund that already moved money.
+// It is idempotent at two levels: (1) a fast pre-check skips an already-refunded
+// order/payment before calling the provider, and (2) issueProviderRefund treats a
+// provider "already refunded / reversed" response as success, so a retry after a
+// crash between the provider call and the commit does not double-refund.
 //
 // actorAdminID is the admin performing the refund (nil for an automated refund).
 func (s *PaymentService) RefundOrder(ctx context.Context, orderID uuid.UUID, reason string, actorAdminID *uuid.UUID) error {
-	tx, err := s.unitOfWork.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to begin refund transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	order, err := tx.Orders().GetByIDForUpdate(tx.Context(), orderID)
+	// ── Phase 1: validate (no locks, no network) ────────────────────────────
+	order, err := s.orderRepo.GetByID(ctx, orderID)
 	if err != nil {
 		return entities.NewNotFoundError("order", "order not found")
 	}
-
-	// Idempotent: already refunded → nothing to do.
 	if order.Status == entities.OrderStatusRefunded {
-		return tx.Commit()
+		return nil // idempotent no-op
 	}
 	if order.Status != entities.OrderStatusPaid {
 		return entities.NewBusinessRuleError("refund_not_allowed", "only paid orders can be refunded", nil)
 	}
-
-	// Find the completed payment backing this order.
-	orderPayments, err := tx.Payments().GetByOrder(tx.Context(), orderID)
+	orderPayments, err := s.paymentRepo.GetByOrder(ctx, orderID)
 	if err != nil {
 		return fmt.Errorf("failed to load payments for order: %w", err)
 	}
@@ -51,42 +49,54 @@ func (s *PaymentService) RefundOrder(ctx context.Context, orderID uuid.UUID, rea
 			completed = p
 			break
 		}
+		if p.Status == entities.PaymentStatusRefunded {
+			return nil // already refunded — idempotent no-op
+		}
 	}
 	if completed == nil {
 		return entities.NewBusinessRuleError("refund_not_allowed", "no completed payment exists for this order", nil)
 	}
 
-	// Re-lock the payment row for the update.
+	// ── Phase 2: provider refund OUTSIDE any transaction (network I/O) ───────
+	refundRef, manual, err := s.issueProviderRefund(ctx, completed, reason)
+	if err != nil {
+		return err
+	}
+
+	// ── Phase 3: finalize local state atomically (locks, no network) ─────────
+	tx, err := s.unitOfWork.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin refund transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	order, err = tx.Orders().GetByIDForUpdate(tx.Context(), orderID)
+	if err != nil {
+		return entities.NewNotFoundError("order", "order not found")
+	}
+	if order.Status == entities.OrderStatusRefunded {
+		return tx.Commit() // a concurrent refund already finalized
+	}
+
 	payment, err := tx.Payments().GetByIDForUpdate(tx.Context(), completed.ID)
 	if err != nil {
 		return entities.NewNotFoundError("payment", "payment not found")
 	}
-	if payment.Status == entities.PaymentStatusRefunded {
-		return tx.Commit()
+	if payment.Status != entities.PaymentStatusRefunded {
+		if err := payment.Refund(); err != nil {
+			return err
+		}
+		note := reason
+		if manual {
+			note = "MANUAL MoMo payout required. " + reason
+		}
+		payment.SetRefundDetails(refundRef, payment.Amount, note, actorAdminID)
+		payment.ClearResolution()
+		if err := tx.Payments().Update(tx.Context(), payment); err != nil {
+			return fmt.Errorf("failed to persist refunded payment: %w", err)
+		}
 	}
 
-	// Issue the provider refund (or record a manual intent for MoMo). Do not
-	// mutate local state if the provider refused — the caller sees the error.
-	refundRef, manual, err := s.issueProviderRefund(ctx, payment, reason)
-	if err != nil {
-		return err
-	}
-
-	// Transition payment → refunded with audit details.
-	if err := payment.Refund(); err != nil {
-		return err
-	}
-	note := reason
-	if manual {
-		note = "MANUAL MoMo payout required. " + reason
-	}
-	payment.SetRefundDetails(refundRef, payment.Amount, note, actorAdminID)
-	payment.ClearResolution()
-	if err := tx.Payments().Update(tx.Context(), payment); err != nil {
-		return fmt.Errorf("failed to persist refunded payment: %w", err)
-	}
-
-	// Transition order → refunded.
 	if err := order.Refund(); err != nil {
 		return err
 	}
@@ -94,12 +104,19 @@ func (s *PaymentService) RefundOrder(ctx context.Context, orderID uuid.UUID, rea
 		return fmt.Errorf("failed to persist refunded order: %w", err)
 	}
 
-	// Void every ticket so it can never be scanned (scanner rejects 'voided').
+	// Void every ticket so it can never be scanned (scanner rejects 'voided'),
+	// and tally how many were still ACTIVE per order line — only those return
+	// capacity. A redeemed (already-scanned) seat was physically consumed, so
+	// returning it would let the seat be resold for an event the holder attended.
 	tickets, err := tx.Tickets().GetByOrder(tx.Context(), order.ID)
 	if err != nil {
 		return fmt.Errorf("failed to load tickets for void: %w", err)
 	}
+	activeByLine := make(map[uuid.UUID]int)
 	for _, t := range tickets {
+		if t.Status == entities.TicketStatusActive {
+			activeByLine[t.OrderLineID]++
+		}
 		if t.Status == entities.TicketStatusVoided {
 			continue
 		}
@@ -108,17 +125,16 @@ func (s *PaymentService) RefundOrder(ctx context.Context, orderID uuid.UUID, rea
 		}
 	}
 
-	// Return capacity to the sellable pool (exact inverse of the IncrementSold at
-	// completion, per order line) so refunded seats can be resold.
 	lines, err := tx.OrderLines().GetByOrder(tx.Context(), order.ID)
 	if err != nil {
 		return fmt.Errorf("failed to load order lines for capacity return: %w", err)
 	}
 	for _, line := range lines {
-		if line.Quantity <= 0 {
+		qty := activeByLine[line.ID]
+		if qty <= 0 {
 			continue
 		}
-		if err := tx.TicketTiers().DecrementSold(tx.Context(), line.TicketTierID, line.Quantity); err != nil {
+		if err := tx.TicketTiers().DecrementSold(tx.Context(), line.TicketTierID, qty); err != nil {
 			return fmt.Errorf("failed to return capacity for tier %s: %w", line.TicketTierID, err)
 		}
 	}
@@ -130,7 +146,7 @@ func (s *PaymentService) RefundOrder(ctx context.Context, orderID uuid.UUID, rea
 	if manual {
 		log.Printf("[refund] order %s refunded in-system (MoMo manual payout pending) by %v", order.ID, actorAdminID)
 	} else {
-		log.Printf("[refund] order %s refunded via %s ref=%s by %v", order.ID, payment.Provider, refundRef, actorAdminID)
+		log.Printf("[refund] order %s refunded via %s ref=%s by %v", order.ID, completed.Provider, refundRef, actorAdminID)
 	}
 	return nil
 }
@@ -152,6 +168,15 @@ func (s *PaymentService) issueProviderRefund(ctx context.Context, payment *entit
 		amountKobo := int(math.Round(payment.Amount * 100))
 		ref, refErr := s.paystackProvider.Refund(ctx, providerRef, amountKobo)
 		if refErr != nil {
+			// Paystack rejects a second full refund of the same transaction. If a
+			// prior attempt already refunded (e.g. a crash between the provider call
+			// and our commit), treat that rejection as an idempotent success so the
+			// retry finalizes local state instead of erroring — and never
+			// double-refunds. Any other error is a genuine failure.
+			if isAlreadyRefundedErr(refErr) {
+				log.Printf("[refund] paystack reports transaction %s already refunded — treating as idempotent success", providerRef)
+				return "ALREADY_REFUNDED", false, nil
+			}
 			return "", false, fmt.Errorf("paystack refund failed: %w", refErr)
 		}
 		return ref, false, nil
@@ -162,4 +187,21 @@ func (s *PaymentService) issueProviderRefund(ctx context.Context, payment *entit
 	default:
 		return "", false, entities.NewValidationError("provider", "unsupported provider for refund")
 	}
+}
+
+// isAlreadyRefundedErr reports whether a provider refund error indicates the
+// transaction was already (fully) refunded/reversed, which we treat as an
+// idempotent success rather than a failure. Paystack surfaces these as a
+// rejected refund with a message like "Transaction has been fully reversed" or
+// "Duplicate refund".
+func isAlreadyRefundedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "reversed") ||
+		strings.Contains(m, "already refunded") ||
+		strings.Contains(m, "already been refunded") ||
+		strings.Contains(m, "duplicate refund") ||
+		strings.Contains(m, "fully refunded")
 }

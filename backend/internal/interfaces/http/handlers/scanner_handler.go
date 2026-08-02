@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -13,6 +14,31 @@ import (
 	"github.com/uduxpass/backend/internal/usecases/scanner"
 	"github.com/uduxpass/backend/internal/usecases/sessions"
 )
+
+// serialTicketCodePattern matches a human-typed ticket serial (TIX-xxxxxx-xxxxxx
+// / UDUX-...), as opposed to a scanned signed-QR JWT. Redeeming by serial bypasses
+// the QR signature, so it is treated as MANUAL ENTRY and gated on the
+// manual_entry permission (see requireManualEntryForSerial).
+var serialTicketCodePattern = regexp.MustCompile(`(?i)^(?:TIX|UDUX)-[A-Z0-9]{6}-[A-Z0-9]{6}$`)
+
+// isSerialTicketCode reports whether a ticket code is a plain serial (not a signed
+// QR JWT). Only serials trigger the unsigned serial-lookup path in the service.
+func isSerialTicketCode(code string) bool {
+	return serialTicketCodePattern.MatchString(strings.TrimSpace(code))
+}
+
+// scannerHasManualEntry reports whether the authenticated scanner holds the
+// manual_entry permission (set in gin context by the auth middleware).
+func scannerHasManualEntry(c *gin.Context) bool {
+	raw, _ := c.Get("scanner_permissions")
+	perms, _ := raw.([]string)
+	for _, p := range perms {
+		if p == string(entities.ScannerPermissionManualEntry) {
+			return true
+		}
+	}
+	return false
+}
 
 // ScannerHandler handles scanner-related HTTP requests
 type ScannerHandler struct {
@@ -313,6 +339,17 @@ func (h *ScannerHandler) ValidateTicket(c *gin.Context) {
 		return
 	}
 
+	// Redeeming by serial number bypasses the signed-QR check, so it is manual
+	// entry: require the manual_entry permission. Scanning a signed QR is unaffected.
+	if isSerialTicketCode(req.TicketCode) && !scannerHasManualEntry(c) {
+		c.JSON(http.StatusForbidden, gin.H{
+			"success":             false,
+			"message":             "Manual serial-number entry requires the manual_entry permission. Scan the QR code instead.",
+			"required_permission": string(entities.ScannerPermissionManualEntry),
+		})
+		return
+	}
+
 	response, err := h.scannerService.ValidateTicket(c.Request.Context(), scannerID.(uuid.UUID), session.ID, eventID, req.TicketCode, req.Notes)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -605,10 +642,17 @@ func (h *ScannerHandler) ValidateBatch(c *gin.Context) {
 		AlreadyValidated   bool   `json:"already_validated"`
 		Message            string `json:"message"`
 	}
+	allowSerial := scannerHasManualEntry(c)
 	results := make([]itemResult, 0, len(req.Validations))
 	for _, item := range req.Validations {
 		if len(item.ClientValidationID) > 128 || len(item.TicketCode) > 8192 || (item.Notes != nil && len(*item.Notes) > 500) {
 			results = append(results, itemResult{item.ClientValidationID, false, false, "validation item exceeds permitted size"})
+			continue
+		}
+		// A queued serial-code scan is manual entry; reject it on sync unless the
+		// scanner holds manual_entry (mirrors the online single-scan gate).
+		if isSerialTicketCode(item.TicketCode) && !allowSerial {
+			results = append(results, itemResult{item.ClientValidationID, false, false, "manual serial entry not permitted for this scanner"})
 			continue
 		}
 		eventID, perr := uuid.Parse(item.EventID)

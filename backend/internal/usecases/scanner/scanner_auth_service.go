@@ -211,6 +211,33 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 		s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, result, notes, occurredAt, isOffline, clientValidationID)
 	}
 
+	// Idempotency: if this exact offline scan (device-generated client_validation_id)
+	// was already applied, return its stored outcome WITHOUT re-redeeming or
+	// re-counting stats. Without this, a re-synced item (client crashed before
+	// clearing its queue, or a transient retry) would re-run redemption — reported
+	// as a false "already validated" conflict — and inflate the invalid-scan
+	// counter on every replay. This also lets a queued scan sync even after the
+	// scanner's session/event has changed, since already-applied items short-circuit
+	// here before the active-session/event check below.
+	if clientValidationID != nil && strings.TrimSpace(*clientValidationID) != "" {
+		if prior, lookupErr := s.repoManager.ScannerUsers().GetValidationByClientID(ctx, *clientValidationID); lookupErr == nil && prior != nil {
+			response.Success = true
+			switch prior.ValidationResult {
+			case "valid":
+				response.Valid = true
+				response.Message = "Ticket already validated (synced)"
+			case "already_redeemed":
+				response.Valid = false
+				response.AlreadyValidated = true
+				response.Message = "Ticket already redeemed"
+			default:
+				response.Valid = false
+				response.Message = "Validation already recorded"
+			}
+			return response, nil
+		}
+	}
+
 	// A scanner may only validate tickets for the event its own active session
 	// was started against (StartSession already checked GetAssignedEvents for
 	// that event). Callers pass sessionID/eventID from client-supplied request

@@ -1504,7 +1504,12 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 		"seating_chart_url":     dbEvent.SeatingChartURL,
 		"momo_discount_enabled": dbEvent.MoMoDiscountEnabled,
 		"momo_discount_percent": dbEvent.MoMoDiscountPercent,
-		"category_id":           dbEvent.CategoryID,
+		// Payment methods enabled for this event. The web/mobile checkout reads
+		// these to decide which payment tabs to show; without them a MoMo-only
+		// event renders no payable method.
+		"enable_momo":     dbEvent.EnableMomo,
+		"enable_paystack": dbEvent.EnablePaystack,
+		"category_id":     dbEvent.CategoryID,
 		"settings":              dbEvent.Settings,
 		"is_active":             dbEvent.IsActive,
 		"created_at":            dbEvent.CreatedAt,
@@ -2170,6 +2175,28 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 	if err := handlers.ValidatePaymentCustomerFields(req.CustomerInfo.Email, req.CustomerInfo.Phone, req.CustomerInfo.FirstName, req.CustomerInfo.LastName); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid customer information"})
 		return
+	}
+	ctx := c.Request.Context()
+	// Maintenance mode (admin Settings) pauses all new purchases platform-wide.
+	if s.cfg.GetBool(ctx, "maintenance_mode") {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "The platform is in maintenance mode and cannot process payments right now. Please try again later."})
+		return
+	}
+	// Platform-wide payment kill-switches (admin Settings). These are the global
+	// gate; per-event enable_momo/enable_paystack are enforced in InitiatePayment.
+	// A superadmin can disable a gateway platform-wide (e.g. provider outage)
+	// without editing every event.
+	switch req.PaymentMethod {
+	case entities.PaymentMethodPaystack:
+		if !s.cfg.GetBool(ctx, "paystack_enabled") {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Card payments are temporarily unavailable. Please try again later."})
+			return
+		}
+	case entities.PaymentMethodMoMo:
+		if !s.cfg.GetBool(ctx, "momo_enabled") {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Mobile money payments are temporarily unavailable. Please try again later."})
+			return
+		}
 	}
 	resp, err := s.paymentService.InitiatePayment(c.Request.Context(), &req)
 	if err != nil {

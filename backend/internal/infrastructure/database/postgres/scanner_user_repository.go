@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -845,6 +846,30 @@ func (r *scannerUserRepository) GetValidationHistory(ctx context.Context, scanne
 	pagination.HasMore = hasMore
 
 	return validations, pagination, nil
+}
+
+// GetValidationByClientID returns the validation recorded for a device-generated
+// client_validation_id, or (nil, nil) when none exists. Enables idempotent
+// offline batch sync: a replayed item is recognised and its stored outcome
+// returned instead of being re-applied.
+func (r *scannerUserRepository) GetValidationByClientID(ctx context.Context, clientValidationID string) (*entities.TicketValidation, error) {
+	if strings.TrimSpace(clientValidationID) == "" {
+		return nil, nil
+	}
+	var v entities.TicketValidation
+	err := r.db.GetContext(ctx, &v, `
+		SELECT id, ticket_id, scanner_id, session_id, validation_result,
+			   validation_timestamp, notes, is_offline, client_validation_id
+		FROM ticket_validations
+		WHERE client_validation_id = $1
+		LIMIT 1`, clientValidationID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to look up validation by client id: %w", err)
+	}
+	return &v, nil
 }
 
 // Statistics

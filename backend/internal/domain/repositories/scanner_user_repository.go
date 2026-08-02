@@ -48,6 +48,11 @@ type ScannerUserRepository interface {
 	// Ticket validation
 	ValidateTicket(ctx context.Context, validation *entities.TicketValidation) error
 	GetValidationHistory(ctx context.Context, scannerID uuid.UUID, filter *TicketValidationFilter) ([]*entities.TicketValidation, *PaginationResult, error)
+	// GetValidationByClientID returns a previously-recorded validation for the
+	// given device-generated client_validation_id, or (nil, nil) if none exists.
+	// Used to make offline batch sync idempotent (a replayed item returns its
+	// stored outcome instead of being re-applied).
+	GetValidationByClientID(ctx context.Context, clientValidationID string) (*entities.TicketValidation, error)
 
 	// Statistics
 	GetScannerStats(ctx context.Context, scannerID uuid.UUID, eventID *uuid.UUID) (*ScannerStats, error)

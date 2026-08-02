@@ -578,10 +578,14 @@ func (r *ticketTierRepository) DecrementSold(ctx context.Context, tierID uuid.UU
 	if quantity <= 0 {
 		return entities.ErrInvalidQuantity
 	}
+	// NOTE: intentionally NOT filtered by is_active. Capacity must be returnable
+	// even for a tier that was soft-deleted (is_active=false) after tickets were
+	// sold — otherwise a refund of such an order would fail and roll back after the
+	// provider refund already moved money (see refund.go). GREATEST floors at 0.
 	query := `
 		UPDATE ticket_tiers
 		SET sold = GREATEST(sold - $1, 0), updated_at = NOW()
-		WHERE id = $2 AND is_active = true`
+		WHERE id = $2`
 
 	result, err := r.db.ExecContext(ctx, query, quantity, tierID)
 	if err != nil {

@@ -761,18 +761,32 @@ func (h *AdminHandlerExtended) UpdateOrder(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
-	// Map frontend status values to backend entity statuses
+	// Financial / fulfilment transitions have money and inventory side effects
+	// (provider refund, ticket void/mint, capacity return) that this generic
+	// status writer does NOT perform. Allowing them here is a bypass around the
+	// super-admin-gated confirm-payment / refund / cancel flows: e.g. a support
+	// admin could flip an order to "refunded" while its tickets stay valid and no
+	// money is returned, or to "paid" with no tickets minted. Reject them and
+	// direct the caller to the dedicated action. Only the benign "pending" status
+	// (no side effects) may be set through this endpoint.
+	switch req.Status {
+	case "paid", "completed", "confirmed":
+		c.JSON(http.StatusConflict, gin.H{"error": "Use the Confirm Payment action to mark an order paid (it mints tickets and claims inventory)."})
+		return
+	case "refunded":
+		c.JSON(http.StatusConflict, gin.H{"error": "Use the Refund action to refund an order (it moves money, voids tickets and returns inventory)."})
+		return
+	case "cancelled":
+		c.JSON(http.StatusConflict, gin.H{"error": "Use the Cancel action to cancel an order (it releases held inventory)."})
+		return
+	}
+	// Map remaining (side-effect-free) status values.
 	statusMap := map[string]entities.OrderStatus{
-		"completed": entities.OrderStatusPaid,
-		"confirmed": entities.OrderStatusPaid,
-		"cancelled": entities.OrderStatusCancelled,
-		"pending":   entities.OrderStatusPending,
-		"paid":      entities.OrderStatusPaid,
-		"refunded":  entities.OrderStatusRefunded,
+		"pending": entities.OrderStatusPending,
 	}
 	backendStatus, ok := statusMap[req.Status]
 	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid status value: " + req.Status})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid or non-editable status value: " + req.Status})
 		return
 	}
 	ctx := c.Request.Context()
@@ -799,7 +813,23 @@ func (h *AdminHandlerExtended) DeleteOrder(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid order ID"})
 		return
 	}
-	if err := h.orderRepo.Delete(c.Request.Context(), orderID); err != nil {
+	ctx := c.Request.Context()
+	// Guard: a paid/refunded order (money changed hands, tickets were issued) must
+	// not be deletable — soft-deleting it would hide it from every admin view while
+	// its tickets stay valid and no refund is recorded, an audit/integrity hole.
+	// Cancel or refund it instead; only unpaid (pending/expired/cancelled) orders
+	// may be removed.
+	existing, getErr := h.orderRepo.GetByID(ctx, orderID)
+	if getErr != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Order not found"})
+		return
+	}
+	switch existing.Status {
+	case entities.OrderStatusPaid, entities.OrderStatusRefunded, entities.OrderStatusConfirmed:
+		c.JSON(http.StatusConflict, gin.H{"error": "A paid or refunded order cannot be deleted. Refund or cancel it instead."})
+		return
+	}
+	if err := h.orderRepo.Delete(ctx, orderID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete order"})
 		return
 	}
