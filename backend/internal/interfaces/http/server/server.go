@@ -2078,16 +2078,26 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 	resp, err := s.paymentService.InitiatePayment(c.Request.Context(), &req)
 	if err != nil {
 		statusCode := http.StatusInternalServerError
+		message := ""
 		if isNotFoundError(err) {
 			statusCode = http.StatusNotFound
 		} else if isValidationError(err) {
 			statusCode = http.StatusBadRequest
-		} else if entities.IsBusinessRuleError(err) {
-			// e.g. payment-method disabled, order not payable, payment already in progress —
-			// client-actionable, not a server fault. Return 409 instead of a misleading 500.
+		} else if businessErr, ok := err.(*entities.BusinessRuleError); ok {
+			// e.g. payment-method disabled, order not payable, payment already in
+			// progress — client-actionable, not a server fault. BusinessRuleError's
+			// Message is deliberately curated to be safe and specific for display
+			// (unlike a raw internal error), so surface it instead of the generic
+			// status-code fallback — a checkout error page showing the same
+			// "request conflicts with the current resource state" for every 409
+			// regardless of cause isn't actionable for a buyer.
 			statusCode = http.StatusConflict
+			message = businessErr.Message
 		}
-		c.JSON(statusCode, gin.H{"error": publicServiceError(statusCode)})
+		if message == "" {
+			message = publicServiceError(statusCode)
+		}
+		c.JSON(statusCode, gin.H{"error": message})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
@@ -2118,10 +2128,20 @@ func (s *Server) handleVerifyPayment(c *gin.Context) {
 	resp, err := s.paymentService.VerifyPayment(ctx, &paymentservice.VerifyPaymentRequest{PaymentID: paymentID})
 	if err != nil {
 		statusCode := http.StatusInternalServerError
+		message := ""
 		if isNotFoundError(err) {
 			statusCode = http.StatusNotFound
+		} else if businessErr, ok := err.(*entities.BusinessRuleError); ok {
+			// e.g. order expired before payment completed — client-actionable,
+			// not a server fault. Surface the curated message (see the same
+			// fix in handleInitiatePayment above).
+			statusCode = http.StatusConflict
+			message = businessErr.Message
 		}
-		c.JSON(statusCode, gin.H{"error": publicServiceError(statusCode)})
+		if message == "" {
+			message = publicServiceError(statusCode)
+		}
+		c.JSON(statusCode, gin.H{"error": message})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
