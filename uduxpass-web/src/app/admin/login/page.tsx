@@ -62,8 +62,13 @@ export default function AdminLoginPage() {
       const displayName = [a?.first_name, a?.last_name].filter(Boolean).join(" ").trim() || a?.email || "Admin";
       document.cookie = `admin_name=${encodeURIComponent(displayName)}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
       // Fix #8: admin user info no longer stored in sessionStorage
-      toast.success("Welcome, Admin!");
-      router.push(postLoginDest());
+      if (a?.must_change_password) {
+        toast.info("Please set a new password to continue");
+        router.push("/admin/change-password");
+      } else {
+        toast.success("Welcome, Admin!");
+        router.push(postLoginDest());
+      }
     } catch (err: any) {
       if (err?.response?.data?.code === "TOTP_REQUIRED") {
         setStep("totp");
@@ -93,8 +98,13 @@ export default function AdminLoginPage() {
       const displayName = [a?.first_name, a?.last_name].filter(Boolean).join(" ").trim() || a?.email || "Admin";
       document.cookie = `admin_name=${encodeURIComponent(displayName)}; path=/; max-age=${maxAge}; SameSite=Strict${secure}`;
       // Fix #8: admin user info no longer stored in sessionStorage
-      toast.success("Welcome, Admin!");
-      router.push(postLoginDest());
+      if (a?.must_change_password) {
+        toast.info("Please set a new password to continue");
+        router.push("/admin/change-password");
+      } else {
+        toast.success("Welcome, Admin!");
+        router.push(postLoginDest());
+      }
     } catch (err: any) {
       setError(err?.response?.data?.code === "INVALID_TOTP"
         ? "Incorrect code. Check your authenticator app."

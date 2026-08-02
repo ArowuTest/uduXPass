@@ -4,7 +4,7 @@
  * All features: search/filter, table, CRUD dialogs (create/edit/view), export, status management
  */
 import { useState, useEffect } from "react";
-import { Users, Search, Plus, Eye, RefreshCw, Mail, Phone, Shield, Crown, UserCheck, X } from "lucide-react";
+import { Users, Search, Plus, Eye, RefreshCw, Mail, Phone, Shield, Crown, UserCheck, X, Pencil, Power, KeyRound } from "lucide-react";
 import { toast } from "sonner";
 import { adminFetch } from "@/lib/adminFetch";
 import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
@@ -98,6 +98,33 @@ export default function AdminUsersPage() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const ROLE_OPTIONS = "super_admin, admin, event_manager, support, analyst";
+
+  const handleEditRole = async (u: AdminUser) => {
+    const role = window.prompt(`New role for ${u.email}\n(${ROLE_OPTIONS}):`, u.role)?.trim();
+    if (!role || role === u.role) return;
+    const res = await adminFetch(`/api/v1/admin/admin-users/${u.id}`, { method: "PUT", body: JSON.stringify({ role }) });
+    if (res.ok) { toast.success("Role updated"); fetchUsers(); }
+    else { const d = await res.json().catch(() => ({})); toast.error(d.error || "Failed to update role"); }
+  };
+
+  const handleToggleStatus = async (u: AdminUser) => {
+    const next = !u.is_active;
+    if (!window.confirm(`${next ? "Activate" : "Deactivate"} ${u.email}?`)) return;
+    const res = await adminFetch(`/api/v1/admin/admin-users/${u.id}/status`, { method: "PATCH", body: JSON.stringify({ is_active: next }) });
+    if (res.ok) { toast.success(next ? "Account activated" : "Account deactivated"); fetchUsers(); }
+    else { const d = await res.json().catch(() => ({})); toast.error(d.error || "Failed to update status"); }
+  };
+
+  const handleResetPassword = async (u: AdminUser) => {
+    const password = window.prompt(`New temporary password for ${u.email} (min 8 chars):`)?.trim();
+    if (!password) return;
+    if (password.length < 8) { toast.error("Password must be at least 8 characters"); return; }
+    const res = await adminFetch(`/api/v1/admin/admin-users/${u.id}/reset-password`, { method: "POST", body: JSON.stringify({ password }) });
+    if (res.ok) { toast.success("Password reset — they must change it at next login"); }
+    else { const d = await res.json().catch(() => ({})); toast.error(d.error || "Failed to reset password"); }
   };
 
   const total = users.length;
@@ -217,7 +244,10 @@ export default function AdminUsersPage() {
                       <td className="px-5 py-3 text-xs" style={{ color: "#64748b" }}>{fmtDate(u.last_login)}</td>
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-1">
-                          <button onClick={() => setSelected(u)} className="p-1.5 rounded-lg" style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}><Eye size={12} /></button>
+                          <button onClick={() => setSelected(u)} title="View" className="p-1.5 rounded-lg" style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}><Eye size={12} /></button>
+                          <button onClick={() => handleEditRole(u)} title="Change role" className="p-1.5 rounded-lg" style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}><Pencil size={12} /></button>
+                          <button onClick={() => handleToggleStatus(u)} title={u.is_active ? "Deactivate" : "Activate"} className="p-1.5 rounded-lg" style={{ color: u.is_active ? "#f87171" : "#34d399", background: "rgba(255,255,255,0.05)" }}><Power size={12} /></button>
+                          <button onClick={() => handleResetPassword(u)} title="Reset password" className="p-1.5 rounded-lg" style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}><KeyRound size={12} /></button>
                         </div>
                       </td>
                     </tr>

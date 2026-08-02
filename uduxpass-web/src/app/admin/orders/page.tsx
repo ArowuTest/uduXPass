@@ -106,13 +106,32 @@ export default function AdminOrdersPage() {
   });
 
   const handleAction = async (orderId: string, action: string) => {
+    const order = orders.find(o => o.id === orderId);
     try {
       let url = "", method = "POST", body = "{}";
-      if (action === "confirm") { url = `/api/v1/admin/orders/${orderId}/confirm-payment`; body = JSON.stringify({ payment_reference: `MANUAL-${Date.now()}`, amount: 0 }); }
-      else if (action === "cancel") { url = `/api/v1/admin/orders/${orderId}/cancel`; }
-      else if (action === "refund") { url = `/api/v1/admin/orders/${orderId}/refund`; }
-      else { url = `/api/v1/admin/orders/${orderId}`; method = "PUT"; body = JSON.stringify({ status: action }); }
-      const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body });
+      if (action === "confirm") {
+        // Manual payment confirmation requires a real provider reference + amount + reason.
+        const reference = window.prompt("Provider payment reference for this manual confirmation:")?.trim();
+        if (!reference) return;
+        const reason = window.prompt("Reason for manual confirmation:")?.trim();
+        if (!reason) return;
+        url = `/api/v1/admin/orders/${orderId}/confirm-payment`;
+        body = JSON.stringify({ payment_reference: reference, amount: order?.total_amount ?? 0, reason });
+      } else if (action === "cancel") {
+        if (!window.confirm("Cancel this order? Held inventory is released. (Paid orders must be refunded instead.)")) return;
+        const reason = window.prompt("Reason for cancellation (optional):")?.trim() ?? "";
+        url = `/api/v1/admin/orders/${orderId}/cancel`;
+        body = JSON.stringify({ reason });
+      } else if (action === "refund") {
+        if (!window.confirm("Refund this order? Tickets will be voided and the seats returned to inventory. This cannot be undone.")) return;
+        const reason = window.prompt("Reason for refund:")?.trim();
+        if (!reason) return;
+        url = `/api/v1/admin/orders/${orderId}/refund`;
+        body = JSON.stringify({ reason });
+      } else {
+        url = `/api/v1/admin/orders/${orderId}`; method = "PUT"; body = JSON.stringify({ status: action });
+      }
+      const res = await adminFetch(url, { method, body });
       if (res.ok) { toast.success("Order updated"); fetchOrders(); setSelected(null); }
       else { const d = await res.json().catch(() => ({})); toast.error(d.error || "Failed to update"); }
     } catch { toast.error("An error occurred"); }
@@ -121,7 +140,7 @@ export default function AdminOrdersPage() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      const res = await adminFetch("/api/v1/admin/orders/export");
+      const res = await adminFetch("/api/v1/admin/export/orders");
       if (res.ok) {
         const blob = await res.blob();
         const url = window.URL.createObjectURL(blob);

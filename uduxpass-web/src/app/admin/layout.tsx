@@ -8,7 +8,7 @@ import { adminApi } from "@/api";
 import {
   LayoutDashboard, CalendarDays, ShoppingCart, Users, Scan,
   CreditCard, Building, BarChart3, Settings, LogOut, Menu, X,
-  ChevronRight, Gift, ScanLine,
+  ChevronRight, Gift, ScanLine, AlertTriangle,
 } from "lucide-react";
 
 const NAV = [
@@ -20,6 +20,7 @@ const NAV = [
   { href: "/admin/scans",    icon: ScanLine,         label: "Scan Ops", perm: "scanners_view" },
   { href: "/admin/scanners", icon: Scan,             label: "Scanners", perm: "scanners_view" },
   { href: "/admin/payments",  icon: CreditCard,      label: "Payments",  perm: "orders_view" },
+  { href: "/admin/payments/resolution", icon: AlertTriangle, label: "Resolutions", perm: "orders_view" },
   { href: "/admin/organizers",icon: Building,        label: "Organizers",perm: null },
   { href: "/admin/analytics", icon: BarChart3,       label: "Analytics", perm: "analytics_view" },
   { href: "/admin/settings",  icon: Settings,        label: "Settings",  perm: null },

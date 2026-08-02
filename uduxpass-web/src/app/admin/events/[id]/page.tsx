@@ -53,7 +53,7 @@ export default function AdminEventDetailPage() {
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [tab, setTab] = useState("overview");
-  const [paySettings, setPaySettings] = useState({ cardPayments: true, bankTransfer: false, mobileMoney: true, paystackEnabled: true });
+  const [paySettings, setPaySettings] = useState({ mobileMoney: true, paystackEnabled: true });
   const [livestream, setLivestream] = useState({ hasLivestream: false, livestreamUrl: "" });
   const [savingLivestream, setSavingLivestream] = useState(false);
   const [momoDiscount, setMomoDiscount] = useState({ enabled: false, percent: "" });
@@ -116,6 +116,11 @@ export default function AdminEventDetailPage() {
           setMomoDiscount({
             enabled: !!raw.momo_discount_enabled,
             percent: raw.momo_discount_percent ? String(raw.momo_discount_percent) : "",
+          });
+          // Reflect the event's real, persisted payment-method flags (was hardcoded).
+          setPaySettings({
+            mobileMoney: raw.enable_momo !== false,
+            paystackEnabled: raw.enable_paystack !== false,
           });
           setDetails({
             name: raw.name || "",
@@ -456,10 +461,8 @@ export default function AdminEventDetailPage() {
         <div className="space-y-4">
           <div style={card}>
             <h3 className="font-semibold text-sm mb-4" style={{ color: "#f1f5f9" }}>Payment Methods</h3>
-            <Toggle label="Card Payments" desc="Accept Visa, Mastercard, Verve" checked={paySettings.cardPayments} onChange={v => setPaySettings(p => ({ ...p, cardPayments: v }))} />
-            <Toggle label="Bank Transfer" desc="Direct bank transfers" checked={paySettings.bankTransfer} onChange={v => setPaySettings(p => ({ ...p, bankTransfer: v }))} />
-            <Toggle label="Mobile Money" desc="MTN, Airtel, 9mobile wallets" checked={paySettings.mobileMoney} onChange={v => setPaySettings(p => ({ ...p, mobileMoney: v }))} />
-            <Toggle label="Paystack" desc="Primary payment processor" checked={paySettings.paystackEnabled} onChange={v => setPaySettings(p => ({ ...p, paystackEnabled: v }))} />
+            <Toggle label="Paystack (card)" desc="Card payments via Paystack" checked={paySettings.paystackEnabled} onChange={v => setPaySettings(p => ({ ...p, paystackEnabled: v }))} />
+            <Toggle label="MTN Mobile Money" desc="MTN MoMo wallet payments" checked={paySettings.mobileMoney} onChange={v => setPaySettings(p => ({ ...p, mobileMoney: v }))} />
           </div>
           <div className="flex justify-end">
             <button onClick={handleSavePayment} disabled={saving}

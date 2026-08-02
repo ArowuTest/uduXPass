@@ -13,7 +13,7 @@
  */
 import { useState, useEffect } from "react";
 import { RefreshCw, Save, Shield, KeyRound, QrCode } from "lucide-react";
-import { useAuthStore } from "@/store/auth";
+import { adminFetch } from "@/lib/adminFetch";
 import { toast } from "sonner";
 import QRCode from "react-qr-code";
 import { otpSchema } from "@/lib/validation/forms";
@@ -47,9 +47,6 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
 }
 
 export default function AdminSettingsPage() {
-  const { adminToken } = useAuthStore();
-  const authHeader: Record<string, string> = adminToken ? { Authorization: `Bearer ${adminToken}` } : {};
-
   const [registry, setRegistry] = useState<Setting[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
   const [waitingRoomBackend, setWaitingRoomBackend] = useState<string>("unavailable");
@@ -64,7 +61,7 @@ export default function AdminSettingsPage() {
   const fetchSettings = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/v1/admin/settings", { headers: authHeader });
+      const res = await adminFetch("/api/v1/admin/settings");
       const r = await res.json();
       if (res.ok && r.data) {
         setRegistry(r.data.registry ?? []);
@@ -86,9 +83,8 @@ export default function AdminSettingsPage() {
   const handleSave = async () => {
     setSaving(true);
     try {
-      const res = await fetch("/api/v1/admin/settings", {
+      const res = await adminFetch("/api/v1/admin/settings", {
         method: "PUT",
-        headers: { ...authHeader, "Content-Type": "application/json" },
         body: JSON.stringify(values),
       });
       const body = await res.json().catch(() => ({}));
@@ -108,7 +104,7 @@ export default function AdminSettingsPage() {
   const handleTotpSetup = async () => {
     setTotpLoading(true);
     try {
-      const res = await fetch("/api/v1/admin/auth/totp/setup", { method: "POST", headers: { ...authHeader, "Content-Type": "application/json" } });
+      const res = await adminFetch("/api/v1/admin/auth/totp/setup", { method: "POST" });
       const body = await res.json();
       if (res.ok) setTotpSetup(body.data);
       else toast.error(body.error || "Failed to generate 2FA");
@@ -122,7 +118,7 @@ export default function AdminSettingsPage() {
     if (validationError) { toast.error(validationError); return; }
     setTotpLoading(true);
     try {
-      const res = await fetch("/api/v1/admin/auth/totp/verify", { method: "POST", headers: { ...authHeader, "Content-Type": "application/json" }, body: JSON.stringify({ code: parsed.data }) });
+      const res = await adminFetch("/api/v1/admin/auth/totp/verify", { method: "POST", body: JSON.stringify({ code: parsed.data }) });
       const body = await res.json();
       if (res.ok) { toast.success("2FA enabled successfully!"); setTotpSetup(null); setTotpCode(""); }
       else toast.error(body.error || "Invalid code — try again");

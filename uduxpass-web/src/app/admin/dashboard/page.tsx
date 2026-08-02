@@ -84,7 +84,20 @@ export default function AdminDashboardPage() {
               <Button variant="outline" size="sm" onClick={fetchStats} disabled={loading}>
                 <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />Refresh
               </Button>
-              <Button variant="outline" size="sm" onClick={() => toast.info("Export available in the Analytics page")}>
+              <Button variant="outline" size="sm" onClick={async () => {
+                try {
+                  const res = await adminFetch("/api/v1/admin/export/orders");
+                  if (!res.ok) { toast.error("Export failed"); return; }
+                  const blob = await res.blob();
+                  const url = window.URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `orders-${new Date().toISOString().split("T")[0]}.csv`;
+                  a.click();
+                  window.URL.revokeObjectURL(url);
+                  toast.success("Exported");
+                } catch { toast.error("Export failed"); }
+              }}>
                 <Download className="w-3.5 h-3.5 mr-1.5" />Export CSV
               </Button>
             </div>

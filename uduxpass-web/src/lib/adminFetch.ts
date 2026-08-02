@@ -63,30 +63,86 @@ function handleAdminUnauthorized() {
   }
 }
 
-export async function adminFetch(
-  url: string,
-  init: RequestInit = {},
-): Promise<Response> {
+// Single-flight refresh: many admin pages fire several requests at once, and the
+// 15-minute access token expires mid-session. Rather than bounce the user to
+// login on the first 401 (the old behaviour — jarring, and needless when a valid
+// refresh cookie exists), try one refresh and retry. Concurrent 401s share the
+// same in-flight refresh so we never issue a refresh storm.
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function refreshAdminToken(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch(normalizeApiUrl("/v1/admin/auth/refresh"), {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+      });
+      if (!res.ok) return false;
+      const body = await res.json().catch(() => null);
+      const token: string | undefined =
+        body?.data?.access_token ?? body?.access_token ?? body?.data?.token ?? body?.token;
+      if (!token) return false;
+      useAuthStore.getState().setAdminToken(token);
+      if (typeof document !== "undefined") {
+        document.cookie = `admin_access_token=${token}; path=/; SameSite=Strict`;
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      // Cleared on the next tick so all callers awaiting THIS refresh observe the
+      // same result before a fresh attempt can start.
+      setTimeout(() => {
+        refreshInFlight = null;
+      }, 0);
+    }
+  })();
+  return refreshInFlight;
+}
+
+function buildHeaders(init: RequestInit): Record<string, string> {
   const token = getAdminToken();
-
   const headers: Record<string, string> = {
-    ...(init.headers as Record<string, string> ?? {}),
+    ...((init.headers as Record<string, string>) ?? {}),
   };
-
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
   }
-
   // Auto-set Content-Type for JSON bodies
   if (init.body && typeof init.body === "string" && !headers["Content-Type"]) {
     headers["Content-Type"] = "application/json";
   }
+  return headers;
+}
 
-  const res = await fetch(normalizeApiUrl(url), { ...init, headers });
+export async function adminFetch(
+  url: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const target = normalizeApiUrl(url);
+  let res = await fetch(target, { ...init, headers: buildHeaders(init) });
 
-  // Expired/invalid admin session → clean redirect to login instead of a raw 401.
-  if (res.status === 401) {
-    handleAdminUnauthorized();
+  // Expired/invalid session → try one refresh + retry before giving up.
+  if (res.status === 401 && !url.includes("/auth/refresh")) {
+    const refreshed = await refreshAdminToken();
+    if (refreshed) {
+      res = await fetch(target, { ...init, headers: buildHeaders(init) });
+    }
+    if (res.status === 401) {
+      handleAdminUnauthorized();
+    }
+  }
+
+  // A seeded/reset admin must change their password before doing anything else;
+  // the backend gate returns 403 PASSWORD_CHANGE_REQUIRED on every admin call
+  // except the change-password endpoint. Send them to the change-password screen.
+  if (res.status === 403 && typeof window !== "undefined" && !window.location.pathname.startsWith("/admin/change-password")) {
+    const peek = await res.clone().json().catch(() => null);
+    if (peek?.code === "PASSWORD_CHANGE_REQUIRED") {
+      window.location.href = "/admin/change-password";
+    }
   }
 
   return res;
