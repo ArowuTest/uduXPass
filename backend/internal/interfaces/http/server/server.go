@@ -323,6 +323,14 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	waitingRoomSvc := waitingroom.New(redisClient, cfg, waitingRoomJWTSecret)
 	waitingRoomSvc.StartWorker(context.Background())
 
+	// Payment reconciliation worker: re-verifies payments stuck in `pending`
+	// (recovers lost webhooks) and flags provider-confirmed-but-expired orders for
+	// admin resolution. Safe on multiple instances (completion is FOR UPDATE +
+	// idempotent, provider verification is read-only). Toggle via the
+	// payment_reconcile_enabled admin setting.
+	go paymentservice.NewReconciler(paymentService, cfg).Run(context.Background())
+	log.Println("[reconcile] payment reconciliation worker started")
+
 	server := &Server{
 		config:                  config,
 		router:                  gin.New(),
@@ -800,6 +808,25 @@ func (s *Server) setupRoutes() {
 						"/orders/:id/confirm-payment",
 						s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin),
 						s.handleAdminConfirmPayment,
+					)
+					ordersGroup.POST(
+						"/orders/:id/refund",
+						s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin),
+						s.handleAdminRefundOrder,
+					)
+				}
+
+				// ── Payment resolution (paid-after-expiry queue) ──────────────────
+				paymentsAdmin := adminProtected.Group("")
+				paymentsAdmin.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionOrderView, entities.PermissionOrderRefund,
+				))
+				{
+					paymentsAdmin.GET("/payments/resolution", s.handleAdminListResolution)
+					paymentsAdmin.POST(
+						"/payments/:id/resolve",
+						s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin),
+						s.handleAdminResolvePayment,
 					)
 				}
 
@@ -2447,6 +2474,114 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
+}
+
+// handleAdminRefundOrder refunds a paid order: issues a provider refund (Paystack)
+// or flags a manual MoMo payout, voids the tickets (so they can't be scanned) and
+// returns the seats to inventory. Super-admin only.
+func (s *Server) handleAdminRefundOrder(c *gin.Context) {
+	orderID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid order ID"})
+		return
+	}
+	adminValue, exists := c.Get("admin_id")
+	adminID, ok := adminValue.(uuid.UUID)
+	if !exists || !ok || adminID == uuid.Nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Admin authentication required"})
+		return
+	}
+	var body struct {
+		Reason string `json:"reason" binding:"required"`
+	}
+	if err := handlers.BindStrictJSON(c, &body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "reason is required"})
+		return
+	}
+	if err := s.paymentService.RefundOrder(c.Request.Context(), orderID, body.Reason, &adminID); err != nil {
+		statusCode := http.StatusInternalServerError
+		message := ""
+		if isNotFoundError(err) {
+			statusCode = http.StatusNotFound
+		} else if isValidationError(err) {
+			statusCode = http.StatusBadRequest
+		} else if businessErr, ok := err.(*entities.BusinessRuleError); ok {
+			statusCode = http.StatusConflict
+			message = businessErr.Message
+		}
+		if message == "" {
+			message = publicServiceError(statusCode)
+		}
+		c.JSON(statusCode, gin.H{"error": message})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// handleAdminListResolution lists payments the provider confirmed after the order
+// expired, awaiting an admin re-grant/refund decision.
+func (s *Server) handleAdminListResolution(c *gin.Context) {
+	limit := 50
+	offset := 0
+	if v := c.Query("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if v := c.Query("offset"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+	items, err := s.paymentService.ListResolutionRequired(c.Request.Context(), limit, offset)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": publicServiceError(http.StatusInternalServerError)})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": items})
+}
+
+// handleAdminResolvePayment applies an admin's decision to a paid-after-expiry
+// payment: "regrant" mints tickets (capacity-checked, never oversells) or
+// "refund" refunds the captured funds. Super-admin only.
+func (s *Server) handleAdminResolvePayment(c *gin.Context) {
+	paymentID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid payment ID"})
+		return
+	}
+	adminValue, exists := c.Get("admin_id")
+	adminID, ok := adminValue.(uuid.UUID)
+	if !exists || !ok || adminID == uuid.Nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Admin authentication required"})
+		return
+	}
+	var body struct {
+		Action string `json:"action" binding:"required"`
+		Reason string `json:"reason"`
+	}
+	if err := handlers.BindStrictJSON(c, &body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "action is required"})
+		return
+	}
+	if err := s.paymentService.ResolveExpiredPayment(c.Request.Context(), paymentID, paymentservice.ResolveAction(body.Action), body.Reason, &adminID); err != nil {
+		statusCode := http.StatusInternalServerError
+		message := ""
+		if isNotFoundError(err) {
+			statusCode = http.StatusNotFound
+		} else if isValidationError(err) {
+			statusCode = http.StatusBadRequest
+		} else if businessErr, ok := err.(*entities.BusinessRuleError); ok {
+			statusCode = http.StatusConflict
+			message = businessErr.Message
+		}
+		if message == "" {
+			message = publicServiceError(statusCode)
+		}
+		c.JSON(statusCode, gin.H{"error": message})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 // handleAdminAllocateFreeTickets issues complimentary tickets to a list of mobile

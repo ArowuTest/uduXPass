@@ -173,6 +173,21 @@ type Payment struct {
 	WebhookReceivedAt     *time.Time    `json:"webhook_received_at,omitempty" db:"webhook_received_at"`
 	CreatedAt             time.Time     `json:"created_at" db:"created_at"`
 	UpdatedAt             time.Time     `json:"updated_at" db:"updated_at"`
+
+	// Reconciliation + refund bookkeeping (migration 065). ReconciledAt/
+	// ReconcileAttempts track the background stale-pending re-verify job.
+	// ResolutionRequired flags a payment the provider confirmed AFTER the order
+	// expired — funds captured but no ticket yet — awaiting an admin decision to
+	// re-grant or refund. Refund* columns record a completed refund for audit.
+	ReconciledAt       *time.Time `json:"reconciled_at,omitempty" db:"reconciled_at"`
+	ReconcileAttempts  int        `json:"reconcile_attempts" db:"reconcile_attempts"`
+	ResolutionRequired bool       `json:"resolution_required" db:"resolution_required"`
+	ResolutionNote     *string    `json:"resolution_note,omitempty" db:"resolution_note"`
+	RefundReference    *string    `json:"refund_reference,omitempty" db:"refund_reference"`
+	RefundAmount       *float64   `json:"refund_amount,omitempty" db:"refund_amount"`
+	RefundedAt         *time.Time `json:"refunded_at,omitempty" db:"refunded_at"`
+	RefundReason       *string    `json:"refund_reason,omitempty" db:"refund_reason"`
+	RefundedBy         *uuid.UUID `json:"refunded_by,omitempty" db:"refunded_by"`
 }
 
 // PaymentStatus represents the status of a payment
@@ -263,6 +278,58 @@ func (p *Payment) Refund() error {
 	p.Status = PaymentStatusRefunded
 	p.UpdatedAt = time.Now()
 	return nil
+}
+
+// RefundResolvedPending refunds a payment that is parked for admin resolution
+// (provider confirmed the charge but the order had expired, so it was never
+// completed into tickets). Such a payment is still `pending` in our ledger even
+// though funds were captured, so the normal Refund() (which requires completed)
+// does not apply. Guarded to the parked state to prevent misuse.
+func (p *Payment) RefundResolvedPending() error {
+	if !p.ResolutionRequired || p.Status != PaymentStatusPending {
+		return NewBusinessRuleError("business_rule", "only a payment awaiting resolution can be refunded this way", nil)
+	}
+	p.Status = PaymentStatusRefunded
+	p.UpdatedAt = time.Now()
+	return nil
+}
+
+// SetRefundDetails records refund audit metadata. Call after Refund().
+func (p *Payment) SetRefundDetails(reference string, amount float64, reason string, by *uuid.UUID) {
+	now := time.Now().UTC()
+	p.RefundReference = &reference
+	p.RefundAmount = &amount
+	p.RefundReason = &reason
+	p.RefundedBy = by
+	p.RefundedAt = &now
+	p.UpdatedAt = now
+}
+
+// MarkResolutionRequired parks a payment for admin resolution. Used when the
+// provider confirms a payment AFTER its order expired: funds are captured but no
+// ticket can be minted automatically (would risk overselling), so an admin must
+// choose to re-grant or refund. The payment stays pending until resolved.
+func (p *Payment) MarkResolutionRequired(note string) {
+	now := time.Now().UTC()
+	p.ResolutionRequired = true
+	p.ResolutionNote = &note
+	p.ReconciledAt = &now
+	p.UpdatedAt = now
+}
+
+// ClearResolution clears the admin-resolution flag once a decision is applied.
+func (p *Payment) ClearResolution() {
+	p.ResolutionRequired = false
+	p.UpdatedAt = time.Now().UTC()
+}
+
+// RecordReconcileAttempt stamps a reconciliation pass that left the payment
+// pending (provider still processing), so the worker can back off on age.
+func (p *Payment) RecordReconcileAttempt() {
+	now := time.Now().UTC()
+	p.ReconcileAttempts++
+	p.ReconciledAt = &now
+	p.UpdatedAt = now
 }
 
 // UpdateProviderResponse updates the provider response data

@@ -43,3 +43,13 @@ func TestReleaseCapacity_RejectsZeroAndNegativeQuantity(t *testing.T) {
 		}
 	}
 }
+
+func TestDecrementSold_RejectsZeroAndNegativeQuantity(t *testing.T) {
+	repo := NewTicketTierRepository(nil)
+
+	for _, qty := range []int{0, -1, -100} {
+		if err := repo.DecrementSold(context.Background(), uuid.New(), qty); err != entities.ErrInvalidQuantity {
+			t.Errorf("quantity=%d: expected ErrInvalidQuantity, got %v", qty, err)
+		}
+	}
+}

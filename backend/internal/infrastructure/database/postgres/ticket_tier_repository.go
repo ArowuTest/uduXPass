@@ -571,6 +571,35 @@ func (r *ticketTierRepository) IncrementSold(ctx context.Context, tierID uuid.UU
 	return nil
 }
 
+// DecrementSold atomically returns sold capacity to the sellable pool, floored
+// at zero so a bad quantity can never drive sold negative. Used when a paid order
+// is refunded/voided so the freed seats can be resold (migration 065 flow).
+func (r *ticketTierRepository) DecrementSold(ctx context.Context, tierID uuid.UUID, quantity int) error {
+	if quantity <= 0 {
+		return entities.ErrInvalidQuantity
+	}
+	query := `
+		UPDATE ticket_tiers
+		SET sold = GREATEST(sold - $1, 0), updated_at = NOW()
+		WHERE id = $2 AND is_active = true`
+
+	result, err := r.db.ExecContext(ctx, query, quantity, tierID)
+	if err != nil {
+		return fmt.Errorf("failed to decrement sold count for tier %s: %w", tierID, err)
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to get rows affected: %w", err)
+	}
+
+	if rowsAffected == 0 {
+		return entities.ErrTicketTierNotFound
+	}
+
+	return nil
+}
+
 // AtomicClaimCapacity atomically claims capacity for a ticket tier (ISSUE-013 fix).
 //
 // Replaces the non-atomic two-step read-then-hold that was vulnerable to TOCTOU

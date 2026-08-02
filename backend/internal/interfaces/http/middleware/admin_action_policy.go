@@ -86,6 +86,16 @@ var adminActionPermissions = map[string][]entities.AdminPermission{
 	http.MethodPost + " /v1/admin/orders/:id/confirm-payment": {
 		entities.PermissionPaymentProcess,
 	},
+	http.MethodPost + " /v1/admin/orders/:id/refund": {
+		entities.PermissionOrderRefund,
+	},
+	http.MethodGet + " /v1/admin/payments/resolution": {
+		entities.PermissionOrderView,
+		entities.PermissionOrderRefund,
+	},
+	http.MethodPost + " /v1/admin/payments/:id/resolve": {
+		entities.PermissionOrderRefund,
+	},
 	http.MethodGet + " /v1/admin/tickets":     {entities.PermissionOrderView},
 	http.MethodGet + " /v1/admin/tickets/:id": {entities.PermissionOrderView},
 	http.MethodPut + " /v1/admin/tickets/:id": {entities.PermissionOrderEdit},

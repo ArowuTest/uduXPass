@@ -112,6 +112,10 @@ type TicketTierRepository interface {
 	// IncrementSold atomically increments the sold count for a ticket tier by the given quantity
 	IncrementSold(ctx context.Context, tierID uuid.UUID, quantity int) error
 
+	// DecrementSold atomically returns sold capacity (floored at 0) when a paid
+	// order is refunded/voided, so the freed seats can be resold.
+	DecrementSold(ctx context.Context, tierID uuid.UUID, quantity int) error
+
 	// AtomicClaimCapacity atomically claims capacity for a ticket tier.
 	// Returns ErrInsufficientTickets if quota - sold - held_count < quantity.
 	AtomicClaimCapacity(ctx context.Context, tierID uuid.UUID, quantity int) error
@@ -166,6 +170,14 @@ type PaymentRepository interface {
 
 	// MarkWebhookReceived marks when a webhook was received
 	MarkWebhookReceived(ctx context.Context, paymentID uuid.UUID) error
+
+	// ListStalePending returns pending payments created at/before olderThan that
+	// are not parked for admin resolution — the reconciliation worker's work list.
+	ListStalePending(ctx context.Context, olderThan time.Time, limit int) ([]*entities.Payment, error)
+
+	// ListResolutionRequired returns payments confirmed by the provider after the
+	// order expired, awaiting an admin re-grant/refund decision.
+	ListResolutionRequired(ctx context.Context, limit, offset int) ([]*entities.Payment, error)
 
 	// GetPaymentStats retrieves payment statistics
 	GetPaymentStats(ctx context.Context, filter PaymentStatsFilter) (*PaymentStats, error)

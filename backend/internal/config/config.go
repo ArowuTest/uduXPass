@@ -54,6 +54,10 @@ var Registry = []Setting{
 	{Key: "currency", Kind: KindString, Default: "NGN", Group: "Payments", Label: "Currency", Help: "ISO currency code used for all transactions."},
 	{Key: "paystack_enabled", Kind: KindBool, Default: "true", Group: "Payments", Label: "Paystack enabled", Help: "Allow card payments via Paystack platform-wide."},
 	{Key: "momo_enabled", Kind: KindBool, Default: "true", Group: "Payments", Label: "MoMo enabled", Help: "Allow MTN MoMo wallet payments platform-wide."},
+	{Key: "payment_reconcile_enabled", Kind: KindBool, Default: "true", Group: "Payments", Label: "Payment reconciliation enabled", Help: "Background job that re-verifies payments stuck in pending (recovers lost webhooks) and flags provider-confirmed-but-expired orders for admin resolution."},
+	{Key: "payment_reconcile_interval_seconds", Kind: KindInt, Default: "120", Group: "Payments", Label: "Reconcile interval (seconds)", Help: "How often the reconciliation job scans for stale pending payments.", Min: f(30), Max: f(3600)},
+	{Key: "payment_pending_stale_seconds", Kind: KindInt, Default: "180", Group: "Payments", Label: "Pending payment stale after (seconds)", Help: "A pending payment older than this is re-verified with the provider. Should exceed the order hold window's normal completion time.", Min: f(60), Max: f(3600)},
+	{Key: "payment_pending_max_age_seconds", Kind: KindInt, Default: "3600", Group: "Payments", Label: "Pending payment max age (seconds)", Help: "A payment still pending at the provider past this age is treated as abandoned and marked failed.", Min: f(300), Max: f(86400)},
 	{Key: "order_hold_minutes", Kind: KindDuration, Default: "10", Group: "Orders", Label: "Order hold (minutes)", Help: "How long ticket inventory is held while a buyer completes payment.", Min: f(1), Max: f(120)},
 	{Key: "max_tickets_per_order", Kind: KindInt, Default: "10", Group: "Orders", Label: "Max tickets per order", Help: "Maximum total tickets a single order may contain.", Min: f(1), Max: f(100)},
 

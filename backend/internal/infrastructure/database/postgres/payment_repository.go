@@ -88,7 +88,9 @@ func (r *paymentRepository) getByID(ctx context.Context, id uuid.UUID, forUpdate
 			SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
 				   p.amount, p.currency, p.status,
 				   p.provider_response, p.webhook_received_at,
-				   p.created_at, p.updated_at
+				   p.created_at, p.updated_at,
+				   p.reconciled_at, p.reconcile_attempts, p.resolution_required, p.resolution_note,
+				   p.refund_reference, p.refund_amount, p.refunded_at, p.refund_reason, p.refunded_by
 			FROM payments p
 			WHERE p.id = $1`
 	if forUpdate {
@@ -176,6 +178,15 @@ func (r *paymentRepository) Update(ctx context.Context, payment *entities.Paymen
 			status = :status,
 			provider_response = :provider_response,
 			webhook_received_at = :webhook_received_at,
+			reconciled_at = :reconciled_at,
+			reconcile_attempts = :reconcile_attempts,
+			resolution_required = :resolution_required,
+			resolution_note = :resolution_note,
+			refund_reference = :refund_reference,
+			refund_amount = :refund_amount,
+			refunded_at = :refunded_at,
+			refund_reason = :refund_reason,
+			refunded_by = :refunded_by,
 			updated_at = :updated_at
 		WHERE id = :id`
 
@@ -543,6 +554,62 @@ func (r *paymentRepository) GetPending(ctx context.Context, filter repositories.
 func (r *paymentRepository) GetByProvider(ctx context.Context, provider entities.PaymentMethod, filter repositories.PaymentFilter) ([]*entities.Payment, *repositories.PaginationResult, error) {
 	filter.Provider = &provider
 	return r.List(ctx, filter)
+}
+
+const paymentSelectColumns = `p.id, p.order_id, p.provider, p.provider_transaction_id,
+	p.amount, p.currency, p.status,
+	p.provider_response, p.webhook_received_at,
+	p.created_at, p.updated_at,
+	p.reconciled_at, p.reconcile_attempts, p.resolution_required, p.resolution_note,
+	p.refund_reference, p.refund_amount, p.refunded_at, p.refund_reason, p.refunded_by`
+
+// ListStalePending returns pending payments created at or before olderThan that
+// are not already parked for admin resolution — the reconciliation worker's work
+// list. Backed by idx_payments_stale_pending (migration 065). Oldest first.
+func (r *paymentRepository) ListStalePending(ctx context.Context, olderThan time.Time, limit int) ([]*entities.Payment, error) {
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	var payments []*entities.Payment
+	query := fmt.Sprintf(`
+		SELECT %s
+		FROM payments p
+		WHERE p.status = 'pending' AND p.resolution_required = false AND p.created_at <= $1
+		ORDER BY p.created_at ASC
+		LIMIT $2`, paymentSelectColumns)
+	if err := r.db.SelectContext(ctx, &payments, query, olderThan.UTC(), limit); err != nil {
+		return nil, fmt.Errorf("failed to list stale pending payments: %w", err)
+	}
+	return payments, nil
+}
+
+// ListResolutionRequired returns payments the provider confirmed after the order
+// expired, awaiting an admin re-grant/refund decision. Backed by
+// idx_payments_resolution (migration 065). Oldest first.
+func (r *paymentRepository) ListResolutionRequired(ctx context.Context, limit, offset int) ([]*entities.Payment, error) {
+	if limit < 1 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	var payments []*entities.Payment
+	query := fmt.Sprintf(`
+		SELECT %s
+		FROM payments p
+		WHERE p.resolution_required = true
+		ORDER BY p.created_at ASC
+		LIMIT $1 OFFSET $2`, paymentSelectColumns)
+	if err := r.db.SelectContext(ctx, &payments, query, limit, offset); err != nil {
+		return nil, fmt.Errorf("failed to list resolution-required payments: %w", err)
+	}
+	return payments, nil
 }
 
 // GetPaymentStats retrieves payment statistics
