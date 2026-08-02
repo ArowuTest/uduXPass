@@ -396,7 +396,14 @@ class _TierSheetState extends State<_TierSheet> {
 
   void _bump(TicketTier t, int delta) {
     setState(() {
-      final next = ((_qty[t] ?? 0) + delta).clamp(0, _capFor(t));
+      final cap = _capFor(t);
+      final min = t.minPerOrder > 0 ? t.minPerOrder : 1;
+      var next = ((_qty[t] ?? 0) + delta).clamp(0, cap);
+      // Enforce the tier minimum so the backend never rejects a sub-minimum order:
+      // the first increment jumps to the minimum; stepping below it clears the row.
+      if (next > 0 && next < min) {
+        next = delta > 0 ? (min <= cap ? min : 0) : 0;
+      }
       if (next == 0) {
         _qty.remove(t);
       } else {

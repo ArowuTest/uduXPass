@@ -351,7 +351,7 @@ class PaymentInit {
 
   factory PaymentInit.fromJson(Map<String, dynamic> j) => PaymentInit(
         id: _str(j['id'] ?? j['payment_id']),
-        reference: _str(j['reference']),
+        reference: _str(j['payment_reference'] ?? j['reference']),
         status: _str(j['status']),
         paymentUrl: (j['payment_url'] ?? j['authorization_url']) as String?,
         message: j['message'] as String?,
@@ -438,7 +438,7 @@ class Ticket {
       eventDate: _date(j['event_date'] ?? event?['event_date']),
       venueName: venue,
       seatLabel: (j['seat_label'] ?? j['seat']) as String?,
-      price: j['price'] == null ? null : _num(j['price']),
+      price: (j['price'] ?? j['tier_price']) == null ? null : _num(j['price'] ?? j['tier_price']),
       holderName: (j['holder_name'] as String?)?.trim().isNotEmpty == true
           ? (j['holder_name'] as String).trim()
           : null,

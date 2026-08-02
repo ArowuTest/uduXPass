@@ -204,7 +204,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   bool get _expired =>
       _order?.expiresAt != null && _remaining == Duration.zero && _tick != null && !_tick!.isActive;
 
-  double get _momoDiscountAmount => _order == null || _momoDiscountPercent <= 0
+  // The MoMo discount only applies to the MoMo payment path (the backend applies
+  // it only there). Gate on _method so selecting "Card (Paystack)" after entering
+  // a MoMo number doesn't show a discounted total the buyer won't actually get.
+  double get _momoDiscountAmount => _order == null || _momoDiscountPercent <= 0 || _method != 'momo'
       ? 0
       : _order!.totalAmount * (_momoDiscountPercent / 100);
 

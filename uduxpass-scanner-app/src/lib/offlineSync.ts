@@ -31,6 +31,21 @@ export interface OfflineSyncSummary {
   conflicts: number;
 }
 
+// A sync result that reflects a transient/session condition rather than a real
+// ticket verdict — the item should be retried, not dropped. `valid:false` alone
+// is NOT retryable (a genuinely invalid/voided/already-used ticket is terminal).
+function isRetryableSyncFailure(result: { valid: boolean; already_validated: boolean; message?: string }): boolean {
+  if (result.valid || result.already_validated) return false;
+  const m = (result.message ?? '').toLowerCase();
+  return (
+    m.includes('server error') ||
+    m.includes('no active scanning session') ||
+    m.includes('not authorized to validate') ||
+    m.includes('not assigned') ||
+    m.includes('event_not_assigned')
+  );
+}
+
 function chunks<T>(items: T[], size: number): T[][] {
   const result: T[][] = [];
   for (let index = 0; index < items.length; index += size) {
@@ -69,6 +84,16 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
         for (const item of batch) {
           const serverResult = byId.get(item.id);
           if (!serverResult) {
+            failed++;
+            continue;
+          }
+
+          // Retryable failures (a transient server error, or a session/event
+          // mismatch because the scanner switched events before syncing) must NOT
+          // be treated as a resolved conflict and dropped — that silently loses a
+          // real admission. Leave them in the queue to retry on the next sync (the
+          // server dedups by client_validation_id, so a later replay is safe).
+          if (isRetryableSyncFailure(serverResult)) {
             failed++;
             continue;
           }
@@ -124,6 +149,16 @@ export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
 
   manifestDownload = (async () => {
     try {
+      // Do not re-cache while offline scans are still queued: activating a fresh
+      // manifest overwrites cached ticket statuses, which would revert a ticket
+      // redeemed offline (but not yet synced) back to "active" and let it be
+      // provisionally admitted twice. Drain the queue first; the periodic caller
+      // retries, so skipping this cycle is safe.
+      const pending = await getSyncQueue();
+      if (pending.length > 0) {
+        console.log(`[Offline] Skipping manifest refresh — ${pending.length} scan(s) awaiting sync`);
+        return true;
+      }
       await beginEventManifestStage();
 
       let page = 1;
