@@ -103,15 +103,47 @@ test.describe("deployed critical-path smoke gates", () => {
     const orderId = String(orderData?.id ?? orderData?.order_id ?? "");
     expect(orderId, `Order creation response did not contain an order id: ${JSON.stringify(orderPayload)}`).toBeTruthy();
 
-    const paymentResponsePromise = page.waitForResponse((response) =>
-      response.url().includes("/payments/initiate") && response.request().method() === "POST",
-    );
+    // Capture the initiation response via route interception rather than
+    // page.waitForResponse + response.json(). On success the client immediately
+    // redirects to Paystack, and that cross-origin navigation evicts the response
+    // body before a page-tied .json() can read it ("Network.getResponseBody: No
+    // resource with given identifier found"). route.fetch() returns an APIResponse
+    // whose body Playwright buffers independently of the page, so the redirect can
+    // never race us — while the page's request is still fulfilled normally.
+    let initiation: { ok: boolean; status: number; url: string; body: string } | null = null;
+    await page.route("**/payments/initiate", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      const apiResponse = await route.fetch();
+      const body = await apiResponse.text();
+      initiation = {
+        ok: apiResponse.status() >= 200 && apiResponse.status() < 300,
+        status: apiResponse.status(),
+        url: apiResponse.url(),
+        body,
+      };
+      await route.fulfill({ response: apiResponse });
+    });
     await expect(page.getByTestId("pay-now-button")).toContainText(/Pay /, { timeout: 60_000 });
     await page.getByTestId("pay-now-button").click();
-    const paymentResponse = await paymentResponsePromise;
-    await requireOK(paymentResponse, "Paystack initiation");
-    const paymentPayload = await paymentResponse.json();
-    const paymentData = paymentPayload?.data ?? paymentPayload;
+    await expect
+      .poll(() => (initiation ? "captured" : "pending"), { timeout: 60_000 })
+      .toBe("captured");
+    await page.unroute("**/payments/initiate");
+    const initiated = initiation as unknown as { ok: boolean; status: number; url: string; body: string };
+    if (!initiated.ok) {
+      throw new Error(`Paystack initiation failed: HTTP ${initiated.status} ${initiated.url}\n${initiated.body}`);
+    }
+    let paymentPayload: unknown = {};
+    try {
+      paymentPayload = initiated.body ? JSON.parse(initiated.body) : {};
+    } catch {
+      paymentPayload = {};
+    }
+    const payloadRecord = (paymentPayload ?? {}) as Record<string, unknown>;
+    const paymentData = (payloadRecord.data ?? payloadRecord) as Record<string, unknown>;
     const authorizationURL = String(paymentData?.authorization_url ?? "");
     const paymentReference = String(paymentData?.payment_reference ?? paymentData?.reference ?? "");
 
