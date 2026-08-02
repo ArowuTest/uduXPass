@@ -39,7 +39,20 @@ func main() {
 		log.Println("Warning: .env file not found, using environment variables")
 	}
 
-	environment := getEnv("ENV", "development")
+	// Normalize once so every downstream exact-match guard (== "production" /
+	// == "staging") sees a canonical value; a stray case or trailing space must
+	// not change which branch runs.
+	environment := strings.ToLower(strings.TrimSpace(getEnv("ENV", "development")))
+	// Fail closed on an unrecognized ENV. Every environment-sensitive guard in
+	// this codebase (production_guard.go's init, isProductionLike, the migration
+	// and runtime-role gates below) keys off exact string matches against
+	// "production"/"staging". A typo such as ENV=prod or a stray trailing space
+	// would silently match none of them and drop the process into permissive
+	// development mode with all production guards skipped — a fail-open. Reject
+	// anything outside the known set so a misconfiguration is loud, not silent.
+	if !isKnownEnvironment(environment) {
+		log.Fatalf("FATAL: unrecognized ENV=%q — must be one of development, test, staging, production", environment)
+	}
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
 		jwtSecret = "uduxpass-development-only-secret"
@@ -709,6 +722,18 @@ func seedE2EData(dsn string) error {
 func isProductionLike() bool {
 	env := strings.ToLower(strings.TrimSpace(getEnv("ENV", "development")))
 	return env == "production" || env == "staging"
+}
+
+// isKnownEnvironment reports whether env (already trimmed+lowercased) is one of
+// the recognized deployment tiers. Anything else is a misconfiguration and must
+// halt boot rather than silently degrade to development behaviour.
+func isKnownEnvironment(env string) bool {
+	switch env {
+	case "development", "test", "staging", "production":
+		return true
+	default:
+		return false
+	}
 }
 
 func isSeedMigration(name string) bool {

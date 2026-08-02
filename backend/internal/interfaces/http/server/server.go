@@ -1007,34 +1007,60 @@ func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 		c.Set("admin_id", claims.UserID)
 		c.Set("admin_role", claims.Role)
 
-		// Fix (RBAC): load the admin's permissions into context so the
-		// RequirePermission/RequireAnyPermission middlewares can enforce them.
-		// The base inline middleware previously set only admin_role, so every
-		// RBAC-gated route returned 401 (admin_permissions was never present).
-		if adminID, parseErr := uuid.Parse(claims.UserID); parseErr == nil {
-			if admin, getErr := s.dbManager.AdminUsers().GetByID(c.Request.Context(), adminID); getErr == nil {
-				perms := admin.Permissions
-				// Admins created without an explicit permission set (e.g. the seeded
-				// super_admin) fall back to their role's default permission set.
-				if len(perms) == 0 {
-					perms = entities.GetRolePermissions(admin.Role)
-				}
-				c.Set("admin_permissions", perms)
-				c.Set("admin", admin)
+		// Load the admin row every request and re-check account state from the DB
+		// (not just from the token). This is the LIVE admin gate — the audited
+		// middleware.AdminAuthMiddleware.RequireAuth() is not wired to routes, so
+		// its IsActive/IsLocked/PermissionsExplicit checks were not actually in
+		// force; they are enforced here on the path that runs.
+		adminID, parseErr := uuid.Parse(claims.UserID)
+		if parseErr != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
+			c.Abort()
+			return
+		}
+		admin, getErr := s.dbManager.AdminUsers().GetByID(c.Request.Context(), adminID)
+		if getErr != nil {
+			// Fail closed: a token whose admin account cannot be loaded (deleted,
+			// or a transient DB error) must not be trusted with admin access.
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
+			c.Abort()
+			return
+		}
+		// Deactivated or locked admins lose access immediately, not only after the
+		// short-lived access token expires.
+		if !admin.IsActive {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Account deactivated"})
+			c.Abort()
+			return
+		}
+		if admin.IsLocked() {
+			c.JSON(http.StatusLocked, gin.H{"error": "Account locked"})
+			c.Abort()
+			return
+		}
+		// Load permissions for the RBAC middlewares. Only fall back to role
+		// defaults when this row's permissions have NEVER been explicitly written
+		// by the application (legacy/seed rows). A deliberate zero-permission
+		// lockdown (PermissionsExplicit = true, empty array) must never be
+		// silently re-escalated to the role default set.
+		perms := admin.Permissions
+		if len(perms) == 0 && !admin.PermissionsExplicit {
+			perms = entities.GetRolePermissions(admin.Role)
+		}
+		c.Set("admin_permissions", perms)
+		c.Set("admin", admin)
 
-				// Fix: enforce must_change_password server-side. Seeded/default
-				// accounts (and any admin flagged for reset) must change their
-				// password before doing anything else. Only the change-password
-				// endpoint is reachable until the flag is cleared.
-				if admin.MustChangePassword && !strings.HasSuffix(c.Request.URL.Path, "/change-password") {
-					c.JSON(http.StatusForbidden, gin.H{
-						"error": "password_change_required",
-						"code":  "PASSWORD_CHANGE_REQUIRED",
-					})
-					c.Abort()
-					return
-				}
-			}
+		// Enforce must_change_password server-side. Seeded/default accounts (and
+		// any admin flagged for reset) must change their password before doing
+		// anything else; only the change-password endpoint is reachable until
+		// the flag is cleared.
+		if admin.MustChangePassword && !strings.HasSuffix(c.Request.URL.Path, "/change-password") {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": "password_change_required",
+				"code":  "PASSWORD_CHANGE_REQUIRED",
+			})
+			c.Abort()
+			return
 		}
 
 		c.Next()
@@ -2031,11 +2057,28 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
-	if userID, ok := s.getUserID(c); ok {
-		req.UserID = userID
-	} else {
+	userID, ok := s.getUserID(c)
+	if !ok {
 		return
 	}
+	req.UserID = userID
+
+	// Ownership gate: the caller may only initiate payment for their own order.
+	// Load the order once up front and verify it belongs to the authenticated
+	// user. Without this, any logged-in user could initiate payment for — and
+	// read the customer PII of (see CustomerInfo population below) — any order by
+	// guessing its ID. A missing order and a foreign order both return 404 so the
+	// endpoint can't be used to enumerate order IDs.
+	if req.OrderID == uuid.Nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "order_id is required"})
+		return
+	}
+	order, err := s.dbManager.Orders().GetByID(c.Request.Context(), req.OrderID)
+	if err != nil || order == nil || order.UserID == nil || *order.UserID != userID {
+		c.JSON(http.StatusNotFound, gin.H{"error": "order not found"})
+		return
+	}
+
 	// Set or validate the callback URL against the configured frontend origin.
 	frontendURL := strings.TrimRight(getEnv("FRONTEND_URL", "http://localhost:3000"), "/")
 	if req.CallbackURL == "" {
@@ -2044,31 +2087,29 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "callback_url must use the configured frontend origin"})
 		return
 	}
-	// Populate CustomerInfo from the order when not provided in the request
-	if req.CustomerInfo.Email == "" && req.OrderID != uuid.Nil {
-		if order, err := s.dbManager.Orders().GetByID(c.Request.Context(), req.OrderID); err == nil {
-			srvEmail := ""
-			if order.CustomerEmail != nil {
-				srvEmail = *order.CustomerEmail
-			}
-			srvPhone := ""
-			if order.CustomerPhone != nil {
-				srvPhone = *order.CustomerPhone
-			}
-			srvFirst := ""
-			if order.CustomerFirstName != nil {
-				srvFirst = *order.CustomerFirstName
-			}
-			srvLast := ""
-			if order.CustomerLastName != nil {
-				srvLast = *order.CustomerLastName
-			}
-			req.CustomerInfo = paymentservice.PaymentCustomerInfo{
-				Email:     srvEmail,
-				Phone:     srvPhone,
-				FirstName: srvFirst,
-				LastName:  srvLast,
-			}
+	// Populate CustomerInfo from the (owner-verified) order when not provided.
+	if req.CustomerInfo.Email == "" {
+		srvEmail := ""
+		if order.CustomerEmail != nil {
+			srvEmail = *order.CustomerEmail
+		}
+		srvPhone := ""
+		if order.CustomerPhone != nil {
+			srvPhone = *order.CustomerPhone
+		}
+		srvFirst := ""
+		if order.CustomerFirstName != nil {
+			srvFirst = *order.CustomerFirstName
+		}
+		srvLast := ""
+		if order.CustomerLastName != nil {
+			srvLast = *order.CustomerLastName
+		}
+		req.CustomerInfo = paymentservice.PaymentCustomerInfo{
+			Email:     srvEmail,
+			Phone:     srvPhone,
+			FirstName: srvFirst,
+			LastName:  srvLast,
 		}
 	}
 	if err := handlers.ValidatePaymentCustomerFields(req.CustomerInfo.Email, req.CustomerInfo.Phone, req.CustomerInfo.FirstName, req.CustomerInfo.LastName); err != nil {
@@ -2107,9 +2148,15 @@ func (s *Server) handleVerifyPayment(c *gin.Context) {
 	paymentIDStr := c.Param("id")
 	ctx := c.Request.Context()
 
+	userID, ok := s.getUserID(c)
+	if !ok {
+		return
+	}
+
 	// Accept either a payment UUID (internal ID) or a Paystack provider reference
 	// (trxref / reference query param that Paystack appends to the callback URL).
 	// Strategy: try UUID parse first; on failure look up by provider_transaction_id.
+	var payment *entities.Payment
 	paymentID, parseErr := uuid.Parse(paymentIDStr)
 	if parseErr != nil {
 		if err := handlers.ValidateProviderReference(paymentIDStr); err != nil {
@@ -2117,12 +2164,30 @@ func (s *Server) handleVerifyPayment(c *gin.Context) {
 			return
 		}
 		// Not a UUID — treat as a provider reference (e.g. Paystack trxref)
-		payment, err := s.dbManager.Payments().GetByReference(ctx, paymentIDStr)
+		p, err := s.dbManager.Payments().GetByReference(ctx, paymentIDStr)
 		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Payment not found for reference: " + paymentIDStr})
+			c.JSON(http.StatusNotFound, gin.H{"error": "payment not found"})
 			return
 		}
+		payment = p
 		paymentID = payment.ID
+	} else {
+		p, err := s.dbManager.Payments().GetByID(ctx, paymentID)
+		if err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "payment not found"})
+			return
+		}
+		payment = p
+	}
+
+	// Ownership gate: a user may only verify payments for their own order.
+	// Provider verification is authoritative on whether money moved, but this
+	// endpoint also completes the order and returns its details, so it must not
+	// be usable against another user's payment. Foreign/missing → 404 (no enum).
+	order, err := s.dbManager.Orders().GetByID(ctx, payment.OrderID)
+	if err != nil || order == nil || order.UserID == nil || *order.UserID != userID {
+		c.JSON(http.StatusNotFound, gin.H{"error": "payment not found"})
+		return
 	}
 
 	resp, err := s.paymentService.VerifyPayment(ctx, &paymentservice.VerifyPaymentRequest{PaymentID: paymentID})

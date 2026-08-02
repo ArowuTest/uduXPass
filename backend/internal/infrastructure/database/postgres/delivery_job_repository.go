@@ -102,12 +102,12 @@ func (r *deliveryJobRepository) ClaimAvailable(
 	return jobs, nil
 }
 
-func (r *deliveryJobRepository) MarkCompleted(ctx context.Context, id uuid.UUID) error {
+func (r *deliveryJobRepository) MarkCompleted(ctx context.Context, id uuid.UUID, workerID string) error {
 	result, err := r.db.ExecContext(ctx, `
 		UPDATE delivery_jobs
 		SET status = 'completed', completed_at = NOW(), locked_at = NULL,
 			locked_by = NULL, last_error = NULL, updated_at = NOW()
-		WHERE id = $1 AND status = 'processing'`, id)
+		WHERE id = $1 AND status = 'processing' AND locked_by = $2`, id, workerID)
 	if err != nil {
 		return fmt.Errorf("complete delivery job: %w", err)
 	}
@@ -116,7 +116,9 @@ func (r *deliveryJobRepository) MarkCompleted(ctx context.Context, id uuid.UUID)
 		return fmt.Errorf("delivery completion rows affected: %w", err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("delivery job %s is not processing", id)
+		// Either the job is no longer processing, or this worker's lease was
+		// reclaimed by another worker. Do not force-complete a job we no longer own.
+		return fmt.Errorf("delivery job %s is not held by this worker", id)
 	}
 	return nil
 }
@@ -124,6 +126,7 @@ func (r *deliveryJobRepository) MarkCompleted(ctx context.Context, id uuid.UUID)
 func (r *deliveryJobRepository) MarkRetry(
 	ctx context.Context,
 	id uuid.UUID,
+	workerID string,
 	availableAt time.Time,
 	lastError string,
 	dead bool,
@@ -139,7 +142,7 @@ func (r *deliveryJobRepository) MarkRetry(
 		UPDATE delivery_jobs
 		SET status = $2, available_at = $3, locked_at = NULL, locked_by = NULL,
 			last_error = $4, updated_at = NOW()
-		WHERE id = $1 AND status = 'processing'`, id, status, availableAt.UTC(), lastError)
+		WHERE id = $1 AND status = 'processing' AND locked_by = $5`, id, status, availableAt.UTC(), lastError, workerID)
 	if err != nil {
 		return fmt.Errorf("retry delivery job: %w", err)
 	}
@@ -148,7 +151,9 @@ func (r *deliveryJobRepository) MarkRetry(
 		return fmt.Errorf("delivery retry rows affected: %w", err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("delivery job %s is not processing", id)
+		// Lease no longer held by this worker (reclaimed after expiry) or job
+		// already finalized. Skip rather than overwrite another worker's state.
+		return fmt.Errorf("delivery job %s is not held by this worker", id)
 	}
 	return nil
 }

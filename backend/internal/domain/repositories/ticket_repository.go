@@ -156,6 +156,14 @@ type PaymentRepository interface {
 	// UpdateStatus updates the payment status
 	UpdateStatus(ctx context.Context, paymentID uuid.UUID, status entities.PaymentStatus) error
 
+	// MarkTerminalStatusIfPending atomically transitions a payment to a terminal
+	// status ONLY while it is still pending, persisting the provider response.
+	// Returns true if the row was updated, false if the payment had already
+	// reached a terminal state (a concurrent completion won). This prevents a
+	// late or duplicated negative webhook from clobbering a completed payment
+	// (order paid + tickets issued) back to failed/cancelled.
+	MarkTerminalStatusIfPending(ctx context.Context, paymentID uuid.UUID, status entities.PaymentStatus, providerResponse map[string]interface{}) (bool, error)
+
 	// MarkWebhookReceived marks when a webhook was received
 	MarkWebhookReceived(ctx context.Context, paymentID uuid.UUID) error
 

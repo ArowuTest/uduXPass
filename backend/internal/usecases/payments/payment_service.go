@@ -841,21 +841,24 @@ func (s *PaymentService) handleMoMoWebhook(ctx context.Context, req *WebhookRequ
 		return nil, fmt.Errorf("payment not found for transaction ID: %s", transactionID)
 	}
 
-	payment.MarkWebhookReceived()
-	payment.UpdateProviderResponse(req.Data)
+	// Success: authoritative, row-locked, idempotent completion via VerifyPayment.
+	// No blind status write here (see the Paystack handler for why).
+	if req.Event == "payment.success" || isSuccessfulMoMoStatus(req.Event) {
+		_ = s.paymentRepo.MarkWebhookReceived(ctx, payment.ID)
+		if _, err := s.VerifyPayment(ctx, &VerifyPaymentRequest{PaymentID: payment.ID}); err != nil {
+			return nil, fmt.Errorf("failed to verify payment: %w", err)
+		}
+		return &WebhookResponse{Status: "success", Message: "Webhook processed successfully"}, nil
+	}
 
+	// Negative/terminal event: status-guarded update, cannot clobber a completed payment.
+	payment.UpdateProviderResponse(req.Data)
 	if err := applyProviderTerminalStatus(payment, req.Event, firstString(req.Data, "status")); err != nil {
 		return nil, err
 	}
-
-	if err := s.paymentRepo.Update(ctx, payment); err != nil {
-		return nil, fmt.Errorf("failed to update payment: %w", err)
-	}
-
-	if req.Event == "payment.success" || isSuccessfulMoMoStatus(req.Event) {
-		_, err := s.VerifyPayment(ctx, &VerifyPaymentRequest{PaymentID: payment.ID})
-		if err != nil {
-			return nil, fmt.Errorf("failed to verify payment: %w", err)
+	if payment.Status != entities.PaymentStatusPending {
+		if _, err := s.paymentRepo.MarkTerminalStatusIfPending(ctx, payment.ID, payment.Status, req.Data); err != nil {
+			return nil, fmt.Errorf("failed to update payment: %w", err)
 		}
 	}
 
@@ -900,21 +903,27 @@ func (s *PaymentService) handlePaystackWebhook(ctx context.Context, req *Webhook
 		return nil, fmt.Errorf("payment not found for reference: %s", reference)
 	}
 
-	payment.MarkWebhookReceived()
-	payment.UpdateProviderResponse(req.Data)
+	// Success: VerifyPayment performs the authoritative, row-locked, idempotent
+	// completion (tickets + order-paid + inventory in one transaction). Do NOT
+	// blind-write status here — a full-row Update on an unlocked snapshot is
+	// exactly what let a late negative webhook clobber a completed payment.
+	if req.Event == "charge.success" {
+		_ = s.paymentRepo.MarkWebhookReceived(ctx, payment.ID)
+		if _, err := s.VerifyPayment(ctx, &VerifyPaymentRequest{PaymentID: payment.ID}); err != nil {
+			return nil, fmt.Errorf("failed to verify payment: %w", err)
+		}
+		return &WebhookResponse{Status: "success", Message: "Webhook processed successfully"}, nil
+	}
 
+	// Negative/terminal event: apply only while still pending, via an atomic
+	// status-guarded update that can never overwrite an already-completed payment.
+	payment.UpdateProviderResponse(req.Data)
 	if err := applyProviderTerminalStatus(payment, req.Event, firstString(data, "status")); err != nil {
 		return nil, err
 	}
-
-	if err := s.paymentRepo.Update(ctx, payment); err != nil {
-		return nil, fmt.Errorf("failed to update payment: %w", err)
-	}
-
-	if req.Event == "charge.success" {
-		_, err := s.VerifyPayment(ctx, &VerifyPaymentRequest{PaymentID: payment.ID})
-		if err != nil {
-			return nil, fmt.Errorf("failed to verify payment: %w", err)
+	if payment.Status != entities.PaymentStatusPending {
+		if _, err := s.paymentRepo.MarkTerminalStatusIfPending(ctx, payment.ID, payment.Status, req.Data); err != nil {
+			return nil, fmt.Errorf("failed to update payment: %w", err)
 		}
 	}
 

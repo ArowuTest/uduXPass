@@ -202,6 +202,15 @@ func (s *SMTPEmailService) SendVerificationCode(ctx context.Context, to, code, p
 		return err
 	}
 	if !configured {
+		// Never print a live one-time code to logs in a production-like environment
+		// — logs are persisted and often broadly readable, so a logged OTP is an
+		// account-takeover primitive. Fail closed instead: the caller surfaces a
+		// generic "couldn't send code" and no secret leaks. The plaintext fallback
+		// remains only for local development without a mail provider.
+		if isProductionLikeEnv() {
+			log.Printf("[EMAIL-OTP] delivery unavailable to=%s purpose=%s (SMTP not configured)", to, label)
+			return fmt.Errorf("email delivery is not configured")
+		}
 		log.Printf("[EMAIL-OTP-FALLBACK] to=%s code=%s purpose=%s (SMTP not configured)", to, code, label)
 		return nil
 	}

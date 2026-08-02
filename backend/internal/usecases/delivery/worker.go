@@ -106,12 +106,12 @@ func (w *Worker) processBatch(ctx context.Context) {
 		if err := w.process(ctx, job); err != nil {
 			dead := job.Attempts >= job.MaxAttempts
 			next := time.Now().UTC().Add(retryDelay(job.Attempts))
-			if markErr := w.jobs.MarkRetry(ctx, job.ID, next, safeError(err), dead); markErr != nil {
+			if markErr := w.jobs.MarkRetry(ctx, job.ID, w.workerID, next, safeError(err), dead); markErr != nil {
 				log.Printf("[delivery] failed to record retry job=%s: %v", job.ID, markErr)
 			}
 			continue
 		}
-		if err := w.jobs.MarkCompleted(ctx, job.ID); err != nil {
+		if err := w.jobs.MarkCompleted(ctx, job.ID, w.workerID); err != nil {
 			// The email may already have been sent. Leaving the lease to expire gives
 			// at-least-once semantics rather than silently losing the completion.
 			log.Printf("[delivery] failed to mark complete job=%s: %v", job.ID, err)

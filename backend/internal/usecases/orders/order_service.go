@@ -1,9 +1,11 @@
 package orders
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -266,6 +268,18 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 			return nil, entities.NewValidationError("ticket_tier_id", "all ticket tiers must belong to the selected event")
 		}
 
+		// Enforce the tier sale window and active flag at purchase time. Without
+		// this, a tier that is inactive or outside its sale_start/sale_end window
+		// could still be claimed by hitting the order endpoint directly (the UI
+		// hides such tiers, but the API is the real gate). IsOnSale() covers
+		// IsActive + SaleStart/SaleEnd in one check.
+		if !ticketTier.IsOnSale() {
+			return nil, entities.NewValidationError(
+				"ticket_tier_id",
+				fmt.Sprintf("tickets for '%s' are not currently on sale", ticketTier.Name),
+			)
+		}
+
 		// ISSUE-016 fix: enforce per-transaction ticket limit (SRS FR-1.3, FR-4.3)
 		// MaxPurchase == 0 means no limit set; any positive value is enforced.
 		if ticketTier.MaxPurchase > 0 && lineItem.Quantity > ticketTier.MaxPurchase {
@@ -373,6 +387,15 @@ func normalizeOrderLines(items []CreateOrderLineItem) ([]normalizedOrderLine, er
 			Quantity:     quantities[tierID],
 		})
 	}
+
+	// Deadlock avoidance: AtomicClaimCapacity locks each tier row as it claims.
+	// Two concurrent multi-tier orders that touch the same tiers in opposite
+	// insertion order would acquire row locks in opposite order and deadlock.
+	// Claiming in a single canonical order (ascending TicketTierID) guarantees a
+	// global lock-acquisition order, so at most one waits — it never deadlocks.
+	sort.Slice(lines, func(i, j int) bool {
+		return bytes.Compare(lines[i].TicketTierID[:], lines[j].TicketTierID[:]) < 0
+	})
 	return lines, nil
 }
 

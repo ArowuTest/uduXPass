@@ -17,6 +17,9 @@ type DeliveryJobRepository interface {
 	// processing leases are reclaimable, making process termination recoverable.
 	ClaimAvailable(ctx context.Context, workerID string, limit int, leaseTimeout time.Duration) ([]*entities.DeliveryJob, error)
 
-	MarkCompleted(ctx context.Context, id uuid.UUID) error
-	MarkRetry(ctx context.Context, id uuid.UUID, availableAt time.Time, lastError string, dead bool) error
+	// MarkCompleted and MarkRetry are lease-fenced: workerID must match the
+	// current lease holder (locked_by). A worker whose lease expired and was
+	// reclaimed by another worker cannot finalize a job it no longer owns.
+	MarkCompleted(ctx context.Context, id uuid.UUID, workerID string) error
+	MarkRetry(ctx context.Context, id uuid.UUID, workerID string, availableAt time.Time, lastError string, dead bool) error
 }

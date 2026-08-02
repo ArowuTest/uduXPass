@@ -130,7 +130,7 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 
 	// Verify order belongs to user (unless admin)
 	// Note: userID is stored as string in auth middleware
-	userRole, _ := c.Get("userRole")
+	userRole, _ := c.Get("user_role")
 	if userRole != "admin" && userRole != "super_admin" {
 		userIDStr, _ := userID.(string)
 		if order.UserID.String() != userIDStr {
@@ -309,7 +309,7 @@ func (h *OrderHandler) CancelOrder(c *gin.Context) {
 	}
 
 	// Verify the order belongs to the requesting user (unless admin/super_admin)
-	userRole, _ := c.Get("userRole")
+	userRole, _ := c.Get("user_role")
 	if userRole != "admin" && userRole != "super_admin" {
 		userIDStr, _ := userID.(string)
 		if order.UserID == nil || order.UserID.String() != userIDStr {

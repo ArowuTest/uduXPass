@@ -452,6 +452,28 @@ func (r *paymentRepository) UpdateStatus(ctx context.Context, paymentID uuid.UUI
 	return nil
 }
 
+// MarkTerminalStatusIfPending atomically moves a payment to a terminal status
+// only while it is still pending. The WHERE status='pending' guard makes this
+// safe against a concurrent/late negative webhook: if a success path already
+// completed the payment, 0 rows are affected and the completed state is left
+// intact (returns false, no error) instead of being blind-overwritten to
+// failed/cancelled.
+func (r *paymentRepository) MarkTerminalStatusIfPending(ctx context.Context, paymentID uuid.UUID, status entities.PaymentStatus, providerResponse map[string]interface{}) (bool, error) {
+	query := `
+		UPDATE payments
+		SET status = $2, provider_response = $3, webhook_received_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND status = 'pending'`
+	result, err := r.db.ExecContext(ctx, query, paymentID, status, providerResponse)
+	if err != nil {
+		return false, fmt.Errorf("failed to mark terminal payment status: %w", err)
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("failed to get rows affected: %w", err)
+	}
+	return rowsAffected > 0, nil
+}
+
 // MarkWebhookReceived marks when a webhook was received
 func (r *paymentRepository) MarkWebhookReceived(ctx context.Context, paymentID uuid.UUID) error {
 	now := time.Now()
