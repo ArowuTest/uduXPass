@@ -23,6 +23,9 @@ interface TicketTier {
   max_purchase: number;
   sort_order: number;
   seating_type?: string; // "assigned" => seats auto-allocated; else general admission
+  is_on_sale?: boolean;  // backend: within the tier's sale window and active
+  sale_start?: string;
+  sale_end?: string;
 }
 
 interface Event {
@@ -246,8 +249,20 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
   const setQty = (tierId: string, delta: number, tier: TicketTier) => {
     setQuantities(prev => {
       const cur = prev[tierId] ?? 0;
-      const next = Math.max(0, Math.min(cur + delta, tier.max_purchase, tier.available));
-      return { ...prev, [tierId]: next };
+      const min = tier.min_purchase && tier.min_purchase > 0 ? tier.min_purchase : 1;
+      const ceil = Math.min(tier.max_purchase, tier.available);
+      let next = cur + delta;
+      if (next <= 0) {
+        next = 0;
+      } else if (next < min) {
+        // Enforce the tier minimum: the first increment jumps straight to it, and
+        // stepping below the minimum clears the selection (the backend rejects a
+        // sub-minimum quantity at reservation, so don't let the buyer get there).
+        next = delta > 0 ? Math.min(min, ceil) : 0;
+      } else {
+        next = Math.min(next, ceil);
+      }
+      return { ...prev, [tierId]: Math.max(0, next) };
     });
   };
 
@@ -285,6 +300,15 @@ router.push(checkoutUrl);
   // single-day events) — see handleGetEvent's "ends_at" mapping.
   const hasEnded = !!event.ends_at && new Date(event.ends_at).getTime() < Date.now();
 
+  // Only a published/live event that hasn't ended is purchasable. A draft/paused/
+  // pre-sale event (reachable via a shared slug) must not present a buyable UI —
+  // the backend rejects it at reservation, so gate it here for a clear message.
+  const purchasable = (event.status === "published" || event.status === "on_sale" || event.status === "live") && !hasEnded;
+  const saleClosed = hasEnded || !purchasable;
+  const saleClosedMessage = hasEnded
+    ? "This event has ended. Tickets are no longer available."
+    : "Tickets are not on sale for this event yet. Check back soon.";
+
   const availabilityPct = (tier: TicketTier) =>
     Math.round(((tier.capacity - tier.available) / tier.capacity) * 100);
 
@@ -308,8 +332,8 @@ router.push(checkoutUrl);
         <div className="absolute inset-0 img-overlay" />
         <div className="relative h-full flex flex-col justify-end p-6 sm:p-10 max-w-7xl mx-auto">
           <span className="mb-3 self-start inline-flex items-center gap-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/15 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-brand-300)]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-brand-400)] animate-pulse" />
-            On Sale Now
+            <span className={`w-1.5 h-1.5 rounded-full bg-[var(--color-brand-400)] ${purchasable ? "animate-pulse" : ""}`} />
+            {purchasable ? "On Sale Now" : hasEnded ? "Event Ended" : "Not On Sale"}
           </span>
           <h1 className="text-3xl sm:text-5xl font-black leading-tight mb-2 text-white max-w-2xl">
             {event.name}
@@ -426,19 +450,17 @@ router.push(checkoutUrl);
             )}
 
             {/* Ticket Tiers — FE-011 badges wired to real available/capacity.
-             * Hidden once the event has ended (hasEnded) — buyers can still read
-             * every other section of this page, they just can't buy tickets for
-             * something that already happened. */}
-            {hasEnded ? (
+             * Hidden when the event has ended OR is not on sale (draft/paused/
+             * pre-sale) — buyers can still read every other section, they just
+             * can't buy. The backend also rejects these at reservation. */}
+            {saleClosed ? (
               <motion.div variants={staggerItem}>
                 <Card>
                   <div className="flex items-start gap-3">
                     <Clock className="w-5 h-5 mt-0.5 flex-shrink-0 text-[var(--color-text-muted)]" />
                     <div>
-                      <h2 className="font-bold text-lg mb-1">This event has ended</h2>
-                      <p className="text-sm text-[var(--color-text-muted)]">
-                        Ticket sales are closed for {event.name}. You can still see event details above.
-                      </p>
+                      <h2 className="font-bold text-lg mb-1">{hasEnded ? "This event has ended" : "Tickets not on sale"}</h2>
+                      <p className="text-sm text-[var(--color-text-muted)]">{saleClosedMessage}</p>
                     </div>
                   </div>
                 </Card>

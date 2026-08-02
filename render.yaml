@@ -16,7 +16,10 @@ services:
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
-    dockerCommand: "/server"
+    # Binary is built at /app/server (Dockerfile WORKDIR /app, `go build -o server`,
+    # CMD ["./server"]). Must be relative to WORKDIR — an absolute "/server" does
+    # not exist and a fresh blueprint deploy would crash-loop on exec.
+    dockerCommand: "./server"
     region: oregon
     plan: starter
     healthCheckPath: /health

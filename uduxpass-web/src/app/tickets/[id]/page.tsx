@@ -21,11 +21,12 @@ interface TicketDetail {
   holder_name?: string; redeemed_at?: string;
 }
 
+// Keys must match the backend ticket status enum exactly (active|redeemed|voided).
+// A refunded order voids its tickets, so "voided" is a real state buyers will see.
 const statusMap = {
-  active:    { label: "Valid", variant: "success" as const },
-  redeemed:  { label: "Redeemed", variant: "default" as const },
-  cancelled: { label: "Cancelled", variant: "error" as const },
-  void:      { label: "Void", variant: "default" as const },
+  active:   { label: "Valid", variant: "success" as const },
+  redeemed: { label: "Redeemed", variant: "default" as const },
+  voided:   { label: "Voided", variant: "error" as const },
 };
 
 export default function TicketViewPage() {
@@ -64,7 +65,9 @@ export default function TicketViewPage() {
     </div>
   );
 
-  const status = statusMap[ticket.status];
+  // Fallback guards against any unexpected/new status value so the page never
+  // crashes on `status.variant` (previously white-screened on "voided").
+  const status = statusMap[ticket.status as keyof typeof statusMap] ?? { label: ticket.status || "Unknown", variant: "default" as const };
 
   return (
     <>

@@ -43,7 +43,12 @@ export default function RegisterPage() {
       // rotated exclusively through the backend-managed HttpOnly cookie.
       setTokens(accessToken);
       toast.success("Account created! Check your email to verify.");
-      router.push(ROUTES.DASHBOARD);
+      // Honour a same-site ?redirect= target (e.g. the checkout the buyer came
+      // from) so registration doesn't lose their in-progress purchase. Open-redirect
+      // guard: only relative paths starting with a single "/".
+      const r = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("redirect") : null;
+      const dest = r && r.startsWith("/") && !r.startsWith("//") ? r : ROUTES.DASHBOARD;
+      router.push(dest);
     } catch (err: unknown) {
       const apiError = err as {
         response?: { data?: { message?: string; error?: string } };

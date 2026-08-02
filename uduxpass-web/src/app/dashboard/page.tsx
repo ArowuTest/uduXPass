@@ -32,8 +32,14 @@ interface TicketSummary {
 }
 
 interface Order {
-  id: string; code: string; event_name: string; event_date: string;
-  total_amount: number; status: "pending" | "paid" | "cancelled" | "expired"; ticket_count: number;
+  // Backend serializes the order entity with event_title / event_event_date;
+  // event_name / event_date are older aliases some responses carry. Read all.
+  id: string; code: string;
+  event_name?: string; event_date?: string;
+  event_title?: string; event_event_date?: string;
+  total_amount: number;
+  status: "pending" | "paid" | "confirmed" | "cancelled" | "expired" | "refunded";
+  ticket_count: number;
 }
 interface Profile { first_name: string; last_name: string; email?: string; phone?: string; email_verified?: boolean; phone_verified?: boolean; }
 
@@ -46,9 +52,11 @@ const ticketStatusMap = {
 
 const orderStatusConfig = {
   paid:      { icon: CheckCircle2, variant: "success" as const, label: "Paid" },
+  confirmed: { icon: CheckCircle2, variant: "success" as const, label: "Confirmed" },
   pending:   { icon: Clock,        variant: "warning" as const, label: "Pending" },
   cancelled: { icon: XCircle,      variant: "error"   as const, label: "Cancelled" },
   expired:   { icon: XCircle,      variant: "default" as const, label: "Expired" },
+  refunded:  { icon: XCircle,      variant: "default" as const, label: "Refunded" },
 };
 
 export default function DashboardPage() {
@@ -80,10 +88,10 @@ export default function DashboardPage() {
         const authPayload = res.data?.data ?? res.data;
         if (!authPayload?.access_token) throw new Error("missing access token");
         if (!cancelled) {
+          // Access token is held in memory only (ISSUE-026). It is NOT written to a
+          // JS-readable cookie: no Edge Middleware gates on it (proxy.ts only sets
+          // CSP), so the cookie added only XSS exposure for no functional benefit.
           setAccessToken(authPayload.access_token);
-          // Keep the access_token cookie in sync so Edge Middleware continues to allow access.
-          const maxAge = 24 * 60 * 60;
-          document.cookie = `access_token=${authPayload.access_token}; path=/; max-age=${maxAge}; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
           setAuthReady(true);
         }
       } catch {
@@ -421,9 +429,9 @@ export default function DashboardPage() {
                   <Card className="p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <div className="font-semibold text-sm">{order.event_name}</div>
+                        <div className="font-semibold text-sm">{order.event_title || order.event_name || "Event"}</div>
                         <div className="font-mono text-xs text-[var(--color-primary)] mt-0.5">{order.code}</div>
-                        <div className="text-xs text-[var(--color-text-muted)] mt-0.5">{formatDate(order.event_date)}</div>
+                        {(() => { const d = order.event_event_date || order.event_date; return d ? <div className="text-xs text-[var(--color-text-muted)] mt-0.5">{formatDate(d)}</div> : null; })()}
                       </div>
                       <div className="flex flex-col items-end gap-1.5">
                         <Badge variant={cfg.variant}>{cfg.label}</Badge>

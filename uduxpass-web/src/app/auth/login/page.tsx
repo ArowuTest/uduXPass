@@ -237,7 +237,7 @@ export default function LoginPage() {
 
         <motion.p variants={staggerItem} className="text-center text-sm text-[var(--color-text-muted)] mt-5">
           Don&apos;t have an account?{" "}
-          <Link href={ROUTES.REGISTER} className="text-[var(--color-primary)] hover:underline font-medium">
+          <Link href={(() => { const r = redirectParam(); return r ? `${ROUTES.REGISTER}?redirect=${encodeURIComponent(r)}` : ROUTES.REGISTER; })()} className="text-[var(--color-primary)] hover:underline font-medium">
             Create one
           </Link>
         </motion.p>
