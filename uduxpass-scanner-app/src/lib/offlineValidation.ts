@@ -85,14 +85,21 @@ export async function validateTicketOffline(
   let signatureFailed = false;
 
   if (SERIAL_RE.test(trimmed)) {
-    // Manual serial entry is NOT cryptographically signed, and the manual_entry
-    // permission that guards it can only be enforced server-side. Admitting on a
-    // low-entropy, printed serial while offline would let any operator bypass both
-    // the signature and the permission gate. Queue it for online reconciliation
-    // (the server applies the manual_entry gate on sync) instead of admitting here.
-    await persist(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid',
-      'Manual serial entry requires a connection. Reconnect to confirm this ticket.', trimmed);
-    return result(false, false, 'Manual entry needs a connection — reconnect to confirm.');
+    // Manual serial entry — the hardware fallback for a broken camera/phone. It is
+    // not signed, so match it against the cached manifest for THIS event; it then
+    // fully redeems the ticket (locally now, reconciled to the server on sync) just
+    // like a QR scan. Guard against a serial that resolves to a DIFFERENT event's
+    // cached ticket (the manifest store is shared across events on the device).
+    const bySerial = await getCachedTicketBySerial(trimmed);
+    if (bySerial && bySerial.event_id === eventId) {
+      ticketId = bySerial.ticket_id;
+      serial = bySerial.serial_number;
+    } else if (bySerial) {
+      await persist(clientId, undefined, bySerial.serial_number, eventId, sessionId, validatedAt, 'invalid',
+        'Ticket is for a different event', trimmed);
+      return result(false, false, 'This ticket is for a different event.', bySerial.serial_number);
+    }
+    // Not in the cache at all → ticketId stays undefined → "not found" path below.
   } else {
     const key = await getVerificationKey();
     if (!key) {

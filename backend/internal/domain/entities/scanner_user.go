@@ -148,11 +148,14 @@ func (su *ScannerUser) IsLocked() bool {
 func GetDefaultScannerPermissions(role ScannerRole) []ScannerPermission {
 	switch role {
 	case ScannerRoleOperator:
-		// A base operator can scan signed QR codes only. Manual serial entry
-		// (which bypasses the cryptographic signature) is a privileged capability
-		// granted to lead/supervisor roles, not the default gate operator.
+		// A gate operator can scan signed QR codes and — as the hardware fallback
+		// when a camera/phone fails — manually enter a ticket's serial number, which
+		// fully redeems the ticket just like a QR scan. manual_entry is a distinct
+		// permission (so a locked-down role can be created without it), but the
+		// default operator has it because staff rely on it at the door.
 		return []ScannerPermission{
 			ScannerPermissionScanTickets,
+			ScannerPermissionManualEntry,
 		}
 	case ScannerRoleLead:
 		return []ScannerPermission{
