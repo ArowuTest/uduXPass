@@ -202,6 +202,28 @@ func (s *ScannerAuthService) ValidateTicket(ctx context.Context, scannerID, sess
 	return s.ValidateTicketWithMeta(ctx, scannerID, sessionID, eventID, ticketCode, notes, time.Now(), false, nil)
 }
 
+var scannerSerialPattern = regexp.MustCompile(`(?i)^(?:TIX|UDUX)-[A-Z0-9]{6}-[A-Z0-9]{6}$`)
+
+// resolveTicketIDForBinding resolves which ticket a code refers to — verifying the
+// RSA signature for a JWT, or matching the serial against a real ticket — so an
+// idempotency replay can be bound to a specific ticket. Returns (id, true) only
+// when the code resolves to a real ticket; never mutates state.
+func (s *ScannerAuthService) resolveTicketIDForBinding(ctx context.Context, ticketCode string) (uuid.UUID, bool) {
+	code := strings.TrimSpace(ticketCode)
+	if claims, err := s.verifyTicketJWT(code); err == nil {
+		if id, perr := uuid.Parse(claims.TicketID); perr == nil {
+			return id, true
+		}
+		return uuid.Nil, false
+	}
+	if scannerSerialPattern.MatchString(code) {
+		if t, err := s.repoManager.Tickets().GetBySerialNumber(ctx, strings.ToUpper(code)); err == nil && t != nil {
+			return t.ID, true
+		}
+	}
+	return uuid.Nil, false
+}
+
 func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scannerID, sessionID, eventID uuid.UUID, ticketCode string, notes *string, occurredAt time.Time, isOffline bool, clientValidationID *string) (*entities.TicketValidationResponse, error) {
 	response := &entities.TicketValidationResponse{ValidationTime: occurredAt}
 	recInvalid := func(result string) {
@@ -209,6 +231,18 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 	}
 	recEvent := func(ticketID uuid.UUID, result string) {
 		s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, result, notes, occurredAt, isOffline, clientValidationID)
+	}
+
+	// Fail closed on a disabled/locked/suspended/deleted scanner. The stateless
+	// scanner JWT carries no live status, and the auth middleware does no per-request
+	// DB check, so a scanner disabled mid-event would keep admitting until their
+	// access token expired. Re-load the account here and refuse if it is not active.
+	if sc, scErr := s.repoManager.ScannerUsers().GetByID(ctx, scannerID); scErr != nil || sc == nil || sc.Status != entities.ScannerStatusActive {
+		response.Success = true
+		response.Valid = false
+		response.Message = "Scanner account is not active"
+		recInvalid("scanner_inactive")
+		return response, nil
 	}
 
 	// Idempotency: if this exact offline scan (device-generated client_validation_id)
@@ -221,20 +255,30 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 	// here before the active-session/event check below.
 	if clientValidationID != nil && strings.TrimSpace(*clientValidationID) != "" {
 		if prior, lookupErr := s.repoManager.ScannerUsers().GetValidationByClientID(ctx, *clientValidationID); lookupErr == nil && prior != nil {
-			response.Success = true
-			switch prior.ValidationResult {
-			case "valid":
-				response.Valid = true
-				response.Message = "Ticket already validated (synced)"
-			case "already_redeemed":
-				response.Valid = false
-				response.AlreadyValidated = true
-				response.Message = "Ticket already redeemed"
-			default:
-				response.Valid = false
-				response.Message = "Validation already recorded"
+			// Bind the idempotent replay to the SAME ticket. A malicious or buggy
+			// batch item can reuse a prior client_validation_id while pointing at a
+			// DIFFERENT ticket_code; without this check it would inherit the prior
+			// "valid" outcome and be reported admitted WITHOUT ever redeeming that
+			// ticket (which then stays 'active' and can be used again). Only short-
+			// circuit when the code resolves to the very ticket the prior record was
+			// for; otherwise fall through to full signature/status/redeem validation.
+			curID, resolved := s.resolveTicketIDForBinding(ctx, ticketCode)
+			if resolved && prior.TicketID != nil && *prior.TicketID == curID {
+				response.Success = true
+				switch prior.ValidationResult {
+				case "valid":
+					response.Valid = true
+					response.Message = "Ticket already validated (synced)"
+				case "already_redeemed":
+					response.Valid = false
+					response.AlreadyValidated = true
+					response.Message = "Ticket already redeemed"
+				default:
+					response.Valid = false
+					response.Message = "Validation already recorded"
+				}
+				return response, nil
 			}
-			return response, nil
 		}
 	}
 

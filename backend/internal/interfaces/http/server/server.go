@@ -1155,7 +1155,9 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 		// operator capability set so they are not locked out.
 		perms := entities.GetDefaultScannerPermissions(entities.ScannerRole(claims.Role))
 		if len(perms) == 0 {
-			perms = []entities.ScannerPermission{entities.ScannerPermissionScanTickets, entities.ScannerPermissionManualEntry}
+			// Unrecognised/legacy role falls back to the base scan-only capability
+			// (no manual_entry — serial entry is privileged, see GetDefaultScannerPermissions).
+			perms = []entities.ScannerPermission{entities.ScannerPermissionScanTickets}
 		}
 		permStrings := make([]string, 0, len(perms))
 		for _, p := range perms {

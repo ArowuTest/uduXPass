@@ -1151,7 +1151,7 @@ func (h *AdminHandlerExtended) CreateScannerUser(c *gin.Context) {
 
 	// Get admin user ID from context (set by admin auth middleware)
 	var createdBy *uuid.UUID
-	if adminIDVal, exists := c.Get("adminID"); exists {
+	if adminIDVal, exists := c.Get("admin_id"); exists {
 		if adminIDStr, ok := adminIDVal.(string); ok {
 			if adminID, err2 := uuid.Parse(adminIDStr); err2 == nil {
 				createdBy = &adminID

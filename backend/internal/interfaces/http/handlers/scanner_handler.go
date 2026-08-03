@@ -645,7 +645,10 @@ func (h *ScannerHandler) ValidateBatch(c *gin.Context) {
 	allowSerial := scannerHasManualEntry(c)
 	results := make([]itemResult, 0, len(req.Validations))
 	for _, item := range req.Validations {
-		if len(item.ClientValidationID) > 128 || len(item.TicketCode) > 8192 || (item.Notes != nil && len(*item.Notes) > 500) {
+		// client_validation_id cap matches the DB column (varchar(64)); a 65-128 char
+		// id would otherwise pass here and then fail at INSERT, so the item could
+		// never sync and the offline scan would be lost.
+		if len(item.ClientValidationID) > 64 || len(item.TicketCode) > 8192 || (item.Notes != nil && len(*item.Notes) > 500) {
 			results = append(results, itemResult{item.ClientValidationID, false, false, "validation item exceeds permitted size"})
 			continue
 		}
