@@ -5,6 +5,9 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main]
+  # Manual re-trigger lever: lets a wedged/queued run be re-launched from the
+  # Actions tab (or `gh workflow run CI`) without pushing an empty commit.
+  workflow_dispatch:
 
 permissions:
   contents: read
