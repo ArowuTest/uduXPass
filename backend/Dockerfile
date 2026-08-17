@@ -1,6 +1,6 @@
 # uduXPass Backend — Render-compatible build.
 
-FROM golang:1.25.12-alpine
+FROM golang:1.26.6-alpine
 
 WORKDIR /app
 
