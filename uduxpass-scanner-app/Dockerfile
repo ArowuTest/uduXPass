@@ -14,14 +14,14 @@
 #   docker run -p 3001:3001 uduxpass-scanner
 
 # ── 1. Deps ───────────────────────────────────────────────────────────────────
-FROM node:22-alpine AS deps
+FROM node:26-alpine AS deps
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
 RUN npm ci --prefer-offline
 
 # ── 2. Build ─────────────────────────────────────────────────────────────────
-FROM node:22-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
 
 ARG VITE_API_BASE_URL=https://api.uduxpass.com
@@ -35,7 +35,7 @@ COPY . .
 RUN npm run build
 
 # ── 3. Runtime ────────────────────────────────────────────────────────────────
-FROM node:22-alpine AS runner
+FROM node:26-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
