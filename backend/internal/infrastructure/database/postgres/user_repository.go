@@ -563,3 +563,32 @@ func (r *userRepository) ResetFailedAttempts(ctx context.Context, userID uuid.UU
 
 	return nil
 }
+
+// GetOrCreatePhoneIdentity only provisions an unverified account for a recipient.
+// The UNIQUE users(phone) index makes simultaneous Admin batches converge on the
+// same identity, while a separate OTP login is the only way to mark it verified.
+// ON CONFLICT DO NOTHING does not overwrite an existing authenticated user.
+func (r *userRepository) GetOrCreatePhoneIdentity(ctx context.Context, phone string) (*entities.User, error) {
+	if phone == "" || len(phone) > 20 {
+		return nil, entities.ErrInvalidInput
+	}
+	candidate := entities.NewPhoneUser(phone)
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO users(
+			id,phone,auth_provider,email_verified,phone_verified,
+			is_active,created_at,updated_at
+		) VALUES($1,$2,'phone',false,false,true,$3,$3)
+		ON CONFLICT(phone) DO NOTHING
+	`, candidate.ID, phone, candidate.CreatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("ensure phone recipient identity: %w", err)
+	}
+	user, err := r.GetByPhone(ctx, phone)
+	if err != nil || user == nil {
+		if err == nil {
+			err = entities.ErrUserNotFound
+		}
+		return nil, fmt.Errorf("read existing or newly provisioned phone recipient: %w", err)
+	}
+	return user, nil
+}

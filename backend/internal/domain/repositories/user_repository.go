@@ -19,6 +19,11 @@ type UserRepository interface {
 	// GetByEmail retrieves a user by email
 	GetByEmail(ctx context.Context, email string) (*entities.User, error)
 
+	// GetOrCreatePhoneIdentity returns the canonical customer identity under
+	// users(phone) uniqueness. A recipient pre-created for Admin allocation is
+	// *not* phone-verified until that recipient completes OTP authentication.
+	GetOrCreatePhoneIdentity(ctx context.Context, phone string) (*entities.User, error)
+
 	// GetByPhone retrieves a user by phone number
 	GetByPhone(ctx context.Context, phone string) (*entities.User, error)
 

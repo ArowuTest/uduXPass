@@ -167,22 +167,25 @@ func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, ti
 	}()
 	txc := tx.Context()
 
-	// Find-or-create the recipient by MSISDN.
-	user, err := tx.Users().GetByPhone(txc, phone)
+	// Provision or load the canonical recipient under users(phone) uniqueness.
+	// An Admin grant does not prove that the recipient controls the phone:
+	// a newly provisioned account remains unverified until successful OTP.
+	user, err := tx.Users().GetOrCreatePhoneIdentity(txc, phone)
 	if err != nil || user == nil {
-		user = entities.NewPhoneUser(phone)
-		if createErr := tx.Users().Create(txc, user); createErr != nil {
-			return "failed", "could not create user"
-		}
+		return "failed", "could not resolve phone recipient identity"
 	}
 
-	// Dedupe: skip if this user already has an order for this event.
-	if existing, _ := tx.Orders().GetByUserID(txc, user.ID, 200, 0); existing != nil {
-		for _, o := range existing {
-			if o.EventID == event.ID.String() && o.Status != entities.OrderStatusCancelled && o.Status != entities.OrderStatusExpired {
-				return "skipped_duplicate", "recipient already has a ticket for this event"
-			}
-		}
+	// Claim one durable Event/recipient comp allocation before taking capacity.
+	// A conflicting Admin upload waits on the primary key and deterministically
+	// skips on commit; no first-N-orders search, stale read or duplicate ticket.
+	order := entities.NewOrder(event.ID.String(), "")
+	claim := entities.NewComplimentaryAllocation(event.ID, user.ID, tierID, order.ID, adminID)
+	claimed, err := tx.Orders().ClaimComplimentaryAllocation(txc, claim)
+	if err != nil {
+		return "failed", "could not claim complimentary allocation"
+	}
+	if !claimed {
+		return "skipped_duplicate", "recipient already has an admission ticket or comp allocation for this event"
 	}
 
 	// Reserve inventory atomically, then move the held unit to sold.
@@ -193,8 +196,8 @@ func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, ti
 		return "failed", "could not finalise reserved capacity"
 	}
 
-	// Zero-value comp order.
-	order := entities.NewOrder(event.ID.String(), "")
+	// Zero-value comp order shares its immutable ID with the claim recorded
+	// earlier in this same UnitOfWork; the deferred FK validates on COMMIT.
 	order.UserID = &user.ID
 	order.CustomerPhone = &phone
 	order.TotalAmount = 0

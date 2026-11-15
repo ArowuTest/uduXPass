@@ -58,15 +58,17 @@ func (r *orderRepository) Create(ctx context.Context, order *entities.Order) err
 	// Insert order
 	orderQuery := `
 		INSERT INTO orders (
-			id, user_id, event_id, code, secret, status, total_amount, 
+			id, user_id, event_id, code, secret, status, total_amount,
 			currency, email, phone, first_name, last_name,
-			customer_email, customer_phone, customer_first_name, 
-			customer_last_name, expires_at, created_at, updated_at
+			customer_email, customer_phone, customer_first_name,
+			customer_last_name, booking_fee, paid_at, confirmed_at,
+			meta_info, expires_at, created_at, updated_at
 		) VALUES (
 			:id, :user_id, :event_id, :code, :secret, :status, :total_amount,
 			:currency, :email, :phone, :first_name, :last_name,
 			:customer_email, :customer_phone, :customer_first_name,
-			:customer_last_name, :expires_at, :created_at, :updated_at
+			:customer_last_name, :booking_fee, :paid_at, :confirmed_at,
+			COALESCE(:meta_info, CAST('{}' AS jsonb)), :expires_at, :created_at, :updated_at
 		)`
 
 	_, err := tx.NamedExecContext(ctx, orderQuery, order)
@@ -127,7 +129,7 @@ func (r *orderRepository) getByID(ctx context.Context, id uuid.UUID, forUpdate b
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
 			   o.customer_first_name, o.customer_last_name, o.payment_method,
-			   o.payment_reference, o.paid_at, o.expires_at, o.created_at, o.updated_at,
+			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   o.is_active
 		FROM orders o
 		WHERE o.id = $1 AND o.is_active = true`
@@ -173,7 +175,7 @@ func (r *orderRepository) GetByCode(ctx context.Context, code string) (*entities
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
 			   o.customer_first_name, o.customer_last_name, o.payment_method,
-			   o.payment_reference, o.paid_at, o.expires_at, o.created_at, o.updated_at,
+			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   o.is_active
 		FROM orders o
 		WHERE o.code = $1 AND o.is_active = true`
@@ -207,7 +209,7 @@ func (r *orderRepository) GetBySecret(ctx context.Context, secret string) (*enti
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
 			   o.customer_first_name, o.customer_last_name, o.payment_method,
-			   o.payment_reference, o.paid_at, o.expires_at, o.created_at, o.updated_at,
+			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   e.name as event_title, e.event_date as event_event_date,
 			   e.venue_name, e.venue_city
 		FROM orders o
@@ -406,7 +408,7 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
 			   o.customer_first_name, o.customer_last_name, o.payment_method,
-			   o.payment_reference, o.paid_at, o.expires_at, o.created_at, o.updated_at,
+			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   e.name as event_title, e.event_date as event_event_date,
 			   e.venue_name, e.venue_city
 		FROM orders o
@@ -512,7 +514,7 @@ func (r *orderRepository) GetExpired(ctx context.Context, filter repositories.Or
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
 			   o.customer_first_name, o.customer_last_name, o.payment_method,
-			   o.payment_reference, o.paid_at, o.expires_at, o.created_at, o.updated_at,
+			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   e.name as event_title, e.event_date as event_event_date,
 			   e.venue_name, e.venue_city
 		FROM orders o
@@ -769,4 +771,41 @@ func (r *orderRepository) GetExpiredOrders(ctx context.Context) ([]*entities.Ord
 	}
 
 	return orders, nil
+}
+
+// ClaimComplimentaryAllocation serializes overlapping Admin uploads on the
+// existing Orders repository and the database (event_id,user_id) primary key.
+// The current UoW must commit both this claim and the issued Order/Ticket;
+// otherwise the claim rolls back with the rest of the issuance transaction.
+func (r *orderRepository) ClaimComplimentaryAllocation(ctx context.Context, grant *entities.ComplimentaryAllocation) (bool, error) {
+	if grant == nil || grant.EventID == uuid.Nil || grant.UserID == uuid.Nil ||
+		grant.TicketTierID == uuid.Nil || grant.OrderID == uuid.Nil ||
+		grant.IssuedBy == nil || *grant.IssuedBy == uuid.Nil {
+		return false, entities.ErrInvalidInput
+	}
+	result, err := r.db.ExecContext(ctx, `
+		INSERT INTO complimentary_allocations(
+			event_id,user_id,ticket_tier_id,order_id,issued_by,allocated_at
+		)
+		SELECT $1,$2,$3,$4,$5,clock_timestamp()
+		 WHERE NOT EXISTS (
+			SELECT 1 FROM orders o
+			JOIN order_lines ol ON ol.order_id=o.id
+			JOIN tickets t ON t.order_line_id=ol.id
+			WHERE o.event_id=$1 AND o.user_id=$2
+			  AND t.status IN ('active','redeemed')
+		 )
+		ON CONFLICT(event_id,user_id) DO NOTHING
+	`, grant.EventID, grant.UserID, grant.TicketTierID, grant.OrderID, *grant.IssuedBy)
+	if err != nil {
+		return false, fmt.Errorf("claim complimentary allocation: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("read complimentary claim result: %w", err)
+	}
+	if affected > 1 {
+		return false, fmt.Errorf("complimentary claim affected %d rows, expected at most one", affected)
+	}
+	return affected == 1, nil
 }

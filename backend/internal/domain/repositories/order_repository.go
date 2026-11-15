@@ -13,6 +13,12 @@ type OrderRepository interface {
 	// Create creates a new order
 	Create(ctx context.Context, order *entities.Order) error
 
+	// ClaimComplimentaryAllocation reserves one Event/recipient comp entitlement.
+	// Must be called inside the same UnitOfWork as the zero-value Order and
+	// signed Ticket. Unique (event_id,user_id) is the concurrency authority;
+	// claimed=false means another completed allocation already exists.
+	ClaimComplimentaryAllocation(ctx context.Context, allocation *entities.ComplimentaryAllocation) (claimed bool, err error)
+
 	// GetByID retrieves an order by ID
 	GetByID(ctx context.Context, id uuid.UUID) (*entities.Order, error)
 

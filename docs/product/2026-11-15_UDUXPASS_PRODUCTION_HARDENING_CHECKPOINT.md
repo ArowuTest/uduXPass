@@ -41,6 +41,14 @@ Scanner logout now invokes the server logout/revocation endpoint. The UI counts 
 - Device approval uses the existing Admin principal/RBAC/CSRF governance, not a separate admin identity.
 - Server-side ticket status/epoch/assignment remain final. All offline decisions displayed by a disconnected PWA are provisional.
 
+## Tranche 3 — complimentary allocation integrity (migration 070)
+
+A durable `ComplimentaryAllocation` entity and `OrderRepository.ClaimComplimentaryAllocation` now replace the unbounded/racy `GetByUserID(...,200,0)` duplicate check. PostgreSQL `complimentary_allocations` enforces one grant per Event/recipient with a primary key, a deferred Order FK, an append-only trigger, and preserved issuing Admin/tier/creation evidence. The claim, inventory conversion, zero-value Order/OrderLine, assigned seat (where applicable) and RS256 Ticket share the existing canonical UoW transaction. Historical zero-value paid tickets are backfilled without assuming the older Order repository persisted `meta_info`.
+
+The `UserRepository.GetOrCreatePhoneIdentity` port resolves concurrent recipient creation via `users(phone)` uniqueness and never sets `phone_verified=true` for an Admin-created recipient. OTP verification remains separate. `OrderRepository.Create` now persists `meta_info`, `booking_fee`, `paid_at`, and `confirmed_at`, and canonical Order reads return the preserved metadata. No SQL moved into the Comp use case or HTTP handlers.
+
+**Evidence:** isolated PG17 database `uduxpass_hardening_comps_20261115`: strict migrations 000–070 applied and verified again; `TestComplimentaryAllocationConcurrentReplayPG17` PASS, including two concurrent allocation requests (one issue/one skip), repeat-upload skip, verified RS256 QR, full recipient/Admin metadata, unverified new recipient and rollback of new user+claim on full venue. This synthetic database should be dropped after capturing evidence; the immutable grant trigger deliberately forbids row deletion.
+
 ## Verified evidence and boundaries
 
 - Linux Go **1.25.12**, isolated WSL `B8PG17Labs`: `go test ./... -short -count=1` PASS, `go vet ./...` PASS, `go build ./...` PASS after the device tranche. Tests are not a substitute for PostgreSQL or browser E2E.
@@ -55,7 +63,7 @@ Scanner logout now invokes the server logout/revocation endpoint. The UI counts 
 1. Independently replay two-connection Scanner authorization/revocation and device nonce concurrency in PG17 with adverse scheduling. Execute real browser Admin approve→Scanner lease→offline capture→reconcile/revoke.
 2. Review offline timestamp backdating, tampered browser storage and disconnected multi-device duplicate physical-admission risk. Signed leases authenticate issuance but do not make browser time/OS trusted. High-risk venues require online authority or inventory sharding/supervisor SOP.
 3. Paid group beneficiary ownership and final ticket issuance verification must be explicit; payer must not silently equal every attendee. Keep identities and per-Event beneficiary policy configurable, not MTN-specific.
-4. Comp/complimentary duplicate allocation: replace first-200-order search with a durable repository-backed business idempotence and concurrency gate. Re-upload must not mint duplicate grants.
+4. Complimentary issuance (migration 070): source and PG17 concurrency/replay/rollback PASS; continue with adversarial two-Admin browser and operational void/reissue governance. Do not silently reissue an immutable grant.
 5. Financial settlement/refund adversarial cases: contradictory provider webhooks, failed→success transitions, lost acknowledgment and provider/DB crash boundaries, safe manual custody/reconciliation. Never treat a webhook alone as financial finality.
 6. Large assigned-seat creation: bounded asynchronous idempotent HTTP 202/status/worker creation, physically verified exact row count and lost-completion-ACK recovery under current uduXPass entity/repository/UoW ownership.
 7. Full frontend/browser and load/chaos gates, accessibility/performance and operational rollout/migration plan. Scanner PWA offline manifest currently caps at 12,000 tickets; larger Events require online scanning or intentional sharding, not an implied global offline guarantee.
