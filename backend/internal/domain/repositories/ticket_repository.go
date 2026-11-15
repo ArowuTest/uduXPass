@@ -51,6 +51,13 @@ type TicketRepository interface {
 	// GetByEvent retrieves tickets for a specific event
 	GetByEvent(ctx context.Context, eventID uuid.UUID, filter TicketFilter) ([]*entities.Ticket, *PaginationResult, error)
 
+	// ListEventAuditAfter enumerates every historically issued Ticket for an
+	// Event in stable UUID-keyset pages, regardless of whether its Event,
+	// Tier or Order has subsequently been soft-disabled. For privileged CSV
+	// exports only; do not use it as a Customer/Scanner admission authority.
+	// afterID is exclusive; uuid.Nil selects the first page.
+	ListEventAuditAfter(ctx context.Context, eventID, afterID uuid.UUID, limit int) ([]*entities.Ticket, error)
+
 	// GetUpcoming retrieves tickets for upcoming events
 	GetUpcoming(ctx context.Context, userID uuid.UUID) ([]*entities.Ticket, error)
 

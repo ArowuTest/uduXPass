@@ -925,3 +925,29 @@ func (r *ticketRepository) GetStats(ctx context.Context, filter repositories.Tic
 
 	return &stats, nil
 }
+
+// ListEventAuditAfter is a bounded, keyset-paginated *privileged audit* read.
+// Unlike customer/scanner discovery, financial and attendee audit exports must
+// retain existing tickets after Event/Tier/Order soft-deactivation. No offset,
+// COUNT(*) query, hidden first-100000 cap or user-supplied SQL sort is involved.
+func (r *ticketRepository) ListEventAuditAfter(
+	ctx context.Context, eventID, afterID uuid.UUID, limit int,
+) ([]*entities.Ticket, error) {
+	if eventID == uuid.Nil || limit < 1 || limit > 2000 {
+		return nil, entities.ErrInvalidInput
+	}
+	query := fmt.Sprintf(`
+		SELECT %s
+		  FROM tickets t
+		  %s
+		 WHERE tt.event_id=$1
+		   AND t.id > $2
+		 ORDER BY t.id ASC
+		 LIMIT $3
+	`, ticketSelectColumns, ticketJoinClause)
+	result := make([]*entities.Ticket, 0, limit)
+	if err := r.db.SelectContext(ctx, &result, query, eventID, afterID, limit); err != nil {
+		return nil, fmt.Errorf("list Event historical ticket audit page: %w", err)
+	}
+	return result, nil
+}

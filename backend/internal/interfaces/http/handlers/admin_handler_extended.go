@@ -1585,53 +1585,41 @@ func (h *AdminHandlerExtended) ExportOrders(c *gin.Context) {
 	}
 }
 
-// ExportTickets streams a CSV of all tickets (attendee list) for an event.
-// Query params: event_id (required)
+// ExportTickets streams the complete historical attendee list using bounded
+// UUID-keyset pages from the canonical Ticket repository. Unlike Customer
+// discovery, audit exports retain issued Tickets from inactive Event/Tier/
+// Order records. The Admin reports_export permission is enforced by routing.
 func (h *AdminHandlerExtended) ExportTickets(c *gin.Context) {
 	ctx := c.Request.Context()
-
 	eventID, err := ParseRequiredUUIDQuery(c, "event_id")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "valid event_id query parameter required"})
 		return
 	}
-	eventIDStr := eventID.String()
-
-	// An empty filter previously left Limit at its List()-applied default of 100,
-	// silently truncating the CSV for any event that sold more than 100 tickets.
-	// Explicit high limit, matching ExportUsers' pattern below.
-	tickets, _, err := h.ticketRepo.GetByEvent(ctx, eventID, repositories.TicketFilter{BaseFilter: repositories.BaseFilter{Limit: 100000}})
+	// Fetch the first bounded page before committing any CSV response bytes.
+	// A transient database error must return a real HTTP500, not a successful
+	// empty or silently truncated attendee file.
+	first, err := h.ticketRepo.ListEventAuditAfter(ctx, eventID, uuid.Nil, ticketAuditExportBatch)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch tickets"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "attendee export unavailable"})
 		return
 	}
 
-	c.Header("Content-Type", "text/csv")
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=attendees_%s.csv", eventIDStr[:8]))
-
-	w := csv.NewWriter(c.Writer)
-	defer w.Flush()
-
-	_ = w.Write([]string{
-		"ticket_id", "serial_number", "order_id", "order_line_id",
-		"tier_name", "customer_email",
-		"status", "redeemed_at", "created_at",
-	})
-
-	for _, t := range tickets {
-		redeemedAt := ""
-		if t.RedeemedAt != nil {
-			redeemedAt = t.RedeemedAt.Format(time.RFC3339)
-		}
-		_ = w.Write([]string{
-			t.ID.String(), t.SerialNumber, t.OrderID.String(), t.OrderLineID.String(),
-			derefStr(t.TierName), derefStr(t.CustomerEmail),
-			string(t.Status), redeemedAt, t.CreatedAt.Format(time.RFC3339),
-		})
+	c.Header("Content-Type", "text/csv; charset=utf-8")
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=attendees_%s.csv", eventID.String()[:8]))
+	c.Header("Cache-Control", "private, no-store")
+	// A late streaming error cannot change an already-sent HTTP status. The
+	// explicit trailer distinguishes a complete CSV from interrupted output.
+	c.Header("Trailer", "X-Export-Status")
+	rows, streamErr := streamEventTicketAuditCSV(ctx, c.Writer, h.ticketRepo, eventID, first)
+	if streamErr != nil {
+		c.Header("X-Export-Status", "incomplete")
+		log.Printf("[ticket-export] interrupted event=%s rows=%d: %v", eventID, rows, streamErr)
+		c.Abort()
+		return
 	}
-}
-
-// ExportUsers streams a CSV of all registered users.
+	c.Header("X-Export-Status", "complete")
+} // ExportUsers streams a CSV of all registered users.
 func (h *AdminHandlerExtended) ExportUsers(c *gin.Context) {
 	ctx := c.Request.Context()
 
