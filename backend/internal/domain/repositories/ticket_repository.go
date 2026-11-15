@@ -145,6 +145,15 @@ type PaymentRepository interface {
 	// evidence of money returned. False means a prior request already exists.
 	ClaimManualPayoutRequest(ctx context.Context, request *entities.ManualPayoutRequest) (bool, error)
 
+	// A Paystack refund is a separate durable operation, NOT payment finality.
+	// The unique payment_id prevents a second financial initiation for one payment.
+	ClaimRefundOperation(ctx context.Context, op *entities.RefundOperation) (*entities.RefundOperation, bool, error)
+	GetRefundOperationByPayment(ctx context.Context, paymentID uuid.UUID, forUpdate bool) (*entities.RefundOperation, error)
+	GetRefundOperationByReference(ctx context.Context, reference string) (*entities.RefundOperation, error)
+	ClaimRefundInitiation(ctx context.Context, operationID uuid.UUID, verifiedTransactionID int64) (bool, error)
+	UpdateRefundOperation(ctx context.Context, operation *entities.RefundOperation) error
+	ListRefundOperationsForCheck(ctx context.Context, checkedBefore time.Time, limit int) ([]*entities.RefundOperation, error)
+
 	// GetByID retrieves a payment by ID
 	GetByID(ctx context.Context, id uuid.UUID) (*entities.Payment, error)
 

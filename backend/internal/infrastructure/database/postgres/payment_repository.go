@@ -872,3 +872,153 @@ func (r *paymentRepository) ClaimManualPayoutRequest(ctx context.Context, reques
 	}
 	return affected == 1, nil
 }
+
+const refundOperationColumns = `
+ id,payment_id,order_id,actor_admin_id,provider_reference,payment_reference,
+ amount_minor,currency,status,provider_refund_id,provider_transaction_id,
+ reason,evidence,initiation_attempts,initiated_at,checked_at,created_at,updated_at
+`
+
+func (r *paymentRepository) GetRefundOperationByPayment(ctx context.Context, paymentID uuid.UUID, forUpdate bool) (*entities.RefundOperation, error) {
+	if paymentID == uuid.Nil {
+		return nil, entities.ErrInvalidInput
+	}
+	query := "SELECT " + refundOperationColumns + " FROM payment_refund_operations WHERE payment_id=$1"
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
+	var op entities.RefundOperation
+	if err := r.db.GetContext(ctx, &op, query, paymentID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, entities.ErrNotFoundError
+		}
+		return nil, fmt.Errorf("get refund by payment: %w", err)
+	}
+	return &op, nil
+}
+
+func (r *paymentRepository) GetRefundOperationByReference(ctx context.Context, reference string) (*entities.RefundOperation, error) {
+	if reference == "" {
+		return nil, entities.ErrInvalidInput
+	}
+	var op entities.RefundOperation
+	if err := r.db.GetContext(ctx, &op,
+		"SELECT "+refundOperationColumns+" FROM payment_refund_operations WHERE provider_reference=$1", reference); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, entities.ErrNotFoundError
+		}
+		return nil, fmt.Errorf("get refund by reference: %w", err)
+	}
+	return &op, nil
+}
+
+func (r *paymentRepository) ClaimRefundOperation(ctx context.Context, op *entities.RefundOperation) (*entities.RefundOperation, bool, error) {
+	if op == nil || op.ID == uuid.Nil || op.PaymentID == uuid.Nil || op.OrderID == uuid.Nil ||
+		op.ActorAdminID == uuid.Nil || op.ProviderReference == "" || op.PaymentReference == "" ||
+		op.AmountMinor <= 0 || op.Status != entities.RefundOperationRequested {
+		return nil, false, entities.ErrInvalidInput
+	}
+	result, err := r.db.NamedExecContext(ctx, `
+  INSERT INTO payment_refund_operations(
+   id,payment_id,order_id,actor_admin_id,provider_reference,payment_reference,
+   amount_minor,currency,status,reason,evidence,created_at,updated_at
+  )
+  SELECT :id,:payment_id,:order_id,:actor_admin_id,:provider_reference,:payment_reference,
+         :amount_minor,:currency,:status,:reason,CAST('{}' AS jsonb),:created_at,:updated_at
+   WHERE EXISTS (
+     SELECT 1 FROM payments p JOIN orders o ON o.id=p.order_id
+      WHERE p.id=:payment_id AND o.id=:order_id AND p.provider='paystack'
+        AND ((p.status='completed' AND o.status='paid')
+          OR (p.resolution_required=true AND p.status IN ('pending','failed','cancelled')))
+   )
+  ON CONFLICT(payment_id) DO NOTHING
+ `, op)
+	if err != nil {
+		return nil, false, fmt.Errorf("claim unique Paystack refund operation: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, false, fmt.Errorf("read refund claim result: %w", err)
+	}
+	if affected > 1 {
+		return nil, false, fmt.Errorf("refund claim unexpectedly wrote %d rows", affected)
+	}
+	existing, err := r.GetRefundOperationByPayment(ctx, op.PaymentID, false)
+	if err != nil {
+		return nil, false, fmt.Errorf("reload refund intent: %w", err)
+	}
+	if existing.OrderID != op.OrderID || existing.PaymentReference != op.PaymentReference ||
+		existing.AmountMinor != op.AmountMinor || existing.Currency != op.Currency {
+		return nil, false, fmt.Errorf("refund operation identity differs from current payment")
+	}
+	return existing, affected == 1, nil
+}
+
+// Only the first successful database claim is allowed to POST to Paystack.
+// A crashed worker's initiating state is looked up by its persisted reference;
+// never replay the POST with a new provider reference on ambiguous ACK.
+func (r *paymentRepository) ClaimRefundInitiation(ctx context.Context, id uuid.UUID, verifiedTransactionID int64) (bool, error) {
+	if id == uuid.Nil || verifiedTransactionID <= 0 {
+		return false, entities.ErrInvalidInput
+	}
+	result, err := r.db.ExecContext(ctx, `
+  UPDATE payment_refund_operations SET status='initiating',
+    initiation_attempts=1,initiated_at=clock_timestamp(),
+    checked_at=clock_timestamp(),updated_at=clock_timestamp(),
+    provider_transaction_id=$2
+  WHERE id=$1 AND status='requested' AND initiation_attempts=0
+ `, id, verifiedTransactionID)
+	if err != nil {
+		return false, fmt.Errorf("claim single refund initiation: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if count > 1 {
+		return false, fmt.Errorf("refund initiation updated multiple rows")
+	}
+	return count == 1, nil
+}
+
+func (r *paymentRepository) UpdateRefundOperation(ctx context.Context, op *entities.RefundOperation) error {
+	if op == nil || op.ID == uuid.Nil || op.ProviderReference == "" ||
+		op.Evidence == nil {
+		return entities.ErrInvalidInput
+	}
+	result, err := r.db.NamedExecContext(ctx, `
+  UPDATE payment_refund_operations
+   SET status=:status,provider_refund_id=:provider_refund_id,
+       provider_transaction_id=:provider_transaction_id,
+       evidence=:evidence,checked_at=clock_timestamp(),updated_at=clock_timestamp()
+   WHERE id=:id AND (status<>'processed' OR :status='processed')
+ `, op)
+	if err != nil {
+		return fmt.Errorf("update provider refund evidence: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return entities.ErrConflictError
+	}
+	return nil
+}
+
+func (r *paymentRepository) ListRefundOperationsForCheck(ctx context.Context, before time.Time, limit int) ([]*entities.RefundOperation, error) {
+	if limit < 1 || limit > 500 {
+		return nil, entities.ErrInvalidInput
+	}
+	rows := make([]*entities.RefundOperation, 0)
+	err := r.db.SelectContext(ctx, &rows,
+		"SELECT "+refundOperationColumns+` FROM payment_refund_operations
+   WHERE status IN ('requested','initiating','pending','processing','needs-attention','review_required')
+    AND (checked_at IS NULL OR checked_at<$1)
+   ORDER BY COALESCE(checked_at,created_at),id LIMIT $2
+ `, before.UTC(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("list stale refund operations: %w", err)
+	}
+	return rows, nil
+}
