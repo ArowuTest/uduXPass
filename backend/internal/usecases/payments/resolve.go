@@ -62,6 +62,12 @@ func (s *PaymentService) ResolveExpiredPayment(ctx context.Context, paymentID uu
 		if !candidate.CanResolveVerifiedCapture() {
 			return entities.NewBusinessRuleError("not_resolvable", "payment has no verified captured funds requiring resolution", nil)
 		}
+		if candidate.Provider == entities.PaymentMethodPaystack {
+			// An accepted refund is NOT proof of returned funds. The legacy
+			// synchronous path cannot establish Paystack processed finality.
+			return entities.NewBusinessRuleError("refund_finality_unavailable",
+				"Paystack refunds require provider-verified asynchronous finality; this legacy action is blocked", nil)
+		}
 		refundRef, manual, err = s.issueProviderRefund(ctx, candidate, reason)
 		if err != nil {
 			return err

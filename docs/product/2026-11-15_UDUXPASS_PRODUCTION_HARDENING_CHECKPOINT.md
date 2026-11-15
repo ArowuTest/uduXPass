@@ -95,6 +95,12 @@ The `UserRepository.GetOrCreatePhoneIdentity` port resolves concurrent recipient
 - **PG17 evidence:** fresh isolated PostgreSQL 17 migration 000–072 and strict checksum replay PASS; `TestManualMoMoRefundRequestDoesNotPretendPayoutPG17` PASS, including paid MoMo request/repeat, immutable audit trigger, late-captured funds path, original Ticket unchanged, financial status unchanged and committed capacity unchanged.
 - **External dependency remains:** actual payout instruction execution, provider/bank settlement evidence, independent checker verification, and final payout-confirmation workflow have not been integrated. The platform deliberately does not mark a refund completed without those dependencies.
 
+## P0 financial release hold — Paystack asynchronous refund finality
+
+Source review against Paystack's current official Refunds API confirms `RefundOrder` incorrectly treats `POST /refund` acceptance as completed settlement, even though Paystack returns pending/processing/needs-attention/failed/processed states. Existing provider HTTP initiation must not be used as a release-ready refund finalizer.
+
+Exact design and acceptance task: `docs/product/2026-11-15_UDUXPASS_PAYSTACK_REFUND_P0_PROTOCOL.md`. The current branch adds fail-closed handling for `refund.*` webhook receipts (distinct lifecycle event keys and rejection until provider-verification consumer exists). The two legacy Paystack refund commands are also **blocked before provider I/O**, preventing unsafe refund initiation or false Order/Payment/ticket finality. The complete idempotent async refund saga remains **NOT IMPLEMENTED / P0 HOLD**.
+
 ## Open acceptance gates / next engineering
 
 1. Independently replay two-connection Scanner authorization/revocation and device nonce concurrency in PG17 with adverse scheduling. Execute real browser Admin approve→Scanner lease→offline capture→reconcile/revoke.

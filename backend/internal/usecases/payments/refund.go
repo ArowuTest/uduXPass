@@ -61,6 +61,14 @@ func (s *PaymentService) RefundOrder(ctx context.Context, orderID uuid.UUID, rea
 	if completed.Provider == entities.PaymentMethodMoMo {
 		return s.requestManualMoMoRefund(ctx, orderID, completed.ID, reason, actorAdminID)
 	}
+	if completed.Provider == entities.PaymentMethodPaystack {
+		// Paystack's refund-creation API returns pending/processing status.
+		// The legacy RefundOrder method falsely treats an accepted request
+		// as money returned and immediately voids Tickets. Fail closed until
+		// the durable refund-operation saga verifies provider status=processed.
+		return entities.NewBusinessRuleError("refund_finality_unavailable",
+			"Paystack refunds are temporarily unavailable: the provider-verified asynchronous refund lifecycle has not passed release acceptance", nil)
+	}
 
 	// ── Phase 2: provider refund OUTSIDE any transaction (network I/O) ───────
 	refundRef, manual, err := s.issueProviderRefund(ctx, completed, reason)

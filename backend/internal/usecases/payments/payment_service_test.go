@@ -1,6 +1,7 @@
 package payments
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -105,5 +106,27 @@ func TestApplyProviderTerminalStatusLeavesCompletedPaymentsAlone(t *testing.T) {
 	}
 	if payment.Status != entities.PaymentStatusCompleted {
 		t.Fatalf("expected completed payment to remain completed, got %s", payment.Status)
+	}
+}
+
+func TestPaystackRefundEventsFailClosedUntilProviderFinalityConsumerExists(t *testing.T) {
+	service := &PaymentService{}
+	for _, event := range []string{
+		"refund.pending", "refund.processing", "refund.needs-attention",
+		"refund.failed", "refund.processed",
+	} {
+		t.Run(event, func(t *testing.T) {
+			_, err := service.HandleWebhook(context.Background(), &WebhookRequest{
+				Provider: entities.PaymentMethodPaystack,
+				Event:    event,
+				Data: map[string]interface{}{"data": map[string]interface{}{
+					"transaction_reference": "charge-123",
+				}},
+			})
+			var business *entities.BusinessRuleError
+			if !errors.As(err, &business) || business.Rule != "refund_finality_unavailable" {
+				t.Fatalf("unverified Paystack refund webhook was acknowledged/finalised event=%s err=%v", event, err)
+			}
+		})
 	}
 }

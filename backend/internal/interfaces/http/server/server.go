@@ -2479,7 +2479,7 @@ func (s *Server) handlePaystackWebhook(c *gin.Context) {
 	data, dataOK := payload["data"].(map[string]interface{})
 	eventKey := ""
 	if dataOK {
-		eventKey = firstWebhookString(data, "reference", "id")
+		eventKey = paystackWebhookReceiptKey(event, data, body)
 	}
 	if eventKey == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Missing webhook reference"})

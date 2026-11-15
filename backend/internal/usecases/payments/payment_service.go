@@ -893,8 +893,16 @@ func firstString(data map[string]interface{}, keys ...string) string {
 	return ""
 }
 
-// handlePaystackWebhook handles Paystack payment webhooks
+// handlePaystackWebhook handles Paystack payment webhooks.
+// Refund lifecycle callbacks must never be silently acknowledged until the
+// durable provider-status verification/finalisation consumer is deployed.
+// Return an error so webhook receipts remain retryable and no ticket is
+// voided or seat released from an unverified callback.
 func (s *PaymentService) handlePaystackWebhook(ctx context.Context, req *WebhookRequest) (*WebhookResponse, error) {
+	if strings.HasPrefix(req.Event, "refund.") {
+		return nil, entities.NewBusinessRuleError("refund_finality_unavailable",
+			"Paystack refund status cannot be finalised without provider verification", nil)
+	}
 	data, ok := req.Data["data"].(map[string]interface{})
 	if !ok {
 		return nil, fmt.Errorf("missing data in webhook")

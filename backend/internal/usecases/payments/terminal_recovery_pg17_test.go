@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -174,6 +175,24 @@ func TestVerifiedTerminalCaptureAndRegrantPG17(t *testing.T) {
 	if err := svc.ResolveExpiredPayment(ctx, payment.ID, ResolveActionRegrant, "duplicate", &adminID); err == nil {
 		t.Fatal("second Admin re-grant was allowed to mint a second Ticket")
 	}
+	// A Paystack POST /refund can return pending/processing. The old synchronous
+	// RefundOrder must be blocked rather than claiming that the buyer was paid.
+	err = svc.RefundOrder(ctx, order.ID, "Refund provider verification required", &adminID)
+	var refundGuard *entities.BusinessRuleError
+	if !errors.As(err, &refundGuard) || refundGuard.Rule != "refund_finality_unavailable" {
+		t.Fatalf("unsafe Paystack direct-refund entrypoint was not gated: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT status::text FROM orders WHERE id=$1",
+		order.ID).Scan(&orderStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM tickets WHERE order_id=$1",
+		order.ID).Scan(&tickets); err != nil {
+		t.Fatal(err)
+	}
+	if orderStatus != "paid" || tickets != 1 {
+		t.Fatalf("rejected Paystack refund mutated ticket finality order=%s tickets=%d", orderStatus, tickets)
+	}
 
 	// The original Event is now full. A second previously failed payment,
 	// genuinely confirmed by its provider after Order expiry, must remain in
@@ -210,6 +229,18 @@ func TestVerifiedTerminalCaptureAndRegrantPG17(t *testing.T) {
 	}
 	if !after.ResolutionRequired || after.Status != entities.PaymentStatusFailed {
 		t.Fatalf("failed capacity release lost captured-funds custody: %+v", after)
+	}
+	err = svc.ResolveExpiredPayment(ctx, late.ID, ResolveActionRefund,
+		"Provider refund must verify processed state", &adminID)
+	if !errors.As(err, &refundGuard) || refundGuard.Rule != "refund_finality_unavailable" {
+		t.Fatalf("unsafe Paystack captured-funds refund entrypoint was not gated: %v", err)
+	}
+	after, err = manager.Payments().GetByID(ctx, late.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ResolutionRequired || after.Status != entities.PaymentStatusFailed {
+		t.Fatalf("rejected Paystack refund lost financial custody: %+v", after)
 	}
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM tickets WHERE order_id=$1",
 		expired.ID).Scan(&tickets); err != nil {
