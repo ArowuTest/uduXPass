@@ -821,6 +821,7 @@ func (s *Server) setupRoutes() {
 				{
 					ordersGroup.GET("/orders", s.adminHandler.GetOrders)
 					ordersGroup.GET("/orders/:id", s.adminHandler.GetOrder)
+					ordersGroup.GET("/orders/:id/refund-operation", s.handleAdminGetRefundOperation)
 					ordersGroup.PUT("/orders/:id", s.adminHandler.UpdateOrder)
 					ordersGroup.DELETE("/orders/:id", s.adminHandler.DeleteOrder)
 					ordersGroup.POST(
@@ -2589,7 +2590,16 @@ func (s *Server) handleAdminRefundOrder(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "reason is required"})
 		return
 	}
-	if err := s.paymentService.RefundOrder(c.Request.Context(), orderID, body.Reason, &adminID); err != nil {
+	if err := s.paymentService.RefundOrderWithPolicy(c.Request.Context(), orderID, body.Reason, &adminID,
+		s.cfg.GetBool(c.Request.Context(), "paystack_refund_enabled")); err != nil {
+		if br, ok := err.(*entities.BusinessRuleError); ok && br.Rule == "refund_processing" {
+			c.JSON(http.StatusAccepted, gin.H{
+				"status":           "refund_processing",
+				"refund_completed": false,
+				"message":          br.Message,
+			})
+			return
+		}
 		if br, ok := err.(*entities.BusinessRuleError); ok && br.Rule == "manual_payout_pending" {
 			c.JSON(http.StatusAccepted, gin.H{
 				"status":           "manual_payout_pending",
@@ -2694,7 +2704,16 @@ func (s *Server) handleAdminResolvePayment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "action is required"})
 		return
 	}
-	if err := s.paymentService.ResolveExpiredPayment(c.Request.Context(), paymentID, paymentservice.ResolveAction(body.Action), body.Reason, &adminID); err != nil {
+	if err := s.paymentService.ResolveExpiredPaymentWithPolicy(c.Request.Context(), paymentID, paymentservice.ResolveAction(body.Action), body.Reason, &adminID,
+		s.cfg.GetBool(c.Request.Context(), "paystack_refund_enabled")); err != nil {
+		if br, ok := err.(*entities.BusinessRuleError); ok && br.Rule == "refund_processing" {
+			c.JSON(http.StatusAccepted, gin.H{
+				"status":           "refund_processing",
+				"refund_completed": false,
+				"message":          br.Message,
+			})
+			return
+		}
 		if br, ok := err.(*entities.BusinessRuleError); ok && br.Rule == "manual_payout_pending" {
 			c.JSON(http.StatusAccepted, gin.H{
 				"status":           "manual_payout_pending",

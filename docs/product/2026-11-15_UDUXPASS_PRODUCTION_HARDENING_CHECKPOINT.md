@@ -101,6 +101,12 @@ Source review against Paystack's current official Refunds API confirms `RefundOr
 
 Exact design and acceptance task: `docs/product/2026-11-15_UDUXPASS_PAYSTACK_REFUND_P0_PROTOCOL.md`. The current branch adds fail-closed handling for `refund.*` webhook receipts (distinct lifecycle event keys and rejection until provider-verification consumer exists). The two legacy Paystack refund commands are also **blocked before provider I/O**, preventing unsafe refund initiation or false Order/Payment/ticket finality. The complete idempotent async refund saga remains **NOT IMPLEMENTED / P0 HOLD**.
 
+## Tranche 8 — provider-verified Paystack refund workflow (M073/074)
+
+Source candidate includes one durable `RefundOperation` per Payment, a one-time POST claim under unique PostgreSQL authority, verified source transaction ID, mandatory provider refund reference/amount/currency matching, fail-closed ambiguous initiation recovery and a separate retryable reconciler. `paystack_refund_enabled` is registered **default false**; disabling new refund initiation does not abandon previously created operations. Only a later independently fetched Paystack `processed` state authorizes an atomic Order/Payment/Ticket/Seat/venue commitment change, while pending/processing/needs-attention/failed retain original financial and ticket status.
+
+Isolated PostgreSQL17 tests PASS for 12 simultaneous Admin/worker requests→one POST, pending→processed financial settlement, consumed assigned-seat retention, signed webhook reference mismatch, lost HTTP acknowledgement→single reference lookup/no duplicate POST, eventual failed refund with intact paid Order. M073 strict 000–073 replay PASS, M074 settings migration PASS. Exact design and remaining release HOLD: `docs/product/2026-11-15_UDUXPASS_PAYSTACK_REFUND_P0_PROTOCOL.md`.
+
 ## Open acceptance gates / next engineering
 
 1. Independently replay two-connection Scanner authorization/revocation and device nonce concurrency in PG17 with adverse scheduling. Execute real browser Admin approve→Scanner lease→offline capture→reconcile/revoke.

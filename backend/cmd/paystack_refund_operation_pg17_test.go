@@ -37,6 +37,16 @@ func TestPaystackRefundUniqueClaimAndInitiationPG17(t *testing.T) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(12)
+	// The Admin release switch must default OFF even when a fresh schema is
+	// fully migrated and a refund operation can be stored safely.
+	var releaseFlag string
+	if err := db.QueryRowContext(ctx,
+		"SELECT value FROM system_settings WHERE key='paystack_refund_enabled'").Scan(&releaseFlag); err != nil {
+		t.Fatalf("missing Paystack refund release policy: %v", err)
+	}
+	if releaseFlag != "false" {
+		t.Fatalf("Paystack refunds were enabled before independent acceptance: %q", releaseFlag)
+	}
 	manager, err := database.NewDatabaseManager(dsn)
 	if err != nil {
 		t.Fatal(err)

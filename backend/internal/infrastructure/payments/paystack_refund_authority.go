@@ -189,3 +189,7 @@ func (p *PaystackProvider) FetchRefundByReference(
 	}
 	return envelope.Data[0].validated(refundRef)
 }
+
+func (p *PaystackProvider) RefundAuthorityConfigured() bool {
+	return p != nil && p.client != nil && strings.TrimSpace(p.secretKey) != ""
+}

@@ -109,7 +109,7 @@ func TestApplyProviderTerminalStatusLeavesCompletedPaymentsAlone(t *testing.T) {
 	}
 }
 
-func TestPaystackRefundEventsFailClosedUntilProviderFinalityConsumerExists(t *testing.T) {
+func TestPaystackRefundEventsRequireDurablePaymentAndRefundOperation(t *testing.T) {
 	service := &PaymentService{}
 	for _, event := range []string{
 		"refund.pending", "refund.processing", "refund.needs-attention",

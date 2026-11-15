@@ -2,6 +2,7 @@ package payments
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -80,6 +81,11 @@ func (r *Reconciler) runOnce(ctx context.Context) {
 		}
 	}()
 
+	// Refund REQUESTS have a default-OFF release switch; however, once a
+	// durable request exists, its provider settlement custody must continue
+	// even if an Admin disables new requests or charge reconciliation.
+	// Disabling initiation can never strand already-issued refund money.
+	r.reconcileRefundOperations(ctx)
 	if r.cfg != nil && !r.cfg.GetBool(ctx, "payment_reconcile_enabled") {
 		return
 	}
@@ -260,5 +266,49 @@ func providerReportedStatus(resp map[string]interface{}) payments.PaymentStatus 
 		return payments.PaymentStatus(v)
 	default:
 		return ""
+	}
+}
+
+// reconcileRefundOperations handles only durable, independently verifiable
+// provider refund evidence. It never creates a new reference or re-POSTs after
+// an ambiguous initiation acknowledgement; each operation owns one reference.
+func (r *Reconciler) reconcileRefundOperations(ctx context.Context) {
+	if r == nil || r.svc == nil || r.cfg == nil {
+		return
+	}
+	pollSecs := r.cfg.GetInt(ctx, "paystack_refund_reconcile_seconds")
+	if pollSecs < 30 {
+		pollSecs = 120
+	}
+	batch := r.cfg.GetInt(ctx, "paystack_refund_batch_size")
+	if batch <= 0 || batch > 500 {
+		batch = 50
+	}
+	reviewMinutes := r.cfg.GetInt(ctx, "paystack_refund_review_after_minutes")
+	if reviewMinutes < 5 {
+		reviewMinutes = 30
+	}
+	list, err := r.svc.paymentRepo.ListRefundOperationsForCheck(
+		ctx, time.Now().UTC().Add(-time.Duration(pollSecs)*time.Second), batch,
+	)
+	if err != nil {
+		log.Printf("[refund] load durable operation backlog: %v", err)
+		return
+	}
+	for _, op := range list {
+		if ctx.Err() != nil {
+			return
+		}
+		err := r.svc.DrivePaystackRefund(ctx, op.PaymentID)
+		if err != nil {
+			if errors.Is(err, payments.ErrRefundReferenceNotFound) {
+				if reviewErr := r.svc.flagUnconfirmedRefundForReview(ctx, op.PaymentID,
+					time.Duration(reviewMinutes)*time.Minute); reviewErr != nil {
+					log.Printf("[refund] flag unknown provider acknowledgement: %v", reviewErr)
+				}
+			}
+			log.Printf("[refund] retryable provider reconciliation payment=%s status=%s: %v",
+				op.PaymentID, op.Status, err)
+		}
 	}
 }

@@ -108,6 +108,22 @@ export default function AdminOrdersPage() {
   const handleAction = async (orderId: string, action: string) => {
     const order = orders.find(o => o.id === orderId);
     try {
+      if (action === "refund-status") {
+        const response = await adminFetch(`/api/v1/admin/orders/${orderId}/refund-operation`);
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 404) {
+          toast.info("No Paystack refund operation has been requested for this Order.");
+        } else if (!response.ok) {
+          toast.error(data.error || "Refund status could not be retrieved.");
+        } else {
+          const state = String(data.data?.status || "unknown");
+          const reference = String(data.data?.provider_reference || "");
+          const message = `Refund ${state} (${reference}). ${state === "processed" ? "Provider marked it processed." : "Funds are not confirmed returned; financial and ticket status remain authoritative."}`;
+          if (state === "processed") toast.success(message);
+          else toast.warning(message);
+        }
+        return;
+      }
       let url = "", method = "POST", body = "{}";
       if (action === "confirm") {
         // Manual payment confirmation requires a real provider reference + amount + reason.
@@ -133,8 +149,8 @@ export default function AdminOrdersPage() {
       }
       const res = await adminFetch(url, { method, body });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 202 && data.status === "manual_payout_pending") {
-        toast.warning(data.message || "MoMo payout is pending. Funds have not yet been returned.");
+      if (res.status === 202 && (data.status === "manual_payout_pending" || data.status === "refund_processing")) {
+        toast.warning(data.message || "Refund operation recorded. Provider settlement is not yet complete.");
         fetchOrders();
         setSelected(null);
       } else if (res.ok && data.success === true) {
@@ -284,7 +300,8 @@ export default function AdminOrdersPage() {
                             <option value="" disabled>Actions</option>
                             <option value="confirm">Confirm Payment</option>
                             <option value="cancel">Cancel</option>
-                            {(o.status === "paid" || o.status === "completed") && <option value="refund">Refund</option>}
+                            {(o.status === "paid" || o.status === "completed") && <option value="refund">Request refund</option>}
+                            {(o.status === "paid" || o.status === "refunded" || o.status === "completed") && <option value="refund-status">Paystack refund status</option>}
                           </select>
                         </div>
                       </td>
@@ -347,7 +364,7 @@ export default function AdminOrdersPage() {
               {(selected.status === "paid" || selected.status === "completed") && (
                 <button onClick={() => handleAction(selected.id, "refund")}
                   className="flex-1 py-2.5 rounded-xl text-sm font-bold" style={{ background: "rgba(139,92,246,0.2)", color: "#a78bfa" }}>
-                  Refund
+                  Request refund
                 </button>
               )}
               <button onClick={() => handleAction(selected.id, "cancel")}

@@ -77,8 +77,8 @@ export default function AdminPaymentResolutionPage() {
         body: JSON.stringify({ action, reason }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 202 && data.status === "manual_payout_pending") {
-        flash("pending", data.message || "MoMo manual payout requested. Money has NOT been confirmed returned.");
+      if (res.status === 202 && (data.status === "manual_payout_pending" || data.status === "refund_processing")) {
+        flash("pending", data.message || "Refund initiated but provider settlement has not been verified.");
         void load();
       } else if (res.ok && data.success === true) {
         flash("ok", action === "regrant" ? "Tickets re-granted" : "Provider refund completed");

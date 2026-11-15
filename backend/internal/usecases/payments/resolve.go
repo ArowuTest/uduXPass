@@ -52,8 +52,6 @@ func (s *PaymentService) ResolveExpiredPayment(ctx context.Context, paymentID uu
 
 	// Provider I/O must not hold a PostgreSQL transaction open. Only the
 	// already-parked financial custody can enter this workflow.
-	var refundRef string
-	var manual bool
 	if action == ResolveActionRefund {
 		candidate, err := s.paymentRepo.GetByID(ctx, paymentID)
 		if err != nil {
@@ -68,9 +66,9 @@ func (s *PaymentService) ResolveExpiredPayment(ctx context.Context, paymentID uu
 			return entities.NewBusinessRuleError("refund_finality_unavailable",
 				"Paystack refunds require provider-verified asynchronous finality; this legacy action is blocked", nil)
 		}
-		refundRef, manual, err = s.issueProviderRefund(ctx, candidate, reason)
-		if err != nil {
-			return err
+		if candidate.Provider != entities.PaymentMethodMoMo {
+			return entities.NewBusinessRuleError("refund_not_allowed",
+				"unsupported provider for verified captured-funds resolution", nil)
 		}
 	}
 
@@ -92,50 +90,35 @@ func (s *PaymentService) ResolveExpiredPayment(ctx context.Context, paymentID uu
 	}
 
 	if action == ResolveActionRefund {
-		if manual {
-			// The existing MoMo adapter cannot transfer refund funds.
-			// Persist one append-only request, not a fictitious refunded
-			// payment. Original Order and Ticket authority remains intact.
-			request, err := entities.NewManualPayoutRequest(payment, *adminID, reason)
-			if err != nil {
-				return err
-			}
-			claimed, err := tx.Payments().ClaimManualPayoutRequest(tx.Context(), request)
-			if err != nil {
-				return fmt.Errorf("record immutable MoMo payout request: %w", err)
-			}
-			if !claimed {
-				return entities.NewBusinessRuleError("manual_payout_pending",
-					"Manual payout request already recorded; returned funds have not been verified", nil)
-			}
-			payment.MarkResolutionRequired("MANUAL_MOMO_PAYOUT_REQUIRED: payout not verified; request " + request.ID.String())
-			payment.UpdateProviderResponse(map[string]interface{}{
-				"manual_payout_request_id":   request.ID.String(),
-				"manual_payout_requested_by": adminID.String(),
-				"manual_payout_requested_at": request.RequestedAt.Format(time.RFC3339Nano),
-			})
-			if err := tx.Payments().Update(tx.Context(), payment); err != nil {
-				return fmt.Errorf("persist manual payout financial custody: %w", err)
-			}
-			if err := tx.Commit(); err != nil {
-				return fmt.Errorf("commit manual payout request: %w", err)
-			}
-			return entities.NewBusinessRuleError("manual_payout_pending",
-				"Manual MoMo payout requested, not completed. Finance must verify external payout before final refund settlement.", nil)
-		}
-		if err := payment.RefundResolvedPending(); err != nil {
+		// The existing MoMo adapter cannot transfer refund funds.
+		// Persist one append-only request, not a fictitious refunded
+		// payment. Original Order and Ticket authority remains intact.
+		request, err := entities.NewManualPayoutRequest(payment, *adminID, reason)
+		if err != nil {
 			return err
 		}
-		payment.SetRefundDetails(refundRef, payment.Amount, reason, adminID)
-		payment.ClearResolution()
+		claimed, err := tx.Payments().ClaimManualPayoutRequest(tx.Context(), request)
+		if err != nil {
+			return fmt.Errorf("record immutable MoMo payout request: %w", err)
+		}
+		if !claimed {
+			return entities.NewBusinessRuleError("manual_payout_pending",
+				"Manual payout request already recorded; returned funds have not been verified", nil)
+		}
+		payment.MarkResolutionRequired("MANUAL_MOMO_PAYOUT_REQUIRED: payout not verified; request " + request.ID.String())
+		payment.UpdateProviderResponse(map[string]interface{}{
+			"manual_payout_request_id":   request.ID.String(),
+			"manual_payout_requested_by": adminID.String(),
+			"manual_payout_requested_at": request.RequestedAt.Format(time.RFC3339Nano),
+		})
 		if err := tx.Payments().Update(tx.Context(), payment); err != nil {
-			return fmt.Errorf("persist provider refund custody: %w", err)
+			return fmt.Errorf("persist manual payout financial custody: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit provider refund resolution: %w", err)
+			return fmt.Errorf("commit manual payout request: %w", err)
 		}
-		log.Printf("[resolve] refunded captured funds payment=%s order=%s admin=%s", payment.ID, order.ID, *adminID)
-		return nil
+		return entities.NewBusinessRuleError("manual_payout_pending",
+			"Manual MoMo payout requested, not completed. Finance must verify external payout before final refund settlement.", nil)
 	}
 
 	// A cancelled Order represents customer withdrawal; a paid/refunded Order

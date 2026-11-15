@@ -893,15 +893,39 @@ func firstString(data map[string]interface{}, keys ...string) string {
 	return ""
 }
 
-// handlePaystackWebhook handles Paystack payment webhooks.
-// Refund lifecycle callbacks must never be silently acknowledged until the
-// durable provider-status verification/finalisation consumer is deployed.
-// Return an error so webhook receipts remain retryable and no ticket is
-// voided or seat released from an unverified callback.
+// handlePaystackWebhook treats signed refund lifecycle notifications as
+// signals only. Financial finality requires the independently fetched refund
+// status matching the durable source Payment and original refund reference.
 func (s *PaymentService) handlePaystackWebhook(ctx context.Context, req *WebhookRequest) (*WebhookResponse, error) {
 	if strings.HasPrefix(req.Event, "refund.") {
-		return nil, entities.NewBusinessRuleError("refund_finality_unavailable",
-			"Paystack refund status cannot be finalised without provider verification", nil)
+		data, ok := req.Data["data"].(map[string]interface{})
+		if !ok || s.paymentRepo == nil {
+			return nil, entities.NewBusinessRuleError("refund_finality_unavailable",
+				"refund webhook cannot be tied to a durable refund operation", nil)
+		}
+		transactionReference := firstString(data, "transaction_reference")
+		if transactionReference == "" {
+			return nil, entities.NewValidationError("transaction_reference", "refund webhook lacks source transaction reference")
+		}
+		payment, err := s.paymentRepo.GetByProviderTransactionID(ctx,
+			entities.PaymentMethodPaystack, transactionReference)
+		if err != nil {
+			return nil, fmt.Errorf("refund webhook source payment not found: %w", err)
+		}
+		op, err := s.paymentRepo.GetRefundOperationByPayment(ctx, payment.ID, false)
+		if err != nil {
+			return nil, fmt.Errorf("refund event lacks approved durable operation: %w", err)
+		}
+		if eventReference := firstString(data, "refund_reference"); eventReference != "" &&
+			eventReference != op.ProviderReference {
+			return nil, entities.NewBusinessRuleError("refund_reference_mismatch",
+				"refund webhook reference does not match this Payment's initiated refund", nil)
+		}
+		if err := s.DrivePaystackRefund(ctx, payment.ID); err != nil {
+			return nil, fmt.Errorf("reconcile signed refund webhook via Paystack provider: %w", err)
+		}
+		return &WebhookResponse{Status: "success",
+			Message: "refund observation reverified against provider authority"}, nil
 	}
 	data, ok := req.Data["data"].(map[string]interface{})
 	if !ok {
