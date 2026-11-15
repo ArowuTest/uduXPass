@@ -108,14 +108,18 @@ func (s *PaymentService) RefundOrder(ctx context.Context, orderID uuid.UUID, rea
 	// and tally how many were still ACTIVE per order line — only those return
 	// capacity. A redeemed (already-scanned) seat was physically consumed, so
 	// returning it would let the seat be resold for an event the holder attended.
-	tickets, err := tx.Tickets().GetByOrder(tx.Context(), order.ID)
+	tickets, err := tx.Tickets().GetByOrderForUpdate(tx.Context(), order.ID)
 	if err != nil {
 		return fmt.Errorf("failed to load tickets for void: %w", err)
 	}
 	activeByLine := make(map[uuid.UUID]int)
+	activeSeatIDs := make([]uuid.UUID, 0)
 	for _, t := range tickets {
 		if t.Status == entities.TicketStatusActive {
 			activeByLine[t.OrderLineID]++
+			if t.SeatID != nil {
+				activeSeatIDs = append(activeSeatIDs, *t.SeatID)
+			}
 		}
 		if t.Status == entities.TicketStatusVoided {
 			continue
@@ -137,6 +141,13 @@ func (s *PaymentService) RefundOrder(ctx context.Context, orderID uuid.UUID, rea
 		if err := tx.TicketTiers().DecrementSold(tx.Context(), line.TicketTierID, qty); err != nil {
 			return fmt.Errorf("failed to return capacity for tier %s: %w", line.TicketTierID, err)
 		}
+	}
+
+	// Inventory counters and concrete assigned seats must agree. Only seats
+	// attached to previously ACTIVE (unredeemed) Tickets may be returned.
+	// Redeemed physical seats are never reopened for sale.
+	if err := tx.Seats().ReleaseByIDsForOrder(tx.Context(), order.ID, activeSeatIDs); err != nil {
+		return fmt.Errorf("failed to release refundable assigned seats: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {

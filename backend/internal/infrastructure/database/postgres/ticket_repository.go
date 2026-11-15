@@ -257,6 +257,25 @@ func (r *ticketRepository) GetByOrder(ctx context.Context, orderID uuid.UUID) ([
 	return tickets, nil
 }
 
+// GetByOrderForUpdate serializes refund ticket-state decisions with the
+// Scanner's conditional active->redeemed UPDATE. The FOR UPDATE OF t clause
+// locks only Ticket rows, not the related Event/Order/Tier join tables.
+func (r *ticketRepository) GetByOrderForUpdate(ctx context.Context, orderID uuid.UUID) ([]*entities.Ticket, error) {
+	var tickets []*entities.Ticket
+	query := fmt.Sprintf(`
+		SELECT %s
+		  FROM tickets t
+		  %s
+		 WHERE ol.order_id=$1
+		 ORDER BY t.id
+		 FOR UPDATE OF t
+	`, ticketSelectColumns, ticketJoinClause)
+	if err := r.db.SelectContext(ctx, &tickets, query, orderID); err != nil {
+		return nil, fmt.Errorf("lock order ticket states for refund: %w", err)
+	}
+	return tickets, nil
+}
+
 // GetByOrderLine retrieves all tickets for a specific order line.
 func (r *ticketRepository) GetByOrderLine(ctx context.Context, orderLineID uuid.UUID) ([]*entities.Ticket, error) {
 	var tickets []*entities.Ticket

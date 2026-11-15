@@ -40,6 +40,11 @@ type TicketRepository interface {
 	// GetByOrder retrieves tickets for a specific order
 	GetByOrder(ctx context.Context, orderID uuid.UUID) ([]*entities.Ticket, error)
 
+	// GetByOrderForUpdate locks each Ticket row in the current UnitOfWork so
+	// concurrent Scanner admission cannot race a refund's active-ticket
+	// count or physical seat return.
+	GetByOrderForUpdate(ctx context.Context, orderID uuid.UUID) ([]*entities.Ticket, error)
+
 	// GetByUser retrieves tickets for a specific user
 	GetByUser(ctx context.Context, userID uuid.UUID, filter TicketFilter) ([]*entities.Ticket, *PaginationResult, error)
 

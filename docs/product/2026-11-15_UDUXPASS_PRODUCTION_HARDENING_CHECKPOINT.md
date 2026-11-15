@@ -76,6 +76,14 @@ The `UserRepository.GetOrCreatePhoneIdentity` port resolves concurrent recipient
 - **PG17 evidence:** `TestVerifiedTerminalCaptureAndRegrantPG17` PASS: failed → independently verified → custody with zero Tickets → authorised Admin re-grant → exactly one signed Ticket, sold=1/held=0/event commitment=1, repeat Admin action rejected. In the same test, a second expired Order on a physically full Event remains in captured-funds custody with zero Tickets when re-grant fails. `TestPendingProviderEvidenceCannotClobberCompletedPaymentPG17` PASS: two-connection finality race, negative webhook idempotence, terminal recheck eligibility/cooldown and unchanged closed states. Both use isolated synthetic PostgreSQL 17.
 - Still required: independent real-provider negative→positive webhook/reconciliation browser proof, definitive MoMo manual payout governance, duplicate provider refund/DB failure replay, financial maker/checker and deployment NFR.
 
+## Tranche 6 — assigned-seat refunds and Scanner concurrency
+
+- Existing `TicketRepository.GetByOrderForUpdate` now locks each Ticket in the order, independently of Event/Tier soft-active flags, as financial refunds must never hide a valid issued ticket because an event was later unpublished or disabled.
+- `SeatRepository.ReleaseByIDsForOrder` releases *only* the specific seats belonging to Tickets that remained active immediately before refund voiding; redeemed physical seats remain sold/consumed and cannot be resold.
+- Refund UoW takes Ticket row locks, snapshots active counts by OrderLine, voids existing Tickets, decrements tier sold counts for unredeemed Tickets only, and selectively returns assigned seat rows in the same transaction. A competing Scanner conditional active→redeemed update must lose after the refund commits.
+- Isolated PG17 test `TestAssignedSeatRefundNeverReopensRedeemedSeatPG17` PASS, including two connections racing a Scanner redemption against refund, deliberately inactive Event/Tier, exactly one seat reopened and one already-redeemed seat remaining consumed, tier sold=1/held=0 and Event committed=1. No external provider refund was issued in this synthetic inventory race.
+- Open: MoMo manual payout must be represented honestly, and Paystack concurrent provider refund requests require independent financial-custody/duplicate-provider-call acceptance.
+
 ## Open acceptance gates / next engineering
 
 1. Independently replay two-connection Scanner authorization/revocation and device nonce concurrency in PG17 with adverse scheduling. Execute real browser Admin approve→Scanner lease→offline capture→reconcile/revoke.

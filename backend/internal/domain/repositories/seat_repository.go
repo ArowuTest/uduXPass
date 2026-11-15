@@ -22,6 +22,11 @@ type SeatRepository interface {
 	// them to the available pool.
 	ReleaseByOrder(ctx context.Context, orderID uuid.UUID) error
 
+	// ReleaseByIDsForOrder returns only the assigned seats belonging to the
+	// supplied still-active Ticket IDs. Redeemed physical seats are never
+	// returned for resale when a refund voids their Ticket records.
+	ReleaseByIDsForOrder(ctx context.Context, orderID uuid.UUID, seatIDs []uuid.UUID) error
+
 	// CountByTier returns total and available seat counts for a tier.
 	CountByTier(ctx context.Context, tierID uuid.UUID) (total int, available int, err error)
 }

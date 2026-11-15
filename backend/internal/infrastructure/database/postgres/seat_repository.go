@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 )
@@ -117,4 +118,46 @@ func (r *seatRepository) CountByTier(ctx context.Context, tierID uuid.UUID) (int
 		return 0, 0, fmt.Errorf("failed to count seats for tier %s: %w", tierID, err)
 	}
 	return row.Total, row.Available, nil
+}
+
+// ReleaseByIDsForOrder releases only the seats associated with Tickets that
+// were ACTIVE before refund voiding. The caller locks those Ticket rows in its
+// UoW, preventing concurrent Scanner redemption from changing the returned
+// physical-seat inventory. Redeemed tickets are intentionally excluded.
+func (r *seatRepository) ReleaseByIDsForOrder(
+	ctx context.Context, orderID uuid.UUID, seatIDs []uuid.UUID,
+) error {
+	if len(seatIDs) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(seatIDs))
+	seen := make(map[uuid.UUID]struct{}, len(seatIDs))
+	for _, id := range seatIDs {
+		if id == uuid.Nil {
+			return entities.ErrInvalidInput
+		}
+		if _, already := seen[id]; already {
+			return entities.ErrInvalidInput
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id.String())
+	}
+	result, err := r.db.ExecContext(ctx, `
+		UPDATE seats
+		   SET status='available', order_id=NULL, ticket_id=NULL,
+		       updated_at=clock_timestamp()
+		 WHERE id = ANY($2::uuid[])
+		   AND order_id=$1 AND status='sold'
+	`, orderID, pq.Array(ids))
+	if err != nil {
+		return fmt.Errorf("release only unredeemed assigned seats: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read assigned seat release result: %w", err)
+	}
+	if affected != int64(len(ids)) {
+		return fmt.Errorf("assigned seat custody drift: released %d of %d unredeemed seats", affected, len(ids))
+	}
+	return nil
 }
