@@ -16,6 +16,23 @@ type EventRepository interface {
 	// GetByID retrieves an event by ID
 	GetByID(ctx context.Context, id uuid.UUID) (*entities.Event, error)
 
+	// GetByIDForUpdate loads current Event authority under a PostgreSQL
+	// row lock; only used from the canonical Event UnitOfWork.
+	GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*entities.Event, error)
+
+	// LockEligibleTierForPublication locks the current active tier source.
+	// Approval and publication must not use a stale tier eligibility read.
+	LockEligibleTierForPublication(ctx context.Context, eventID uuid.UUID) (bool, error)
+
+	// PublishIfEligible atomically switches a current draft Event to published
+	// with current submission/tier eligibility. No broad entity overwrite.
+	PublishIfEligible(ctx context.Context, eventID uuid.UUID) (bool, error)
+
+	// Only the dedicated event_publish permission may begin or reactivate
+	// public sales. These operations use the same Event UoW and tier locks.
+	LockEligibleTierForSale(ctx context.Context, eventID uuid.UUID) (bool, error)
+	ActivateSaleIfEligible(ctx context.Context, eventID uuid.UUID) (bool, error)
+
 	// GetBySlug retrieves an event by organizer ID and slug
 	GetBySlug(ctx context.Context, organizerID uuid.UUID, slug string) (*entities.Event, error)
 

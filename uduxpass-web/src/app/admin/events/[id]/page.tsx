@@ -214,9 +214,26 @@ export default function AdminEventDetailPage() {
       const res = await adminFetch(`/api/v1/admin/events/${event.id}/publish`, {
         method: "POST",
       });
-      if (res.ok) { setEvent({ ...event, status: "published" }); toast.success("Event published!"); }
-      else toast.error("Failed to publish event");
+      const result = await res.json().catch(() => ({}));
+      if (res.ok && result.success === true) {
+        await loadEvent();
+        toast.success("Event published!");
+      } else toast.error(result.error || result.message || "Event publication was rejected");
     } catch { toast.error("Failed to publish event"); }
+    finally { setPublishing(false); }
+  };
+
+  const handleStartSale = async () => {
+    if (!event) return;
+    setPublishing(true);
+    try {
+      const res = await adminFetch(`/api/v1/admin/events/${event.id}/start-sale`, { method: "POST" });
+      const result = await res.json().catch(() => ({}));
+      if (res.ok && result.success === true) {
+        await loadEvent();
+        toast.success("Event is now marked on-sale.");
+      } else toast.error(result.error || result.message || "Event is not eligible to start sales");
+    } catch { toast.error("Failed to start ticket sales"); }
     finally { setPublishing(false); }
   };
 
@@ -344,10 +361,16 @@ export default function AdminEventDetailPage() {
             style={{ background: event.status === "published" ? "rgba(16,185,129,0.15)" : "rgba(245,158,11,0.15)", color: event.status === "published" ? "#10b981" : "#F59E0B" }}>
             {event.status}
           </span>
-          {event.status !== "published" && (
+          {event.status === "draft" && (
             <button onClick={handlePublish} disabled={publishing} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold"
               style={{ background: "#10b981", color: "#fff" }}>
               <Globe size={14} />{publishing ? "Publishing..." : "Publish Event"}
+            </button>
+          )}
+          {(event.status === "published" || event.status === "sold_out") && (
+            <button onClick={handleStartSale} disabled={publishing} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold"
+              style={{ background: "#10b981", color: "#fff" }}>
+              <Globe size={14} />{publishing ? "Checking capacity..." : event.status === "sold_out" ? "Reopen Ticket Sales" : "Mark On Sale"}
             </button>
           )}
         </div>

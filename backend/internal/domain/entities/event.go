@@ -361,16 +361,9 @@ func (e *Event) SetSalePeriod(saleStart, saleEnd time.Time) error {
 
 // StartSale starts ticket sales for the event
 func (e *Event) StartSale() error {
-	if e.Status == EventStatusOnSale {
-		return NewValidationError("status", "event is already on sale")
-	}
-
-	if e.Status == EventStatusCancelled {
-		return NewValidationError("status", "cannot start sale for cancelled event")
-	}
-
-	if e.Status == EventStatusCompleted {
-		return NewValidationError("status", "cannot start sale for completed event")
+	if e.Status != EventStatusPublished && e.Status != EventStatusSoldOut {
+		return NewBusinessRuleError("event_lifecycle_permission",
+			"only a published or sold-out Event can start or resume sales", nil)
 	}
 
 	e.Status = EventStatusOnSale

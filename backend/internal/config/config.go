@@ -93,7 +93,10 @@ var Registry = []Setting{
 	{Key: "maintenance_mode", Kind: KindBool, Default: "false", Group: "Platform", Label: "Maintenance mode", Help: "When on, the storefront can show a maintenance notice."},
 
 	// ── Organizer self-service portal ──────────────────────────────────
-	{Key: "organizer_auto_publish", Kind: KindBool, Default: "false", Group: "Organizers", Label: "Auto-publish organizer events", Help: "When off (default), events created via the organizer portal stay in draft until an admin reviews and publishes them. When on, they publish immediately."},
+	// Legacy organizer_auto_publish is intentionally retired: an Organizer
+	// principal cannot bypass separate Admin event_publish authorization.
+	// Historical DB settings remain for migration audit, but are not exposed
+	// as an operational toggle that would silently weaken publication review.
 
 	// ── Events ───────────────────────────────────────────────────────
 	{Key: "event_archive_after_days", Kind: KindInt, Default: "30", Group: "Events", Label: "Archive completed events after (days)", Help: "How long a finished event stays visible in the public \"Completed\" tab (view-only, no ticket purchase) before it's hidden from all public pages entirely. Admin/organizer can still see and manage it at any time regardless of this setting.", Min: f(1), Max: f(365)},

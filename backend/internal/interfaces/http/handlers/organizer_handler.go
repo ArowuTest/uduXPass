@@ -28,7 +28,7 @@ type OrganizerHandler struct {
 	ticketTierRepo    repositories.TicketTierRepository
 	orderRepo         repositories.OrderRepository
 	analyticsRepo     repositories.AnalyticsRepository
-	cfg               *appconfig.Service // admin-managed organizer_auto_publish (nil-safe)
+	cfg               *appconfig.Service // other admin-managed organizer settings (nil-safe)
 	refreshSessions   *sessions.Store
 }
 
@@ -406,15 +406,9 @@ func (h *OrganizerHandler) CreateEvent(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create event"})
 		return
 	}
-	// Owner-configurable escape hatch (default off): skip the admin review step and
-	// publish immediately. event.Publish() enforces the same "must be draft" invariant
-	// as the admin publish button — best-effort, the event still exists as a draft if
-	// this fails, so it just falls back to the normal admin-review path.
-	if h.cfg != nil && h.cfg.GetBool(ctx, "organizer_auto_publish") {
-		if err := event.Publish(); err == nil {
-			_ = h.eventRepo.Update(ctx, event)
-		}
-	}
+	// Organizer creation establishes a draft. The old auto-publish path
+	// bypassed independent Admin approval before an eligible tier existed.
+	// Only the dedicated Admin publish permission can make an Event public.
 	c.JSON(http.StatusCreated, gin.H{"success": true, "data": event})
 }
 

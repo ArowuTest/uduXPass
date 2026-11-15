@@ -424,6 +424,16 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
+	// Generic Event-edit authorization never implies event_publish. Deny
+	// every status transition even when the caller submitted a valid enum;
+	// dedicated lifecycle endpoints enforce current source and permission.
+	if err := validateGenericEventStatusMutation(event.Status, req.Status); err != nil {
+		c.JSON(http.StatusConflict, gin.H{
+			"error":   "event_lifecycle_permission",
+			"message": err.Error(),
+		})
+		return
+	}
 	if req.EventDate != nil {
 		event.EventDate = *req.EventDate
 	}
@@ -474,9 +484,8 @@ func (h *AdminHandlerExtended) UpdateEvent(c *gin.Context) {
 			event.CategoryID = &cid
 		}
 	}
-	if req.Status != nil {
-		event.Status = entities.EventStatus(*req.Status)
-	}
+	// Event status is intentionally NOT modified here. The dedicated
+	// atomic publication workflow is the sole public-status authority.
 	if req.EnableMomo != nil {
 		event.EnableMomo = *req.EnableMomo
 	}
@@ -563,6 +572,23 @@ func (h *AdminHandlerExtended) PublishEvent(c *gin.Context) {
 		"success": true,
 		"message": "Event published successfully",
 	})
+}
+
+// StartEventSale requires the dedicated event_publish permission on its
+// route. Re-opening a sold-out Event is not an implicit consequence of
+// generic ticket-tier editing; it must re-check current venue inventory.
+func (h *AdminHandlerExtended) StartEventSale(c *gin.Context) {
+	eventID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid event ID"})
+		return
+	}
+	result, err := h.eventService.StartSale(c.Request.Context(), &events.StartSaleRequest{EventID: eventID})
+	if err != nil {
+		handleError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
 }
 
 func (h *AdminHandlerExtended) GetEventAnalytics(c *gin.Context) {
@@ -2329,17 +2355,9 @@ func (h *AdminHandlerExtended) UpdateTicketTier(c *gin.Context) {
 		return
 	}
 
-	// If admin added capacity (quota change) to an event that was marked SOLD OUT, bring it
-	// back ON SALE automatically so the new inventory is actually purchasable.
-	if req.Quota != nil {
-		if eventID, perr := uuid.Parse(c.Param("id")); perr == nil {
-			if ev, gerr := h.eventRepo.GetByID(ctx, eventID); gerr == nil && ev != nil && ev.Status == entities.EventStatusSoldOut {
-				ev.Status = entities.EventStatusOnSale
-				ev.UpdatedAt = time.Now()
-				_ = h.eventRepo.Update(ctx, ev) // best-effort; the tier update already succeeded
-			}
-		}
-	}
+	// Capacity changes never implicitly reopen a SOLD_OUT Event from the
+	// generic event_edit route. Reopening sales requires event_publish
+	// permission and a current capacity-checked atomic lifecycle transition.
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

@@ -55,6 +55,9 @@ var adminActionPermissions = map[string][]entities.AdminPermission{
 	http.MethodPost + " /v1/admin/events/:id/publish": {
 		entities.PermissionEventPublish,
 	},
+	http.MethodPost + " /v1/admin/events/:id/start-sale": {
+		entities.PermissionEventPublish,
+	},
 
 	// Customers.
 	http.MethodGet + " /v1/admin/users": {

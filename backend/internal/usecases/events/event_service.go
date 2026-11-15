@@ -129,6 +129,16 @@ type CreateEventResponse struct {
 
 // CreateEvent creates a new event
 func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest) (*CreateEventResponse, error) {
+	if req == nil {
+		return nil, entities.NewValidationError("event", "event creation request is required")
+	}
+	// The create/edit permission never authorizes publication, regardless of
+	// which HTTP principal supplied the request. Dedicated Admin Event publish
+	// enforces current eligibility inside a single PostgreSQL UnitOfWork.
+	if req.Status != "" && req.Status != entities.EventStatusDraft {
+		return nil, entities.NewBusinessRuleError("event_publish_required",
+			"new Events must be created in draft; use the authorised publish workflow", nil)
+	}
 	// Auto-generate slug from name if not provided
 	if req.Slug == "" && req.Name != "" {
 		req.Slug = generateSlug(req.Name)
@@ -240,11 +250,6 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	}
 	if req.MoMoDiscountPercent != nil {
 		event.MoMoDiscountPercent = *req.MoMoDiscountPercent
-	}
-
-	// Apply requested status (override default "draft" if caller specifies published/on_sale)
-	if req.Status == entities.EventStatusPublished || req.Status == entities.EventStatusOnSale {
-		event.Status = req.Status
 	}
 
 	// Validate event
@@ -475,37 +480,59 @@ type PublishEventResponse struct {
 
 // PublishEvent publishes an event to make it visible to the public
 func (s *EventService) PublishEvent(ctx context.Context, req *PublishEventRequest) (*PublishEventResponse, error) {
-	// Get event
-	event, err := s.eventRepo.GetByID(ctx, req.EventID)
-	if err != nil {
-		return nil, entities.NewNotFoundError("event", "event not found")
+	if req == nil || req.EventID == uuid.Nil {
+		return nil, entities.NewValidationError("event_id", "valid Event ID required for publication")
 	}
-
-	// Publish event
+	tx, err := s.unitOfWork.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin Event publication transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	event, err := tx.Events().GetByIDForUpdate(tx.Context(), req.EventID)
+	if err != nil {
+		return nil, fmt.Errorf("lock Event publication authority: %w", err)
+	}
+	if event.Status != entities.EventStatusDraft {
+		return nil, entities.NewBusinessRuleError("event_not_draft", "Event must be a draft for publication", nil)
+	}
+	if event.CreatedByRole == "organizer" && event.SubmittedForReviewAt == nil {
+		return nil, entities.NewBusinessRuleError("event_not_submitted",
+			"Organizer Event must be submitted for review before Admin publication", nil)
+	}
+	// Lock the source tier in the same UoW. Concurrent tier edits must not
+	// invalidate the eligibility snapshot before the conditional publication.
+	eligible, err := tx.Events().LockEligibleTierForPublication(tx.Context(), event.ID)
+	if err != nil {
+		return nil, fmt.Errorf("lock current Event tier: %w", err)
+	}
+	if !eligible {
+		return nil, entities.NewBusinessRuleError("no_publishable_tier",
+			"at least one active tier with capacity is required to publish", nil)
+	}
 	if err := event.Publish(); err != nil {
 		return nil, err
 	}
-
-	// Update event
-	if err := s.eventRepo.Update(ctx, event); err != nil {
-		return nil, fmt.Errorf("failed to update event: %w", err)
+	updated, err := tx.Events().PublishIfEligible(tx.Context(), event.ID)
+	if err != nil {
+		return nil, fmt.Errorf("conditionally publish current Event: %w", err)
+	}
+	if !updated {
+		return nil, entities.NewBusinessRuleError("event_publication_conflict", "Event or tiers became ineligible for publication", nil)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit Event publication: %w", err)
 	}
 
-	// Best-effort notification — an organizer-submitted event going live is the
-	// moment they've been waiting for since submit. Never fails the publish call.
+	// External notification only after commit; never hold DB locks during email.
 	if s.emailService != nil && event.CreatedByRole == "organizer" && event.OrganizerID != nil {
 		if org, orgErr := s.organizerRepo.GetByID(ctx, *event.OrganizerID); orgErr == nil && org.Email != "" {
 			eventURL := fmt.Sprintf("%s/events/%s", strings.TrimRight(os.Getenv("FRONTEND_URL"), "/"), event.Slug)
-			if err := s.emailService.SendEventPublishedEmail(ctx, org.Email, org.Name, event.Name, eventURL); err != nil {
-				log.Printf("failed to send event-published email for event %s: %v", event.ID, err)
+			if mailErr := s.emailService.SendEventPublishedEmail(ctx, org.Email, org.Name, event.Name, eventURL); mailErr != nil {
+				log.Printf("failed to send event-published email for Event %s: %v", event.ID, mailErr)
 			}
 		}
 	}
-
-	return &PublishEventResponse{
-		Event:   mapEventToEventInfo(event),
-		Message: "Event published successfully",
-	}, nil
+	return &PublishEventResponse{Event: mapEventToEventInfo(event), Message: "Event published successfully"}, nil
 }
 
 // StartSaleRequest represents the request to start ticket sales
@@ -519,24 +546,44 @@ type StartSaleResponse struct {
 	Message string     `json:"message"`
 }
 
-// StartSale starts ticket sales for an event
+// StartSale is an independently permission-gated lifecycle action. It is
+// intentionally separate from generic event-edit and locks the current Event,
+// eligible tier and conditional status transition in one existing UnitOfWork.
 func (s *EventService) StartSale(ctx context.Context, req *StartSaleRequest) (*StartSaleResponse, error) {
-	// Get event
-	event, err := s.eventRepo.GetByID(ctx, req.EventID)
-	if err != nil {
-		return nil, entities.NewNotFoundError("event", "event not found")
+	if req == nil || req.EventID == uuid.Nil {
+		return nil, entities.NewValidationError("event_id", "valid Event ID required")
 	}
-
-	// Start sale
+	tx, err := s.unitOfWork.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("start sale transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	event, err := tx.Events().GetByIDForUpdate(tx.Context(), req.EventID)
+	if err != nil {
+		return nil, fmt.Errorf("lock current Event for sale activation: %w", err)
+	}
 	if err := event.StartSale(); err != nil {
 		return nil, err
 	}
-
-	// Update event
-	if err := s.eventRepo.Update(ctx, event); err != nil {
-		return nil, fmt.Errorf("failed to update event: %w", err)
+	eligible, err := tx.Events().LockEligibleTierForSale(tx.Context(), event.ID)
+	if err != nil {
+		return nil, fmt.Errorf("lock current ticket inventory for sale: %w", err)
 	}
-
+	if !eligible {
+		return nil, entities.NewBusinessRuleError("no_sale_inventory",
+			"Event must have available ticket capacity before sales can start", nil)
+	}
+	activated, err := tx.Events().ActivateSaleIfEligible(tx.Context(), event.ID)
+	if err != nil {
+		return nil, fmt.Errorf("conditional Event sale activation: %w", err)
+	}
+	if !activated {
+		return nil, entities.NewBusinessRuleError("event_sale_conflict",
+			"Event or capacity became ineligible for sales", nil)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit Event sale activation: %w", err)
+	}
 	return &StartSaleResponse{
 		Event:   mapEventToEventInfo(event),
 		Message: "Ticket sales started successfully",

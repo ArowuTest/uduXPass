@@ -795,6 +795,7 @@ func (s *Server) setupRoutes() {
 				eventsPublish.Use(s.rbacMiddleware.RequirePermission(entities.PermissionEventPublish))
 				{
 					eventsPublish.POST("/events/:id/publish", s.adminHandler.PublishEvent)
+					eventsPublish.POST("/events/:id/start-sale", s.adminHandler.StartEventSale)
 				}
 
 				// ── User management ───────────────────────────────────────────────

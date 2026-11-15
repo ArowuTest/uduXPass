@@ -77,25 +77,90 @@ func (r *eventRepository) Create(ctx context.Context, event *entities.Event) err
 }
 
 func (r *eventRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.Event, error) {
+	return r.getByID(ctx, id, false)
+}
+
+// GetByIDForUpdate provides a current PostgreSQL row lock for the duration
+// of the canonical Event publishing UnitOfWork.
+func (r *eventRepository) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*entities.Event, error) {
+	return r.getByID(ctx, id, true)
+}
+
+func (r *eventRepository) getByID(ctx context.Context, id uuid.UUID, lock bool) (*entities.Event, error) {
 	var event entities.Event
 	query := `
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
 			   e.event_date, e.doors_open, e.venue_name, e.venue_address,
 			   e.venue_city, e.venue_state, e.venue_country, e.venue_capacity,
-			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images, e.status, e.created_by_role, e.submitted_for_review_at, e.event_end_date, e.sale_start, e.sale_end,
-			   e.enable_momo, e.enable_paystack, e.has_livestream, e.livestream_url, e.seating_chart_url, e.momo_discount_enabled, e.momo_discount_percent, e.settings, e.created_at, e.updated_at, e.is_active
-		FROM events e
-		WHERE e.id = $1 AND e.is_active = true`
-
-	err := r.db.GetContext(ctx, &event, query, id)
-	if err != nil {
+			   e.event_image_url, e.thumbnail_url, e.promo_video_url, e.gallery_images,
+			   e.status, e.created_by_role, e.submitted_for_review_at,
+			   e.event_end_date, e.sale_start, e.sale_end,
+			   e.enable_momo, e.enable_paystack, e.has_livestream,
+			   e.livestream_url, e.seating_chart_url, e.momo_discount_enabled,
+			   e.momo_discount_percent, e.settings, e.created_at, e.updated_at, e.is_active
+		  FROM events e
+		 WHERE e.id = $1 AND e.is_active = true`
+	if lock {
+		query += " FOR UPDATE OF e"
+	}
+	if err := r.db.GetContext(ctx, &event, query, id); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, entities.ErrEventNotFound
 		}
-		return nil, fmt.Errorf("failed to get event by ID: %w", err)
+		return nil, fmt.Errorf("load current Event publication authority: %w", err)
 	}
-
 	return &event, nil
+}
+
+// LockEligibleTierForPublication prevents a stale tier eligibility snapshot
+// from authorizing publication after a concurrent tier change. Lock the
+// canonical active tier row in this Event UoW before conditional publish.
+func (r *eventRepository) LockEligibleTierForPublication(ctx context.Context, eventID uuid.UUID) (bool, error) {
+	var tierID uuid.UUID
+	err := r.db.GetContext(ctx, &tierID, `
+		SELECT id
+		  FROM ticket_tiers
+		 WHERE event_id=$1 AND is_active=true AND quota>0
+		   AND (sale_end IS NULL OR sale_end >= clock_timestamp())
+		 ORDER BY id
+		 LIMIT 1
+		 FOR UPDATE
+	`, eventID)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock current publishable tier: %w", err)
+	}
+	return tierID != uuid.Nil, nil
+}
+
+// PublishIfEligible is a compare-and-set against the *current* Event and
+// source tiers. A duplicate checker or a tier deleted during review cannot
+// succeed through a stale Event struct or full-column repository update.
+func (r *eventRepository) PublishIfEligible(ctx context.Context, eventID uuid.UUID) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `
+		UPDATE events e
+		   SET status='published', updated_at=clock_timestamp()
+		 WHERE e.id=$1 AND e.is_active=true AND e.status='draft'
+		   AND (e.created_by_role <> 'organizer' OR e.submitted_for_review_at IS NOT NULL)
+		   AND EXISTS (
+		    SELECT 1 FROM ticket_tiers tt
+		     WHERE tt.event_id=e.id AND tt.is_active=true AND tt.quota>0
+		       AND (tt.sale_end IS NULL OR tt.sale_end>=clock_timestamp())
+		   )
+	`, eventID)
+	if err != nil {
+		return false, fmt.Errorf("conditionally publish eligible Event: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("read conditional publication result: %w", err)
+	}
+	if count > 1 {
+		return false, fmt.Errorf("publication unexpectedly updated %d Events", count)
+	}
+	return count == 1, nil
 }
 
 func (r *eventRepository) GetBySlug(ctx context.Context, organizerID uuid.UUID, slug string) (*entities.Event, error) {
@@ -506,8 +571,9 @@ func (r *eventRepository) Update(ctx context.Context, event *entities.Event) err
 			thumbnail_url = :thumbnail_url,
 			promo_video_url = :promo_video_url,
 			gallery_images = :gallery_images,
-			status = :status,
-			submitted_for_review_at = :submitted_for_review_at,
+			-- Lifecycle status is owned by PublishIfEligible and dedicated
+			-- transition methods, never by a generic Event field update.
+			submitted_for_review_at = COALESCE(submitted_for_review_at, :submitted_for_review_at),
 			event_end_date = :event_end_date,
 			sale_start = :sale_start,
 			sale_end = :sale_end,
@@ -518,7 +584,7 @@ func (r *eventRepository) Update(ctx context.Context, event *entities.Event) err
 			momo_discount_percent = :momo_discount_percent,
 			settings = :settings,
 			updated_at = :updated_at
-		WHERE id = :id AND is_active = true`
+		WHERE id = :id AND is_active = true AND status = :status`
 
 	result, err := r.db.NamedExecContext(ctx, query, event)
 	if err != nil {
@@ -698,21 +764,59 @@ func (r *eventRepository) GetEventStats(ctx context.Context, eventID uuid.UUID) 
 }
 
 func (r *eventRepository) UpdateStatus(ctx context.Context, eventID uuid.UUID, status entities.EventStatus) error {
-	query := `UPDATE events SET status = $1, updated_at = NOW() WHERE id = $2 AND is_active = true`
+	// A caller without lifecycle permission could otherwise bypass all
+	// approval, source eligibility and maker/checker controls by invoking a
+	// direct repository status write. Keep the legacy interface fail-closed.
+	return entities.NewBusinessRuleError("event_lifecycle_permission",
+		"use the authorised Event publication/sales lifecycle transition", nil)
+}
 
-	result, err := r.db.ExecContext(ctx, query, status, eventID)
+// LockEligibleTierForSale locks a currently sellable tier before changing an
+// Event from published/sold_out to on_sale. Counts include pending holds.
+func (r *eventRepository) LockEligibleTierForSale(ctx context.Context, eventID uuid.UUID) (bool, error) {
+	var tierID uuid.UUID
+	err := r.db.GetContext(ctx, &tierID, `
+		SELECT id FROM ticket_tiers
+		 WHERE event_id=$1 AND is_active=true AND quota > sold+held_count
+		   AND (sale_end IS NULL OR sale_end>=clock_timestamp())
+		 ORDER BY id LIMIT 1 FOR UPDATE
+	`, eventID)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
 	if err != nil {
-		return fmt.Errorf("failed to update event status: %w", err)
+		return false, fmt.Errorf("lock live tier inventory for sale activation: %w", err)
 	}
+	return tierID != uuid.Nil, nil
+}
 
-	rowsAffected, err := result.RowsAffected()
+// ActivateSaleIfEligible only transitions previously Admin-published or
+// sold_out Events when a currently active tier still has uncommitted capacity.
+// Neither draft nor cancelled Events can be activated through this path.
+func (r *eventRepository) ActivateSaleIfEligible(ctx context.Context, eventID uuid.UUID) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `
+		UPDATE events e
+		   SET status='on_sale', updated_at=clock_timestamp()
+		 WHERE e.id=$1 AND e.is_active=true
+		   AND e.status IN ('published','sold_out')
+		   AND e.event_date >= clock_timestamp()
+		   AND (e.sale_end IS NULL OR e.sale_end>=clock_timestamp())
+		   AND EXISTS (
+		    SELECT 1 FROM ticket_tiers tt
+		     WHERE tt.event_id=e.id AND tt.is_active=true
+		       AND tt.quota > tt.sold+tt.held_count
+		       AND (tt.sale_end IS NULL OR tt.sale_end>=clock_timestamp())
+		   )
+	`, eventID)
 	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
+		return false, fmt.Errorf("conditionally activate current Event sale: %w", err)
 	}
-
-	if rowsAffected == 0 {
-		return entities.ErrEventNotFound
+	count, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("read sale activation result: %w", err)
 	}
-
-	return nil
+	if count > 1 {
+		return false, fmt.Errorf("unexpected Event sale activation count %d", count)
+	}
+	return count == 1, nil
 }
