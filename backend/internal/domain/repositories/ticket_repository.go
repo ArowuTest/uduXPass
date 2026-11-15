@@ -150,6 +150,12 @@ type PaymentRepository interface {
 	// Update updates an existing payment
 	Update(ctx context.Context, payment *entities.Payment) error
 
+	// UpdateProviderEvidenceIfPending stores non-settlement verification evidence
+	// ONLY while payment status remains pending. It must never use the stale
+	// whole-row Payment snapshot to overwrite a concurrent completed/refunded
+	// state. Returns false if a competing terminal transition already won.
+	UpdateProviderEvidenceIfPending(ctx context.Context, paymentID uuid.UUID, evidence map[string]interface{}) (bool, error)
+
 	// Delete deletes a payment
 	Delete(ctx context.Context, id uuid.UUID) error
 

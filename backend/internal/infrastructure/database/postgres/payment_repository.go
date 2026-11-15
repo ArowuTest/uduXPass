@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -470,11 +471,20 @@ func (r *paymentRepository) UpdateStatus(ctx context.Context, paymentID uuid.UUI
 // intact (returns false, no error) instead of being blind-overwritten to
 // failed/cancelled.
 func (r *paymentRepository) MarkTerminalStatusIfPending(ctx context.Context, paymentID uuid.UUID, status entities.PaymentStatus, providerResponse map[string]interface{}) (bool, error) {
+	if paymentID == uuid.Nil || (status != entities.PaymentStatusFailed && status != entities.PaymentStatusCancelled) {
+		return false, entities.ErrInvalidInput
+	}
+	encoded, err := json.Marshal(providerResponse)
+	if err != nil {
+		return false, fmt.Errorf("encode provider terminal webhook evidence: %w", err)
+	}
 	query := `
 		UPDATE payments
-		SET status = $2, provider_response = $3, webhook_received_at = NOW(), updated_at = NOW()
+		SET status = $2,
+		    provider_response = COALESCE(provider_response, CAST('{}' AS jsonb)) || CAST($3 AS jsonb),
+		    webhook_received_at = clock_timestamp(), updated_at = clock_timestamp()
 		WHERE id = $1 AND status = 'pending'`
-	result, err := r.db.ExecContext(ctx, query, paymentID, status, providerResponse)
+	result, err := r.db.ExecContext(ctx, query, paymentID, status, string(encoded))
 	if err != nil {
 		return false, fmt.Errorf("failed to mark terminal payment status: %w", err)
 	}
@@ -725,4 +735,40 @@ func (r *paymentRepository) GetStats(ctx context.Context, filter repositories.Pa
 	}
 
 	return &stats, nil
+}
+
+// UpdateProviderEvidenceIfPending is the only permitted write for a negative
+// or incomplete *verification* result. An optimistic Payment snapshot can be
+// minutes old after slow network I/O. A single conditional PostgreSQL UPDATE
+// prevents that snapshot from reverting completed/refunded financial finality.
+//
+// The provider's new facts are merged into the existing JSONB evidence; no
+// status, money, inventory, or provider-identity column is changed.
+func (r *paymentRepository) UpdateProviderEvidenceIfPending(
+	ctx context.Context, paymentID uuid.UUID, evidence map[string]interface{},
+) (bool, error) {
+	if paymentID == uuid.Nil || evidence == nil {
+		return false, entities.ErrInvalidInput
+	}
+	encoded, err := json.Marshal(evidence)
+	if err != nil {
+		return false, fmt.Errorf("encode payment verification evidence: %w", err)
+	}
+	result, err := r.db.ExecContext(ctx, `
+		UPDATE payments
+		   SET provider_response=COALESCE(provider_response, CAST('{}' AS jsonb)) || CAST($2 AS jsonb),
+		       reconciled_at=clock_timestamp(), updated_at=clock_timestamp()
+		 WHERE id=$1 AND status='pending'
+	`, paymentID, string(encoded))
+	if err != nil {
+		return false, fmt.Errorf("persist pending payment verification evidence: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("read payment verification evidence update result: %w", err)
+	}
+	if affected > 1 {
+		return false, fmt.Errorf("unexpected payment verification update count %d", affected)
+	}
+	return affected == 1, nil
 }

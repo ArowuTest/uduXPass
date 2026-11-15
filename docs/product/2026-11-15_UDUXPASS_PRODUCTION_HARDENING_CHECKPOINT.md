@@ -58,6 +58,15 @@ The `UserRepository.GetOrCreatePhoneIdentity` port resolves concurrent recipient
 - No payment provider sandbox, full signed-in browser multi-app E2E, production infrastructure, physical offline two-device conflict or 200k-seat HTTP lost-ACK recovery has been accepted for this source.
 - Do not infer new tests have passed unless they were run and their exact exit codes recorded.
 
+## Tranche 4 — order references and financial verification (candidate)
+
+- New Order references retain the `UDX-` prefix within the existing `VARCHAR(16)` schema, but use 60 random bits encoded as 12 unambiguous Base32 characters. Initial insertion retries conflicting references at the PostgreSQL unique index without replacing the Order UUID/secret or poisoning the UnitOfWork transaction. Historical `UDX-` eight-hex references remain valid.
+- `TestOrderReferenceUniqueCollisionRecoveryPG17` PASS twice in the disposable PG17 lab, including an explicitly forced collision with an old reference. 25,000-reference unit test PASS. Committed as `7884ac0`.
+- Settlement verification is being hardened to reject missing/zero/nonfinite settled amounts, currency mismatch or missing currency; MoMo status provider now parses the entire decimal and validates its external reference; Paystack verification requires HTTP 200 and exact local provider reference. Provider tests use real httptest HTTP adapters, not trusted webhook payloads.
+- `PaymentRepository.UpdateProviderEvidenceIfPending` is a conditional PostgreSQL UPDATE that only merges negative verification evidence while `status='pending'`. It replaces the stale whole-row Payment update following network verification. `MarkTerminalStatusIfPending` now serializes provider webhook evidence as JSONB in the PostgreSQL adapter rather than sending a raw Go map to the driver.
+- `TestPendingProviderEvidenceCannotClobberCompletedPaymentPG17` PASS: two independent DB connections show negative evidence cannot downgrade committed successful settlement; duplicates cannot overwrite terminal status. No tickets were minted by any negative evidence path.
+- Contradictory provider success AFTER a terminal failure and the Admin regrant conversion path are still under hardening. Do not promote those to release acceptance until checked against live PG and simulated provider events.
+
 ## Open acceptance gates / next engineering
 
 1. Independently replay two-connection Scanner authorization/revocation and device nonce concurrency in PG17 with adverse scheduling. Execute real browser Admin approve→Scanner lease→offline capture→reconcile/revoke.

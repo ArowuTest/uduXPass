@@ -459,9 +459,20 @@ func (s *PaymentService) VerifyPayment(ctx context.Context, req *VerifyPaymentRe
 			return nil, err
 		}
 	} else {
-		payment.UpdateProviderResponse(providerResponse)
-		if err := s.paymentRepo.Update(ctx, payment); err != nil {
-			return nil, fmt.Errorf("failed to update payment verification response: %w", err)
+		// Verification performed network I/O outside locks. A concurrent
+		// verified-success request may already have committed paid Order +
+		// Tickets while this request still holds an old pending snapshot.
+		// Preserve audit facts with a status-guarded repository UPDATE only.
+		if _, err := s.paymentRepo.UpdateProviderEvidenceIfPending(ctx, payment.ID, providerResponse); err != nil {
+			return nil, fmt.Errorf("failed to persist pending payment verification evidence: %w", err)
+		}
+		payment, err = s.paymentRepo.GetByID(ctx, payment.ID)
+		if err != nil {
+			return nil, fmt.Errorf("reload payment after verification race: %w", err)
+		}
+		order, err = s.orderRepo.GetByID(ctx, payment.OrderID)
+		if err != nil {
+			return nil, fmt.Errorf("reload order after verification race: %w", err)
 		}
 	}
 
@@ -608,7 +619,7 @@ func (s *PaymentService) verifyMoMoPayment(ctx context.Context, payment *entitie
 
 	// A zero amount means the status response didn't report one (e.g. still
 	// pending) — nothing to validate against yet.
-	if verified && status.Amount > 0 && !amountMatches(payment.Amount, payment.Currency, status.Amount, status.Currency) {
+	if verified && !amountMatches(payment.Amount, payment.Currency, status.Amount, status.Currency) {
 		verified = false
 		response["amount_mismatch"] = true
 		response["expected_amount"] = payment.Amount
@@ -631,6 +642,11 @@ func (s *PaymentService) verifyPaystackPayment(ctx context.Context, payment *ent
 	if err != nil {
 		return false, nil, err
 	}
+	// Provider success for a different reference is not proof that this
+	// Order's own payment was settled. Exact reference lineage is mandatory.
+	if status == nil || status.Reference != *payment.ProviderTransactionID {
+		return false, nil, fmt.Errorf("paystack verification reference does not match local payment")
+	}
 
 	verified := status.Status == payments.PaymentStatusSuccess
 	response := map[string]interface{}{
@@ -643,8 +659,8 @@ func (s *PaymentService) verifyPaystackPayment(ctx context.Context, payment *ent
 	// A "success" status alone is not enough to mint tickets: the amount Paystack
 	// actually settled must equal what this payment record says the order costs.
 	// Without this, a partial capture (or any tampering with the initialize step)
-	// would still complete the order in full. MoMo is exempt: its status endpoint
-	// is a sandbox stub with no amount field.
+	// would still complete the order in full. All providers must supply verified
+	// amount and currency before payment completion.
 	if verified && !amountMatches(payment.Amount, payment.Currency, status.Amount, status.Currency) {
 		verified = false
 		response["amount_mismatch"] = true
@@ -661,16 +677,18 @@ func (s *PaymentService) verifyPaystackPayment(ctx context.Context, payment *ent
 // amountMatches reports whether a provider-settled amount/currency equals what
 // the order expects. Amounts are compared in integer kobo (both sides are
 // float64 naira; rounding to kobo makes the comparison exact and avoids float
-// drift). A blank settled currency is treated as "not reported" and skips the
-// currency check; a non-blank one must match case-insensitively.
+// drift). Both currencies must be present and match, and neither value may
+// be non-finite, non-positive, or outside the representable minor-unit range.
 func amountMatches(expectedAmount float64, expectedCurrency string, settledAmount float64, settledCurrency string) bool {
-	if int64(math.Round(expectedAmount*100)) != int64(math.Round(settledAmount*100)) {
+	if math.IsNaN(expectedAmount) || math.IsNaN(settledAmount) ||
+		math.IsInf(expectedAmount, 0) || math.IsInf(settledAmount, 0) ||
+		expectedAmount <= 0 || settledAmount <= 0 ||
+		expectedAmount > math.MaxInt64/100 || settledAmount > math.MaxInt64/100 ||
+		strings.TrimSpace(expectedCurrency) == "" || strings.TrimSpace(settledCurrency) == "" ||
+		!strings.EqualFold(strings.TrimSpace(settledCurrency), strings.TrimSpace(expectedCurrency)) {
 		return false
 	}
-	if settledCurrency != "" && !strings.EqualFold(settledCurrency, expectedCurrency) {
-		return false
-	}
-	return true
+	return int64(math.Round(expectedAmount*100)) == int64(math.Round(settledAmount*100))
 }
 
 // ticketJWTClaims — kept for reference; actual signing now uses pkg/ticketjwt (RS256).

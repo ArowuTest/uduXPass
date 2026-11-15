@@ -46,9 +46,12 @@ func (p *PaystackProvider) VerifyPayment(reference string) (*PaymentResponse, er
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("paystack verification returned HTTP %d", resp.StatusCode)
 	}
 
 	var verifyResp PaystackVerifyResponse

@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -337,9 +339,21 @@ func (m *MoMoProvider) GetTransactionStatus(ctx context.Context, referenceID str
 		status = PaymentStatusPending
 	}
 
+	// Successful provider status without a trustworthy settled amount/currency
+	// is not financial finality. Parse the entire decimal rather than accepting
+	// a partially scanned prefix or swallowing conversion failures.
 	var amount float64
-	if statusResp.Amount != "" {
-		_, _ = fmt.Sscanf(statusResp.Amount, "%f", &amount)
+	if rawAmount := strings.TrimSpace(statusResp.Amount); rawAmount != "" {
+		amount, err = strconv.ParseFloat(rawAmount, 64)
+		if err != nil || math.IsNaN(amount) || math.IsInf(amount, 0) || amount < 0 {
+			return nil, fmt.Errorf("momo transaction status returned invalid amount")
+		}
+	}
+	if status == PaymentStatusSuccess && (amount <= 0 || strings.TrimSpace(statusResp.Currency) == "") {
+		return nil, fmt.Errorf("momo successful transaction is missing settled amount or currency")
+	}
+	if statusResp.ExternalID != "" && statusResp.ExternalID != referenceID {
+		return nil, fmt.Errorf("momo status response external ID does not match requested payment reference")
 	}
 
 	now := time.Now()

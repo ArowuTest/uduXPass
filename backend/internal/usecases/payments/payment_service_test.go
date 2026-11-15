@@ -3,6 +3,7 @@ package payments
 import (
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/google/uuid"
@@ -50,7 +51,15 @@ func TestAmountMatches(t *testing.T) {
 		{"partial capture rejected", 5000.00, "NGN", 2500.00, "NGN", false},
 		{"overpay rejected", 5000.00, "NGN", 5000.01, "NGN", false},
 		{"currency mismatch rejected", 5000.00, "NGN", 5000.00, "USD", false},
-		{"blank settled currency tolerated", 5000.00, "NGN", 5000.00, "", true},
+		{"blank settled currency denied", 5000.00, "NGN", 5000.00, "", false},
+		{"blank expected currency denied", 5000.00, "", 5000.00, "NGN", false},
+		{"zero settled amount denied", 5000.00, "NGN", 0, "NGN", false},
+		{"zero expected amount denied", 0, "NGN", 0, "NGN", false},
+		{"negative settled amount denied", 5000.00, "NGN", -5000.00, "NGN", false},
+		{"NaN settled amount denied", 5000.00, "NGN", math.NaN(), "NGN", false},
+		{"NaN expected amount denied", math.NaN(), "NGN", 5000.00, "NGN", false},
+		{"infinite settled amount denied", 5000.00, "NGN", math.Inf(1), "NGN", false},
+		{"overlong amount denied", math.MaxFloat64, "NGN", math.MaxFloat64, "NGN", false},
 		{"case-insensitive currency", 5000.00, "ngn", 5000.00, "NGN", true},
 		{"float drift within a kobo tolerated", 1999.99, "NGN", 1999.99, "NGN", true},
 	}
