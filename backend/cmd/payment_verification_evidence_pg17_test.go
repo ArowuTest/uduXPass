@@ -172,4 +172,51 @@ func TestPendingProviderEvidenceCannotClobberCompletedPaymentPG17(t *testing.T) 
 	if status != "pending" || attempts != 1 {
 		t.Fatalf("pending verification changed money state or lost evidence: status=%s attempt=%d", status, attempts)
 	}
+
+	// Failed provider statuses must remain in a bounded recheck index: a
+	// delayed success may later prove captured funds requiring Admin custody.
+	candidates, err := manager.Payments().ListTerminalForReverification(
+		ctx, time.Now().Add(-10*time.Minute), time.Now().Add(time.Minute), 100,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, candidate := range candidates {
+		if candidate.ID == negative.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("failed payment was lost from bounded provider re-verification")
+	}
+	rechecked, err := manager.Payments().RecordTerminalRecheck(ctx,
+		negative.ID, map[string]interface{}{"provider_status": "failed", "recheck_source": "pg17_test"})
+	if err != nil || !rechecked {
+		t.Fatalf("could not record terminal reconciliation evidence: applied=%t err=%v", rechecked, err)
+	}
+	var terminalAttempts int
+	var recheckSource string
+	if err := raw.QueryRowContext(ctx,
+		"SELECT status::text,reconcile_attempts,provider_response->>'recheck_source' FROM payments WHERE id=$1",
+		negative.ID,
+	).Scan(&status, &terminalAttempts, &recheckSource); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" || terminalAttempts != 1 || recheckSource != "pg17_test" {
+		t.Fatalf("terminal recheck changed provider finality: status=%s attempts=%d source=%s",
+			status, terminalAttempts, recheckSource)
+	}
+	recent, err := manager.Payments().ListTerminalForReverification(
+		ctx, time.Now().Add(-10*time.Minute), time.Now().Add(-time.Minute), 100,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range recent {
+		if item.ID == negative.ID {
+			t.Fatal("terminal provider verification was selected again inside the retry backoff")
+		}
+	}
 }

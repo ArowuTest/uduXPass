@@ -94,7 +94,8 @@ func (r *Reconciler) runOnce(ctx context.Context) {
 			maxAgeSecs = v
 		}
 	}
-	olderThan := time.Now().UTC().Add(-time.Duration(staleSecs) * time.Second)
+	now := time.Now().UTC()
+	olderThan := now.Add(-time.Duration(staleSecs) * time.Second)
 	maxAge := time.Duration(maxAgeSecs) * time.Second
 
 	pending, err := r.svc.paymentRepo.ListStalePending(ctx, olderThan, reconcileBatchSize)
@@ -110,64 +111,101 @@ func (r *Reconciler) runOnce(ctx context.Context) {
 		}
 		r.svc.reconcilePayment(ctx, p, maxAge)
 	}
+	// Recheck negative statuses for a bounded operational window. Terminal
+	// provider events can arrive out of order (failure then later success).
+	// Any captured funds confirmed here enter supervised financial custody,
+	// never an automatic status flip or ticket mint.
+	windowSecs := reconcileDefaultTerminalRecheckWindowSeconds
+	if r.cfg != nil {
+		if n := r.cfg.GetInt(ctx, "payment_terminal_recheck_window_seconds"); n > 0 {
+			windowSecs = n
+		}
+	}
+	terminal, err := r.svc.paymentRepo.ListTerminalForReverification(
+		ctx, now.Add(-time.Duration(windowSecs)*time.Second), olderThan, reconcileBatchSize,
+	)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("[reconcile] list terminal payments failed: %v", err)
+		}
+		return
+	}
+	for _, p := range terminal {
+		if ctx.Err() != nil {
+			return
+		}
+		r.svc.reconcilePayment(ctx, p, maxAge)
+	}
 }
 
 const (
-	reconcileDefaultStaleSeconds  = 180
-	reconcileDefaultMaxAgeSeconds = 3600
+	reconcileDefaultStaleSeconds                 = 180
+	reconcileDefaultMaxAgeSeconds                = 3600
+	reconcileDefaultTerminalRecheckWindowSeconds = 72 * 3600
 )
 
 // reconcilePayment re-verifies one stale pending payment and applies the outcome.
 func (s *PaymentService) reconcilePayment(ctx context.Context, payment *entities.Payment, maxAge time.Duration) {
+	if payment == nil || ctx.Err() != nil {
+		return
+	}
 	verified, resp, err := s.verifyPaymentStatus(ctx, payment)
+	negative := payment.Status == entities.PaymentStatusFailed ||
+		payment.Status == entities.PaymentStatusCancelled
+
 	if err != nil {
-		// Transient provider/network error — back off, leave pending for a later pass.
-		s.bumpReconcileAttempt(ctx, payment.ID)
+		// A provider outage is neither evidence of failure nor proof of funds.
+		// Record a bounded negative-state retry without reopening the payment.
+		if negative {
+			if _, rerr := s.paymentRepo.RecordTerminalRecheck(ctx, payment.ID, map[string]interface{}{
+				"recheck_transport_error": true,
+			}); rerr != nil {
+				log.Printf("[reconcile] record terminal provider error payment=%s: %v", payment.ID, rerr)
+			}
+		} else {
+			s.bumpReconcileAttempt(ctx, payment.ID)
+		}
 		return
 	}
 
 	if verified {
-		order, oerr := s.orderRepo.GetByID(ctx, payment.OrderID)
-		if oerr != nil {
-			log.Printf("[reconcile] load order failed payment=%s: %v", payment.ID, oerr)
+		// One row-locked transaction decides whether to mint or park captured
+		// funds. It checks current Payment + Order status rather than a stale
+		// pre-provider snapshot. FAILED/CANCELLED never auto-generate Tickets.
+		resolved, order, generated, cerr := s.completeVerifiedPayment(ctx, payment.ID, resp)
+		if cerr != nil {
+			log.Printf("[reconcile] verified payment custody/fulfilment error payment=%s: %v", payment.ID, cerr)
 			return
 		}
-		if order.CanBePaid() {
-			if _, _, _, cerr := s.completeVerifiedPayment(ctx, payment.ID, resp); cerr != nil {
-				// The order may have expired between the check above and the FOR UPDATE
-				// lock inside completeVerifiedPayment. If it is no longer payable, park
-				// for admin resolution instead of dropping the confirmed payment.
-				if o2, e2 := s.orderRepo.GetByID(ctx, payment.OrderID); e2 == nil && o2 != nil && !o2.CanBePaid() {
-					s.parkForResolution(ctx, payment.ID, resp)
-					return
-				}
-				log.Printf("[reconcile] complete failed payment=%s: %v", payment.ID, cerr)
-				return
-			}
-			log.Printf("[reconcile] recovered lost-webhook payment=%s order=%s", payment.ID, payment.OrderID)
-			return
+		if resolved.ResolutionRequired {
+			log.Printf("CRITICAL: captured funds require Admin decision payment=%s order=%s original_status=%s",
+				payment.ID, payment.OrderID, payment.Status)
+		} else if generated {
+			log.Printf("[reconcile] recovered verified ticket issuance payment=%s order=%s", payment.ID, order.ID)
 		}
-		// Provider confirmed AFTER the order expired: funds captured, no ticket can
-		// be minted automatically (would risk overselling). Park for an admin to
-		// re-grant or refund.
-		log.Printf("CRITICAL: payment %s confirmed after order %s expired — parked for admin resolution", payment.ID, payment.OrderID)
-		s.parkForResolution(ctx, payment.ID, resp)
 		return
 	}
 
-	// Not verified: the provider reports either a terminal failure or still-pending.
+	if negative {
+		// Provider still reports a terminal/pending outcome. Never reset the
+		// old failed/cancelled state or silently lose the recheck evidence.
+		if _, rerr := s.paymentRepo.RecordTerminalRecheck(ctx, payment.ID, resp); rerr != nil {
+			log.Printf("[reconcile] terminal recheck evidence payment=%s: %v", payment.ID, rerr)
+		}
+		return
+	}
+
 	switch providerReportedStatus(resp) {
 	case payments.PaymentStatusFailed, payments.PaymentStatusCancelled, payments.PaymentStatusExpired:
 		if _, ferr := s.paymentRepo.MarkTerminalStatusIfPending(ctx, payment.ID, entities.PaymentStatusFailed, resp); ferr != nil {
-			log.Printf("[reconcile] mark failed error payment=%s: %v", payment.ID, ferr)
+			log.Printf("[reconcile] mark terminal provider status payment=%s: %v", payment.ID, ferr)
 		}
 	default:
-		// Still pending at the provider. Abandon it once it exceeds max age;
-		// otherwise record the attempt and try again next pass.
 		if time.Since(payment.CreatedAt) > maxAge {
-			log.Printf("[reconcile] abandoning payment %s (pending > max age)", payment.ID)
+			// Local abandonment means no automatic issuance; the terminal
+			// recheck window may still discover delayed provider settlement.
 			if _, ferr := s.paymentRepo.MarkTerminalStatusIfPending(ctx, payment.ID, entities.PaymentStatusFailed, resp); ferr != nil {
-				log.Printf("[reconcile] mark abandoned error payment=%s: %v", payment.ID, ferr)
+				log.Printf("[reconcile] mark aged payment payment=%s: %v", payment.ID, ferr)
 			}
 		} else {
 			s.bumpReconcileAttempt(ctx, payment.ID)
@@ -184,34 +222,6 @@ func (s *PaymentService) verifyPaymentStatus(ctx context.Context, payment *entit
 		return s.verifyPaystackPayment(ctx, payment)
 	default:
 		return false, nil, nil
-	}
-}
-
-// parkForResolution flags a pending payment for admin resolution, under a row
-// lock so a concurrent completion (late webhook) is never clobbered.
-func (s *PaymentService) parkForResolution(ctx context.Context, paymentID uuid.UUID, resp map[string]interface{}) {
-	tx, err := s.unitOfWork.Begin(ctx)
-	if err != nil {
-		log.Printf("[reconcile] park begin tx failed payment=%s: %v", paymentID, err)
-		return
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	p, err := tx.Payments().GetByIDForUpdate(tx.Context(), paymentID)
-	if err != nil {
-		return
-	}
-	if p.Status != entities.PaymentStatusPending || p.ResolutionRequired {
-		return // already completed/failed or already parked
-	}
-	p.UpdateProviderResponse(resp)
-	p.MarkResolutionRequired("Provider confirmed payment after the order expired. Choose re-grant (mint tickets) or refund.")
-	if err := tx.Payments().Update(tx.Context(), p); err != nil {
-		log.Printf("[reconcile] park update failed payment=%s: %v", paymentID, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		log.Printf("[reconcile] park commit failed payment=%s: %v", paymentID, err)
 	}
 }
 

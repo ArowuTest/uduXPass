@@ -186,6 +186,15 @@ type PaymentRepository interface {
 	// are not parked for admin resolution — the reconciliation worker's work list.
 	ListStalePending(ctx context.Context, olderThan time.Time, limit int) ([]*entities.Payment, error)
 
+	// ListTerminalForReverification revisits recent negative provider outcomes.
+	// A later verified capture is parked for supervised financial resolution,
+	// not silently converted from FAILED/CANCELLED into paid Tickets.
+	ListTerminalForReverification(ctx context.Context, createdAfter, recheckedBefore time.Time, limit int) ([]*entities.Payment, error)
+
+	// RecordTerminalRecheck records provider status under a conditional
+	// negative-status PostgreSQL UPDATE without rewriting payment finality.
+	RecordTerminalRecheck(ctx context.Context, paymentID uuid.UUID, evidence map[string]interface{}) (bool, error)
+
 	// ListResolutionRequired returns payments confirmed by the provider after the
 	// order expired, awaiting an admin re-grant/refund decision.
 	ListResolutionRequired(ctx context.Context, limit, offset int) ([]*entities.Payment, error)

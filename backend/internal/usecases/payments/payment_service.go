@@ -410,14 +410,15 @@ type VerifyPaymentRequest struct {
 
 // VerifyPaymentResponse represents the response from payment verification
 type VerifyPaymentResponse struct {
-	PaymentID        uuid.UUID              `json:"payment_id"`
-	Status           entities.PaymentStatus `json:"status"`
-	Amount           float64                `json:"amount"`
-	Currency         string                 `json:"currency"`
-	PaidAt           *time.Time             `json:"paid_at,omitempty"`
-	OrderID          uuid.UUID              `json:"order_id"`
-	OrderStatus      entities.OrderStatus   `json:"order_status"`
-	TicketsGenerated bool                   `json:"tickets_generated"`
+	PaymentID          uuid.UUID              `json:"payment_id"`
+	Status             entities.PaymentStatus `json:"status"`
+	Amount             float64                `json:"amount"`
+	Currency           string                 `json:"currency"`
+	PaidAt             *time.Time             `json:"paid_at,omitempty"`
+	OrderID            uuid.UUID              `json:"order_id"`
+	OrderStatus        entities.OrderStatus   `json:"order_status"`
+	TicketsGenerated   bool                   `json:"tickets_generated"`
+	ResolutionRequired bool                   `json:"resolution_required"`
 }
 
 // VerifyPayment verifies payment status with the provider
@@ -482,14 +483,15 @@ func (s *PaymentService) VerifyPayment(ctx context.Context, req *VerifyPaymentRe
 	}
 
 	return &VerifyPaymentResponse{
-		PaymentID:        payment.ID,
-		Status:           payment.Status,
-		Amount:           payment.Amount,
-		Currency:         payment.Currency,
-		PaidAt:           paidAt,
-		OrderID:          order.ID,
-		OrderStatus:      order.Status,
-		TicketsGenerated: ticketsGenerated,
+		PaymentID:          payment.ID,
+		Status:             payment.Status,
+		Amount:             payment.Amount,
+		Currency:           payment.Currency,
+		PaidAt:             paidAt,
+		OrderID:            order.ID,
+		OrderStatus:        order.Status,
+		TicketsGenerated:   ticketsGenerated,
+		ResolutionRequired: payment.ResolutionRequired,
 	}, nil
 }
 
@@ -524,17 +526,35 @@ func (s *PaymentService) completeVerifiedPayment(ctx context.Context, paymentID 
 		}
 		return payment, order, false, nil
 	}
-	if payment.Status != entities.PaymentStatusPending {
+	if payment.Status == entities.PaymentStatusRefunded {
+		// A provider's charge-success verification can legitimately describe a
+		// historical charge that was subsequently refunded. Never mint again.
 		if err := tx.Payments().Update(tx.Context(), payment); err != nil {
-			return nil, nil, false, fmt.Errorf("failed to persist non-pending payment response: %w", err)
+			return nil, nil, false, fmt.Errorf("persist refunded charge verification evidence: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
-			return nil, nil, false, fmt.Errorf("failed to commit non-pending payment response: %w", err)
+			return nil, nil, false, fmt.Errorf("commit refunded charge verification evidence: %w", err)
 		}
 		return payment, order, false, nil
 	}
-	if !order.CanBePaid() {
-		return nil, nil, false, entities.NewBusinessRuleError("payment_not_allowed", "order cannot be completed because it is expired or no longer payable", nil)
+	// Provider truth can change after an earlier failed/cancelled webhook, or
+	// an Order may expire while the verification request is in flight. These
+	// cases represent captured money WITHOUT an assured inventory entitlement.
+	// Keep original payment status, park verified custody and require a separate
+	// authorized re-grant/refund, never blindly issue a Ticket.
+	if payment.Status != entities.PaymentStatusPending || payment.ResolutionRequired || !order.CanBePaid() {
+		note := "Provider verified captured funds but previous payment state or Order eligibility prevents automatic issuance; manual re-grant or refund required."
+		if err := payment.ParkVerifiedCapture(note); err != nil {
+			return nil, nil, false, err
+		}
+		if err := tx.Payments().Update(tx.Context(), payment); err != nil {
+			return nil, nil, false, fmt.Errorf("persist verified financial resolution custody: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, nil, false, fmt.Errorf("commit verified financial resolution custody: %w", err)
+		}
+		log.Printf("CRITICAL: verified provider capture parked payment=%s order=%s status=%s", payment.ID, order.ID, payment.Status)
+		return payment, order, false, nil
 	}
 
 	if err := payment.MarkCompleted(); err != nil {

@@ -772,3 +772,67 @@ func (r *paymentRepository) UpdateProviderEvidenceIfPending(
 	}
 	return affected == 1, nil
 }
+
+// ListTerminalForReverification rechecks bounded-age negative provider results.
+// The service's configured window bounds network traffic and permits providers
+// to deliver delayed/contradictory success without stranded captured funds.
+// Current resolution queue rows and already refunded/completed payments are not
+// candidates for an automatic provider requery.
+func (r *paymentRepository) ListTerminalForReverification(
+	ctx context.Context, createdAfter, recheckedBefore time.Time, limit int,
+) ([]*entities.Payment, error) {
+	if limit < 1 || limit > 500 {
+		return nil, entities.ErrInvalidInput
+	}
+	var rows []*entities.Payment
+	query := fmt.Sprintf(`
+		SELECT %s
+		  FROM payments p
+		 WHERE p.status IN ('failed','cancelled')
+		   AND p.resolution_required=false
+		   AND p.created_at >= $1
+		   AND (p.reconciled_at IS NULL OR p.reconciled_at < $2)
+		 ORDER BY COALESCE(p.reconciled_at,p.created_at), p.id
+		 LIMIT $3
+	`, paymentSelectColumns)
+	if err := r.db.SelectContext(ctx, &rows, query, createdAfter.UTC(), recheckedBefore.UTC(), limit); err != nil {
+		return nil, fmt.Errorf("list terminal payments for bounded verification: %w", err)
+	}
+	return rows, nil
+}
+
+// RecordTerminalRecheck only records current verified observations, retaining
+// negative state until positive settlement is independently confirmed. A
+// terminal-payment recheck never authorizes automatic ticket issuance.
+func (r *paymentRepository) RecordTerminalRecheck(
+	ctx context.Context, paymentID uuid.UUID, evidence map[string]interface{},
+) (bool, error) {
+	if paymentID == uuid.Nil {
+		return false, entities.ErrInvalidInput
+	}
+	if evidence == nil {
+		evidence = map[string]interface{}{}
+	}
+	encoded, err := json.Marshal(evidence)
+	if err != nil {
+		return false, fmt.Errorf("encode terminal payment verification evidence: %w", err)
+	}
+	result, err := r.db.ExecContext(ctx, `
+		UPDATE payments
+		   SET provider_response=COALESCE(provider_response, CAST('{}' AS jsonb)) || CAST($2 AS jsonb),
+		       reconciled_at=clock_timestamp(), reconcile_attempts=reconcile_attempts+1,
+		       updated_at=clock_timestamp()
+		 WHERE id=$1 AND status IN ('failed','cancelled') AND resolution_required=false
+	`, paymentID, string(encoded))
+	if err != nil {
+		return false, fmt.Errorf("record terminal payment recheck: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("read terminal recheck result: %w", err)
+	}
+	if affected > 1 {
+		return false, fmt.Errorf("unexpected terminal recheck rows affected %d", affected)
+	}
+	return affected == 1, nil
+}

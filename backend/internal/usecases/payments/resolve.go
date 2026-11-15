@@ -1,15 +1,20 @@
 package payments
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log"
+	"sort"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
 )
 
-// ResolveAction is the admin's decision for a paid-after-expiry payment.
+// ResolveAction is the authorised Admin decision for verified captured funds
+// that cannot be fulfilled automatically, including late provider success after
+// a previously failed/cancelled payment or an expired Order.
 type ResolveAction string
 
 const (
@@ -23,37 +28,41 @@ func (s *PaymentService) ListResolutionRequired(ctx context.Context, limit, offs
 	return s.paymentRepo.ListResolutionRequired(ctx, limit, offset)
 }
 
-// ResolveExpiredPayment applies an admin's decision to a paid-after-expiry
-// payment (one parked with resolution_required=true):
+// ResolveExpiredPayment retains its original entrypoint while handling all
+// independently verified captured-funds exceptions. An authorised Admin may
+// re-grant only when current Order and venue inventory permit it. The service
+// converts existing holds or atomically claims new capacity, then commits
+// Payment, Order, signed Tickets and delivery job in one existing UnitOfWork.
 //
-//   - regrant: re-claim capacity for the order's lines (atomic, respects the
-//     tier quota so it can never oversell), then complete the order, mint tickets
-//     and queue the ticket email. Fails if capacity is no longer available — the
-//     admin should refund instead.
-//   - refund:  issue a provider refund (or flag a manual MoMo payout) and mark
-//     the parked payment refunded. No tickets exist to void; inventory was already
-//     released at expiry, so nothing to return.
-//
-// The whole thing runs in one transaction with FOR UPDATE locks. Idempotent: a
-// payment no longer awaiting resolution is rejected with a clear error.
+// Paystack refunds are requested outside DB locks and local custody is
+// finalized transactionally. MoMo manual payout does NOT move money: the case
+// remains pending in the Admin resolution queue until actual payout evidence
+// can be verified separately. External provider/DB crash boundaries and
+// human maker/checker governance remain release gates.
 func (s *PaymentService) ResolveExpiredPayment(ctx context.Context, paymentID uuid.UUID, action ResolveAction, reason string, adminID *uuid.UUID) error {
 	if action != ResolveActionRegrant && action != ResolveActionRefund {
-		return entities.NewValidationError("action", "action must be 'regrant' or 'refund'")
+		return entities.NewValidationError("action", "action must be regrant or refund")
+	}
+	if adminID == nil || *adminID == uuid.Nil {
+		return entities.NewValidationError("admin_id", "authorised Admin identity is required for captured-funds resolution")
+	}
+	if len(reason) > 500 {
+		return entities.NewValidationError("reason", "resolution reason is too long")
 	}
 
-	// The provider refund (regrant does not call the provider) is a network call —
-	// do it before opening the DB transaction so we never hold locks across I/O.
+	// Provider I/O must not hold a PostgreSQL transaction open. Only the
+	// already-parked financial custody can enter this workflow.
 	var refundRef string
 	var manual bool
 	if action == ResolveActionRefund {
-		locked, err := s.paymentRepo.GetByID(ctx, paymentID)
+		candidate, err := s.paymentRepo.GetByID(ctx, paymentID)
 		if err != nil {
 			return entities.NewNotFoundError("payment", "payment not found")
 		}
-		if !locked.ResolutionRequired || locked.Status != entities.PaymentStatusPending {
-			return entities.NewBusinessRuleError("not_resolvable", "payment is not awaiting resolution", nil)
+		if !candidate.CanResolveVerifiedCapture() {
+			return entities.NewBusinessRuleError("not_resolvable", "payment has no verified captured funds requiring resolution", nil)
 		}
-		refundRef, manual, err = s.issueProviderRefund(ctx, locked, reason)
+		refundRef, manual, err = s.issueProviderRefund(ctx, candidate, reason)
 		if err != nil {
 			return err
 		}
@@ -61,16 +70,15 @@ func (s *PaymentService) ResolveExpiredPayment(ctx context.Context, paymentID uu
 
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to begin resolution transaction: %w", err)
+		return fmt.Errorf("begin captured-funds resolution: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-
 	payment, err := tx.Payments().GetByIDForUpdate(tx.Context(), paymentID)
 	if err != nil {
 		return entities.NewNotFoundError("payment", "payment not found")
 	}
-	if !payment.ResolutionRequired || payment.Status != entities.PaymentStatusPending {
-		return entities.NewBusinessRuleError("not_resolvable", "payment is not awaiting resolution", nil)
+	if !payment.CanResolveVerifiedCapture() {
+		return entities.NewBusinessRuleError("not_resolvable", "payment is not awaiting an authorised financial resolution", nil)
 	}
 	order, err := tx.Orders().GetByIDForUpdate(tx.Context(), payment.OrderID)
 	if err != nil {
@@ -78,85 +86,137 @@ func (s *PaymentService) ResolveExpiredPayment(ctx context.Context, paymentID uu
 	}
 
 	if action == ResolveActionRefund {
+		if manual {
+			// MoMo's existing adapter only creates a MANUAL payout intent.
+			// It does NOT move money. Never mark payment REFUNDED or report
+			// that funds were returned before an independently evidenced payout.
+			payment.MarkResolutionRequired("MANUAL_MOMO_PAYOUT_REQUIRED: authorised refund decision recorded; payment remains in financial custody until actual payout is proven. " + reason)
+			payment.UpdateProviderResponse(map[string]interface{}{
+				"manual_payout_requested_by": adminID.String(),
+				"manual_payout_requested_at": time.Now().UTC().Format(time.RFC3339Nano),
+			})
+			if err := tx.Payments().Update(tx.Context(), payment); err != nil {
+				return fmt.Errorf("persist manual payout custody: %w", err)
+			}
+			if err := tx.Commit(); err != nil {
+				return fmt.Errorf("commit manual payout custody: %w", err)
+			}
+			return entities.NewBusinessRuleError("manual_payout_required",
+				"MoMo payout was not executed. The payment remains in the Admin resolution queue until verified manual payout evidence is processed.", nil)
+		}
 		if err := payment.RefundResolvedPending(); err != nil {
 			return err
 		}
-		note := reason
-		if manual {
-			note = "MANUAL MoMo payout required. " + reason
-		}
-		payment.SetRefundDetails(refundRef, payment.Amount, note, adminID)
+		payment.SetRefundDetails(refundRef, payment.Amount, reason, adminID)
 		payment.ClearResolution()
 		if err := tx.Payments().Update(tx.Context(), payment); err != nil {
-			return fmt.Errorf("failed to persist refunded parked payment: %w", err)
+			return fmt.Errorf("persist provider refund custody: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("failed to commit resolution refund: %w", err)
+			return fmt.Errorf("commit provider refund resolution: %w", err)
 		}
-		log.Printf("[resolve] payment %s (order %s) refunded by admin %v manual=%v", payment.ID, order.ID, adminID, manual)
+		log.Printf("[resolve] refunded captured funds payment=%s order=%s admin=%s", payment.ID, order.ID, *adminID)
 		return nil
 	}
 
-	// Regrant: re-claim capacity for every line before minting anything. The
-	// atomic claim increments held_count only if (quota - sold - held) >= qty, so
-	// it can never oversell. If any line lacks capacity the whole tx rolls back.
+	// A cancelled Order represents customer withdrawal; a paid/refunded Order
+	// may belong to a distinct successful settlement. Neither may be silently
+	// re-granted. An Admin can only re-grant original PENDING/EXPIRED Orders.
+	if order.Status != entities.OrderStatusPending && order.Status != entities.OrderStatusExpired {
+		return entities.NewBusinessRuleError("regrant_not_allowed",
+			"order is not eligible for re-grant; investigate captured funds and refund instead", nil)
+	}
+	existing, err := tx.Tickets().GetByOrder(tx.Context(), order.ID)
+	if err != nil {
+		return fmt.Errorf("check existing tickets before re-grant: %w", err)
+	}
+	if len(existing) != 0 {
+		return entities.NewBusinessRuleError("regrant_not_allowed",
+			"existing ticket rows require manual investigation; duplicate issuance is prohibited", nil)
+	}
 	lines, err := tx.OrderLines().GetByOrder(tx.Context(), order.ID)
 	if err != nil {
-		return fmt.Errorf("failed to load order lines: %w", err)
+		return fmt.Errorf("load lines for re-grant: %w", err)
 	}
 	if len(lines) == 0 {
-		return entities.NewBusinessRuleError("regrant_failed", "order has no lines to re-grant", nil)
+		return entities.NewBusinessRuleError("regrant_not_allowed", "order has no valid ticket lines", nil)
 	}
-	for _, line := range lines {
-		if line.Quantity <= 0 {
-			continue
-		}
-		if err := tx.TicketTiers().AtomicClaimCapacity(tx.Context(), line.TicketTierID, line.Quantity); err != nil {
-			// ErrInsufficientTickets or DB error — abort; admin should refund.
-			return entities.NewBusinessRuleError("insufficient_capacity",
-				"not enough capacity remains to re-grant this order; refund instead", nil)
-		}
-	}
-	// generateTickets increments sold per line, so release the held_count we just
-	// claimed (it only served as the atomic capacity gate). Net effect: sold += qty.
-	for _, line := range lines {
-		if line.Quantity <= 0 {
-			continue
-		}
-		if err := tx.TicketTiers().ReleaseCapacity(tx.Context(), line.TicketTierID, line.Quantity); err != nil {
-			return fmt.Errorf("failed to settle claimed capacity for tier %s: %w", line.TicketTierID, err)
-		}
+	holds, err := tx.InventoryHolds().GetByOrderID(tx.Context(), order.ID)
+	if err != nil {
+		return fmt.Errorf("load existing inventory holds before re-grant: %w", err)
 	}
 
-	if err := payment.MarkCompleted(); err != nil {
+	// All inventory mutations acquire tier rows in ascending UUID order,
+	// identical to normal checkout. A multi-tier re-grant cannot deadlock
+	// another checkout due to opposite lock acquisition.
+	sort.Slice(lines, func(i, j int) bool {
+		return bytes.Compare(lines[i].TicketTierID[:], lines[j].TicketTierID[:]) < 0
+	})
+	active := make(map[uuid.UUID][]*entities.InventoryHold)
+	for _, hold := range holds {
+		if hold.Status == entities.InventoryHoldStatusActive {
+			active[hold.TicketTierID] = append(active[hold.TicketTierID], hold)
+		}
+	}
+	for _, line := range lines {
+		if line.Quantity <= 0 {
+			return entities.NewBusinessRuleError("regrant_not_allowed", "order contains invalid ticket quantity", nil)
+		}
+		held := 0
+		for _, hold := range active[line.TicketTierID] {
+			held += hold.Quantity
+		}
+		if held != 0 && held != line.Quantity {
+			return entities.NewBusinessRuleError("regrant_not_allowed",
+				"partial original hold requires financial review before re-grant", nil)
+		}
+		if held == 0 {
+			if err := tx.TicketTiers().AtomicClaimCapacity(tx.Context(), line.TicketTierID, line.Quantity); err != nil {
+				return entities.NewBusinessRuleError("insufficient_capacity",
+					"not enough event capacity remains to re-grant; refund instead", nil)
+			}
+		}
+		// A single atomic held->sold operation keeps Event committed inventory
+		// constant when an old hold exists; for a newly claimed hold it adds
+		// exactly the newly granted quantity and never double counts a seat.
+		if err := tx.TicketTiers().ConvertHeldToSold(tx.Context(), line.TicketTierID, line.Quantity); err != nil {
+			return fmt.Errorf("settle capacity during verified re-grant: %w", err)
+		}
+		for _, hold := range active[line.TicketTierID] {
+			hold.Status = entities.InventoryHoldStatusConfirmed
+			if err := tx.InventoryHolds().Update(tx.Context(), hold); err != nil {
+				return fmt.Errorf("confirm original hold after re-grant: %w", err)
+			}
+		}
+		delete(active, line.TicketTierID)
+	}
+	if len(active) > 0 {
+		return entities.NewBusinessRuleError("regrant_not_allowed",
+			"unmatched inventory holds require manual investigation", nil)
+	}
+
+	if err := payment.CompleteVerifiedResolution(); err != nil {
 		return err
 	}
 	payment.ClearResolution()
 	if err := tx.Payments().Update(tx.Context(), payment); err != nil {
-		return fmt.Errorf("failed to persist completed payment: %w", err)
+		return fmt.Errorf("persist resolved provider payment: %w", err)
 	}
 	order.MarkPaid()
 	if err := tx.Orders().Update(tx.Context(), order); err != nil {
-		return fmt.Errorf("failed to persist paid order: %w", err)
+		return fmt.Errorf("persist re-granted paid Order: %w", err)
 	}
-
-	existing, err := tx.Tickets().GetByOrder(tx.Context(), order.ID)
-	if err != nil {
-		return fmt.Errorf("failed to check existing tickets: %w", err)
+	if err := s.generateTickets(tx.Context(), tx, order); err != nil {
+		return fmt.Errorf("mint signed tickets for supervised re-grant: %w", err)
 	}
-	if len(existing) == 0 {
-		if err := s.generateTickets(tx.Context(), tx, order); err != nil {
-			return fmt.Errorf("failed to generate tickets on re-grant: %w", err)
-		}
-		job := entities.NewDeliveryJob(entities.DeliveryJobKindTicketEmail, order.ID)
-		if err := tx.DeliveryJobs().Create(tx.Context(), job); err != nil {
-			return fmt.Errorf("failed to enqueue ticket email: %w", err)
-		}
+	if err := tx.DeliveryJobs().Create(tx.Context(),
+		entities.NewDeliveryJob(entities.DeliveryJobKindTicketEmail, order.ID)); err != nil {
+		return fmt.Errorf("queue ticket delivery for supervised re-grant: %w", err)
 	}
-
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit re-grant: %w", err)
+		return fmt.Errorf("commit supervised re-grant transaction: %w", err)
 	}
-	log.Printf("[resolve] payment %s (order %s) re-granted by admin %v", payment.ID, order.ID, adminID)
+	log.Printf("[resolve] re-granted verified captured funds payment=%s order=%s admin=%s",
+		payment.ID, order.ID, *adminID)
 	return nil
 }

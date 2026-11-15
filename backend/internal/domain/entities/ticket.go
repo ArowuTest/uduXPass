@@ -319,8 +319,8 @@ func (p *Payment) Refund() error {
 // though funds were captured, so the normal Refund() (which requires completed)
 // does not apply. Guarded to the parked state to prevent misuse.
 func (p *Payment) RefundResolvedPending() error {
-	if !p.ResolutionRequired || p.Status != PaymentStatusPending {
-		return NewBusinessRuleError("business_rule", "only a payment awaiting resolution can be refunded this way", nil)
+	if !p.CanResolveVerifiedCapture() {
+		return NewBusinessRuleError("business_rule", "only a verified payment awaiting resolution can be refunded this way", nil)
 	}
 	p.Status = PaymentStatusRefunded
 	p.UpdatedAt = time.Now()
@@ -338,10 +338,50 @@ func (p *Payment) SetRefundDetails(reference string, amount float64, reason stri
 	p.UpdatedAt = now
 }
 
-// MarkResolutionRequired parks a payment for admin resolution. Used when the
-// provider confirms a payment AFTER its order expired: funds are captured but no
-// ticket can be minted automatically (would risk overselling), so an admin must
-// choose to re-grant or refund. The payment stays pending until resolved.
+// ParkVerifiedCapture protects externally verified money when a previous
+// negative webhook marked this payment failed/cancelled, or its Order is no
+// longer automatically payable. Only an authorized resolution workflow can
+// turn verified custody into a Ticket or refunded money.
+func (p *Payment) ParkVerifiedCapture(note string) error {
+	switch p.Status {
+	case PaymentStatusPending, PaymentStatusFailed, PaymentStatusCancelled:
+		p.MarkResolutionRequired(note)
+		return nil
+	default:
+		return NewBusinessRuleError("resolution_not_allowed", "settled payment cannot enter the financial resolution queue from its current status", nil)
+	}
+}
+
+// CanResolveVerifiedCapture requires durable custody and a non-final provider
+// status. A refunded or completed payment can never be re-granted this way.
+func (p *Payment) CanResolveVerifiedCapture() bool {
+	if p == nil || !p.ResolutionRequired {
+		return false
+	}
+	switch p.Status {
+	case PaymentStatusPending, PaymentStatusFailed, PaymentStatusCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+// CompleteVerifiedResolution is intentionally separate from MarkCompleted:
+// an earlier negative provider status may have been revised after real
+// settlement. It is permitted only after durable settlement custody was
+// established and Admin explicitly re-claimed physical ticket inventory.
+func (p *Payment) CompleteVerifiedResolution() error {
+	if !p.CanResolveVerifiedCapture() {
+		return NewBusinessRuleError("resolution_not_allowed", "payment does not have verified settlement eligible for resolution", nil)
+	}
+	p.Status = PaymentStatusCompleted
+	p.UpdatedAt = time.Now().UTC()
+	return nil
+}
+
+// MarkResolutionRequired records verified settlement custody. It does not
+// change the underlying provider payment status; this is intentional so the
+// original failure/reversal evidence remains visible until manual resolution.
 func (p *Payment) MarkResolutionRequired(note string) {
 	now := time.Now().UTC()
 	p.ResolutionRequired = true
