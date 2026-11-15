@@ -107,6 +107,12 @@ Source candidate includes one durable `RefundOperation` per Payment, a one-time 
 
 Isolated PostgreSQL17 tests PASS for 12 simultaneous Admin/worker requests→one POST, pending→processed financial settlement, consumed assigned-seat retention, signed webhook reference mismatch, lost HTTP acknowledgement→single reference lookup/no duplicate POST, eventual failed refund with intact paid Order. M073 strict 000–073 replay PASS, M074 settings migration PASS. Exact design and remaining release HOLD: `docs/product/2026-11-15_UDUXPASS_PAYSTACK_REFUND_P0_PROTOCOL.md`.
 
+## Tranche 9 — immutable Paystack refund evidence (M075)
+
+A new append-only `payment_refund_observations` PostgreSQL ledger records each independently verified refund status with provider refund/transaction IDs, JSONB evidence and timestamp. The original M073 refund-operation identity trigger was strengthened (without rewriting old migrations) to reject even same-status mutation of terminal `processed`/`failed` records, provider identities and initiation evidence. The Payment repository's `UpdateRefundOperation` executes one atomic UPDATE+INSERT CTE; a failed observation insert therefore rolls back the provider-state update.
+
+**PG17 evidence:** strict migration 000–075 checksum replay PASS; pending,processing,needs-attention,processed each have append-only evidence; attempted audit UPDATE and processed-refund evidence mutation rejected by SQLSTATE23514; deliberate fault-injected audit INSERT rejection rolls back the operation status completely. Both targeted integration tests PASS. The separate Paystack operational release flag remains default OFF pending provider sandbox and independent signoff.
+
 ## Open acceptance gates / next engineering
 
 1. Independently replay two-connection Scanner authorization/revocation and device nonce concurrency in PG17 with adverse scheduling. Execute real browser Admin approve→Scanner lease→offline capture→reconcile/revoke.

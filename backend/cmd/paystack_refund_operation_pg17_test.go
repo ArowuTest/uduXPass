@@ -10,6 +10,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/infrastructure/database"
+	pgadapters "github.com/uduxpass/backend/internal/infrastructure/database/postgres"
 	"os"
 	"strings"
 	"sync"
@@ -178,6 +179,52 @@ func TestPaystackRefundUniqueClaimAndInitiationPG17(t *testing.T) {
 	if !found {
 		t.Fatal("initiating refund lost from post-ACK reconciliation queue")
 	}
+	// Fault-injection: an audit INSERT failure must roll back the same
+	// provider-state UPDATE, never silently leaving a changed refund state
+	// without immutable evidence. Create the rejecting constraint inside
+	// this one disposable test transaction and roll the DDL back afterward.
+	testTx, err := manager.GetDB().BeginTxx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testTx.ExecContext(ctx,
+		"ALTER TABLE payment_refund_observations ADD CONSTRAINT test_reject_refund_observation CHECK (false) NOT VALID"); err != nil {
+		_ = testTx.Rollback()
+		t.Fatal(err)
+	}
+	locked, err := pgadapters.NewPaymentRepositoryWithTx(testTx).
+		GetRefundOperationByPayment(ctx, p.ID, true)
+	if err != nil {
+		_ = testTx.Rollback()
+		t.Fatal(err)
+	}
+	locked.Status = entities.RefundOperationPending
+	locked.Evidence = entities.JSONB{"provider_state": "pending", "source": "audit-fault-injection"}
+	if err := pgadapters.NewPaymentRepositoryWithTx(testTx).
+		UpdateRefundOperation(ctx, locked); err == nil {
+		_ = testTx.Rollback()
+		t.Fatal("refund state changed without successful immutable audit insertion")
+	}
+	if err := testTx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	current, err := manager.Payments().GetRefundOperationByPayment(ctx, p.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Status != entities.RefundOperationInitiating {
+		t.Fatalf("failed audit write left changed provider refund state: %+v", current)
+	}
+	var unexpected int
+	if err := db.QueryRowContext(ctx,
+		"SELECT count(*) FROM payment_refund_observations WHERE operation_id=$1", op.ID,
+	).Scan(&unexpected); err != nil {
+		t.Fatal(err)
+	}
+	if unexpected != 0 {
+		t.Fatalf("failed audit write persisted %d partial refund observations", unexpected)
+	}
+
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)

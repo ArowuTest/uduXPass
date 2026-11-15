@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/infrastructure/database"
 	provider "github.com/uduxpass/backend/internal/infrastructure/payments"
@@ -335,5 +336,48 @@ func TestPaystackRefundProcessedOnlyAfterVerifiedProviderStatusPG17(t *testing.T
 		t.Fatalf("processed refund ledger mismatch p=%s o=%s sold=%d available=%d consumed=%d voided=%d committed=%d",
 			pStatus, oStatus, tierSold, availableSeats, consumed, voided, committed)
 	}
-	t.Logf("PG17 verified pending->processed refund PASS operation=%s POST=%d", op.ID, posts.Load())
+	// Every independently verified provider observation is append-only.
+	// A processed refund must have an auditable trail of intermediate states.
+	for _, providerState := range []string{"pending", "processing", "needs-attention", "processed"} {
+		var observations int
+		if err := raw.QueryRowContext(ctx,
+			"SELECT count(*) FROM payment_refund_observations WHERE operation_id=$1 AND provider_state=$2",
+			op.ID, providerState).Scan(&observations); err != nil {
+			t.Fatal(err)
+		}
+		if observations < 1 {
+			t.Fatalf("missing immutable provider observation state=%s", providerState)
+		}
+	}
+	var auditID uuid.UUID
+	if err := raw.QueryRowContext(ctx,
+		"SELECT id FROM payment_refund_observations WHERE operation_id=$1 ORDER BY observed_at DESC,id DESC LIMIT 1", op.ID,
+	).Scan(&auditID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		"UPDATE payment_refund_observations SET evidence=CAST('{}' AS jsonb) WHERE id=$1", auditID,
+	); err == nil {
+		t.Fatal("immutable refund observation history was rewritten")
+	} else {
+		var pge *pq.Error
+		if !errors.As(err, &pge) || pge.Code != "23514" ||
+			pge.Constraint != "payment_refund_observation_append_only" {
+			t.Fatalf("unexpected refund audit immutability error: %v", err)
+		}
+	}
+	// A completed refund cannot even accept a same-status rewrite that
+	// changes provider evidence, amounts, or numeric reference lineage.
+	if _, err := raw.ExecContext(ctx,
+		"UPDATE payment_refund_operations SET evidence=CAST('{}' AS jsonb) WHERE id=$1", op.ID,
+	); err == nil {
+		t.Fatal("processed financial refund evidence was mutable")
+	} else {
+		var pge *pq.Error
+		if !errors.As(err, &pge) || pge.Code != "23514" ||
+			pge.Constraint != "payment_refund_operation_finality_immutable" {
+			t.Fatalf("unexpected provider refund finality guard error: %v", err)
+		}
+	}
+	t.Logf("PG17 verified pending->processed refund + immutable audit PASS operation=%s POST=%d", op.ID, posts.Load())
 }

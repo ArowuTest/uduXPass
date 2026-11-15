@@ -981,24 +981,43 @@ func (r *paymentRepository) ClaimRefundInitiation(ctx context.Context, id uuid.U
 	return count == 1, nil
 }
 
+// UpdateRefundOperation performs the provider-state UPDATE and immutable audit
+// INSERT inside one PostgreSQL statement. An audit write failure rolls back
+// the operation update even when this repository is used outside a UoW.
+// Already-processed or failed states are immutable and cannot be rewritten by
+// delayed/out-of-order provider observations.
 func (r *paymentRepository) UpdateRefundOperation(ctx context.Context, op *entities.RefundOperation) error {
 	if op == nil || op.ID == uuid.Nil || op.ProviderReference == "" ||
 		op.Evidence == nil {
 		return entities.ErrInvalidInput
 	}
-	result, err := r.db.NamedExecContext(ctx, `
-  UPDATE payment_refund_operations
-   SET status=:status,provider_refund_id=:provider_refund_id,
-       provider_transaction_id=:provider_transaction_id,
-       evidence=:evidence,checked_at=clock_timestamp(),updated_at=clock_timestamp()
-   WHERE id=:id AND (status<>'processed' OR :status='processed')
- `, op)
-	if err != nil {
-		return fmt.Errorf("update provider refund evidence: %w", err)
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
+	const query = `
+		WITH updated AS (
+			UPDATE payment_refund_operations
+			   SET status=$2,provider_refund_id=$3,
+			       provider_transaction_id=$4,
+			       evidence=CAST($5 AS jsonb),
+			       checked_at=clock_timestamp(),updated_at=clock_timestamp()
+			 WHERE id=$1 AND status NOT IN ('processed','failed')
+			RETURNING id,status,provider_refund_id,
+			          provider_transaction_id,evidence
+		), audit AS (
+			INSERT INTO payment_refund_observations (
+				id,operation_id,provider_state,provider_refund_id,
+				provider_transaction_id,evidence,observed_at
+			)
+			SELECT public.uuid_generate_v4(),id,status,
+			       provider_refund_id,provider_transaction_id,
+			       evidence,clock_timestamp()
+			  FROM updated
+			RETURNING id
+		)
+		SELECT count(*) FROM audit
+	`
+	var count int
+	if err := r.db.GetContext(ctx, &count, query, op.ID, op.Status,
+		op.ProviderRefundID, op.ProviderTransactionID, op.Evidence); err != nil {
+		return fmt.Errorf("atomically persist refund observation and immutable audit: %w", err)
 	}
 	if count != 1 {
 		return entities.ErrConflictError
