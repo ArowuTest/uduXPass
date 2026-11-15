@@ -123,6 +123,11 @@ type TicketTierRepository interface {
 	// ReleaseCapacity decrements held_count when an order expires or is cancelled.
 	// Must be called whenever an order that held capacity is abandoned.
 	ReleaseCapacity(ctx context.Context, tierID uuid.UUID, quantity int) error
+
+	// ConvertHeldToSold atomically converts previously reserved held capacity into
+	// sold capacity without ever representing the same units in both counters.
+	// This is the only settlement transition paid/complimentary issuance should use.
+	ConvertHeldToSold(ctx context.Context, tierID uuid.UUID, quantity int) error
 }
 
 // PaymentRepository defines the interface for payment persistence operations

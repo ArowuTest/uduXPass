@@ -149,6 +149,13 @@ func (r *ticketTierRepository) Update(ctx context.Context, tier *entities.Ticket
 			switch pqErr.Code {
 			case "23503": // foreign_key_violation
 				return entities.ErrEventNotFound
+			case "23514": // check_violation
+				if pqErr.Constraint == "ticket_tiers_commitment_floor" {
+					return entities.ErrTicketTierCapacityCommitted
+				}
+				if pqErr.Constraint == "events_venue_capacity_commitment_floor" {
+					return entities.ErrEventCapacityExceeded
+				}
 			}
 		}
 		return fmt.Errorf("failed to update ticket tier: %w", err)
@@ -641,6 +648,9 @@ func (r *ticketTierRepository) AtomicClaimCapacity(ctx context.Context, tierID u
 
 	result, err := r.db.ExecContext(ctx, query, quantity, tierID)
 	if err != nil {
+		if pqErr, ok := err.(*pq.Error); ok && pqErr.Code == "23514" && pqErr.Constraint == "events_venue_capacity_commitment_floor" {
+			return entities.ErrEventCapacityExceeded
+		}
 		return fmt.Errorf("atomic claim failed for tier %s: %w", tierID, err)
 	}
 
@@ -676,6 +686,39 @@ func (r *ticketTierRepository) ReleaseCapacity(ctx context.Context, tierID uuid.
 	_, err := r.db.ExecContext(ctx, query, quantity, tierID)
 	if err != nil {
 		return fmt.Errorf("release capacity failed for tier %s: %w", tierID, err)
+	}
+	return nil
+}
+
+// ConvertHeldToSold atomically moves reserved inventory from held_count to sold.
+//
+// A two-step IncrementSold followed by ReleaseCapacity temporarily counts the
+// same unit twice. That transient over-commit becomes observable once event-wide
+// capacity constraints/triggers are enforced and can reject a legitimate last
+// seat. A single UPDATE preserves total committed capacity at every database
+// statement boundary and fails closed if the expected hold is missing.
+func (r *ticketTierRepository) ConvertHeldToSold(ctx context.Context, tierID uuid.UUID, quantity int) error {
+	if quantity <= 0 {
+		return entities.ErrInvalidQuantity
+	}
+	query := `
+		UPDATE ticket_tiers
+		SET held_count = held_count - $1,
+		    sold = sold + $1,
+		    updated_at = NOW()
+		WHERE id = $2
+		  AND held_count >= $1`
+
+	result, err := r.db.ExecContext(ctx, query, quantity, tierID)
+	if err != nil {
+		return fmt.Errorf("convert held capacity to sold failed for tier %s: %w", tierID, err)
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to read converted rows for tier %s: %w", tierID, err)
+	}
+	if rowsAffected != 1 {
+		return entities.ErrInventoryHoldNotFound
 	}
 	return nil
 }

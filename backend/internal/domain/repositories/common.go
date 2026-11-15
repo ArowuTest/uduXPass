@@ -92,6 +92,10 @@ type Transaction interface {
 	// or roll back together for a successful gate admission.
 	ScannerUsers() ScannerUserRepository
 
+	// ScannerOfflineAuthority returns signed offline-lease persistence bound to
+	// this transaction.
+	ScannerOfflineAuthority() ScannerOfflineAuthorityRepository
+
 	// Seats returns the seat repository within this transaction (assigned seating)
 	Seats() SeatRepository
 
@@ -148,6 +152,9 @@ type RepositoryManager interface {
 
 	// ScannerUsers returns the scanner user repository
 	ScannerUsers() ScannerUserRepository
+
+	// ScannerOfflineAuthority returns signed offline-lease persistence.
+	ScannerOfflineAuthority() ScannerOfflineAuthorityRepository
 
 	// OrganizerUsers returns the organizer-portal login repository
 	OrganizerUsers() OrganizerUserRepository

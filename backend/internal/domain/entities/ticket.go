@@ -1,6 +1,10 @@
 package entities
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +18,35 @@ const (
 	TicketStatusRedeemed TicketStatus = "redeemed"
 	TicketStatusVoided   TicketStatus = "voided"
 )
+
+const currentTicketSerialPrefix = "TIX"
+
+var supportedTicketSerialPattern = regexp.MustCompile(`(?i)^(?:TIX-[A-Z0-9]{6}-(?:[A-Z0-9]{6}|[A-F0-9]{32})|UDUX-[A-Z0-9]{6}-[A-Z0-9]{6})$`)
+
+// GenerateTicketSerial returns the canonical serial for newly issued tickets.
+//
+// The legacy format used only six hexadecimal characters from the ticket UUID,
+// which provides only 24 bits of suffix entropy and becomes collision-prone at
+// large event volumes. New serials retain the compact full UUID (128 bits)
+// while staying within the existing VARCHAR(50) schema:
+//
+//	TIX-{EVENT6}-{TICKET_UUID_HEX32}
+//
+// Scanner recognition remains backwards-compatible with historical six-character
+// TIX/UDUX serials; only newly issued tickets use this stronger format.
+func GenerateTicketSerial(eventID, ticketID uuid.UUID) string {
+	h := sha256.Sum256([]byte(eventID.String()))
+	eventCode := strings.ToUpper(hex.EncodeToString(h[:])[:6])
+	ticketCode := strings.ToUpper(strings.ReplaceAll(ticketID.String(), "-", ""))
+	return currentTicketSerialPrefix + "-" + eventCode + "-" + ticketCode
+}
+
+// IsSupportedTicketSerial reports whether code is a recognized human-entered
+// uduXPass serial. It accepts the current high-entropy TIX format plus the
+// historical six-character TIX/UDUX forms so existing tickets remain usable.
+func IsSupportedTicketSerial(code string) bool {
+	return supportedTicketSerialPattern.MatchString(strings.TrimSpace(code))
+}
 
 // Ticket represents individual tickets generated from paid orders
 type Ticket struct {

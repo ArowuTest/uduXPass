@@ -192,3 +192,39 @@ func TestAtomicClaimCapacity_ClaimAfterRelease(t *testing.T) {
 // Ensure the UUID package is used (prevents "imported and not used" errors).
 var _ = uuid.New
 var _ = context.Background
+
+func (s *stubTier) convertHeldToSold(qty int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if qty <= 0 || s.heldCount < qty {
+		return entities.ErrInventoryHoldNotFound
+	}
+	s.heldCount -= qty
+	s.sold += qty
+	return nil
+}
+
+func TestConvertHeldToSold_LastSeatPreservesCommittedCapacity(t *testing.T) {
+	tier := &stubTier{quota: 1, sold: 0, heldCount: 1}
+	before := tier.sold + tier.heldCount
+	if err := tier.convertHeldToSold(1); err != nil {
+		t.Fatalf("convert held to sold failed: %v", err)
+	}
+	after := tier.sold + tier.heldCount
+	if before != 1 || after != 1 {
+		t.Fatalf("committed capacity changed during conversion: before=%d after=%d", before, after)
+	}
+	if tier.sold != 1 || tier.heldCount != 0 {
+		t.Fatalf("expected sold=1 held=0, got sold=%d held=%d", tier.sold, tier.heldCount)
+	}
+}
+
+func TestConvertHeldToSold_RejectsMissingHold(t *testing.T) {
+	tier := &stubTier{quota: 10, sold: 2, heldCount: 0}
+	if err := tier.convertHeldToSold(1); err != entities.ErrInventoryHoldNotFound {
+		t.Fatalf("expected ErrInventoryHoldNotFound, got %v", err)
+	}
+	if tier.sold != 2 || tier.heldCount != 0 {
+		t.Fatalf("failed conversion must not mutate counters: sold=%d held=%d", tier.sold, tier.heldCount)
+	}
+}

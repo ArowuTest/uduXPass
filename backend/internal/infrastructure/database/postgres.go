@@ -32,24 +32,25 @@ type DatabaseManager struct {
 	db *sqlx.DB
 
 	// Repository instances
-	userRepo          repositories.UserRepository
-	adminUserRepo     repositories.AdminUserRepository
-	orderRepo         repositories.OrderRepository
-	orderLineRepo     repositories.OrderLineRepository
-	organizerRepo     repositories.OrganizerRepository
-	eventRepo         repositories.EventRepository
-	ticketTierRepo    repositories.TicketTierRepository
-	tourRepo          repositories.TourRepository
-	ticketRepo        repositories.TicketRepository
-	paymentRepo       repositories.PaymentRepository
-	inventoryHoldRepo repositories.InventoryHoldRepository
-	otpTokenRepo      repositories.OTPTokenRepository
-	scannerUserRepo   repositories.ScannerUserRepository
-	organizerUserRepo repositories.OrganizerUserRepository
-	categoryRepo      repositories.CategoryRepository
-	analyticsRepo     repositories.AnalyticsRepository
-	settingsRepo      repositories.SystemSettingsRepository
-	deliveryJobRepo   repositories.DeliveryJobRepository
+	userRepo                    repositories.UserRepository
+	adminUserRepo               repositories.AdminUserRepository
+	orderRepo                   repositories.OrderRepository
+	orderLineRepo               repositories.OrderLineRepository
+	organizerRepo               repositories.OrganizerRepository
+	eventRepo                   repositories.EventRepository
+	ticketTierRepo              repositories.TicketTierRepository
+	tourRepo                    repositories.TourRepository
+	ticketRepo                  repositories.TicketRepository
+	paymentRepo                 repositories.PaymentRepository
+	inventoryHoldRepo           repositories.InventoryHoldRepository
+	otpTokenRepo                repositories.OTPTokenRepository
+	scannerUserRepo             repositories.ScannerUserRepository
+	scannerOfflineAuthorityRepo repositories.ScannerOfflineAuthorityRepository
+	organizerUserRepo           repositories.OrganizerUserRepository
+	categoryRepo                repositories.CategoryRepository
+	analyticsRepo               repositories.AnalyticsRepository
+	settingsRepo                repositories.SystemSettingsRepository
+	deliveryJobRepo             repositories.DeliveryJobRepository
 }
 
 func NewDatabaseManager(databaseURL string) (*DatabaseManager, error) {
@@ -98,25 +99,26 @@ func NewDatabaseManager(databaseURL string) (*DatabaseManager, error) {
 	db.SetConnMaxIdleTime(2 * time.Minute)
 
 	return &DatabaseManager{
-		db:                db,
-		userRepo:          postgres.NewUserRepository(db),
-		adminUserRepo:     postgres.NewAdminUserRepository(db),
-		orderRepo:         postgres.NewOrderRepository(db),
-		orderLineRepo:     postgres.NewOrderLineRepository(db),
-		organizerRepo:     postgres.NewOrganizerRepository(db),
-		eventRepo:         postgres.NewEventRepository(db),
-		ticketTierRepo:    postgres.NewTicketTierRepository(db),
-		tourRepo:          postgres.NewTourRepository(db),
-		ticketRepo:        postgres.NewTicketRepository(db),
-		paymentRepo:       postgres.NewPaymentRepository(db),
-		inventoryHoldRepo: postgres.NewInventoryHoldRepository(db),
-		otpTokenRepo:      postgres.NewOTPTokenRepository(db),
-		scannerUserRepo:   postgres.NewScannerUserRepository(db),
-		organizerUserRepo: postgres.NewOrganizerUserRepository(db),
-		categoryRepo:      postgres.NewCategoryRepository(db),
-		analyticsRepo:     postgres.NewAnalyticsRepository(db),
-		settingsRepo:      postgres.NewSystemSettingsRepository(db),
-		deliveryJobRepo:   postgres.NewDeliveryJobRepository(db),
+		db:                          db,
+		userRepo:                    postgres.NewUserRepository(db),
+		adminUserRepo:               postgres.NewAdminUserRepository(db),
+		orderRepo:                   postgres.NewOrderRepository(db),
+		orderLineRepo:               postgres.NewOrderLineRepository(db),
+		organizerRepo:               postgres.NewOrganizerRepository(db),
+		eventRepo:                   postgres.NewEventRepository(db),
+		ticketTierRepo:              postgres.NewTicketTierRepository(db),
+		tourRepo:                    postgres.NewTourRepository(db),
+		ticketRepo:                  postgres.NewTicketRepository(db),
+		paymentRepo:                 postgres.NewPaymentRepository(db),
+		inventoryHoldRepo:           postgres.NewInventoryHoldRepository(db),
+		otpTokenRepo:                postgres.NewOTPTokenRepository(db),
+		scannerUserRepo:             postgres.NewScannerUserRepository(db),
+		scannerOfflineAuthorityRepo: postgres.NewScannerOfflineAuthorityRepository(db),
+		organizerUserRepo:           postgres.NewOrganizerUserRepository(db),
+		categoryRepo:                postgres.NewCategoryRepository(db),
+		analyticsRepo:               postgres.NewAnalyticsRepository(db),
+		settingsRepo:                postgres.NewSystemSettingsRepository(db),
+		deliveryJobRepo:             postgres.NewDeliveryJobRepository(db),
 	}, nil
 }
 
@@ -191,6 +193,10 @@ func (dm *DatabaseManager) BeginTx(ctx context.Context) (*sqlx.Tx, error) {
 
 func (dm *DatabaseManager) ScannerUsers() repositories.ScannerUserRepository {
 	return dm.scannerUserRepo
+}
+
+func (dm *DatabaseManager) ScannerOfflineAuthority() repositories.ScannerOfflineAuthorityRepository {
+	return dm.scannerOfflineAuthorityRepo
 }
 
 func (dm *DatabaseManager) OrganizerUsers() repositories.OrganizerUserRepository {

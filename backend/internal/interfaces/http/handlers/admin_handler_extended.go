@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -1170,18 +1171,17 @@ func (h *AdminHandlerExtended) CreateScannerUser(c *gin.Context) {
 		CreatedBy:    createdBy,
 	}
 
-	if err := h.scannerUserRepo.Create(c.Request.Context(), scanner); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create scanner user"})
+	assignedBy := uuid.Nil
+	if createdBy != nil {
+		assignedBy = *createdBy
+	}
+	if len(req.EventIDs) > 0 && assignedBy == uuid.Nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "authenticated admin identity required for event assignment"})
 		return
 	}
-
-	// Assign events if provided
-	for _, eventID := range req.EventIDs {
-		assignedBy := uuid.Nil
-		if createdBy != nil {
-			assignedBy = *createdBy
-		}
-		_ = h.scannerUserRepo.AssignToEvent(c.Request.Context(), scanner.ID, eventID, assignedBy)
+	if err := h.scannerUserRepo.CreateWithAssignments(c.Request.Context(), scanner, req.EventIDs, assignedBy); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create scanner user and assignments"})
+		return
 	}
 
 	c.JSON(http.StatusCreated, gin.H{
@@ -1211,16 +1211,9 @@ func (h *AdminHandlerExtended) GetScannerUser(c *gin.Context) {
 }
 
 func (h *AdminHandlerExtended) UpdateScannerUser(c *gin.Context) {
-	scannerIDStr := c.Param("id")
-	scannerID, err := uuid.Parse(scannerIDStr)
+	scannerID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid scanner user ID"})
-		return
-	}
-	ctx := c.Request.Context()
-	scanner, err := h.scannerUserRepo.GetByID(ctx, scannerID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Scanner user not found"})
 		return
 	}
 	var req struct {
@@ -1233,24 +1226,36 @@ func (h *AdminHandlerExtended) UpdateScannerUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad request"})
 		return
 	}
-	if req.Name != nil {
-		scanner.Name = *req.Name
-	}
-	if req.Email != nil {
-		scanner.Email = *req.Email
-	}
 	if req.Role != nil {
-		scanner.Role = *req.Role
+		switch *req.Role {
+		case entities.ScannerRoleOperator, entities.ScannerRoleLead, entities.ScannerRoleSupervisor:
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid scanner role"})
+			return
+		}
 	}
 	if req.Status != nil {
-		scanner.Status = *req.Status
+		switch *req.Status {
+		case entities.ScannerStatusActive, entities.ScannerStatusInactive, entities.ScannerStatusLocked, entities.ScannerStatusSuspended:
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid scanner status"})
+			return
+		}
 	}
-	scanner.UpdatedAt = time.Now()
-	if err := h.scannerUserRepo.Update(ctx, scanner); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update scanner user"})
+
+	updated, err := h.scannerUserRepo.UpdateAdminFields(c.Request.Context(), scannerID, req.Name, req.Email, req.Role, req.Status)
+	if err != nil {
+		switch {
+		case errors.Is(err, entities.ErrConflictError):
+			c.JSON(http.StatusConflict, gin.H{"error": "scanner role conflicts with stored permissions", "code": "SCANNER_ROLE_PERMISSIONS_CONFLICT"})
+		case errors.Is(err, entities.ErrNotFoundError):
+			c.JSON(http.StatusNotFound, gin.H{"error": "Scanner user not found"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update scanner user"})
+		}
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": scanner})
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": updated})
 }
 
 // GetScannerUserEvents returns all events assigned to a scanner user
@@ -1288,7 +1293,8 @@ func (h *AdminHandlerExtended) GetScannerUserValidations(c *gin.Context) {
 	page, limit, paginationErr := ParsePaginationQuery(c, 1, 100, 500, 10_000)
 	result, resultErr := ParseEnumQuery(c, "validation_result", 32,
 		"valid", "not_found", "invalid_signature", "malformed_claims", "wrong_event",
-		"already_redeemed", "voided", "invalid_status")
+		"already_redeemed", "voided", "invalid_status", "scanner_inactive",
+		"no_active_session", "event_not_assigned")
 	sessionID, sessionIDErr := ParseOptionalUUIDQuery(c, "session_id")
 	if paginationErr != nil || resultErr != nil || sessionIDErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid validation-history filters"})
@@ -1414,14 +1420,11 @@ func (h *AdminHandlerExtended) ResetScannerUserPassword(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	scanner, err := h.scannerUserRepo.GetByID(ctx, scannerID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Scanner user not found"})
-		return
-	}
-	scanner.PasswordHash = string(hashedPassword)
-	scanner.UpdatedAt = time.Now()
-	if err := h.scannerUserRepo.Update(ctx, scanner); err != nil {
+	if err := h.scannerUserRepo.UpdateAdminPasswordHash(ctx, scannerID, string(hashedPassword)); err != nil {
+		if errors.Is(err, entities.ErrNotFoundError) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Scanner user not found"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to reset password"})
 		return
 	}
@@ -1447,14 +1450,18 @@ func (h *AdminHandlerExtended) UpdateScannerUserStatus(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	scanner, err := h.scannerUserRepo.GetByID(ctx, scannerID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Scanner user not found"})
+	switch req.Status {
+	case entities.ScannerStatusActive, entities.ScannerStatusInactive, entities.ScannerStatusLocked, entities.ScannerStatusSuspended:
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid scanner status"})
 		return
 	}
-	scanner.Status = req.Status
-	scanner.UpdatedAt = time.Now()
-	if err := h.scannerUserRepo.Update(ctx, scanner); err != nil {
+	scanner, err := h.scannerUserRepo.UpdateAdminFields(ctx, scannerID, nil, nil, nil, &req.Status)
+	if err != nil {
+		if errors.Is(err, entities.ErrNotFoundError) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Scanner user not found"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update scanner status"})
 		return
 	}

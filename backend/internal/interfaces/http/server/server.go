@@ -248,6 +248,10 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		ticketVerifier,
 		cfg, // admin-managed scanner lockout thresholds
 	)
+	scannerOfflineAuthority, err := scanner.NewOfflineAuthorityService(dbManager, ticketVerifier)
+	if err != nil {
+		panic(fmt.Sprintf("scanner offline authority configuration is invalid: %v", err))
+	}
 
 	organizerAuthService := organizerusecase.NewAuthService(
 		dbManager.OrganizerUsers(),
@@ -279,6 +283,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		dbManager,
 		refreshSessions,
 	)
+	scannerHandler.SetOfflineAuthorityService(scannerOfflineAuthority)
 	organizerHandler := handlers.NewOrganizerHandler(
 		organizerAuthService,
 		dbManager.Organizers(),
@@ -651,8 +656,15 @@ func (s *Server) setupRoutes() {
 				scannerProtected.GET("/session/current", s.scannerHandler.GetCurrentSession)
 				scannerProtected.POST("/validate", middleware.PrincipalRateLimit("scanner-validate", "scanner_id", 300, 400), s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.ValidateTicket)
 				// Offline support: pre-download manifest + batch-sync queued offline scans.
-				scannerProtected.GET("/events/:eventId/manifest", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.GetEventManifest)
-				scannerProtected.POST("/validate/batch", middleware.PrincipalRateLimit("scanner-batch", "scanner_id", 30, 40), s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.ValidateBatch)
+				scannerProtected.GET("/events/:eventId/manifest",
+					s.requireScannerPermission(entities.ScannerPermissionScanTickets),
+					s.requireScannerPermission(entities.ScannerPermissionBulkScan),
+					s.scannerHandler.GetEventManifest)
+				scannerProtected.POST("/validate/batch",
+					middleware.PrincipalRateLimit("scanner-batch", "scanner_id", 30, 40),
+					s.requireScannerPermission(entities.ScannerPermissionScanTickets),
+					s.requireScannerPermission(entities.ScannerPermissionBulkScan),
+					s.scannerHandler.ValidateBatch)
 				scannerProtected.GET("/stats", s.scannerHandler.GetStats)
 				scannerProtected.GET("/validation-history", s.scannerHandler.GetValidationHistory)
 			}
@@ -1145,25 +1157,36 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		// Set scanner context (already snake_case — no change needed)
-		c.Set("scanner_id", scannerID)
-		c.Set("scanner_role", claims.Role)
+		// JWT proves identity only. Current Scanner authority is loaded from the
+		// authoritative repository on every request; admission re-checks it again
+		// under the same PostgreSQL transaction that redeems the ticket.
+		if s.scannerAuthService == nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Scanner authority unavailable"})
+			return
+		}
+		account, err := s.scannerAuthService.CurrentAuthority(c.Request.Context(), scannerID)
+		if err != nil {
+			status := http.StatusServiceUnavailable
+			if errors.Is(err, repositories.ErrScannerAuthorityDenied) {
+				status = http.StatusForbidden
+			}
+			c.AbortWithStatusJSON(status, gin.H{"error": "Scanner authority unavailable or denied"})
+			return
+		}
+		if account.ID != scannerID {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Scanner identity mismatch"})
+			return
+		}
+		permissions, err := account.EffectivePermissions()
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Scanner permissions invalid"})
+			return
+		}
 
-		// Derive role-based permissions so ScannerPermission gates can be enforced.
-		// Permissions aren't carried in the JWT, so we derive them from the role here
-		// (no per-request DB call). Unrecognised/legacy roles fall back to the base
-		// operator capability set so they are not locked out.
-		perms := entities.GetDefaultScannerPermissions(entities.ScannerRole(claims.Role))
-		if len(perms) == 0 {
-			// Unrecognised/legacy role falls back to the base gate-operator capability
-			// set (scan + manual-entry fallback) so staff are never locked out at the door.
-			perms = []entities.ScannerPermission{entities.ScannerPermissionScanTickets, entities.ScannerPermissionManualEntry}
-		}
-		permStrings := make([]string, 0, len(perms))
-		for _, p := range perms {
-			permStrings = append(permStrings, string(p))
-		}
-		c.Set("scanner_permissions", permStrings)
+		c.Set("scanner_id", scannerID)
+		c.Set("scanner_role", string(account.Role))
+		c.Set("scanner_permissions", permissions)
+		c.Set("scanner_authority_revision", account.AuthorityRevision)
 
 		c.Next()
 	}
@@ -1512,12 +1535,12 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 		"enable_momo":     dbEvent.EnableMomo,
 		"enable_paystack": dbEvent.EnablePaystack,
 		"category_id":     dbEvent.CategoryID,
-		"settings":              dbEvent.Settings,
-		"is_active":             dbEvent.IsActive,
-		"created_at":            dbEvent.CreatedAt,
-		"updated_at":            dbEvent.UpdatedAt,
-		"ticket_tiers":          tierList, // canonical field
-		"tiers":                 tierList, // alias for EventDetailClient
+		"settings":        dbEvent.Settings,
+		"is_active":       dbEvent.IsActive,
+		"created_at":      dbEvent.CreatedAt,
+		"updated_at":      dbEvent.UpdatedAt,
+		"ticket_tiers":    tierList, // canonical field
+		"tiers":           tierList, // alias for EventDetailClient
 	}
 
 	c.JSON(http.StatusOK, gin.H{

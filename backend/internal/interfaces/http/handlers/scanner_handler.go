@@ -1,11 +1,10 @@
 package handlers
 
 import (
+	"context"
+	"errors"
 	"net/http"
-	"os"
-	"regexp"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -15,16 +14,12 @@ import (
 	"github.com/uduxpass/backend/internal/usecases/sessions"
 )
 
-// serialTicketCodePattern matches a human-typed ticket serial (TIX-xxxxxx-xxxxxx
-// / UDUX-...), as opposed to a scanned signed-QR JWT. Redeeming by serial bypasses
-// the QR signature, so it is treated as MANUAL ENTRY and gated on the
-// manual_entry permission (see requireManualEntryForSerial).
-var serialTicketCodePattern = regexp.MustCompile(`(?i)^(?:TIX|UDUX)-[A-Z0-9]{6}-[A-Z0-9]{6}$`)
-
+// Human-entered serials are recognized by the Ticket domain so the API and
+// Scanner use exactly the same current/legacy compatibility rules.
 // isSerialTicketCode reports whether a ticket code is a plain serial (not a signed
 // QR JWT). Only serials trigger the unsigned serial-lookup path in the service.
 func isSerialTicketCode(code string) bool {
-	return serialTicketCodePattern.MatchString(strings.TrimSpace(code))
+	return entities.IsSupportedTicketSerial(code)
 }
 
 // scannerHasManualEntry reports whether the authenticated scanner holds the
@@ -42,14 +37,26 @@ func scannerHasManualEntry(c *gin.Context) bool {
 
 // ScannerHandler handles scanner-related HTTP requests
 type ScannerHandler struct {
-	scannerService  *scanner.ScannerAuthService
-	repoManager     repositories.RepositoryManager
-	refreshSessions *sessions.Store
+	scannerService   *scanner.ScannerAuthService
+	offlineAuthority *scanner.OfflineAuthorityService
+	repoManager      repositories.RepositoryManager
+	refreshSessions  *sessions.Store
 }
 
 // NewScannerHandler creates a new scanner handler
 func NewScannerHandler(scannerService *scanner.ScannerAuthService, repoManager repositories.RepositoryManager, refreshSessions *sessions.Store) *ScannerHandler {
 	return &ScannerHandler{scannerService: scannerService, repoManager: repoManager, refreshSessions: refreshSessions}
+}
+
+func (h *ScannerHandler) SetOfflineAuthorityService(service *scanner.OfflineAuthorityService) {
+	h.offlineAuthority = service
+}
+
+func (h *ScannerHandler) RevokeOfflineAuthority(ctx context.Context, scannerID uuid.UUID) error {
+	if h.offlineAuthority == nil {
+		return scanner.ErrOfflineAuthorityUnavailable
+	}
+	return h.offlineAuthority.Revoke(ctx, scannerID)
 }
 
 // Login handles scanner authentication
@@ -139,6 +146,10 @@ func (h *ScannerHandler) Logout(c *gin.Context) {
 	parsedScannerID := scannerID.(uuid.UUID)
 	if err := h.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalScanner, parsedScannerID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Session revocation failed"})
+		return
+	}
+	if err := h.RevokeOfflineAuthority(c.Request.Context(), parsedScannerID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Offline Scanner revocation failed"})
 		return
 	}
 	err := h.scannerService.Logout(c.Request.Context(), parsedScannerID)
@@ -513,176 +524,117 @@ func (h *ScannerHandler) GetCurrentSession(c *gin.Context) {
 // validation manifest. The PWA stages pages in IndexedDB and activates the new
 // snapshot only after every page is present, avoiding one unbounded response and
 // preserving the previous complete cache if a download fails midway.
+func offlineAuthorityHTTPFailure(c *gin.Context, err error) {
+	status := http.StatusServiceUnavailable
+	switch {
+	case errors.Is(err, scanner.ErrOfflineReplayConflict):
+		status = http.StatusConflict
+	case errors.Is(err, scanner.ErrOfflineAuthorityDenied), errors.Is(err, scanner.ErrOfflineInvalidLease), errors.Is(err, repositories.ErrScannerAuthorityDenied):
+		status = http.StatusForbidden
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(status, gin.H{
+		"success": false,
+		"message": "Scanner offline authority was not confirmed",
+		"error":   "offline authority denied or unavailable",
+	})
+}
+
+// GetEventManifest returns a cryptographically signed page from one immutable,
+// short-lived offline authority lease. A later page must present the exact
+// lease_token issued with page 1; the server never guesses the latest manifest.
 func (h *ScannerHandler) GetEventManifest(c *gin.Context) {
-	scannerID, exists := c.Get("scanner_id")
-	if !exists {
+	rawScannerID, exists := c.Get("scanner_id")
+	scannerID, ok := rawScannerID.(uuid.UUID)
+	if !exists || !ok || scannerID == uuid.Nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Scanner not authenticated"})
 		return
 	}
-
+	if h.offlineAuthority == nil {
+		offlineAuthorityHTTPFailure(c, scanner.ErrOfflineAuthorityUnavailable)
+		return
+	}
 	eventID, err := uuid.Parse(c.Param("eventId"))
-	if err != nil {
+	if err != nil || eventID == uuid.Nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid event ID format"})
 		return
 	}
-
-	assigned, err := h.repoManager.ScannerUsers().GetAssignedEvents(c.Request.Context(), scannerID.(uuid.UUID))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to check event assignment"})
-		return
-	}
-	isAssigned := false
-	for _, event := range assigned {
-		if event.EventID == eventID {
-			isAssigned = true
-			break
-		}
-	}
-	if !isAssigned {
-		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Scanner is not assigned to this event"})
-		return
-	}
-
-	page, limit, paginationErr := ParsePaginationQuery(c, 1, 2000, 5000, 10_000)
+	page, limit, paginationErr := ParsePaginationQuery(c, 1, 2000, 2000, 10_000)
 	if paginationErr != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"success": false,
-			"message": "page must be at least 1 and limit must be between 1 and 5000",
-		})
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "manifest pagination is outside permitted bounds"})
 		return
 	}
-
-	type manifestTicket struct {
-		TicketID     string `json:"ticket_id"`
-		SerialNumber string `json:"serial_number"`
-		Status       string `json:"status"`
-	}
-	filter := repositories.TicketFilter{BaseFilter: repositories.BaseFilter{Page: page, Limit: limit}}
-	list, pagination, err := h.repoManager.Tickets().GetByEvent(c.Request.Context(), eventID, filter)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to load tickets"})
-		return
-	}
-	if pagination == nil {
-		pagination = repositories.NewPaginationResult(page, limit, len(list))
-	}
-	tickets := make([]manifestTicket, 0, len(list))
-	for _, ticket := range list {
-		tickets = append(tickets, manifestTicket{
-			TicketID:     ticket.ID.String(),
-			SerialNumber: ticket.SerialNumber,
-			Status:       string(ticket.Status),
-		})
-	}
-
 	publicKey := h.scannerService.TicketPublicKeyPEM()
-	if publicKey == "" {
-		publicKey = os.Getenv("TICKET_JWT_PUBLIC_KEY_PEM")
-	}
 	if strings.TrimSpace(publicKey) == "" {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "Offline ticket verification is not configured"})
+		offlineAuthorityHTTPFailure(c, scanner.ErrOfflineAuthorityUnavailable)
 		return
 	}
-
+	manifest, err := h.offlineAuthority.IssueManifestPage(
+		c.Request.Context(), scannerID, eventID, page, limit,
+		strings.TrimSpace(c.Query("lease_token")), publicKey,
+	)
+	if err != nil {
+		offlineAuthorityHTTPFailure(c, err)
+		return
+	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data": gin.H{
-			"event_id":       eventID.String(),
-			"public_key_pem": publicKey,
-			"tickets":        tickets,
-			"generated_at":   time.Now().UTC(),
-			"page":           pagination.Page,
-			"limit":          pagination.Limit,
-			"total":          pagination.Total,
-			"total_pages":    pagination.TotalPages,
-			"has_next":       pagination.HasNext,
-		},
-	})
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": manifest})
 }
 
 // ValidateBatch applies a set of offline-captured validations idempotently. Each item
 // carries a device-generated client_validation_id (dedup key) and the original on-device
 // timestamp. Results are returned per item so the client can clear its sync queue.
 func (h *ScannerHandler) ValidateBatch(c *gin.Context) {
-	scannerID, exists := c.Get("scanner_id")
-	if !exists {
+	rawScannerID, exists := c.Get("scanner_id")
+	scannerID, ok := rawScannerID.(uuid.UUID)
+	if !exists || !ok || scannerID == uuid.Nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Scanner not authenticated"})
 		return
 	}
-
+	if h.offlineAuthority == nil {
+		offlineAuthorityHTTPFailure(c, scanner.ErrOfflineAuthorityUnavailable)
+		return
+	}
 	var req struct {
-		Validations []struct {
-			ClientValidationID string    `json:"client_validation_id" binding:"required"`
-			TicketCode         string    `json:"ticket_code" binding:"required"`
-			EventID            string    `json:"event_id" binding:"required"`
-			ValidatedAt        time.Time `json:"validated_at"`
-			Notes              *string   `json:"notes"`
-		} `json:"validations" binding:"required"`
+		ManifestSessionID string                     `json:"manifest_session_id" binding:"required"`
+		ManifestID        string                     `json:"manifest_id" binding:"required"`
+		LeaseToken        string                     `json:"lease_token" binding:"required"`
+		Validations       []scanner.OfflineBatchItem `json:"validations" binding:"required"`
 	}
 	if err := bindStrictJSON(c, &req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request format", "error": "request body is invalid"})
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "signed original Scanner lease and batch fields are required"})
+		return
+	}
+	sessionID, err := uuid.Parse(req.ManifestSessionID)
+	if err != nil || sessionID == uuid.Nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "original Scanner session is invalid"})
+		return
+	}
+	manifestID, err := uuid.Parse(req.ManifestID)
+	if err != nil || manifestID == uuid.Nil || strings.TrimSpace(req.LeaseToken) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "offline manifest authority is invalid"})
 		return
 	}
 	if len(req.Validations) == 0 || len(req.Validations) > 200 {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "validations must contain between 1 and 200 items"})
 		return
 	}
-
-	// Offline validations attach to the scanner's current session for the audit FK.
-	session, err := h.repoManager.ScannerUsers().GetActiveSession(c.Request.Context(), scannerID.(uuid.UUID))
-	if err != nil || session == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "No active scanning session. Start a session before syncing offline scans."})
+	for _, item := range req.Validations {
+		// Unsigned manual serials are intentionally never offline admission
+		// authority. They remain an online-only operator fallback.
+		if isSerialTicketCode(item.TicketCode) {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "manual ticket serial entry requires an online connection"})
+			return
+		}
+	}
+	results, err := h.offlineAuthority.ReconcileBatch(
+		c.Request.Context(), scannerID, sessionID, manifestID,
+		req.LeaseToken, req.Validations,
+	)
+	if err != nil {
+		offlineAuthorityHTTPFailure(c, err)
 		return
 	}
-
-	type itemResult struct {
-		ClientValidationID string `json:"client_validation_id"`
-		Valid              bool   `json:"valid"`
-		AlreadyValidated   bool   `json:"already_validated"`
-		Message            string `json:"message"`
-	}
-	allowSerial := scannerHasManualEntry(c)
-	results := make([]itemResult, 0, len(req.Validations))
-	for _, item := range req.Validations {
-		// client_validation_id cap matches the DB column (varchar(64)); a 65-128 char
-		// id would otherwise pass here and then fail at INSERT, so the item could
-		// never sync and the offline scan would be lost.
-		if len(item.ClientValidationID) > 64 || len(item.TicketCode) > 8192 || (item.Notes != nil && len(*item.Notes) > 500) {
-			results = append(results, itemResult{item.ClientValidationID, false, false, "validation item exceeds permitted size"})
-			continue
-		}
-		// A queued serial-code scan is manual entry; reject it on sync unless the
-		// scanner holds manual_entry (mirrors the online single-scan gate).
-		if isSerialTicketCode(item.TicketCode) && !allowSerial {
-			results = append(results, itemResult{item.ClientValidationID, false, false, "manual serial entry not permitted for this scanner"})
-			continue
-		}
-		eventID, perr := uuid.Parse(item.EventID)
-		if perr != nil {
-			results = append(results, itemResult{item.ClientValidationID, false, false, "invalid event id"})
-			continue
-		}
-		occurredAt := item.ValidatedAt
-		if occurredAt.IsZero() {
-			occurredAt = time.Now()
-		}
-		cid := item.ClientValidationID
-		resp, verr := h.scannerService.ValidateTicketWithMeta(
-			c.Request.Context(), scannerID.(uuid.UUID), session.ID, eventID,
-			item.TicketCode, item.Notes, occurredAt, true, &cid,
-		)
-		if verr != nil {
-			results = append(results, itemResult{item.ClientValidationID, false, false, "server error"})
-			continue
-		}
-		results = append(results, itemResult{
-			ClientValidationID: item.ClientValidationID,
-			Valid:              resp.Valid,
-			AlreadyValidated:   resp.AlreadyValidated,
-			Message:            resp.Message,
-		})
-	}
-
+	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"results": results}})
 }

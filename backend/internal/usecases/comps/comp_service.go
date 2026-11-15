@@ -11,11 +11,8 @@ package comps
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -139,10 +136,9 @@ func (s *CompService) AllocateFreeTickets(ctx context.Context, req *AllocateRequ
 	}
 
 	resp := &AllocateResponse{Total: len(phones), Results: make([]PhoneResult, 0, len(phones))}
-	eventCode := deriveEventCode(req.EventID)
 
 	for _, phone := range phones {
-		status, msg := s.allocateOne(ctx, event, req.TicketTierID, eventCode, phone, req.Note, req.AdminID)
+		status, msg := s.allocateOne(ctx, event, req.TicketTierID, phone, req.Note, req.AdminID)
 		resp.Results = append(resp.Results, PhoneResult{Phone: phone, Status: status, Message: msg})
 		switch status {
 		case "issued":
@@ -158,7 +154,7 @@ func (s *CompService) AllocateFreeTickets(ctx context.Context, req *AllocateRequ
 }
 
 // allocateOne issues a single comp ticket inside its own transaction.
-func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, tierID uuid.UUID, eventCode, phone, note string, adminID uuid.UUID) (string, string) {
+func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, tierID uuid.UUID, phone, note string, adminID uuid.UUID) (string, string) {
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {
 		return "failed", "could not start transaction"
@@ -193,11 +189,8 @@ func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, ti
 	if err := tx.TicketTiers().AtomicClaimCapacity(txc, tierID, 1); err != nil {
 		return "failed", "tier sold out / insufficient capacity"
 	}
-	if err := tx.TicketTiers().IncrementSold(txc, tierID, 1); err != nil {
-		return "failed", "could not update sold count"
-	}
-	if err := tx.TicketTiers().ReleaseCapacity(txc, tierID, 1); err != nil {
-		return "failed", "could not finalise reservation"
+	if err := tx.TicketTiers().ConvertHeldToSold(txc, tierID, 1); err != nil {
+		return "failed", "could not finalise reserved capacity"
 	}
 
 	// Zero-value comp order.
@@ -230,7 +223,7 @@ func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, ti
 
 	// Sign and persist the ticket (same RS256 QR as paid tickets).
 	ticketID := uuid.New()
-	serial := fmt.Sprintf("TIX-%s-%s", eventCode, strings.ToUpper(ticketID.String()[:6]))
+	serial := entities.GenerateTicketSerial(event.ID, ticketID)
 	qrData, err := s.signer.Sign(ticketID, event.ID, serial, orderLine.ID)
 	if err != nil {
 		return "failed", "could not sign ticket"
@@ -272,11 +265,3 @@ func (s *CompService) notify(ctx context.Context, phone, eventName string) {
 	// and failures do not log the recipient MSISDN or message content.
 	_ = s.sms.Send(ctx, phone, msg)
 }
-
-// deriveEventCode mirrors the paid-ticket serial scheme (6 hex chars of SHA-256).
-func deriveEventCode(eventID uuid.UUID) string {
-	h := sha256.Sum256([]byte(eventID.String()))
-	return strings.ToUpper(hex.EncodeToString(h[:])[:6])
-}
-
-var _ = time.Now // reserved for future expiry-aware allocations

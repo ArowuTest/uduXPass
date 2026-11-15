@@ -2,11 +2,24 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/uduxpass/backend/internal/domain/entities"
 )
+
+// ErrScannerAuthorityDenied distinguishes an authoritative refusal from a
+// database outage. Callers must fail closed for both without hiding DB failures.
+var ErrScannerAuthorityDenied = errors.New("scanner authority denied")
+
+// ScannerAuthorityRepository is implemented by the scanner repository only for
+// transaction-bound checks. Locks remain held through the caller's writes and
+// commit. A nil event checks only the account; a nil session skips the session
+// check but still requires a current active assignment when eventID is present.
+type ScannerAuthorityRepository interface {
+	LockAuthority(ctx context.Context, scannerID, eventID, sessionID uuid.UUID, required ...entities.ScannerPermission) (*entities.ScannerUser, error)
+}
 
 // ScannerUserRepository defines the interface for scanner user data operations
 type ScannerUserRepository interface {
@@ -17,7 +30,16 @@ type ScannerUserRepository interface {
 
 	// CRUD operations
 	Create(ctx context.Context, scanner *entities.ScannerUser) error
+	// CreateWithAssignments atomically creates a Scanner account and its initial
+	// event authority roster; any assignment failure rolls the account back.
+	CreateWithAssignments(ctx context.Context, scanner *entities.ScannerUser, eventIDs []uuid.UUID, assignedBy uuid.UUID) error
 	Update(ctx context.Context, scanner *entities.ScannerUser) error
+	// UpdateAdminFields atomically applies Admin-editable fields while fencing
+	// a proposed role against the permissions currently stored on the row.
+	UpdateAdminFields(ctx context.Context, id uuid.UUID, name, email *string, role *entities.ScannerRole, status *entities.ScannerStatus) (*entities.ScannerUser, error)
+	// UpdateAdminPasswordHash changes only the credential, never a stale role,
+	// status or permission snapshot loaded by the caller.
+	UpdateAdminPasswordHash(ctx context.Context, id uuid.UUID, passwordHash string) error
 	// UpdateLoginState persists brute-force lockout bookkeeping (failed-attempt counter
 	// and lock expiry) without touching the rest of the record.
 	UpdateLoginState(ctx context.Context, scannerID uuid.UUID, attempts int, lockedUntil *time.Time) error

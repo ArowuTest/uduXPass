@@ -424,10 +424,24 @@ func handleError(c *gin.Context, err error) {
 		})
 	default:
 		// Check for specific error types
-		if errors.Is(err, entities.ErrInsufficientInventory) {
+		if errors.Is(err, entities.ErrInsufficientInventory) || errors.Is(err, entities.ErrInsufficientTickets) {
 			c.JSON(http.StatusConflict, gin.H{
 				"error":   "Insufficient inventory",
-				"message": "Not enough tickets available",
+				"message": "Not enough tickets are available for this request",
+			})
+			return
+		}
+		if errors.Is(err, entities.ErrEventCapacityExceeded) {
+			c.JSON(http.StatusConflict, gin.H{
+				"error":   "Event capacity exceeded",
+				"message": "The event's physical venue capacity cannot accommodate this request",
+			})
+			return
+		}
+		if errors.Is(err, entities.ErrTicketTierCapacityCommitted) {
+			c.JSON(http.StatusConflict, gin.H{
+				"error":   "Ticket tier capacity conflict",
+				"message": "The tier quota cannot be reduced below already sold or reserved inventory",
 			})
 			return
 		}

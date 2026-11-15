@@ -71,12 +71,14 @@ var (
 	ErrInvalidRole             = errors.New("invalid role")
 
 	// Event errors
-	ErrEventNotFound      = errors.New("event not found")
-	ErrEventAlreadyExists = errors.New("event already exists")
-	ErrEventNotActive     = errors.New("event is not active")
-	ErrEventSoldOut       = errors.New("event is sold out")
-	ErrEventCancelled     = errors.New("event is cancelled")
-	ErrEventExpired       = errors.New("event has expired")
+	ErrEventNotFound               = errors.New("event not found")
+	ErrEventAlreadyExists          = errors.New("event already exists")
+	ErrEventNotActive              = errors.New("event is not active")
+	ErrEventSoldOut                = errors.New("event is sold out")
+	ErrEventCancelled              = errors.New("event is cancelled")
+	ErrEventExpired                = errors.New("event has expired")
+	ErrEventCapacityExceeded       = errors.New("event venue capacity is below committed or requested inventory")
+	ErrTicketTierCapacityCommitted = errors.New("ticket tier quota is below sold or reserved inventory")
 
 	// Ticket errors
 	ErrTicketNotFound        = errors.New("ticket not found")

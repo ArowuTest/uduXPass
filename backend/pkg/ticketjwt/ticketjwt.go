@@ -127,7 +127,7 @@ func (s *Signer) Sign(ticketID, eventID uuid.UUID, serialNumber string, orderLin
 func (v *Verifier) Verify(tokenString string) (*Claims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (interface{}, error) {
 		// Enforce RS256 — reject HS256 / none / any other method
-		if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
+		if token.Method.Alg() != jwt.SigningMethodRS256.Alg() {
 			return nil, fmt.Errorf("ticketjwt: unexpected signing method: %v", token.Header["alg"])
 		}
 		return v.publicKey, nil
@@ -144,6 +144,12 @@ func (v *Verifier) Verify(tokenString string) (*Claims, error) {
 
 	if claims.TicketID == "" || claims.EventID == "" {
 		return nil, errors.New("ticketjwt: token missing required claims (tid, eid)")
+	}
+	if claims.Issuer != "uduxpass-tickets" {
+		return nil, errors.New("ticketjwt: unexpected issuer")
+	}
+	if claims.Subject != claims.TicketID {
+		return nil, errors.New("ticketjwt: subject does not match ticket identity")
 	}
 
 	return claims, nil

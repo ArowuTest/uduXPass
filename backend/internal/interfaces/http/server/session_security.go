@@ -114,5 +114,22 @@ func (s *Server) handleOrganizerLogoutAll(c *gin.Context) {
 }
 
 func (s *Server) handleScannerLogoutAll(c *gin.Context) {
-	s.revokeAllForContext(c, sessions.PrincipalScanner, "scanner_id", nil)
+	scannerID, ok := contextUUID(c, "scanner_id")
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "authenticated principal missing"})
+		return
+	}
+	if s.refreshSessions == nil || s.scannerHandler == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "scanner session security unavailable"})
+		return
+	}
+	if err := s.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalScanner, scannerID); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "could not revoke scanner sessions"})
+		return
+	}
+	if err := s.scannerHandler.RevokeOfflineAuthority(c.Request.Context(), scannerID); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "could not revoke offline scanner authority"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "all scanner sessions and offline authority revoked"})
 }

@@ -27,6 +27,7 @@ type postgresTransaction struct {
 	inventoryHolds             repositories.InventoryHoldRepository
 	adminUsers                 repositories.AdminUserRepository
 	scannerUsers               repositories.ScannerUserRepository
+	scannerOfflineAuthority    repositories.ScannerOfflineAuthorityRepository
 	otpTokens                  repositories.OTPTokenRepository
 	seats                      repositories.SeatRepository
 	deliveryJobs               repositories.DeliveryJobRepository
@@ -148,6 +149,13 @@ func (t *postgresTransaction) ScannerUsers() repositories.ScannerUserRepository 
 		t.scannerUsers = NewScannerUserRepositoryWithTx(t.tx)
 	}
 	return t.scannerUsers
+}
+
+func (t *postgresTransaction) ScannerOfflineAuthority() repositories.ScannerOfflineAuthorityRepository {
+	if t.scannerOfflineAuthority == nil {
+		t.scannerOfflineAuthority = NewScannerOfflineAuthorityRepositoryWithTx(t.tx)
+	}
+	return t.scannerOfflineAuthority
 }
 
 // OTPTokens returns the OTP token repository within this transaction

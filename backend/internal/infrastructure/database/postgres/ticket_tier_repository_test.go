@@ -53,3 +53,13 @@ func TestDecrementSold_RejectsZeroAndNegativeQuantity(t *testing.T) {
 		}
 	}
 }
+
+func TestConvertHeldToSold_RejectsZeroAndNegativeQuantity(t *testing.T) {
+	repo := NewTicketTierRepository(nil)
+
+	for _, qty := range []int{0, -1, -100} {
+		if err := repo.ConvertHeldToSold(context.Background(), uuid.New(), qty); err != entities.ErrInvalidQuantity {
+			t.Errorf("quantity=%d: expected ErrInvalidQuantity, got %v", qty, err)
+		}
+	}
+}

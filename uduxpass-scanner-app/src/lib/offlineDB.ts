@@ -6,8 +6,10 @@
  * ledger for provisional admissions rejected by the authoritative server.
  */
 
+import { verifySignedOfflineLease, type SignedOfflineLease } from './offlineAuthority';
+
 const DB_NAME = 'uduxpass-scanner-offline';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 const STORES = {
   TICKETS: 'tickets',
@@ -26,6 +28,7 @@ export interface OfflineTicket {
   event_id: string;
   status: OfflineTicketStatus;
   cached_at: number;
+  manifest_ordinal?: number;
 }
 
 export interface OfflineValidation {
@@ -34,6 +37,9 @@ export interface OfflineValidation {
   serial_number?: string;
   event_id: string;
   session_id: string;
+  manifest_session_id?: string;
+  manifest_id?: string;
+  lease_id?: string;
   validated_at: number;
   result: 'valid' | 'already_validated' | 'invalid';
   message: string;
@@ -49,6 +55,10 @@ export interface SyncQueueItem {
   ticket_code: string;
   event_id: string;
   session_id: string;
+  manifest_session_id: string;
+  manifest_id: string;
+  lease_id: string;
+  lease_token: string;
   validated_at: number;
   retry_count: number;
   created_at: number;
@@ -77,12 +87,16 @@ export interface ManifestMetadata {
   manifestId: string;
   totalTickets: number;
   cachedAt: number;
+  lease?: SignedOfflineLease;
+  lastObservedAt?: number;
+  expiryObservedAt?: number;
 }
 
 type ManifestTicketInput = {
   ticket_id: string;
   serial_number: string;
   status: string;
+  manifest_ordinal?: number;
 };
 
 function createTicketStore(db: IDBDatabase, name: string): void {
@@ -159,6 +173,7 @@ function toOfflineTicket(eventId: string, ticket: ManifestTicketInput, cachedAt:
     event_id: eventId,
     status: (ticket.status as OfflineTicketStatus) || 'active',
     cached_at: cachedAt,
+    manifest_ordinal: ticket.manifest_ordinal,
   };
 }
 
@@ -176,6 +191,7 @@ export async function beginEventManifestStage(): Promise<void> {
 export async function appendEventManifestPage(
   eventId: string,
   tickets: ManifestTicketInput[],
+  startOrdinal = 0,
 ): Promise<void> {
   if (tickets.length === 0) return;
   const db = await openDB();
@@ -183,7 +199,9 @@ export async function appendEventManifestPage(
     const transaction = db.transaction([STORES.MANIFEST_STAGING], 'readwrite');
     const store = transaction.objectStore(STORES.MANIFEST_STAGING);
     const now = Date.now();
-    for (const ticket of tickets) store.put(toOfflineTicket(eventId, ticket, now));
+    tickets.forEach((ticket, index) => {
+      store.put(toOfflineTicket(eventId, { ...ticket, manifest_ordinal: startOrdinal + index }, now));
+    });
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error ?? new Error('manifest page transaction aborted'));
@@ -234,6 +252,16 @@ export async function activateEventManifest(metadata: ManifestMetadata): Promise
         meta.put({ key: 'manifest_id', value: metadata.manifestId });
         meta.put({ key: 'manifest_total_tickets', value: metadata.totalTickets });
         meta.put({ key: 'manifest_cached_at', value: metadata.cachedAt });
+        if (metadata.lease) {
+          meta.put({ key: 'manifest_lease', value: metadata.lease });
+          meta.put({ key: 'manifest_last_observed_at', value: metadata.lastObservedAt ?? metadata.cachedAt });
+          if (metadata.expiryObservedAt) meta.put({ key: 'manifest_expiry_observed_at', value: metadata.expiryObservedAt });
+          else meta.delete('manifest_expiry_observed_at');
+        } else {
+          meta.delete('manifest_lease');
+          meta.delete('manifest_last_observed_at');
+          meta.delete('manifest_expiry_observed_at');
+        }
         staging.clear();
       };
     };
@@ -266,7 +294,16 @@ export async function getManifestMetadata(): Promise<ManifestMetadata | null> {
   return new Promise((resolve, reject) => {
     const transaction = db.transaction([STORES.META], 'readonly');
     const store = transaction.objectStore(STORES.META);
-    const keys = ['manifest_event', 'public_key', 'manifest_id', 'manifest_total_tickets', 'manifest_cached_at'];
+    const keys = [
+      'manifest_event',
+      'public_key',
+      'manifest_id',
+      'manifest_total_tickets',
+      'manifest_cached_at',
+      'manifest_lease',
+      'manifest_last_observed_at',
+      'manifest_expiry_observed_at',
+    ];
     const values = new Map<string, unknown>();
     let remaining = keys.length;
     for (const key of keys) {
@@ -283,16 +320,86 @@ export async function getManifestMetadata(): Promise<ManifestMetadata | null> {
           resolve(null);
           return;
         }
+        const lease = values.get('manifest_lease');
         resolve({
           eventId,
           publicKeyPem,
           manifestId,
           totalTickets: Number(values.get('manifest_total_tickets') ?? 0),
           cachedAt: Number(values.get('manifest_cached_at') ?? 0),
+          lease: lease && typeof lease === 'object' ? lease as SignedOfflineLease : undefined,
+          lastObservedAt: Number(values.get('manifest_last_observed_at') ?? 0) || undefined,
+          expiryObservedAt: Number(values.get('manifest_expiry_observed_at') ?? 0) || undefined,
         });
       };
     }
   });
+}
+
+
+
+async function persistManifestClockObservation(lastObservedAt: number, expiryObservedAt?: number): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction([STORES.META], 'readwrite');
+    const store = transaction.objectStore(STORES.META);
+    store.put({ key: 'manifest_last_observed_at', value: lastObservedAt });
+    if (expiryObservedAt !== undefined) {
+      store.put({ key: 'manifest_expiry_observed_at', value: expiryObservedAt });
+    }
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('manifest clock observation aborted'));
+  });
+}
+
+/**
+ * Return the currently usable signed manifest authority for this exact event and
+ * Scanner session. Browser time is not a trust root, but two fail-closed guards
+ * make common clock rollback attacks ineffective:
+ *  - time may never move materially backwards from the last persisted observation;
+ *  - once this device has observed lease expiry, that lease can never be revived.
+ *
+ * A fully compromised browser/OS can still tamper with IndexedDB and its clock;
+ * server reconciliation remains the final admission authority.
+ */
+export async function getUsableManifestAuthority(
+  eventId: string,
+  sessionId: string,
+  now = Date.now(),
+): Promise<ManifestMetadata | null> {
+  const metadata = await getManifestMetadata();
+  const lease = metadata?.lease;
+  if (
+    !metadata ||
+    !lease ||
+    metadata.eventId !== eventId ||
+    metadata.manifestId !== lease.manifestId ||
+    lease.eventId !== eventId ||
+    lease.sessionId !== sessionId ||
+    !(await verifySignedOfflineLease(lease))
+  ) {
+    return null;
+  }
+
+  const issuedAt = Date.parse(lease.issuedAt);
+  const expiresAt = Date.parse(lease.expiresAt);
+  if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt)) return null;
+
+  const previous = metadata.lastObservedAt ?? metadata.cachedAt;
+  // Five seconds allows benign timer jitter while refusing meaningful rollback.
+  if (Number.isFinite(previous) && previous > 0 && now + 5_000 < previous) {
+    return null;
+  }
+
+  if (metadata.expiryObservedAt !== undefined || now < issuedAt - 30_000 || now >= expiresAt) {
+    await persistManifestClockObservation(Math.max(previous || 0, now), now);
+    return null;
+  }
+
+  const observed = Math.max(previous || 0, now);
+  await persistManifestClockObservation(observed);
+  return { ...metadata, lastObservedAt: observed };
 }
 
 export async function getPublicKeyPem(): Promise<string | null> {
@@ -417,4 +524,268 @@ export async function getOfflineStats(): Promise<{ cachedTickets: number; queueI
   const queueItems = await tx<number>(STORES.SYNC_QUEUE, 'readonly', (store) => store.count());
   const conflicts = (await getSyncConflicts()).length;
   return { cachedTickets, queueItems, conflicts };
+}
+
+
+export interface OfflineAuthorityIdentity {
+  scannerId: string;
+  sessionId: string;
+  eventId: string;
+}
+
+export interface OfflineAuthorizationResult {
+  authorized: boolean;
+  reason: string;
+  manifest?: ManifestMetadata;
+}
+
+/**
+ * Re-verify the signed lease from durable storage before every offline decision.
+ * The local clock is not trusted as remote time authority, but once this browser
+ * observes lease expiry or time rollback it never revives the same manifest.
+ */
+export async function getOfflineAuthorization(
+  identity: OfflineAuthorityIdentity,
+  observedAt = Date.now(),
+): Promise<OfflineAuthorizationResult> {
+  const manifest = await getManifestMetadata();
+  if (!manifest?.lease) return { authorized: false, reason: 'Offline authority is not signed by the server.' };
+  const lease = manifest.lease;
+  if (
+    lease.scannerId !== identity.scannerId ||
+    lease.sessionId !== identity.sessionId ||
+    lease.eventId !== identity.eventId ||
+    lease.manifestId !== manifest.manifestId ||
+    manifest.eventId !== identity.eventId
+  ) {
+    return { authorized: false, reason: 'Offline authority belongs to another scanner, session or event.' };
+  }
+  if (!(await verifySignedOfflineLease(lease))) {
+    return { authorized: false, reason: 'Offline authority signature is invalid.' };
+  }
+
+  const issuedAt = Date.parse(lease.issuedAt);
+  const expiresAt = Date.parse(lease.expiresAt);
+  if (!Number.isFinite(observedAt) || !Number.isFinite(issuedAt) || !Number.isFinite(expiresAt)) {
+    return { authorized: false, reason: 'Offline authority time evidence is invalid.' };
+  }
+
+  const db = await openDB();
+  return new Promise<OfflineAuthorizationResult>((resolve, reject) => {
+    const transaction = db.transaction([STORES.META], 'readwrite');
+    const store = transaction.objectStore(STORES.META);
+    const idReq = store.get('manifest_id');
+    idReq.onerror = () => reject(idReq.error);
+    idReq.onsuccess = () => {
+      if (idReq.result?.value !== manifest.manifestId) {
+        resolve({ authorized: false, reason: 'Offline manifest changed during validation.' });
+        return;
+      }
+      const lastReq = store.get('manifest_last_observed_at');
+      lastReq.onerror = () => reject(lastReq.error);
+      lastReq.onsuccess = () => {
+        const lastObserved = Number(lastReq.result?.value ?? manifest.cachedAt ?? 0);
+        const expiredReq = store.get('manifest_expiry_observed_at');
+        expiredReq.onerror = () => reject(expiredReq.error);
+        expiredReq.onsuccess = () => {
+          const expiryObserved = Number(expiredReq.result?.value ?? 0);
+          if (expiryObserved > 0) {
+            resolve({ authorized: false, reason: 'Offline authority expiry was already observed.' });
+            return;
+          }
+          if (lastObserved > 0 && observedAt < lastObserved) {
+            resolve({ authorized: false, reason: 'Device clock moved backwards; reconnect to refresh authority.' });
+            return;
+          }
+          if (observedAt < issuedAt) {
+            resolve({ authorized: false, reason: 'Offline authority is not yet valid on this device.' });
+            return;
+          }
+          if (observedAt >= expiresAt) {
+            store.put({ key: 'manifest_expiry_observed_at', value: observedAt });
+            store.put({ key: 'manifest_last_observed_at', value: observedAt });
+            transaction.oncomplete = () => resolve({ authorized: false, reason: 'Offline authority has expired.' });
+            return;
+          }
+          store.put({ key: 'manifest_last_observed_at', value: observedAt });
+          transaction.oncomplete = () => resolve({
+            authorized: true,
+            reason: 'Server-signed offline authority verified.',
+            manifest: { ...manifest, lastObservedAt: observedAt },
+          });
+        };
+      };
+    };
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('offline authority transaction aborted'));
+  });
+}
+
+/** Return the staged manifest in original server ordinal order for digest verification. */
+export async function getStagedManifestTickets(): Promise<ManifestTicketInput[]> {
+  const rows = await tx<OfflineTicket[]>(STORES.MANIFEST_STAGING, 'readonly', (store) => store.getAll());
+  return (rows || [])
+    .slice()
+    .sort((a, b) => (a.manifest_ordinal ?? Number.MAX_SAFE_INTEGER) - (b.manifest_ordinal ?? Number.MAX_SAFE_INTEGER))
+    .map((row) => ({
+      ticket_id: row.ticket_id,
+      serial_number: row.serial_number,
+      status: row.status,
+      manifest_ordinal: row.manifest_ordinal,
+    }));
+}
+
+/**
+ * Atomically make one provisional offline admission decision. The cached ticket
+ * status, immutable local audit and reconciliation queue entry are one IndexedDB
+ * transaction, so concurrent scans cannot both become provisional admissions.
+ */
+export async function commitOfflineAdmission(
+  identity: OfflineAuthorityIdentity,
+  manifest: ManifestMetadata,
+  ticketId: string,
+  rawCode: string,
+  clientValidationId: string,
+  validatedAt: number,
+): Promise<OfflineValidation> {
+  if (!manifest.lease) throw new Error('signed offline authority is required');
+  const lease = manifest.lease;
+  if (
+    lease.scannerId !== identity.scannerId ||
+    lease.sessionId !== identity.sessionId ||
+    lease.eventId !== identity.eventId ||
+    lease.manifestId !== manifest.manifestId
+  ) throw new Error('offline authority identity mismatch');
+
+  const db = await openDB();
+  return new Promise<OfflineValidation>((resolve, reject) => {
+    const transaction = db.transaction(
+      [STORES.TICKETS, STORES.VALIDATIONS, STORES.SYNC_QUEUE, STORES.META],
+      'readwrite',
+    );
+    const meta = transaction.objectStore(STORES.META);
+    const tickets = transaction.objectStore(STORES.TICKETS);
+    const validations = transaction.objectStore(STORES.VALIDATIONS);
+    const queue = transaction.objectStore(STORES.SYNC_QUEUE);
+    let outcome: OfflineValidation | null = null;
+
+    const manifestReq = meta.get('manifest_id');
+    manifestReq.onerror = () => transaction.abort();
+    manifestReq.onsuccess = () => {
+      if (manifestReq.result?.value !== manifest.manifestId) {
+        transaction.abort();
+        return;
+      }
+      const leaseReq = meta.get('manifest_lease');
+      leaseReq.onerror = () => transaction.abort();
+      leaseReq.onsuccess = () => {
+        const storedLease = leaseReq.result?.value as SignedOfflineLease | undefined;
+        if (!storedLease || storedLease.leaseId !== lease.leaseId || storedLease.leaseToken !== lease.leaseToken) {
+          transaction.abort();
+          return;
+        }
+        const ticketReq = tickets.get(ticketId);
+        ticketReq.onerror = () => transaction.abort();
+        ticketReq.onsuccess = () => {
+          const ticket = ticketReq.result as OfflineTicket | undefined;
+          if (!ticket || ticket.event_id !== identity.eventId) {
+            outcome = {
+              id: clientValidationId,
+              ticket_id: ticketId,
+              event_id: identity.eventId,
+              session_id: identity.sessionId,
+              manifest_session_id: lease.sessionId,
+              manifest_id: lease.manifestId,
+              lease_id: lease.leaseId,
+              validated_at: validatedAt,
+              result: 'invalid',
+              message: 'Ticket is not present in the signed offline manifest.',
+              synced: false,
+            };
+            validations.add(outcome);
+            return;
+          }
+
+          if (ticket.status === 'redeemed') {
+            outcome = {
+              id: clientValidationId,
+              ticket_id: ticket.ticket_id,
+              serial_number: ticket.serial_number,
+              event_id: identity.eventId,
+              session_id: identity.sessionId,
+              manifest_session_id: lease.sessionId,
+              manifest_id: lease.manifestId,
+              lease_id: lease.leaseId,
+              validated_at: validatedAt,
+              result: 'already_validated',
+              message: 'Ticket already redeemed on this device.',
+              synced: false,
+            };
+            validations.add(outcome);
+            return;
+          }
+
+          if (ticket.status !== 'active') {
+            outcome = {
+              id: clientValidationId,
+              ticket_id: ticket.ticket_id,
+              serial_number: ticket.serial_number,
+              event_id: identity.eventId,
+              session_id: identity.sessionId,
+              manifest_session_id: lease.sessionId,
+              manifest_id: lease.manifestId,
+              lease_id: lease.leaseId,
+              validated_at: validatedAt,
+              result: 'invalid',
+              message: `Ticket is ${ticket.status}.`,
+              synced: false,
+            };
+            validations.add(outcome);
+            return;
+          }
+
+          const redeemed = { ...ticket, status: 'redeemed' as OfflineTicketStatus };
+          tickets.put(redeemed);
+          outcome = {
+            id: clientValidationId,
+            ticket_id: ticket.ticket_id,
+            serial_number: ticket.serial_number,
+            event_id: identity.eventId,
+            session_id: identity.sessionId,
+            manifest_session_id: lease.sessionId,
+            manifest_id: lease.manifestId,
+            lease_id: lease.leaseId,
+            validated_at: validatedAt,
+            result: 'valid',
+            message: 'Ticket provisionally admitted offline.',
+            synced: false,
+          };
+          validations.add(outcome);
+          queue.add({
+            id: clientValidationId,
+            ticket_code: rawCode,
+            event_id: identity.eventId,
+            session_id: identity.sessionId,
+            manifest_session_id: lease.sessionId,
+            manifest_id: lease.manifestId,
+            lease_id: lease.leaseId,
+            lease_token: lease.leaseToken,
+            validated_at: validatedAt,
+            retry_count: 0,
+            created_at: Date.now(),
+          } satisfies SyncQueueItem);
+        };
+      };
+    };
+
+    transaction.oncomplete = () => {
+      if (!outcome) {
+        reject(new Error('offline admission did not produce an outcome'));
+        return;
+      }
+      resolve(outcome);
+    };
+    transaction.onerror = () => reject(transaction.error ?? new Error('offline admission transaction failed'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('offline admission transaction aborted'));
+  });
 }

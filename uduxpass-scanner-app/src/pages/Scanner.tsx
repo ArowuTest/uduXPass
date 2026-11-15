@@ -197,7 +197,7 @@ export default function Scanner() {
     try {
       let result: any;
       if (shouldUseOfflineValidation()) {
-        result = await validateTicketOffline(decodedText, session.event_id, session.id);
+        result = await validateTicketOffline(decodedText, session.event_id, session.id, session.scanner_id);
         if (result.offline) toast.info('Offline mode — validation will sync when online');
       } else {
         result = await scannerApi.validateTicket({

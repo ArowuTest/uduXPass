@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -46,6 +47,7 @@ func scanScannerUser(row interface{ Scan(...interface{}) error }) (*entities.Sca
 	var lastLogin sql.NullTime
 	var createdBy sql.NullString
 	var lockedUntil sql.NullTime
+	var permissions []byte
 
 	err := row.Scan(
 		&scanner.ID,
@@ -54,6 +56,10 @@ func scanScannerUser(row interface{ Scan(...interface{}) error }) (*entities.Sca
 		&scanner.PasswordHash,
 		&name,
 		&scanner.Role,
+		&permissions,
+		&scanner.PermissionsExplicit,
+		&scanner.AuthorityRevision,
+		&scanner.OfflineAuthorityEpoch,
 		&scanner.Status,
 		&lastLogin,
 		&scanner.LoginAttempts,
@@ -66,6 +72,11 @@ func scanScannerUser(row interface{ Scan(...interface{}) error }) (*entities.Sca
 	if err != nil {
 		return nil, err
 	}
+	scanner.Permissions, err = decodeScannerPermissions(permissions, scanner.PermissionsExplicit)
+	if err != nil {
+		return nil, err
+	}
+	scanner.PermissionsExplicit = scanner.PermissionsExplicit || scanner.Permissions != nil
 
 	if name.Valid {
 		scanner.Name = name.String
@@ -85,8 +96,132 @@ func scanScannerUser(row interface{ Scan(...interface{}) error }) (*entities.Sca
 	return &scanner, nil
 }
 
-const scannerUserSelectCols = `id, username, email, password_hash, name, role, status, 
+const scannerUserSelectCols = `id, username, email, password_hash, name, role, permissions, permissions_explicit, authority_revision, offline_authority_epoch, status,
 	last_login, login_attempts, locked_until, must_change_password, created_by, created_at, updated_at`
+
+func decodeScannerPermissions(raw []byte, explicit bool) ([]string, error) {
+	var values []json.RawMessage
+	if err := json.Unmarshal(raw, &values); err != nil || values == nil {
+		return nil, fmt.Errorf("%w: stored scanner permissions must be a JSON array", repositories.ErrScannerAuthorityDenied)
+	}
+	permissions := make([]string, len(values))
+	for i, value := range values {
+		if string(value) == "null" || json.Unmarshal(value, &permissions[i]) != nil {
+			return nil, fmt.Errorf("%w: stored scanner permissions must contain strings", repositories.ErrScannerAuthorityDenied)
+		}
+	}
+	if !explicit && len(permissions) == 0 {
+		return nil, nil
+	}
+	return permissions, nil
+}
+
+func encodeScannerPermissions(scanner *entities.ScannerUser) ([]byte, bool, error) {
+	if scanner == nil {
+		return nil, false, entities.ErrInvalidInput
+	}
+	if _, err := scanner.EffectivePermissions(); err != nil {
+		return nil, false, err
+	}
+	explicit := scanner.PermissionsExplicit || scanner.Permissions != nil
+	values := scanner.Permissions
+	if values == nil {
+		values = []string{}
+	}
+	raw, err := json.Marshal(values)
+	return raw, explicit, err
+}
+
+// scannerTransaction reuses an existing transaction and never checks a second
+// connection out of the pool. This is required when MaxOpenConns is one.
+func (r *scannerUserRepository) scannerTransaction(ctx context.Context, fn func(context.Context, *scannerUserRepository) error) error {
+	if _, ok := r.db.(*sqlx.Tx); ok {
+		return fn(ctx, r)
+	}
+	db, ok := r.db.(*sqlx.DB)
+	if !ok {
+		return fmt.Errorf("scanner mutation requires a transaction-capable database")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tx, err := db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return fmt.Errorf("begin scanner authority transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(ctx, &scannerUserRepository{db: tx}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *scannerUserRepository) lockScannerAccount(ctx context.Context, scannerID uuid.UUID) (*entities.ScannerUser, error) {
+	if _, ok := r.db.(*sqlx.Tx); !ok {
+		return nil, fmt.Errorf("scanner authority lock requires an existing transaction")
+	}
+	if _, err := r.db.ExecContext(ctx, `SELECT set_config('lock_timeout', '2s', true)`); err != nil {
+		return nil, fmt.Errorf("bound scanner authority lock wait: %w", err)
+	}
+	row := r.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT %s FROM scanner_users WHERE id = $1 FOR UPDATE`, scannerUserSelectCols), scannerID)
+	return scanScannerUser(row)
+}
+
+// LockAuthority holds the scanner parent row first, then assignment and session
+// locks until the caller commits ticket writes. Every repository assignment and
+// session writer follows the same parent order, across processes/connections.
+func (r *scannerUserRepository) LockAuthority(ctx context.Context, scannerID, eventID, sessionID uuid.UUID, required ...entities.ScannerPermission) (*entities.ScannerUser, error) {
+	account, err := r.lockScannerAccount(ctx, scannerID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("%w: scanner missing", repositories.ErrScannerAuthorityDenied)
+		}
+		return nil, fmt.Errorf("load scanner authority: %w", err)
+	}
+	if account.Status != entities.ScannerStatusActive || account.IsLocked() {
+		return nil, fmt.Errorf("%w: account inactive or locked", repositories.ErrScannerAuthorityDenied)
+	}
+	permissions, err := account.EffectivePermissions()
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid permission configuration: %v", repositories.ErrScannerAuthorityDenied, err)
+	}
+	for _, permission := range required {
+		allowed := false
+		for _, current := range permissions {
+			if current == string(permission) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return nil, fmt.Errorf("%w: permission %s required", repositories.ErrScannerAuthorityDenied, permission)
+		}
+	}
+	if eventID == uuid.Nil {
+		if sessionID != uuid.Nil {
+			return nil, fmt.Errorf("%w: session requires event", repositories.ErrScannerAuthorityDenied)
+		}
+		return account, nil
+	}
+	var assigned bool
+	err = r.db.GetContext(ctx, &assigned, `SELECT true FROM scanner_event_assignments WHERE scanner_id = $1 AND event_id = $2 AND is_active = true FOR SHARE`, scannerID, eventID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: event assignment revoked", repositories.ErrScannerAuthorityDenied)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock scanner assignment: %w", err)
+	}
+	if sessionID != uuid.Nil {
+		var active bool
+		err = r.db.GetContext(ctx, &active, `SELECT true FROM scanner_sessions WHERE id = $1 AND scanner_id = $2 AND event_id = $3 AND end_time IS NULL AND is_active = true FOR UPDATE`, sessionID, scannerID, eventID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("%w: session inactive or event changed", repositories.ErrScannerAuthorityDenied)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lock scanner session: %w", err)
+		}
+	}
+	return account, nil
+}
 
 // Authentication methods
 func (r *scannerUserRepository) GetByUsername(ctx context.Context, username string) (*entities.ScannerUser, error) {
@@ -136,6 +271,10 @@ func (r *scannerUserRepository) GetByEmail(ctx context.Context, email string) (*
 
 // CRUD operations
 func (r *scannerUserRepository) Create(ctx context.Context, scanner *entities.ScannerUser) error {
+	permissions, explicit, err := encodeScannerPermissions(scanner)
+	if err != nil {
+		return err
+	}
 	if scanner.ID == uuid.Nil {
 		scanner.ID = uuid.New()
 	}
@@ -143,18 +282,22 @@ func (r *scannerUserRepository) Create(ctx context.Context, scanner *entities.Sc
 	now := time.Now()
 	scanner.CreatedAt = now
 	scanner.UpdatedAt = now
+	scanner.PermissionsExplicit = explicit
+	scanner.AuthorityRevision = 1
+	scanner.OfflineAuthorityEpoch = 1
 
 	query := `
-		INSERT INTO scanner_users (id, username, email, password_hash, name, role, status, 
-								  login_attempts, must_change_password, created_by, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
+		INSERT INTO scanner_users (id, username, email, password_hash, name, role, status,
+			login_attempts, must_change_password, created_by, created_at, updated_at,
+			permissions, permissions_explicit, authority_revision)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`
 
 	var createdBy interface{}
 	if scanner.CreatedBy != nil {
 		createdBy = *scanner.CreatedBy
 	}
 
-	_, err := r.db.ExecContext(ctx, query,
+	_, err = r.db.ExecContext(ctx, query,
 		scanner.ID,
 		scanner.Username,
 		scanner.Email,
@@ -167,6 +310,9 @@ func (r *scannerUserRepository) Create(ctx context.Context, scanner *entities.Sc
 		createdBy,
 		scanner.CreatedAt,
 		scanner.UpdatedAt,
+		permissions,
+		explicit,
+		scanner.AuthorityRevision,
 	)
 	if err != nil {
 		if pqErr, ok := err.(*pq.Error); ok {
@@ -181,17 +327,147 @@ func (r *scannerUserRepository) Create(ctx context.Context, scanner *entities.Sc
 	return nil
 }
 
+var ErrScannerRoleGrantsConflict = entities.ErrConflictError
+
+// UpdateAdminFields applies only Admin-editable Scanner fields. A role change is
+// accepted only when every stored explicit grant remains inside the new role's
+// permission ceiling. The check and UPDATE happen in one PostgreSQL statement,
+// so a concurrent grant edit cannot race the decision.
+// CreateWithAssignments commits the Scanner principal and its initial event
+// assignments as one unit. This closes the historical partial-provisioning path
+// where account creation succeeded but one or more assignment writes failed.
+func (r *scannerUserRepository) CreateWithAssignments(ctx context.Context, scanner *entities.ScannerUser, eventIDs []uuid.UUID, assignedBy uuid.UUID) error {
+	if scanner == nil {
+		return entities.ErrInvalidInput
+	}
+	if len(eventIDs) > 0 && assignedBy == uuid.Nil {
+		return entities.ErrInvalidInput
+	}
+	return r.scannerTransaction(ctx, func(ctx context.Context, txRepo *scannerUserRepository) error {
+		if err := txRepo.Create(ctx, scanner); err != nil {
+			return err
+		}
+		seen := make(map[uuid.UUID]struct{}, len(eventIDs))
+		for _, eventID := range eventIDs {
+			if eventID == uuid.Nil {
+				return entities.ErrInvalidInput
+			}
+			if _, duplicate := seen[eventID]; duplicate {
+				continue
+			}
+			seen[eventID] = struct{}{}
+			if err := txRepo.AssignToEvent(ctx, scanner.ID, eventID, assignedBy); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (r *scannerUserRepository) UpdateAdminFields(ctx context.Context, id uuid.UUID, name, email *string, role *entities.ScannerRole, status *entities.ScannerStatus) (*entities.ScannerUser, error) {
+	var proposedRole, allowedJSON interface{}
+	if role != nil {
+		switch *role {
+		case entities.ScannerRoleOperator, entities.ScannerRoleLead, entities.ScannerRoleSupervisor:
+		default:
+			return nil, entities.ErrInvalidRole
+		}
+		proposedRole = string(*role)
+		grants := entities.GetDefaultScannerPermissions(*role)
+		allowed := make([]string, len(grants))
+		for i, grant := range grants {
+			allowed[i] = string(grant)
+		}
+		encoded, err := json.Marshal(allowed)
+		if err != nil {
+			return nil, fmt.Errorf("encode scanner role permission ceiling: %w", err)
+		}
+		allowedJSON = string(encoded)
+	}
+	var proposedStatus interface{}
+	if status != nil {
+		switch *status {
+		case entities.ScannerStatusActive, entities.ScannerStatusInactive, entities.ScannerStatusLocked, entities.ScannerStatusSuspended:
+		default:
+			return nil, entities.ErrInvalidInput
+		}
+		proposedStatus = string(*status)
+	}
+
+	var updatedID uuid.UUID
+	err := r.db.QueryRowContext(ctx, `UPDATE scanner_users
+		SET name = COALESCE($2, name),
+		    email = COALESCE($3, email),
+		    role = COALESCE($4::scanner_role, role),
+		    status = COALESCE($5::scanner_status, status),
+		    updated_at = NOW()
+		WHERE id = $1
+		  AND ($4::text IS NULL OR
+		       CASE WHEN jsonb_typeof(permissions) = 'array' THEN (
+		           permissions <@ $6::jsonb
+		           AND jsonb_array_length(permissions) = (
+		               SELECT count(DISTINCT g.value)
+		               FROM jsonb_array_elements_text(permissions) AS g(value)
+		           )
+		       ) ELSE false END)
+		RETURNING id`, id, name, email, proposedRole, proposedStatus, allowedJSON).Scan(&updatedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		var exists bool
+		if checkErr := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM scanner_users WHERE id = $1)`, id).Scan(&exists); checkErr != nil {
+			return nil, fmt.Errorf("check scanner existence after admin edit: %w", checkErr)
+		}
+		if !exists {
+			return nil, entities.ErrNotFoundError
+		}
+		return nil, ErrScannerRoleGrantsConflict
+	}
+	if err != nil {
+		return nil, fmt.Errorf("atomic scanner admin edit: %w", err)
+	}
+	return r.GetByID(ctx, updatedID)
+}
+
+// UpdateAdminPasswordHash changes only the password hash. It deliberately does
+// not round-trip a previously-read ScannerUser, which could overwrite a
+// concurrent role/status/permission revocation with stale values.
+func (r *scannerUserRepository) UpdateAdminPasswordHash(ctx context.Context, id uuid.UUID, passwordHash string) error {
+	result, err := r.db.ExecContext(ctx, `UPDATE scanner_users SET password_hash = $2, updated_at = NOW() WHERE id = $1`, id, passwordHash)
+	if err != nil {
+		return fmt.Errorf("update scanner credential: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read scanner credential update result: %w", err)
+	}
+	if affected == 0 {
+		return entities.ErrNotFoundError
+	}
+	if affected != 1 {
+		return fmt.Errorf("scanner credential update affected %d rows", affected)
+	}
+	return nil
+}
+
 func (r *scannerUserRepository) Update(ctx context.Context, scanner *entities.ScannerUser) error {
+	permissions, explicit, err := encodeScannerPermissions(scanner)
+	if err != nil {
+		return err
+	}
+	if scanner.AuthorityRevision < 1 {
+		return entities.ErrConflictError
+	}
 	scanner.UpdatedAt = time.Now()
 
 	query := `
 		UPDATE scanner_users 
 		SET username = $2, email = $3, password_hash = $4, name = $5, role = $6, 
 			status = $7, updated_at = $8, login_attempts = $9, must_change_password = $10,
-			last_login = $11
-		WHERE id = $1`
+			last_login = $11, permissions = $12, permissions_explicit = $13
+		WHERE id = $1 AND authority_revision = $14
+		RETURNING authority_revision`
 
-	result, err := r.db.ExecContext(ctx, query,
+	var revision int64
+	err = r.db.QueryRowContext(ctx, query,
 		scanner.ID,
 		scanner.Username,
 		scanner.Email,
@@ -203,19 +479,18 @@ func (r *scannerUserRepository) Update(ctx context.Context, scanner *entities.Sc
 		scanner.LoginAttempts,
 		scanner.MustChangePassword,
 		scanner.LastLogin,
-	)
+		permissions,
+		explicit,
+		scanner.AuthorityRevision,
+	).Scan(&revision)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return entities.ErrConflictError
+		}
 		return fmt.Errorf("failed to update scanner user: %w", err)
 	}
-
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
-	}
-
-	if rowsAffected == 0 {
-		return entities.ErrNotFoundError
-	}
+	scanner.AuthorityRevision = revision
+	scanner.PermissionsExplicit = explicit
 
 	return nil
 }
@@ -298,25 +573,29 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 
 	// Use SelectContext with manual scanning since the struct tags differ from column names
 	type scannerRow struct {
-		ID                 uuid.UUID              `db:"id"`
-		Username           string                 `db:"username"`
-		Email              string                 `db:"email"`
-		PasswordHash       string                 `db:"password_hash"`
-		Name               sql.NullString         `db:"name"`
-		Role               entities.ScannerRole   `db:"role"`
-		Status             entities.ScannerStatus `db:"status"`
-		LastLogin          sql.NullTime           `db:"last_login"`
-		LoginAttempts      int                    `db:"login_attempts"`
-		LockedUntil        sql.NullTime           `db:"locked_until"`
-		MustChangePassword bool                   `db:"must_change_password"`
-		CreatedBy          sql.NullString         `db:"created_by"`
-		CreatedAt          time.Time              `db:"created_at"`
-		UpdatedAt          time.Time              `db:"updated_at"`
+		ID                    uuid.UUID              `db:"id"`
+		Username              string                 `db:"username"`
+		Email                 string                 `db:"email"`
+		PasswordHash          string                 `db:"password_hash"`
+		Name                  sql.NullString         `db:"name"`
+		Role                  entities.ScannerRole   `db:"role"`
+		Permissions           []byte                 `db:"permissions"`
+		PermissionsExplicit   bool                   `db:"permissions_explicit"`
+		AuthorityRevision     int64                  `db:"authority_revision"`
+		OfflineAuthorityEpoch int64                  `db:"offline_authority_epoch"`
+		Status                entities.ScannerStatus `db:"status"`
+		LastLogin             sql.NullTime           `db:"last_login"`
+		LoginAttempts         int                    `db:"login_attempts"`
+		LockedUntil           sql.NullTime           `db:"locked_until"`
+		MustChangePassword    bool                   `db:"must_change_password"`
+		CreatedBy             sql.NullString         `db:"created_by"`
+		CreatedAt             time.Time              `db:"created_at"`
+		UpdatedAt             time.Time              `db:"updated_at"`
 	}
 
 	var scannerRows []scannerRow
 	selectQuery := fmt.Sprintf(`
-		SELECT id, username, email, password_hash, name, role, status, 
+		SELECT id, username, email, password_hash, name, role, permissions, permissions_explicit, authority_revision, offline_authority_epoch, status,
 			last_login, login_attempts, locked_until, must_change_password, created_by, created_at, updated_at
 		FROM scanner_users %s
 		ORDER BY created_at DESC`, whereClause)
@@ -340,17 +619,26 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 	var scanners []*entities.ScannerUser
 	for _, row := range scannerRows {
 		su := &entities.ScannerUser{
-			ID:                 row.ID,
-			Username:           row.Username,
-			Email:              row.Email,
-			PasswordHash:       row.PasswordHash,
-			Role:               row.Role,
-			Status:             row.Status,
-			LoginAttempts:      row.LoginAttempts,
-			MustChangePassword: row.MustChangePassword,
-			CreatedAt:          row.CreatedAt,
-			UpdatedAt:          row.UpdatedAt,
+			ID:                    row.ID,
+			Username:              row.Username,
+			Email:                 row.Email,
+			PasswordHash:          row.PasswordHash,
+			Role:                  row.Role,
+			PermissionsExplicit:   row.PermissionsExplicit,
+			AuthorityRevision:     row.AuthorityRevision,
+			OfflineAuthorityEpoch: row.OfflineAuthorityEpoch,
+			Status:                row.Status,
+			LoginAttempts:         row.LoginAttempts,
+			MustChangePassword:    row.MustChangePassword,
+			CreatedAt:             row.CreatedAt,
+			UpdatedAt:             row.UpdatedAt,
 		}
+		var err error
+		su.Permissions, err = decodeScannerPermissions(row.Permissions, row.PermissionsExplicit)
+		if err != nil {
+			return nil, nil, fmt.Errorf("decode scanner permissions: %w", err)
+		}
+		su.PermissionsExplicit = su.PermissionsExplicit || su.Permissions != nil
 		if row.Name.Valid {
 			su.Name = row.Name.String
 		}
@@ -396,28 +684,33 @@ func (r *scannerUserRepository) Search(ctx context.Context, query string, filter
 
 // Event assignments
 func (r *scannerUserRepository) AssignToEvent(ctx context.Context, scannerID, eventID, assignedBy uuid.UUID) error {
-	query := `
-		INSERT INTO scanner_event_assignments (scanner_id, event_id, assigned_by, assigned_at)
-		VALUES ($1, $2, $3, NOW())
-		ON CONFLICT (scanner_id, event_id) DO NOTHING`
-
-	_, err := r.db.ExecContext(ctx, query, scannerID, eventID, assignedBy)
-	if err != nil {
-		return fmt.Errorf("failed to assign scanner to event: %w", err)
-	}
-
-	return nil
+	return r.scannerTransaction(ctx, func(ctx context.Context, txRepo *scannerUserRepository) error {
+		if _, err := txRepo.lockScannerAccount(ctx, scannerID); err != nil {
+			return fmt.Errorf("lock scanner for assignment: %w", err)
+		}
+		_, err := txRepo.db.ExecContext(ctx, `INSERT INTO scanner_event_assignments (scanner_id, event_id, assigned_by, assigned_at, is_active)
+			VALUES ($1, $2, $3, NOW(), true)
+			ON CONFLICT (scanner_id, event_id) DO UPDATE SET assigned_by = EXCLUDED.assigned_by, assigned_at = NOW(), is_active = true`, scannerID, eventID, assignedBy)
+		if err != nil {
+			return fmt.Errorf("failed to assign scanner to event: %w", err)
+		}
+		return nil
+	})
 }
 
 func (r *scannerUserRepository) UnassignFromEvent(ctx context.Context, scannerID, eventID uuid.UUID) error {
-	query := `DELETE FROM scanner_event_assignments WHERE scanner_id = $1 AND event_id = $2`
-
-	_, err := r.db.ExecContext(ctx, query, scannerID, eventID)
-	if err != nil {
-		return fmt.Errorf("failed to unassign scanner from event: %w", err)
-	}
-
-	return nil
+	return r.scannerTransaction(ctx, func(ctx context.Context, txRepo *scannerUserRepository) error {
+		if _, err := txRepo.lockScannerAccount(ctx, scannerID); err != nil {
+			return fmt.Errorf("lock scanner for revocation: %w", err)
+		}
+		if _, err := txRepo.db.ExecContext(ctx, `UPDATE scanner_event_assignments SET is_active = false WHERE scanner_id = $1 AND event_id = $2`, scannerID, eventID); err != nil {
+			return fmt.Errorf("revoke scanner event assignment: %w", err)
+		}
+		if _, err := txRepo.db.ExecContext(ctx, `UPDATE scanner_sessions SET end_time = NOW(), is_active = false WHERE scanner_id = $1 AND event_id = $2 AND end_time IS NULL`, scannerID, eventID); err != nil {
+			return fmt.Errorf("end revoked event scanner sessions: %w", err)
+		}
+		return nil
+	})
 }
 
 func (r *scannerUserRepository) GetAssignedEvents(ctx context.Context, scannerID uuid.UUID) ([]*entities.ScannerAssignedEvent, error) {
@@ -434,7 +727,7 @@ func (r *scannerUserRepository) GetAssignedEvents(ctx context.Context, scannerID
 			e.status as event_status
 		FROM scanner_event_assignments sea
 		JOIN events e ON sea.event_id = e.id
-		WHERE sea.scanner_id = $1
+		WHERE sea.scanner_id = $1 AND sea.is_active = true
 		ORDER BY e.event_date ASC`
 
 	var assignments []*entities.ScannerAssignedEvent
@@ -450,28 +743,32 @@ func (r *scannerUserRepository) GetEventScanners(ctx context.Context, eventID uu
 	query := `
 		SELECT 
 			su.id, su.username, su.email, su.password_hash, su.name, 
-			su.role, su.status, su.last_login, su.login_attempts, su.locked_until,
+			su.role, su.permissions, su.permissions_explicit, su.authority_revision, su.offline_authority_epoch, su.status, su.last_login, su.login_attempts, su.locked_until,
 			su.must_change_password, su.created_by, su.created_at, su.updated_at
 		FROM scanner_users su
 		JOIN scanner_event_assignments sea ON su.id = sea.scanner_id
-		WHERE sea.event_id = $1 AND su.status != 'inactive'
+		WHERE sea.event_id = $1 AND sea.is_active = true AND su.status != 'inactive'
 		ORDER BY su.username ASC`
 
 	type scannerRow struct {
-		ID                 uuid.UUID              `db:"id"`
-		Username           string                 `db:"username"`
-		Email              string                 `db:"email"`
-		PasswordHash       string                 `db:"password_hash"`
-		Name               sql.NullString         `db:"name"`
-		Role               entities.ScannerRole   `db:"role"`
-		Status             entities.ScannerStatus `db:"status"`
-		LastLogin          sql.NullTime           `db:"last_login"`
-		LoginAttempts      int                    `db:"login_attempts"`
-		LockedUntil        sql.NullTime           `db:"locked_until"`
-		MustChangePassword bool                   `db:"must_change_password"`
-		CreatedBy          sql.NullString         `db:"created_by"`
-		CreatedAt          time.Time              `db:"created_at"`
-		UpdatedAt          time.Time              `db:"updated_at"`
+		ID                    uuid.UUID              `db:"id"`
+		Username              string                 `db:"username"`
+		Email                 string                 `db:"email"`
+		PasswordHash          string                 `db:"password_hash"`
+		Name                  sql.NullString         `db:"name"`
+		Role                  entities.ScannerRole   `db:"role"`
+		Permissions           []byte                 `db:"permissions"`
+		PermissionsExplicit   bool                   `db:"permissions_explicit"`
+		AuthorityRevision     int64                  `db:"authority_revision"`
+		OfflineAuthorityEpoch int64                  `db:"offline_authority_epoch"`
+		Status                entities.ScannerStatus `db:"status"`
+		LastLogin             sql.NullTime           `db:"last_login"`
+		LoginAttempts         int                    `db:"login_attempts"`
+		LockedUntil           sql.NullTime           `db:"locked_until"`
+		MustChangePassword    bool                   `db:"must_change_password"`
+		CreatedBy             sql.NullString         `db:"created_by"`
+		CreatedAt             time.Time              `db:"created_at"`
+		UpdatedAt             time.Time              `db:"updated_at"`
 	}
 
 	var scannerRows []scannerRow
@@ -483,17 +780,26 @@ func (r *scannerUserRepository) GetEventScanners(ctx context.Context, eventID uu
 	var scanners []*entities.ScannerUser
 	for _, row := range scannerRows {
 		su := &entities.ScannerUser{
-			ID:                 row.ID,
-			Username:           row.Username,
-			Email:              row.Email,
-			PasswordHash:       row.PasswordHash,
-			Role:               row.Role,
-			Status:             row.Status,
-			LoginAttempts:      row.LoginAttempts,
-			MustChangePassword: row.MustChangePassword,
-			CreatedAt:          row.CreatedAt,
-			UpdatedAt:          row.UpdatedAt,
+			ID:                    row.ID,
+			Username:              row.Username,
+			Email:                 row.Email,
+			PasswordHash:          row.PasswordHash,
+			Role:                  row.Role,
+			PermissionsExplicit:   row.PermissionsExplicit,
+			AuthorityRevision:     row.AuthorityRevision,
+			OfflineAuthorityEpoch: row.OfflineAuthorityEpoch,
+			Status:                row.Status,
+			LoginAttempts:         row.LoginAttempts,
+			MustChangePassword:    row.MustChangePassword,
+			CreatedAt:             row.CreatedAt,
+			UpdatedAt:             row.UpdatedAt,
 		}
+		var err error
+		su.Permissions, err = decodeScannerPermissions(row.Permissions, row.PermissionsExplicit)
+		if err != nil {
+			return nil, fmt.Errorf("decode scanner permissions: %w", err)
+		}
+		su.PermissionsExplicit = su.PermissionsExplicit || su.Permissions != nil
 		if row.Name.Valid {
 			su.Name = row.Name.String
 		}
@@ -516,33 +822,46 @@ func (r *scannerUserRepository) GetEventScanners(ctx context.Context, eventID uu
 
 // Session management
 func (r *scannerUserRepository) CreateSession(ctx context.Context, session *entities.ScannerSession) error {
-	if session.ID == uuid.Nil {
-		session.ID = uuid.New()
-	}
+	return r.scannerTransaction(ctx, func(ctx context.Context, txRepo *scannerUserRepository) error {
+		if _, err := txRepo.LockAuthority(ctx, session.ScannerID, session.EventID, uuid.Nil); err != nil {
+			return err
+		}
+		// Legacy databases may contain more than one active session. Ending only
+		// the newest lets an older session reappear when its successor ends.
+		// The scanner parent lock makes this full retirement and insert atomic.
+		if _, err := txRepo.db.ExecContext(ctx, `UPDATE scanner_sessions
+			SET end_time = COALESCE(end_time, NOW()), is_active = false
+			WHERE scanner_id = $1 AND (end_time IS NULL OR is_active = true)`, session.ScannerID); err != nil {
+			return fmt.Errorf("retire previous scanner sessions: %w", err)
+		}
+		if session.ID == uuid.Nil {
+			session.ID = uuid.New()
+		}
 
-	now := time.Now()
-	session.StartTime = now
+		now := time.Now()
+		session.StartTime = now
 
-	query := `
-		INSERT INTO scanner_sessions (id, scanner_id, event_id, start_time, scans_count, valid_scans, invalid_scans, total_revenue, is_active)
-		VALUES (:id, :scanner_id, :event_id, :start_time, :scans_count, :valid_scans, :invalid_scans, :total_revenue, :is_active)`
+		query := `
+			INSERT INTO scanner_sessions (id, scanner_id, event_id, start_time, scans_count, valid_scans, invalid_scans, total_revenue, is_active, offline_authority_expires_at)
+			VALUES (:id, :scanner_id, :event_id, :start_time, :scans_count, :valid_scans, :invalid_scans, :total_revenue, :is_active, :offline_authority_expires_at)`
 
-	_, err := r.db.NamedExecContext(ctx, query, session)
-	if err != nil {
-		return fmt.Errorf("failed to create scanner session: %w", err)
-	}
+		_, err := txRepo.db.NamedExecContext(ctx, query, session)
+		if err != nil {
+			return fmt.Errorf("failed to create scanner session: %w", err)
+		}
 
-	return nil
+		return nil
+	})
 }
 
 func (r *scannerUserRepository) GetActiveSession(ctx context.Context, scannerID uuid.UUID) (*entities.ScannerSession, error) {
 	query := `
 		SELECT ss.id, ss.scanner_id, ss.event_id, COALESCE(e.name, '') as event_name,
-			   ss.start_time, ss.end_time, ss.scans_count,
+			   ss.start_time, ss.end_time, ss.scans_count, ss.offline_authority_expires_at,
 			   ss.valid_scans, ss.invalid_scans, ss.total_revenue, ss.is_active, ss.notes
 		FROM scanner_sessions ss
 		LEFT JOIN events e ON ss.event_id = e.id
-		WHERE ss.scanner_id = $1 AND ss.end_time IS NULL
+		WHERE ss.scanner_id = $1 AND ss.end_time IS NULL AND ss.is_active = true
 		ORDER BY ss.start_time DESC
 		LIMIT 1`
 
@@ -559,26 +878,38 @@ func (r *scannerUserRepository) GetActiveSession(ctx context.Context, scannerID 
 }
 
 func (r *scannerUserRepository) EndSession(ctx context.Context, sessionID uuid.UUID) error {
-	query := `
+	return r.scannerTransaction(ctx, func(ctx context.Context, txRepo *scannerUserRepository) error {
+		var scannerID uuid.UUID
+		if err := txRepo.db.GetContext(ctx, &scannerID, `SELECT scanner_id FROM scanner_sessions WHERE id = $1`, sessionID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return entities.ErrNotFoundError
+			}
+			return fmt.Errorf("load scanner session owner: %w", err)
+		}
+		if _, err := txRepo.lockScannerAccount(ctx, scannerID); err != nil {
+			return fmt.Errorf("lock scanner to end session: %w", err)
+		}
+		query := `
 		UPDATE scanner_sessions 
 		SET end_time = NOW(), is_active = false 
 		WHERE id = $1 AND end_time IS NULL`
 
-	result, err := r.db.ExecContext(ctx, query, sessionID)
-	if err != nil {
-		return fmt.Errorf("failed to end session: %w", err)
-	}
+		result, err := txRepo.db.ExecContext(ctx, query, sessionID)
+		if err != nil {
+			return fmt.Errorf("failed to end session: %w", err)
+		}
 
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to get rows affected: %w", err)
-	}
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to get rows affected: %w", err)
+		}
 
-	if rowsAffected == 0 {
-		return entities.ErrNotFoundError
-	}
+		if rowsAffected == 0 {
+			return entities.ErrNotFoundError
+		}
 
-	return nil
+		return nil
+	})
 }
 
 func (r *scannerUserRepository) UpdateSessionStats(ctx context.Context, sessionID uuid.UUID, scansCount, validScans, invalidScans int, totalRevenue float64) error {
@@ -753,8 +1084,9 @@ func (r *scannerUserRepository) ValidateTicket(ctx context.Context, validation *
 		validation.ValidationTimestamp = time.Now()
 	}
 
-	// ON CONFLICT makes offline sync idempotent: re-syncing a queued scan with the same
-	// device-generated client_validation_id is a no-op rather than a duplicate audit row.
+	// The service recognizes legitimate replay before ticket mutation. A concurrent
+	// client-id collision must fail the transaction, so a different ticket cannot be
+	// redeemed without its own authoritative audit row.
 	query := `
 		INSERT INTO ticket_validations (id, ticket_id, scanner_id, session_id, validation_result,
 										validation_timestamp, notes, is_offline, client_validation_id)
@@ -762,9 +1094,16 @@ func (r *scannerUserRepository) ValidateTicket(ctx context.Context, validation *
 				:validation_timestamp, :notes, :is_offline, :client_validation_id)
 		ON CONFLICT (client_validation_id) WHERE client_validation_id IS NOT NULL DO NOTHING`
 
-	_, err := r.db.NamedExecContext(ctx, query, validation)
+	result, err := r.db.NamedExecContext(ctx, query, validation)
 	if err != nil {
 		return fmt.Errorf("failed to validate ticket: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check inserted ticket validation: %w", err)
+	}
+	if rows != 1 {
+		return entities.ErrConflictError
 	}
 
 	return nil

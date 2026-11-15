@@ -320,9 +320,22 @@ export const scannerApi = {
   // Push a batch of offline-captured validations for authoritative server reconciliation.
   // Idempotent via client_validation_id, so re-sending the same items is safe.
   syncOfflineBatch: async (
+    authority: { manifest_session_id: string; manifest_id: string; lease_token: string },
     validations: Array<{ client_validation_id: string; ticket_code: string; event_id: string; validated_at: string; notes?: string }>,
-  ): Promise<Array<{ client_validation_id: string; valid: boolean; already_validated: boolean; message: string }>> => {
-    const response = await api.post('/v1/scanner/validate/batch', { validations });
+  ): Promise<Array<{
+    client_validation_id: string;
+    result?: string;
+    valid: boolean;
+    already_validated: boolean;
+    message: string;
+    reconciled_at?: string;
+  }>> => {
+    const response = await api.post('/v1/scanner/validate/batch', {
+      manifest_session_id: authority.manifest_session_id,
+      manifest_id: authority.manifest_id,
+      lease_token: authority.lease_token,
+      validations,
+    });
     return response.data?.data?.results || [];
   },
 };

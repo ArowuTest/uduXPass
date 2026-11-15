@@ -2,8 +2,6 @@ package payments
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -573,8 +571,8 @@ func (s *PaymentService) confirmInventoryHolds(ctx context.Context, tx repositor
 		if hold.Status != entities.InventoryHoldStatusActive {
 			continue
 		}
-		if err := tx.TicketTiers().ReleaseCapacity(ctx, hold.TicketTierID, hold.Quantity); err != nil {
-			return fmt.Errorf("failed to release held capacity after payment: %w", err)
+		if err := tx.TicketTiers().ConvertHeldToSold(ctx, hold.TicketTierID, hold.Quantity); err != nil {
+			return fmt.Errorf("failed to convert held capacity to sold after payment: %w", err)
 		}
 		hold.Status = entities.InventoryHoldStatusConfirmed
 		if err := tx.InventoryHolds().Update(ctx, hold); err != nil {
@@ -677,12 +675,10 @@ func amountMatches(expectedAmount float64, expectedCurrency string, settledAmoun
 
 // ticketJWTClaims — kept for reference; actual signing now uses pkg/ticketjwt (RS256).
 
-// generateTickets generates tickets for a paid order.
-// For each order line it:
-//  1. Looks up the ticket tier to get the event ID
-//  2. Creates N tickets (N = line.Quantity) with human-readable serial numbers
-//  3. Signs each ticket's QR code data as a JWT (HS256, no expiry — tickets are permanent)
-//  4. Atomically increments the tier's sold count
+// generateTickets creates ticket rows and assigned seats inside the payment transaction.
+// Inventory settlement is deliberately performed separately by confirmInventoryHolds,
+// which atomically converts held capacity to sold after ticket creation. This keeps
+// total committed inventory constant at every database statement boundary.
 func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Transaction, order *entities.Order) error {
 	// Get order lines
 	orderLines, err := tx.OrderLines().GetByOrder(ctx, order.ID)
@@ -699,15 +695,12 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 			return fmt.Errorf("failed to get ticket tier %s: %w", line.TicketTierID, err)
 		}
 
-		// Derive a short event code from the event slug or ID for the serial number
-		eventCode := deriveEventCode(tier.EventID)
-
 		var lineTickets []*entities.Ticket
 		for i := 0; i < line.Quantity; i++ {
 			ticketID := uuid.New()
 
 			// Human-readable serial: TIX-{EVENTCODE}-{RANDOM6}
-			serialNumber := generateTicketSerialNumber(eventCode, ticketID)
+			serialNumber := entities.GenerateTicketSerial(tier.EventID, ticketID)
 
 			// QR code data is a signed JWT — scanner verifies signature before any DB lookup
 			qrCodeData, err := s.signTicketJWT(ticketID, tier.EventID, serialNumber, line.ID)
@@ -752,11 +745,6 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 		}
 
 		allTickets = append(allTickets, lineTickets...)
-
-		// Atomically increment the sold count on the tier — prevents race conditions
-		if err := tx.TicketTiers().IncrementSold(ctx, line.TicketTierID, line.Quantity); err != nil {
-			return fmt.Errorf("failed to increment sold count for tier %s: %w", line.TicketTierID, err)
-		}
 	}
 
 	// Batch insert all tickets in a single query
@@ -783,25 +771,6 @@ func (s *PaymentService) signTicketJWT(ticketID, eventID uuid.UUID, serialNumber
 		return "", fmt.Errorf("ticket JWT signer not configured — set TICKET_JWT_PRIVATE_KEY_PEM or TICKET_JWT_PRIVATE_KEY_FILE")
 	}
 	return s.ticketSigner.Sign(ticketID, eventID, serialNumber, orderLineID)
-}
-
-// generateTicketSerialNumber generates a human-readable serial number.
-// Format: TIX-{EVENTCODE}-{TICKETID_SHORT}
-// Example: TIX-A1B2C3-A3F2B1
-func generateTicketSerialNumber(eventCode string, ticketID uuid.UUID) string {
-	// Use the first 6 hex chars of the ticket UUID as the unique suffix
-	shortID := strings.ToUpper(ticketID.String()[:6])
-	return fmt.Sprintf("TIX-%s-%s", eventCode, shortID)
-}
-
-// deriveEventCode returns a deterministic, human-friendly 6-char event code.
-// ISSUE-025 fix: the old 4-char UUID prefix had high collision probability (16^4 = 65536
-// combinations). The new approach uses 6 chars from a SHA-256 hash of the full UUID,
-// giving 16^6 = ~16M combinations, making accidental collisions effectively impossible
-// across any realistic event catalogue.
-func deriveEventCode(eventID uuid.UUID) string {
-	h := sha256.Sum256([]byte(eventID.String()))
-	return strings.ToUpper(hex.EncodeToString(h[:])[:6])
 }
 
 // WebhookRequest represents a payment webhook request

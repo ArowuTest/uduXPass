@@ -1,6 +1,7 @@
 package entities
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,24 +40,27 @@ const (
 
 // ScannerUser represents a scanner operator user in the system
 type ScannerUser struct {
-	ID                 uuid.UUID     `json:"id" db:"id"`
-	Username           string        `json:"username" db:"username"`
-	PasswordHash       string        `json:"-" db:"password_hash"`
-	Name               string        `json:"name" db:"name"`
-	Email              string        `json:"email" db:"email"`
-	Role               ScannerRole   `json:"role" db:"role"`
-	Permissions        []string      `json:"permissions" db:"permissions"`
-	Status             ScannerStatus `json:"status" db:"status"`
-	LastLogin          *time.Time    `json:"last_login,omitempty" db:"last_login"`
-	LoginAttempts      int           `json:"-" db:"login_attempts"`
-	LockedUntil        *time.Time    `json:"-" db:"locked_until"`
-	MustChangePassword bool          `json:"must_change_password" db:"must_change_password"`
-	CreatedBy          *uuid.UUID    `json:"created_by,omitempty" db:"created_by"`
-	CreatedAt          time.Time     `json:"created_at" db:"created_at"`
-	UpdatedAt          time.Time     `json:"updated_at" db:"updated_at"`
+	ID                    uuid.UUID     `json:"id" db:"id"`
+	Username              string        `json:"username" db:"username"`
+	PasswordHash          string        `json:"-" db:"password_hash"`
+	Name                  string        `json:"name" db:"name"`
+	Email                 string        `json:"email" db:"email"`
+	Role                  ScannerRole   `json:"role" db:"role"`
+	Permissions           []string      `json:"permissions" db:"permissions"`
+	PermissionsExplicit   bool          `json:"permissions_explicit" db:"permissions_explicit"`
+	AuthorityRevision     int64         `json:"authority_revision" db:"authority_revision"`
+	OfflineAuthorityEpoch int64         `json:"offline_authority_epoch" db:"offline_authority_epoch"`
+	Status                ScannerStatus `json:"status" db:"status"`
+	LastLogin             *time.Time    `json:"last_login,omitempty" db:"last_login"`
+	LoginAttempts         int           `json:"-" db:"login_attempts"`
+	LockedUntil           *time.Time    `json:"-" db:"locked_until"`
+	MustChangePassword    bool          `json:"must_change_password" db:"must_change_password"`
+	CreatedBy             *uuid.UUID    `json:"created_by,omitempty" db:"created_by"`
+	CreatedAt             time.Time     `json:"created_at" db:"created_at"`
+	UpdatedAt             time.Time     `json:"updated_at" db:"updated_at"`
 
 	// AssignedEvents is populated by List for admin display (event roster per scanner).
-	// Not a DB column — hydrated from scanner_event_assignments.
+	// Not a DB column ÔÇö hydrated from scanner_event_assignments.
 	AssignedEvents []*ScannerAssignedEvent `json:"assigned_events,omitempty" db:"-"`
 }
 
@@ -72,18 +76,19 @@ type ScannerEventAssignment struct {
 
 // ScannerSession represents an active scanning session
 type ScannerSession struct {
-	ID           uuid.UUID  `json:"id" db:"id"`
-	ScannerID    uuid.UUID  `json:"scanner_id" db:"scanner_id"`
-	EventID      uuid.UUID  `json:"event_id" db:"event_id"`
-	EventName    string     `json:"event_name" db:"event_name"`
-	StartTime    time.Time  `json:"start_time" db:"start_time"`
-	EndTime      *time.Time `json:"end_time,omitempty" db:"end_time"`
-	ScansCount   int        `json:"scans_count" db:"scans_count"`
-	ValidScans   int        `json:"valid_scans" db:"valid_scans"`
-	InvalidScans int        `json:"invalid_scans" db:"invalid_scans"`
-	TotalRevenue float64    `json:"total_revenue" db:"total_revenue"`
-	IsActive     bool       `json:"is_active" db:"is_active"`
-	Notes        *string    `json:"notes,omitempty" db:"notes"`
+	ID                        uuid.UUID  `json:"id" db:"id"`
+	ScannerID                 uuid.UUID  `json:"scanner_id" db:"scanner_id"`
+	EventID                   uuid.UUID  `json:"event_id" db:"event_id"`
+	EventName                 string     `json:"event_name" db:"event_name"`
+	StartTime                 time.Time  `json:"start_time" db:"start_time"`
+	OfflineAuthorityExpiresAt *time.Time `json:"offline_authority_expires_at,omitempty" db:"offline_authority_expires_at"`
+	EndTime                   *time.Time `json:"end_time,omitempty" db:"end_time"`
+	ScansCount                int        `json:"scans_count" db:"scans_count"`
+	ValidScans                int        `json:"valid_scans" db:"valid_scans"`
+	InvalidScans              int        `json:"invalid_scans" db:"invalid_scans"`
+	TotalRevenue              float64    `json:"total_revenue" db:"total_revenue"`
+	IsActive                  bool       `json:"is_active" db:"is_active"`
+	Notes                     *string    `json:"notes,omitempty" db:"notes"`
 }
 
 // ScannerAuditLog represents audit trail for scanner actions
@@ -128,12 +133,59 @@ type TicketValidation struct {
 
 // HasPermission checks if the scanner user has a specific permission
 func (su *ScannerUser) HasPermission(permission ScannerPermission) bool {
-	for _, p := range su.Permissions {
+	permissions, err := su.EffectivePermissions()
+	if err != nil {
+		return false
+	}
+	for _, p := range permissions {
 		if ScannerPermission(p) == permission {
 			return true
 		}
 	}
 	return false
+}
+
+// EffectivePermissions returns an independent copy of the current role-bounded
+// authority. Only a deliberately unconfigured legacy account uses role defaults;
+// an allocated empty slice is an explicit denial and never triggers defaults.
+func (su *ScannerUser) EffectivePermissions() ([]string, error) {
+	if su == nil {
+		return nil, fmt.Errorf("scanner account is missing")
+	}
+	var defaults []ScannerPermission
+	switch su.Role {
+	case ScannerRoleOperator, ScannerRoleLead, ScannerRoleSupervisor:
+		defaults = GetDefaultScannerPermissions(su.Role)
+	default:
+		return nil, fmt.Errorf("%w: scanner role %q", ErrInvalidRole, su.Role)
+	}
+	if su.Permissions == nil {
+		if su.PermissionsExplicit {
+			return nil, fmt.Errorf("explicit scanner permissions are missing")
+		}
+		out := make([]string, len(defaults))
+		for i, p := range defaults {
+			out[i] = string(p)
+		}
+		return out, nil
+	}
+	ceiling := make(map[string]bool, len(defaults))
+	for _, p := range defaults {
+		ceiling[string(p)] = true
+	}
+	seen := make(map[string]bool, len(su.Permissions))
+	out := make([]string, len(su.Permissions))
+	for i, p := range su.Permissions {
+		if !ceiling[p] {
+			return nil, fmt.Errorf("permission %q exceeds scanner role %q", p, su.Role)
+		}
+		if seen[p] {
+			return nil, fmt.Errorf("duplicate scanner permission %q", p)
+		}
+		seen[p] = true
+		out[i] = p
+	}
+	return out, nil
 }
 
 // IsLocked checks if the scanner account is currently locked
@@ -148,8 +200,8 @@ func (su *ScannerUser) IsLocked() bool {
 func GetDefaultScannerPermissions(role ScannerRole) []ScannerPermission {
 	switch role {
 	case ScannerRoleOperator:
-		// A gate operator can scan signed QR codes and — as the hardware fallback
-		// when a camera/phone fails — manually enter a ticket's serial number, which
+		// A gate operator can scan signed QR codes and ÔÇö as the hardware fallback
+		// when a camera/phone fails ÔÇö manually enter a ticket's serial number, which
 		// fully redeems the ticket just like a QR scan. manual_entry is a distinct
 		// permission (so a locked-down role can be created without it), but the
 		// default operator has it because staff rely on it at the door.
@@ -174,7 +226,7 @@ func GetDefaultScannerPermissions(role ScannerRole) []ScannerPermission {
 			ScannerPermissionManageSettings,
 		}
 	default:
-		return []ScannerPermission{ScannerPermissionScanTickets}
+		return []ScannerPermission{}
 	}
 }
 

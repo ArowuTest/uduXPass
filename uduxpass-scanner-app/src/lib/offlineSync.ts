@@ -1,13 +1,20 @@
 /**
  * Offline sync driver.
  *
- * Sync runs in the authenticated app on startup, reconnect and session start.
- * The server remains authoritative. Provisional admissions rejected during
- * reconciliation are persisted in a conflict ledger instead of disappearing.
+ * The server remains authoritative. Offline admission is only provisional and
+ * is bound to the exact Ed25519-signed manifest lease that was active when the
+ * scan was captured.
  */
 
 import { scannerApi } from './api';
 import { getEventManifestPage } from './manifestApi';
+import {
+  canonicalLeaseText,
+  leaseFromSignedPage,
+  verifyCompleteSignedManifest,
+  type SignedManifestTicketLike,
+  type SignedOfflineLease,
+} from './offlineAuthority';
 import {
   activateEventManifest,
   appendEventManifestPage,
@@ -17,6 +24,7 @@ import {
   markValidationReconciled,
   removeFromSyncQueue,
   saveSyncConflict,
+  type SyncQueueItem,
 } from './offlineDB';
 import { isOnline } from './registerServiceWorker';
 
@@ -31,19 +39,9 @@ export interface OfflineSyncSummary {
   conflicts: number;
 }
 
-// A sync result that reflects a transient/session condition rather than a real
-// ticket verdict — the item should be retried, not dropped. `valid:false` alone
-// is NOT retryable (a genuinely invalid/voided/already-used ticket is terminal).
-function isRetryableSyncFailure(result: { valid: boolean; already_validated: boolean; message?: string }): boolean {
+function isRetryableSyncFailure(result: { result?: string; valid: boolean; already_validated: boolean }): boolean {
   if (result.valid || result.already_validated) return false;
-  const m = (result.message ?? '').toLowerCase();
-  return (
-    m.includes('server error') ||
-    m.includes('no active scanning session') ||
-    m.includes('not authorized to validate') ||
-    m.includes('not assigned') ||
-    m.includes('event_not_assigned')
-  );
+  return result.result === 'UNAVAILABLE' || result.result === 'PENDING';
 }
 
 function chunks<T>(items: T[], size: number): T[][] {
@@ -52,6 +50,27 @@ function chunks<T>(items: T[], size: number): T[][] {
     result.push(items.slice(index, index + size));
   }
   return result;
+}
+
+function queueAuthorityComplete(item: Partial<SyncQueueItem>): item is SyncQueueItem {
+  return Boolean(
+    item.id &&
+    item.event_id &&
+    item.manifest_session_id &&
+    item.manifest_id &&
+    item.lease_id &&
+    item.lease_token,
+  );
+}
+
+function authorityKey(item: SyncQueueItem): string {
+  return [
+    item.event_id,
+    item.manifest_session_id,
+    item.manifest_id,
+    item.lease_id,
+    item.lease_token,
+  ].join('|');
 }
 
 /** Drain the offline validation queue to the server. Safe to call repeatedly. */
@@ -66,69 +85,113 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
     let failed = 0;
     let conflicts = 0;
 
-    // Keep each request bounded. A large venue can accumulate thousands of
-    // offline scans; sending the entire queue as one JSON body would create a
-    // second unbounded memory/timeout problem immediately after reconnect.
-    for (const batch of chunks(queue, OFFLINE_SYNC_BATCH_SIZE)) {
-      const payload = batch.map((item) => ({
-        client_validation_id: item.id,
-        ticket_code: item.ticket_code,
-        event_id: item.event_id,
-        validated_at: new Date(item.validated_at).toISOString(),
-      }));
-
-      try {
-        const results = await scannerApi.syncOfflineBatch(payload);
-        const byId = new Map(results.map((result) => [result.client_validation_id, result]));
-
-        for (const item of batch) {
-          const serverResult = byId.get(item.id);
-          if (!serverResult) {
-            failed++;
-            continue;
-          }
-
-          // Retryable failures (a transient server error, or a session/event
-          // mismatch because the scanner switched events before syncing) must NOT
-          // be treated as a resolved conflict and dropped — that silently loses a
-          // real admission. Leave them in the queue to retry on the next sync (the
-          // server dedups by client_validation_id, so a later replay is safe).
-          if (isRetryableSyncFailure(serverResult)) {
-            failed++;
-            continue;
-          }
-
-          const local = await getOfflineValidation(item.id);
-          await markValidationReconciled(item.id, serverResult);
-
-          if (local?.result === 'valid' && (!serverResult.valid || serverResult.already_validated)) {
-            await saveSyncConflict({
-              id: item.id,
-              ticket_id: local.ticket_id,
-              serial_number: local.serial_number,
-              event_id: item.event_id,
-              session_id: item.session_id,
-              validated_at: item.validated_at,
-              reconciled_at: Date.now(),
-              local_result: local.result,
-              server_valid: serverResult.valid,
-              server_already_validated: serverResult.already_validated,
-              server_message: serverResult.message,
-              acknowledged: false,
-            });
-            conflicts++;
-          }
-
-          await removeFromSyncQueue(item.id);
-          synced++;
-        }
-      } catch (error) {
-        console.warn('[Offline] Batch sync failed; remaining items will retry later:', error);
-        failed += batch.length;
-        // Continue to later chunks only while online; a transport failure normally
-        // means all following requests would fail and waste battery/data.
-        if (!isOnline()) break;
+    // Pre-v5 queue rows did not retain signed authority evidence. They cannot be
+    // safely replayed into the new reconciliation endpoint. Preserve any locally
+    // admitted ticket as a conflict for operator review, then remove the
+    // unreplayable queue item so it does not spin forever.
+    const signedQueue: SyncQueueItem[] = [];
+    for (const raw of queue) {
+      if (queueAuthorityComplete(raw)) {
+        signedQueue.push(raw);
+        continue;
       }
+      const local = await getOfflineValidation(raw.id);
+      const message = 'Legacy offline scan lacks signed manifest authority and requires manual review.';
+      await markValidationReconciled(raw.id, {
+        valid: false,
+        already_validated: false,
+        message,
+      });
+      if (local?.result === 'valid') {
+        await saveSyncConflict({
+          id: raw.id,
+          ticket_id: local.ticket_id,
+          serial_number: local.serial_number,
+          event_id: raw.event_id,
+          session_id: raw.session_id,
+          validated_at: raw.validated_at,
+          reconciled_at: Date.now(),
+          local_result: local.result,
+          server_valid: false,
+          server_already_validated: false,
+          server_message: message,
+          acknowledged: false,
+        });
+        conflicts++;
+      }
+      await removeFromSyncQueue(raw.id);
+      failed++;
+    }
+
+    const groups = new Map<string, SyncQueueItem[]>();
+    for (const item of signedQueue) {
+      const key = authorityKey(item);
+      const group = groups.get(key);
+      if (group) group.push(item);
+      else groups.set(key, [item]);
+    }
+
+    for (const group of groups.values()) {
+      for (const batch of chunks(group, OFFLINE_SYNC_BATCH_SIZE)) {
+        const first = batch[0];
+        const authority = {
+          manifest_session_id: first.manifest_session_id,
+          manifest_id: first.manifest_id,
+          lease_token: first.lease_token,
+        };
+        const payload = batch.map((item) => ({
+          client_validation_id: item.id,
+          ticket_code: item.ticket_code,
+          event_id: item.event_id,
+          validated_at: new Date(item.validated_at).toISOString(),
+        }));
+
+        try {
+          const results = await scannerApi.syncOfflineBatch(authority, payload);
+          const byId = new Map(results.map((result) => [result.client_validation_id, result]));
+
+          for (const item of batch) {
+            const serverResult = byId.get(item.id);
+            if (!serverResult) {
+              failed++;
+              continue;
+            }
+            if (isRetryableSyncFailure(serverResult)) {
+              failed++;
+              continue;
+            }
+
+            const local = await getOfflineValidation(item.id);
+            await markValidationReconciled(item.id, serverResult);
+
+            if (local?.result === 'valid' && (!serverResult.valid || serverResult.already_validated)) {
+              await saveSyncConflict({
+                id: item.id,
+                ticket_id: local.ticket_id,
+                serial_number: local.serial_number,
+                event_id: item.event_id,
+                session_id: item.session_id,
+                validated_at: item.validated_at,
+                reconciled_at: Date.now(),
+                local_result: local.result,
+                server_valid: serverResult.valid,
+                server_already_validated: serverResult.already_validated,
+                server_message: serverResult.message,
+                acknowledged: false,
+              });
+              conflicts++;
+            }
+
+            await removeFromSyncQueue(item.id);
+            synced++;
+          }
+        } catch (error) {
+          console.warn('[Offline] Signed batch reconciliation failed; items remain queued:', error);
+          failed += batch.length;
+          if (!isOnline()) break;
+        }
+      }
+      if (!isOnline()) break;
     }
 
     if (synced > 0) console.log(`[Offline] Reconciled ${synced} offline validation(s)`);
@@ -140,25 +203,21 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
 }
 
 /**
- * Download the manifest in bounded pages and write each page directly to an
- * IndexedDB staging store. The previous complete manifest remains active until
- * every page has arrived and the staged snapshot is atomically activated.
+ * Download and verify one complete signed manifest generation. The previous
+ * active manifest remains untouched until every page, lease signature and the
+ * global manifest digest have been verified.
  */
 export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
   if (manifestDownload) return manifestDownload;
 
   manifestDownload = (async () => {
     try {
-      // Do not re-cache while offline scans are still queued: activating a fresh
-      // manifest overwrites cached ticket statuses, which would revert a ticket
-      // redeemed offline (but not yet synced) back to "active" and let it be
-      // provisionally admitted twice. Drain the queue first; the periodic caller
-      // retries, so skipping this cycle is safe.
       const pending = await getSyncQueue();
       if (pending.length > 0) {
-        console.log(`[Offline] Skipping manifest refresh — ${pending.length} scan(s) awaiting sync`);
+        console.log(`[Offline] Skipping manifest refresh - ${pending.length} scan(s) awaiting reconciliation`);
         return true;
       }
+
       await beginEventManifestStage();
 
       let page = 1;
@@ -166,42 +225,72 @@ export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
       let totalTickets = 0;
       let downloaded = 0;
       let publicKeyPem = '';
-      let generatedAt = '';
+      let lease: SignedOfflineLease | null = null;
+      const allTickets: SignedManifestTicketLike[] = [];
 
       do {
-        const manifest = await getEventManifestPage(eventId, page);
+        const manifest = await getEventManifestPage(
+          eventId,
+          page,
+          lease?.pageLimit ?? 2000,
+          page > 1 ? lease?.leaseToken : undefined,
+        );
         if (manifest.page !== page) throw new Error(`Unexpected manifest page ${manifest.page}`);
-        if (!manifest.public_key_pem) throw new Error('Manifest public key missing');
 
-        if (!publicKeyPem) publicKeyPem = manifest.public_key_pem;
-        if (publicKeyPem !== manifest.public_key_pem) {
-          throw new Error('Manifest signing key changed during download');
+        const pageLease = leaseFromSignedPage(manifest);
+        if (!lease) {
+          lease = pageLease;
+          totalPages = manifest.total_pages;
+          totalTickets = manifest.total;
+          publicKeyPem = manifest.public_key_pem;
+        } else {
+          if (canonicalLeaseText(pageLease) !== canonicalLeaseText(lease) || pageLease.leaseToken !== lease.leaseToken) {
+            throw new Error('Manifest generation changed during download');
+          }
+          if (
+            manifest.total_pages !== totalPages ||
+            manifest.total !== totalTickets ||
+            manifest.public_key_pem !== publicKeyPem
+          ) {
+            throw new Error('Manifest metadata changed during download');
+          }
         }
 
-        totalPages = manifest.total_pages;
-        totalTickets = manifest.total;
-        generatedAt = manifest.generated_at || generatedAt;
-        await appendEventManifestPage(eventId, manifest.tickets);
+        const startOrdinal = downloaded;
+        await appendEventManifestPage(eventId, manifest.tickets, startOrdinal);
+        allTickets.push(...manifest.tickets);
         downloaded += manifest.tickets.length;
         page++;
       } while (page <= totalPages);
 
-      if (downloaded !== totalTickets) {
+      if (!lease) throw new Error('Signed manifest lease was not issued');
+      if (downloaded !== totalTickets || allTickets.length !== totalTickets) {
         throw new Error(`Manifest incomplete: downloaded ${downloaded} of ${totalTickets}`);
       }
+      if (!(await verifyCompleteSignedManifest(lease, allTickets))) {
+        throw new Error('Complete manifest digest or lease signature is invalid');
+      }
+      if (Date.now() >= Date.parse(lease.expiresAt)) {
+        throw new Error('Signed manifest lease expired before activation');
+      }
 
-      const manifestId = `${eventId}:${generatedAt || Date.now()}:${totalTickets}`;
+      const cachedAt = Date.now();
       await activateEventManifest({
         eventId,
         publicKeyPem,
-        manifestId,
+        manifestId: lease.manifestId,
         totalTickets,
-        cachedAt: Date.now(),
+        cachedAt,
+        lease,
+        lastObservedAt: cachedAt,
       });
-      console.log(`[Offline] Activated manifest for event ${eventId}: ${totalTickets} tickets across ${totalPages} page(s)`);
+
+      console.log(
+        `[Offline] Activated signed manifest for event ${eventId}: ${totalTickets} tickets across ${totalPages} page(s)`,
+      );
       return true;
     } catch (error) {
-      console.warn('[Offline] Failed to cache event manifest:', error);
+      console.warn('[Offline] Failed to cache signed event manifest:', error);
       return false;
     } finally {
       manifestDownload = null;

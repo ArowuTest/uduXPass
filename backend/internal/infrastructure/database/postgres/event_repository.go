@@ -528,6 +528,10 @@ func (r *eventRepository) Update(ctx context.Context, event *entities.Event) err
 				if strings.Contains(pqErr.Detail, "slug") {
 					return entities.ErrConflictError
 				}
+			case "23514": // authoritative venue-capacity floor
+				if pqErr.Constraint == "events_venue_capacity_commitment_floor" {
+					return entities.ErrEventCapacityExceeded
+				}
 			}
 		}
 		return fmt.Errorf("failed to update event: %w", err)
