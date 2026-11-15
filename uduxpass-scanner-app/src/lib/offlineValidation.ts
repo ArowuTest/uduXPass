@@ -9,13 +9,15 @@
 import { importSPKI, jwtVerify } from 'jose';
 import {
   getCachedTicketById,
-  getUsableManifestAuthority,
-  markCachedTicketRedeemed,
+  getOfflineAuthorization,
+  commitOfflineAdmission,
   saveOfflineValidation,
   enqueueSync,
   type ManifestMetadata,
+  type OfflineAuthorityIdentity,
   type OfflineValidation,
 } from './offlineDB';
+import { getLocalDevice } from './deviceIdentity';
 import { isOnline } from './registerServiceWorker';
 
 // TIX is the current production prefix. UDUX remains accepted for historical
@@ -105,6 +107,8 @@ async function persistWithAuthority(
     serial_number: serial,
     event_id: eventId,
     session_id: sessionId,
+    scanner_id: lease.scannerId,
+    device_id: lease.deviceId,
     manifest_session_id: lease.sessionId,
     manifest_id: lease.manifestId,
     lease_id: lease.leaseId,
@@ -118,6 +122,8 @@ async function persistWithAuthority(
     ticket_code: rawCode,
     event_id: eventId,
     session_id: sessionId,
+    scanner_id: lease.scannerId,
+    device_id: lease.deviceId,
     manifest_session_id: lease.sessionId,
     manifest_id: lease.manifestId,
     lease_id: lease.leaseId,
@@ -136,6 +142,7 @@ export async function validateTicketOffline(
   code: string,
   eventId: string,
   sessionId: string,
+  scannerId: string,
 ): Promise<ValidationResult> {
   const trimmed = code.trim();
   const validatedAt = Date.now();
@@ -147,9 +154,30 @@ export async function validateTicketOffline(
     return result(false, false, message, trimmed.toUpperCase());
   }
 
-  const authority = await getUsableManifestAuthority(eventId, sessionId, validatedAt);
+  if (!UUID_RE.test(scannerId)) {
+    const message = 'Offline admission requires the authenticated Scanner identity.';
+    await persistLocalOnly(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid', message);
+    return result(false, false, message);
+  }
+  const localDevice = await getLocalDevice(scannerId);
+  if (!localDevice?.deviceId || localDevice.status !== 'ACTIVE') {
+    const message = 'This Scanner device is not approved for offline admission.';
+    await persistLocalOnly(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid', message);
+    return result(false, false, message);
+  }
+  const identity: OfflineAuthorityIdentity = { scannerId, sessionId, eventId, deviceId: localDevice.deviceId };
+  const gate = await getOfflineAuthorization(identity, validatedAt);
+  const authority = gate.manifest;
   if (!authority?.lease) {
     const message = 'Offline admission authority is missing, expired, or no longer valid. Reconnect to refresh.';
+    await persistLocalOnly(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid', message);
+    return result(false, false, message);
+  }
+  if (
+    !localDevice.fingerprint ||
+    authority.lease.deviceKeyFingerprint.toLowerCase() !== localDevice.fingerprint.toLowerCase()
+  ) {
+    const message = 'Offline authority is bound to a different Scanner device key.';
     await persistLocalOnly(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid', message);
     return result(false, false, message);
   }
@@ -276,29 +304,25 @@ export async function validateTicketOffline(
     return result(false, false, `Invalid ticket (${cached.status}).`, serial, ticketId);
   }
 
-  // Local status is provisional physical-gate protection only. PostgreSQL
-  // reconciliation is the final authoritative redemption.
-  await markCachedTicketRedeemed(ticketId);
-  await persistWithAuthority(
-    clientId,
-    ticketId,
-    serial,
-    eventId,
-    sessionId,
-    validatedAt,
-    'valid',
-    'Ticket provisionally admitted under signed offline authority',
-    trimmed,
+  // Cached redemption, immutable local audit and reconciliation queue are
+  // committed in one IndexedDB transaction. A storage failure therefore cannot
+  // strand a locally-redeemed ticket without the receipt required for server finality.
+  const audit = await commitOfflineAdmission(
+    identity,
     authority,
+    ticketId,
+    trimmed,
+    clientId,
+    validatedAt,
   );
   return {
     success: true,
-    valid: true,
-    already_validated: false,
+    valid: audit.result === 'valid',
+    already_validated: audit.result === 'already_validated',
     offline: true,
-    message: 'Ticket provisionally validated offline.',
-    serial_number: serial,
-    ticket_id: ticketId,
+    message: audit.message,
+    serial_number: audit.serial_number ?? serial,
+    ticket_id: audit.ticket_id ?? ticketId,
   };
 }
 

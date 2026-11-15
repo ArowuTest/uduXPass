@@ -334,6 +334,13 @@ export const adminApi = {
   // Get a single scanner user
   getScannerUser: (id: string) =>
     api.get(`/admin/scanner-users/${id}`),
+  // Device-bound offline authority is separately Admin approved.
+  getScannerDevices: (scannerId: string) =>
+    api.get(`/admin/scanner-users/${scannerId}/devices`),
+  approveScannerDevice: (scannerId: string, deviceId: string) =>
+    api.post(`/admin/scanner-users/${scannerId}/devices/${deviceId}/approve`),
+  revokeScannerDevice: (scannerId: string, deviceId: string) =>
+    api.post(`/admin/scanner-users/${scannerId}/devices/${deviceId}/revoke`),
   // Get a scanner's ticket-validation (scan) history
   getScannerValidations: (id: string, params?: Record<string, string | number>) =>
     api.get(`/admin/scanner-users/${id}/validations`, { params }),

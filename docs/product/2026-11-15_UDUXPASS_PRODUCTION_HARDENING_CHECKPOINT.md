@@ -1,0 +1,65 @@
+# uduXPass production-hardening checkpoint — 15 November 2026
+
+## Source and scope
+
+- Repository: `ArowuTest/uduXPass` (private).
+- Original baseline: `fa67040ab88d38572fafbfd02e02857479ab8d1d` (`main`, 3 August 2026).
+- Working branch: `feat/uduxpass-production-hardening-20261115`.
+- Prior committed hardening: `03d93b1`.
+- Dedicated local worktree: `C:\Users\sanus\VibeTide\uduxpass-seed\.worktrees\uduxpass-production-hardening-20261115`.
+- The upstream `main` and VibeTide-modified `feat/yellovibetide-demo-20261016` worktrees are **not** changed by these engineering tranches.
+
+uduxPass remains the commercial platform. Preserve the existing `internal/domain/entities`, `internal/domain/repositories`, `internal/infrastructure/database/postgres`, `internal/usecases`, HTTP adapter, and `UnitOfWork` boundaries. SQL belongs in PostgreSQL adapters/migrations, not handlers or use cases.
+
+## Tranche 1 — committed as 03d93b1
+
+- Ticket serials: current `TIX-` codes use a full compact UUID suffix (128-bit). The prior six-character `TIX-` and `UDUX-` variants remain recognized. Ticket UUID remains authoritative for redemption; unique serial constraint remains a backstop.
+- Paid and complimentary settlement: convert a valid tier hold to sold inventory in one PostgreSQL statement. No transient double committed count at the last finite seat.
+- Migration 068: venue-wide committed capacity ledger across tiers. Physical venue cap reductions below held+sold inventory and concurrent cross-tier oversell fail closed.
+- Scanner: current account/role/permission/assignment/session check under transaction; successful redeem, immutable validation audit and session stats atomically commit. Idempotency-key reuse for a different Ticket is rejected, and rejected scan audit write failures propagate rather than pretending persistence.
+- Offline: short-lived signed Ed25519 manifest/lease, immutable frozen membership, paging/digest, authority-epoch fencing, provisional client capture and server-final reconciliation.
+- Scanner PWA dependency updates: earlier audited 18 vulnerabilities reduced to zero in the subsequently verified lockfile.
+- Exact RS256 ticket algorithm, issuer and subject claims are verified.
+
+## Tranche 2 — device proof and approval
+
+Migration 069 adds device registration/immutable Ed25519 public key, SHA-256 fingerprint, lifecycle `PENDING / ACTIVE / REVOKED`, durable nonce replay guard, and ties signed offline leases to device ID + fingerprint. Approval and revocation bump Scanner offline-authority epoch via the database. Device private keys remain local to IndexedDB and are not sent to the API.
+
+Scanner PWA generates a non-exportable Ed25519 private key, registers the public key as PENDING, waits for Admin approval and signs a canonical request proof over Scanner ID, device ID, request type, subject, timestamp and nonce. Manifest page acquisition and reconciliation require fresh proof. The backend verifies proof and checks current device authority inside its admission/manifest transaction; stale/revoked keys fail closed. The signed lease V2 includes device identity/fingerprint and the entire signed ticket manifest is verified before activating offline authority.
+
+Admin Scanner-management page exposes the existing Scanner account's devices and current fingerprint. Only existing Scanner-management permission may approve/revoke. Revoke is irreversible for that key; a newly generated key requires new approval. API responses expose metadata/fingerprint but never private-key material.
+
+Scanner logout now invokes the server logout/revocation endpoint. The UI counts pending local receipts, requires confirmation before logging out with unsynced entries and distinguishes confirmed server revocation from local-only sign-out. Unsynced local evidence is not deleted.
+
+### Runtime configuration
+
+- `SCANNER_OFFLINE_ED25519_SEED_B64`: base64 of a persistent 32-byte server signing seed; absence keeps offline issuance unavailable, not insecurely ephemeral.
+- `SCANNER_OFFLINE_LEASE_SECONDS`: optional 30..900 seconds (default five minutes); absolute maximum fifteen minutes.
+- Ticket public and private keys follow existing uduXPass RS256 configuration.
+- For offline operation, a Scanner role must have `scan_tickets` and `bulk_scan`, current Event assignment and session; device must have Admin status ACTIVE.
+- Offline manual serial is intentionally prohibited. Online manual entry still has a separate permission.
+- Device approval uses the existing Admin principal/RBAC/CSRF governance, not a separate admin identity.
+- Server-side ticket status/epoch/assignment remain final. All offline decisions displayed by a disconnected PWA are provisional.
+
+## Verified evidence and boundaries
+
+- Linux Go **1.25.12**, isolated WSL `B8PG17Labs`: `go test ./... -short -count=1` PASS, `go vet ./...` PASS, `go build ./...` PASS after the device tranche. Tests are not a substitute for PostgreSQL or browser E2E.
+- Scanner Vitest **28/28 PASS** after device and explicit logout tests; `npm run check` TypeScript PASS. Scanner production build previously passed and `npm audit --audit-level=high` previously reported zero vulnerabilities; rerun at release candidate.
+- uduXPass Web Admin `npx tsc --noEmit` PASS; `npm run lint` PASS with one existing unrelated unused-eslint-disable warning in `admin/settings/page.tsx`; Next.js production build PASS (39 pages). The Admin page was subsequently re-edited with a narrowly scoped integration; final release must rerun its build.
+- Dedicated PostgreSQL 17.11 cluster: `127.0.0.1:55731`, separate synthetic database `uduxpass_hardening_03d93b1_device`. **Strict migrations 000–069 applied and verified on second checksum replay**. `TestScannerDeviceProofPG17` PASS: immutable device identity, nonce replay, device/lease binding, approval/revocation epoch fencing. Separate earlier `TestEventVenueCapacityAuthorityPG17` PASS: two-connection cross-tier last seat, capacity reductions, release and held→sold.
+- No payment provider sandbox, full signed-in browser multi-app E2E, production infrastructure, physical offline two-device conflict or 200k-seat HTTP lost-ACK recovery has been accepted for this source.
+- Do not infer new tests have passed unless they were run and their exact exit codes recorded.
+
+## Open acceptance gates / next engineering
+
+1. Independently replay two-connection Scanner authorization/revocation and device nonce concurrency in PG17 with adverse scheduling. Execute real browser Admin approve→Scanner lease→offline capture→reconcile/revoke.
+2. Review offline timestamp backdating, tampered browser storage and disconnected multi-device duplicate physical-admission risk. Signed leases authenticate issuance but do not make browser time/OS trusted. High-risk venues require online authority or inventory sharding/supervisor SOP.
+3. Paid group beneficiary ownership and final ticket issuance verification must be explicit; payer must not silently equal every attendee. Keep identities and per-Event beneficiary policy configurable, not MTN-specific.
+4. Comp/complimentary duplicate allocation: replace first-200-order search with a durable repository-backed business idempotence and concurrency gate. Re-upload must not mint duplicate grants.
+5. Financial settlement/refund adversarial cases: contradictory provider webhooks, failed→success transitions, lost acknowledgment and provider/DB crash boundaries, safe manual custody/reconciliation. Never treat a webhook alone as financial finality.
+6. Large assigned-seat creation: bounded asynchronous idempotent HTTP 202/status/worker creation, physically verified exact row count and lost-completion-ACK recovery under current uduXPass entity/repository/UoW ownership.
+7. Full frontend/browser and load/chaos gates, accessibility/performance and operational rollout/migration plan. Scanner PWA offline manifest currently caps at 12,000 tickets; larger Events require online scanning or intentional sharding, not an implied global offline guarantee.
+
+## Resumption
+
+Read this checkpoint **and actual Git HEAD/status/diff**, not README. Do not overwrite uncommitted work or preserve obsolete duplicated authority. Keep a local commit for every green coherent tranche; do not push/merge into `main` without release review.

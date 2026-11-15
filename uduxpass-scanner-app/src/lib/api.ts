@@ -193,6 +193,15 @@ export interface ScannerStats {
 // Legacy alias
 export type SessionStats = ScannerStats;
 
+export interface ScannerDevice {
+  id: string;
+  scanner_id: string;
+  label: string;
+  status: 'PENDING' | 'ACTIVE' | 'REVOKED';
+  fingerprint?: string;
+  created_at: string;
+}
+
 export interface TicketValidation {
   id: string;
   ticket_id?: string;
@@ -211,10 +220,35 @@ export const scannerApi = {
     return response.data;
   },
 
-  logout: () => {
-    sessionStorage.removeItem('scanner_token');
-    sessionStorage.removeItem('scanner_refresh_token');
-    sessionStorage.removeItem('scanner_user');
+  // Revoke server refresh-session and offline-lease authority before clearing
+  // the browser. Local credentials are always cleared even if the network is
+  // unavailable, but that case is explicitly reported as UNCONFIRMED.
+  logout: async (): Promise<{ serverRevoked: boolean }> => {
+    const accessToken = sessionStorage.getItem('scanner_token');
+    let serverRevoked = !accessToken;
+    try {
+      if (accessToken) {
+        const response = await api.post('/v1/scanner/logout', {});
+        serverRevoked = response.data?.success === true;
+      }
+    } catch {
+      serverRevoked = false;
+    } finally {
+      sessionStorage.removeItem('scanner_token');
+      sessionStorage.removeItem('scanner_refresh_token');
+      sessionStorage.removeItem('scanner_user');
+    }
+    return { serverRevoked };
+  },
+
+  registerDevice: async (publicKey: string, label: string): Promise<ScannerDevice> => {
+    const response = await api.post('/v1/scanner/devices', { public_key: publicKey, label });
+    return response.data?.data;
+  },
+
+  getDevices: async (): Promise<ScannerDevice[]> => {
+    const response = await api.get('/v1/scanner/devices');
+    return response.data?.data?.devices || [];
   },
 
   // Events - backend returns {success: true, data: {events: [...]}}
@@ -322,6 +356,7 @@ export const scannerApi = {
   syncOfflineBatch: async (
     authority: { manifest_session_id: string; manifest_id: string; lease_token: string },
     validations: Array<{ client_validation_id: string; ticket_code: string; event_id: string; validated_at: string; notes?: string }>,
+    headers?: Record<string, string>,
   ): Promise<Array<{
     client_validation_id: string;
     result?: string;
@@ -335,7 +370,7 @@ export const scannerApi = {
       manifest_id: authority.manifest_id,
       lease_token: authority.lease_token,
       validations,
-    });
+    }, { headers });
     return response.data?.data?.results || [];
   },
 };

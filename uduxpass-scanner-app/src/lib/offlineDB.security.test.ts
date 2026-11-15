@@ -34,6 +34,7 @@ async function signedFixture(suffix: string) {
   const eventId = `cccccccc-cccc-4ccc-8ccc-${suffix.padStart(12, 'c').slice(0, 12)}`;
   const leaseId = `dddddddd-dddd-4ddd-8ddd-${suffix.padStart(12, 'd').slice(0, 12)}`;
   const manifestId = `eeeeeeee-eeee-4eee-8eee-${suffix.padStart(12, 'e').slice(0, 12)}`;
+  const deviceId = `ffffffff-ffff-4fff-8fff-${suffix.padStart(12, 'f').slice(0, 12)}`;
   const ticketId = `11111111-1111-4111-8111-${suffix.padStart(12, '1').slice(0, 12)}`;
   const ticket = {
     ticket_id: ticketId,
@@ -51,6 +52,8 @@ async function signedFixture(suffix: string) {
     leaseId,
     leaseToken: '',
     manifestId,
+    deviceId,
+    deviceKeyFingerprint: 'a'.repeat(64),
     manifestDigest,
     leasePublicKey: b64(publicKey),
     leaseSignature: '',
@@ -81,7 +84,7 @@ async function signedFixture(suffix: string) {
     lastObservedAt: now,
   });
 
-  const identity: OfflineAuthorityIdentity = { scannerId, sessionId, eventId };
+  const identity: OfflineAuthorityIdentity = { scannerId, sessionId, eventId, deviceId };
   return { identity, lease, ticketId };
 }
 
@@ -128,6 +131,7 @@ describe('offline admission storage authority', () => {
       scannerId: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000002',
       sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000002',
       eventId,
+      deviceId: 'ffffffff-ffff-4fff-8fff-000000000002',
     });
     expect(gate.authorized).toBe(false);
     expect(gate.reason).toMatch(/not signed/i);

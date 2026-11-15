@@ -3,6 +3,7 @@ import {
   verifySignedManifestPage,
   type SignedManifestPageLike,
 } from './offlineAuthority';
+import { deviceProofHeaders, manifestDeviceSubject } from './deviceIdentity';
 
 export interface ManifestTicket {
   ticket_id: string;
@@ -17,6 +18,8 @@ export interface ManifestPage {
   lease_id: string;
   lease_token: string;
   manifest_id: string;
+  device_id: string;
+  device_key_fingerprint: string;
   manifest_digest: string;
   lease_public_key: string;
   lease_signature: string;
@@ -60,6 +63,9 @@ function signedAuthorityShape(data: Record<string, unknown>): boolean {
     isNonNilUuid(data.manifest_session_id) &&
     isNonNilUuid(data.lease_id) &&
     isNonNilUuid(data.manifest_id) &&
+    isNonNilUuid(data.device_id) &&
+    typeof data.device_key_fingerprint === 'string' &&
+    /^[0-9a-f]{64}$/.test(data.device_key_fingerprint) &&
     typeof data.lease_token === 'string' &&
     typeof data.manifest_digest === 'string' &&
     /^[0-9a-f]{64}$/.test(data.manifest_digest) &&
@@ -75,12 +81,14 @@ function signedAuthorityShape(data: Record<string, unknown>): boolean {
 
 export async function getEventManifestPage(
   eventId: string,
+  scannerId: string,
   page: number,
   limit = DEFAULT_PAGE_SIZE,
   leaseToken?: string,
 ): Promise<ManifestPage> {
   if (
     !isNonNilUuid(eventId) ||
+    !isNonNilUuid(scannerId) ||
     !integer(page, 1) ||
     !integer(limit, 1) ||
     limit > 2000 ||
@@ -88,13 +96,20 @@ export async function getEventManifestPage(
     (page > 1 && !leaseToken)
   ) throw new Error('Manifest request exceeds the server pagination contract');
 
+  const headers = await deviceProofHeaders(
+    'MANIFEST',
+    manifestDeviceSubject(eventId, page, limit, leaseToken),
+    scannerId,
+  );
   const response = await api.get(`/v1/scanner/events/${eventId}/manifest`, {
     params: { page, limit, ...(leaseToken ? { lease_token: leaseToken } : {}) },
+    headers,
   });
   const data = response.data?.data as Record<string, any> | undefined;
   if (
     !data ||
     data.event_id !== eventId ||
+    data.scanner_id !== scannerId ||
     !Array.isArray(data.tickets) ||
     !signedAuthorityShape(data)
   ) throw new Error('Invalid signed manifest identity');
@@ -164,6 +179,8 @@ export async function getEventManifestPage(
     lease_id: data.lease_id,
     lease_token: data.lease_token,
     manifest_id: data.manifest_id,
+    device_id: data.device_id,
+    device_key_fingerprint: data.device_key_fingerprint,
     manifest_digest: data.manifest_digest,
     lease_public_key: data.lease_public_key,
     lease_signature: data.lease_signature,

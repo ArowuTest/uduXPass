@@ -13,6 +13,8 @@ export interface SignedOfflineLease {
   leaseId: string;
   leaseToken: string;
   manifestId: string;
+  deviceId: string;
+  deviceKeyFingerprint: string;
   manifestDigest: string;
   leasePublicKey: string;
   leaseSignature: string;
@@ -37,6 +39,8 @@ export interface SignedManifestPageLike {
   lease_id: string;
   lease_token: string;
   manifest_id: string;
+  device_id: string;
+  device_key_fingerprint: string;
   manifest_digest: string;
   lease_public_key: string;
   lease_signature: string;
@@ -119,6 +123,9 @@ export function signedOfflineLeaseShape(lease: unknown): lease is SignedOfflineL
     !validUuid(row.eventId) ||
     !validUuid(row.leaseId) ||
     !validUuid(row.manifestId) ||
+    !validUuid(row.deviceId) ||
+    typeof row.deviceKeyFingerprint !== 'string' ||
+    !SHA256_HEX.test(row.deviceKeyFingerprint) ||
     typeof row.leaseToken !== 'string' ||
     typeof row.manifestDigest !== 'string' ||
     !SHA256_HEX.test(row.manifestDigest) ||
@@ -141,12 +148,14 @@ export function signedOfflineLeaseShape(lease: unknown): lease is SignedOfflineL
 
 export function canonicalLeaseText(lease: SignedOfflineLease): string {
   return [
-    'UDUXPASS-OFFLINE-V1',
+    'UDUXPASS-OFFLINE-V2',
     lease.leaseId,
     lease.scannerId,
     lease.sessionId,
     lease.eventId,
     lease.manifestId,
+    lease.deviceId,
+    lease.deviceKeyFingerprint,
     String(lease.authorityEpoch),
     String(lease.policyVersion),
     String(lease.pageLimit),
@@ -193,6 +202,8 @@ export function leaseFromSignedPage(page: SignedManifestPageLike): SignedOffline
     leaseId: page.lease_id,
     leaseToken: page.lease_token,
     manifestId: page.manifest_id,
+    deviceId: page.device_id,
+    deviceKeyFingerprint: page.device_key_fingerprint,
     manifestDigest: page.manifest_digest,
     leasePublicKey: page.lease_public_key,
     leaseSignature: page.lease_signature,

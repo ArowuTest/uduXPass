@@ -11,6 +11,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useLocation } from 'wouter';
 import { useAuth } from '@/contexts/AuthContext';
 import { scannerApi } from '@/lib/api';
+import { getPendingOfflineReceiptCount } from '@/lib/offlineDB';
 import { toast } from 'sonner';
 import {
   Scan, LogOut, Plus, History, Activity, CheckCircle2,
@@ -161,8 +162,23 @@ export default function Dashboard() {
     }
   };
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    try {
+      const pending = await getPendingOfflineReceiptCount();
+      if (pending > 0 && !window.confirm(
+        `There are ${pending} offline scan receipts awaiting server reconciliation. Logging out will revoke offline authority and may require supervisor review. Log out anyway?`,
+      )) return;
+    } catch {
+      toast.error('Cannot verify pending admission receipts. Resolve local storage before logging out.');
+      return;
+    }
+
+    const outcome = await logout();
+    if (outcome.serverRevoked) {
+      toast.success('Scanner logged out and server authority revoked.');
+    } else {
+      toast.warning('Signed out locally. Server revocation could not be confirmed; an Admin should suspend this Scanner if the device was lost.');
+    }
     setLocation('/login');
   };
 

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -39,6 +40,7 @@ func scannerHasManualEntry(c *gin.Context) bool {
 type ScannerHandler struct {
 	scannerService   *scanner.ScannerAuthService
 	offlineAuthority *scanner.OfflineAuthorityService
+	deviceAuthority  *scanner.DeviceAuthorityService
 	repoManager      repositories.RepositoryManager
 	refreshSessions  *sessions.Store
 }
@@ -52,11 +54,52 @@ func (h *ScannerHandler) SetOfflineAuthorityService(service *scanner.OfflineAuth
 	h.offlineAuthority = service
 }
 
+func (h *ScannerHandler) SetDeviceAuthorityService(service *scanner.DeviceAuthorityService) {
+	h.deviceAuthority = service
+}
+
 func (h *ScannerHandler) RevokeOfflineAuthority(ctx context.Context, scannerID uuid.UUID) error {
 	if h.offlineAuthority == nil {
 		return scanner.ErrOfflineAuthorityUnavailable
 	}
 	return h.offlineAuthority.Revoke(ctx, scannerID)
+}
+
+func scannerDeviceProofFromHeaders(c *gin.Context) scanner.ScannerDeviceProof {
+	return scanner.ScannerDeviceProof{
+		DeviceID:  strings.TrimSpace(c.GetHeader("X-Scanner-Device-Id")),
+		Timestamp: strings.TrimSpace(c.GetHeader("X-Scanner-Device-Time")),
+		Nonce:     strings.TrimSpace(c.GetHeader("X-Scanner-Device-Nonce")),
+		Signature: strings.TrimSpace(c.GetHeader("X-Scanner-Device-Signature")),
+	}
+}
+
+func scannerManifestDeviceSubject(eventID uuid.UUID, page, limit int, leaseToken string) string {
+	lease := strings.TrimSpace(leaseToken)
+	if lease == "" {
+		lease = "-"
+	}
+	return fmt.Sprintf("event=%s&page=%d&limit=%d&lease=%s", eventID, page, limit, lease)
+}
+
+func scannerReconcileDeviceSubject(sessionID, manifestID uuid.UUID, leaseToken string) string {
+	return fmt.Sprintf("session=%s&manifest=%s&lease=%s", sessionID, manifestID, strings.TrimSpace(leaseToken))
+}
+
+func scannerUUIDContext(c *gin.Context, key string) (uuid.UUID, bool) {
+	raw, exists := c.Get(key)
+	if !exists {
+		return uuid.Nil, false
+	}
+	switch value := raw.(type) {
+	case uuid.UUID:
+		return value, value != uuid.Nil
+	case string:
+		id, err := uuid.Parse(strings.TrimSpace(value))
+		return id, err == nil && id != uuid.Nil
+	default:
+		return uuid.Nil, false
+	}
 }
 
 // Login handles scanner authentication
@@ -540,6 +583,147 @@ func offlineAuthorityHTTPFailure(c *gin.Context, err error) {
 	})
 }
 
+// RegisterDevice registers the current Scanner browser/device Ed25519 public
+// key. Registration is deliberately PENDING until an authorised Admin approves it.
+func (h *ScannerHandler) RegisterDevice(c *gin.Context) {
+	scannerID, ok := scannerUUIDContext(c, "scanner_id")
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Scanner not authenticated"})
+		return
+	}
+	if h.deviceAuthority == nil {
+		offlineAuthorityHTTPFailure(c, scanner.ErrOfflineAuthorityUnavailable)
+		return
+	}
+	var req struct {
+		PublicKey string `json:"public_key" binding:"required"`
+		Label     string `json:"label"`
+	}
+	if err := bindStrictJSON(c, &req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "valid device public_key is required"})
+		return
+	}
+	device, err := h.deviceAuthority.Register(c.Request.Context(), scannerID, req.PublicKey, req.Label)
+	if err != nil {
+		offlineAuthorityHTTPFailure(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusCreated, gin.H{"success": true, "data": gin.H{
+		"id": device.ID, "scanner_id": device.ScannerID, "label": device.Label,
+		"status": device.Status, "fingerprint": device.FingerprintHex(), "created_at": device.CreatedAt,
+	}})
+}
+
+// scannerDevicePublicResponse returns only reviewable public device metadata. The
+// Ed25519 private key never leaves the device, and the public key is not
+// necessary for Admin approval. Fingerprint is essential for client-side
+// verification that a signed manifest belongs to this approved key.
+func scannerDevicePublicResponse(device *entities.ScannerDevice) gin.H {
+	return gin.H{
+		"id":          device.ID,
+		"scanner_id":  device.ScannerID,
+		"label":       device.Label,
+		"status":      device.Status,
+		"fingerprint": device.FingerprintHex(),
+		"created_at":  device.CreatedAt,
+		"approved_at": device.ApprovedAt,
+		"revoked_at":  device.RevokedAt,
+	}
+}
+
+func scannerDevicePublicList(devices []*entities.ScannerDevice) []gin.H {
+	out := make([]gin.H, 0, len(devices))
+	for _, device := range devices {
+		if device != nil {
+			out = append(out, scannerDevicePublicResponse(device))
+		}
+	}
+	return out
+}
+
+func (h *ScannerHandler) ListDevices(c *gin.Context) {
+	scannerID, ok := scannerUUIDContext(c, "scanner_id")
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Scanner not authenticated"})
+		return
+	}
+	if h.deviceAuthority == nil {
+		offlineAuthorityHTTPFailure(c, scanner.ErrOfflineAuthorityUnavailable)
+		return
+	}
+	devices, err := h.deviceAuthority.List(c.Request.Context(), scannerID)
+	if err != nil {
+		offlineAuthorityHTTPFailure(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"devices": scannerDevicePublicList(devices)}})
+}
+
+func scannerAdminID(c *gin.Context) (uuid.UUID, bool) {
+	if id, ok := scannerUUIDContext(c, "admin_id"); ok {
+		return id, true
+	}
+	return scannerUUIDContext(c, "adminID")
+}
+
+func (h *ScannerHandler) ListScannerDevicesAdmin(c *gin.Context) {
+	scannerID, err := uuid.Parse(strings.TrimSpace(c.Param("id")))
+	if err != nil || scannerID == uuid.Nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid scanner id"})
+		return
+	}
+	if h.deviceAuthority == nil {
+		offlineAuthorityHTTPFailure(c, scanner.ErrOfflineAuthorityUnavailable)
+		return
+	}
+	devices, err := h.deviceAuthority.List(c.Request.Context(), scannerID)
+	if err != nil {
+		handleError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"devices": scannerDevicePublicList(devices)}})
+}
+
+func (h *ScannerHandler) setScannerDeviceStatusAdmin(c *gin.Context, status entities.ScannerDeviceStatus) {
+	adminID, ok := scannerAdminID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Admin not authenticated"})
+		return
+	}
+	scannerID, err := uuid.Parse(strings.TrimSpace(c.Param("id")))
+	if err != nil || scannerID == uuid.Nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid scanner id"})
+		return
+	}
+	deviceID, err := uuid.Parse(strings.TrimSpace(c.Param("deviceId")))
+	if err != nil || deviceID == uuid.Nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid device id"})
+		return
+	}
+	if h.deviceAuthority == nil {
+		offlineAuthorityHTTPFailure(c, scanner.ErrOfflineAuthorityUnavailable)
+		return
+	}
+	device, err := h.deviceAuthority.SetStatus(c.Request.Context(), scannerID, deviceID, adminID, status)
+	if err != nil {
+		handleError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": scannerDevicePublicResponse(device)})
+}
+
+func (h *ScannerHandler) ApproveScannerDeviceAdmin(c *gin.Context) {
+	h.setScannerDeviceStatusAdmin(c, entities.ScannerDeviceActive)
+}
+
+func (h *ScannerHandler) RevokeScannerDeviceAdmin(c *gin.Context) {
+	h.setScannerDeviceStatusAdmin(c, entities.ScannerDeviceRevoked)
+}
+
 // GetEventManifest returns a cryptographically signed page from one immutable,
 // short-lived offline authority lease. A later page must present the exact
 // lease_token issued with page 1; the server never guesses the latest manifest.
@@ -550,7 +734,7 @@ func (h *ScannerHandler) GetEventManifest(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Scanner not authenticated"})
 		return
 	}
-	if h.offlineAuthority == nil {
+	if h.offlineAuthority == nil || h.deviceAuthority == nil {
 		offlineAuthorityHTTPFailure(c, scanner.ErrOfflineAuthorityUnavailable)
 		return
 	}
@@ -569,9 +753,18 @@ func (h *ScannerHandler) GetEventManifest(c *gin.Context) {
 		offlineAuthorityHTTPFailure(c, scanner.ErrOfflineAuthorityUnavailable)
 		return
 	}
+	leaseToken := strings.TrimSpace(c.Query("lease_token"))
+	device, err := h.deviceAuthority.VerifyProof(
+		c.Request.Context(), scannerID, "MANIFEST",
+		scannerManifestDeviceSubject(eventID, page, limit, leaseToken),
+		scannerDeviceProofFromHeaders(c),
+	)
+	if err != nil {
+		offlineAuthorityHTTPFailure(c, err)
+		return
+	}
 	manifest, err := h.offlineAuthority.IssueManifestPage(
-		c.Request.Context(), scannerID, eventID, page, limit,
-		strings.TrimSpace(c.Query("lease_token")), publicKey,
+		c.Request.Context(), scannerID, eventID, device, page, limit, leaseToken, publicKey,
 	)
 	if err != nil {
 		offlineAuthorityHTTPFailure(c, err)
@@ -591,7 +784,7 @@ func (h *ScannerHandler) ValidateBatch(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Scanner not authenticated"})
 		return
 	}
-	if h.offlineAuthority == nil {
+	if h.offlineAuthority == nil || h.deviceAuthority == nil {
 		offlineAuthorityHTTPFailure(c, scanner.ErrOfflineAuthorityUnavailable)
 		return
 	}
@@ -627,8 +820,17 @@ func (h *ScannerHandler) ValidateBatch(c *gin.Context) {
 			return
 		}
 	}
+	device, err := h.deviceAuthority.VerifyProof(
+		c.Request.Context(), scannerID, "RECONCILE",
+		scannerReconcileDeviceSubject(sessionID, manifestID, req.LeaseToken),
+		scannerDeviceProofFromHeaders(c),
+	)
+	if err != nil {
+		offlineAuthorityHTTPFailure(c, err)
+		return
+	}
 	results, err := h.offlineAuthority.ReconcileBatch(
-		c.Request.Context(), scannerID, sessionID, manifestID,
+		c.Request.Context(), scannerID, sessionID, manifestID, device,
 		req.LeaseToken, req.Validations,
 	)
 	if err != nil {

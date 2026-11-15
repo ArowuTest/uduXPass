@@ -15,7 +15,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (data: LoginRequest) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<{ serverRevoked: boolean }>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -52,9 +52,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setScanner(response.scanner);
   };
 
-  const logout = () => {
-    scannerApi.logout();
-    setScanner(null);
+  const logout = async (): Promise<{ serverRevoked: boolean }> => {
+    try {
+      return await scannerApi.logout();
+    } finally {
+      setScanner(null);
+    }
   };
 
   return (

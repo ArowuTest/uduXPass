@@ -37,6 +37,8 @@ export interface OfflineValidation {
   serial_number?: string;
   event_id: string;
   session_id: string;
+  scanner_id?: string;
+  device_id?: string;
   manifest_session_id?: string;
   manifest_id?: string;
   lease_id?: string;
@@ -55,6 +57,8 @@ export interface SyncQueueItem {
   ticket_code: string;
   event_id: string;
   session_id: string;
+  scanner_id: string;
+  device_id: string;
   manifest_session_id: string;
   manifest_id: string;
   lease_id: string;
@@ -500,6 +504,11 @@ export async function getSyncQueue(): Promise<SyncQueueItem[]> {
   return items || [];
 }
 
+/** Count unconfirmed local captures without loading signed ticket codes into memory. */
+export async function getPendingOfflineReceiptCount(): Promise<number> {
+  return tx<number>(STORES.SYNC_QUEUE, 'readonly', (store) => store.count());
+}
+
 export async function removeFromSyncQueue(id: string): Promise<void> {
   await tx(STORES.SYNC_QUEUE, 'readwrite', (store) => store.delete(id));
 }
@@ -531,6 +540,7 @@ export interface OfflineAuthorityIdentity {
   scannerId: string;
   sessionId: string;
   eventId: string;
+  deviceId: string;
 }
 
 export interface OfflineAuthorizationResult {
@@ -555,6 +565,7 @@ export async function getOfflineAuthorization(
     lease.scannerId !== identity.scannerId ||
     lease.sessionId !== identity.sessionId ||
     lease.eventId !== identity.eventId ||
+    lease.deviceId !== identity.deviceId ||
     lease.manifestId !== manifest.manifestId ||
     manifest.eventId !== identity.eventId
   ) {
@@ -654,6 +665,7 @@ export async function commitOfflineAdmission(
     lease.scannerId !== identity.scannerId ||
     lease.sessionId !== identity.sessionId ||
     lease.eventId !== identity.eventId ||
+    lease.deviceId !== identity.deviceId ||
     lease.manifestId !== manifest.manifestId
   ) throw new Error('offline authority identity mismatch');
 
@@ -680,7 +692,7 @@ export async function commitOfflineAdmission(
       leaseReq.onerror = () => transaction.abort();
       leaseReq.onsuccess = () => {
         const storedLease = leaseReq.result?.value as SignedOfflineLease | undefined;
-        if (!storedLease || storedLease.leaseId !== lease.leaseId || storedLease.leaseToken !== lease.leaseToken) {
+        if (!storedLease || storedLease.leaseId !== lease.leaseId || storedLease.leaseToken !== lease.leaseToken || storedLease.deviceId !== identity.deviceId) {
           transaction.abort();
           return;
         }
@@ -766,6 +778,8 @@ export async function commitOfflineAdmission(
             ticket_code: rawCode,
             event_id: identity.eventId,
             session_id: identity.sessionId,
+            scanner_id: identity.scannerId,
+            device_id: identity.deviceId,
             manifest_session_id: lease.sessionId,
             manifest_id: lease.manifestId,
             lease_id: lease.leaseId,

@@ -48,29 +48,31 @@ type OfflineAuthorityService struct {
 }
 
 type OfflineManifestPage struct {
-	EventID           string                                  `json:"event_id"`
-	ScannerID         string                                  `json:"scanner_id"`
-	ManifestSessionID string                                  `json:"manifest_session_id"`
-	LeaseID           string                                  `json:"lease_id"`
-	LeaseToken        string                                  `json:"lease_token"`
-	ManifestID        string                                  `json:"manifest_id"`
-	ManifestDigest    string                                  `json:"manifest_digest"`
-	LeasePublicKey    string                                  `json:"lease_public_key"`
-	LeaseSignature    string                                  `json:"lease_signature"`
-	PageDigest        string                                  `json:"page_digest"`
-	PageSignature     string                                  `json:"page_signature"`
-	AuthorityEpoch    int64                                   `json:"authority_epoch"`
-	PolicyVersion     int                                     `json:"policy_version"`
-	IssuedAt          time.Time                               `json:"issued_at"`
-	ExpiresAt         time.Time                               `json:"expires_at"`
-	GeneratedAt       time.Time                               `json:"generated_at"`
-	PublicKeyPEM      string                                  `json:"public_key_pem"`
-	Tickets           []entities.ScannerOfflineManifestTicket `json:"tickets"`
-	Page              int                                     `json:"page"`
-	Limit             int                                     `json:"limit"`
-	Total             int                                     `json:"total"`
-	TotalPages        int                                     `json:"total_pages"`
-	HasNext           bool                                    `json:"has_next"`
+	EventID              string                                  `json:"event_id"`
+	ScannerID            string                                  `json:"scanner_id"`
+	ManifestSessionID    string                                  `json:"manifest_session_id"`
+	LeaseID              string                                  `json:"lease_id"`
+	LeaseToken           string                                  `json:"lease_token"`
+	ManifestID           string                                  `json:"manifest_id"`
+	DeviceID             string                                  `json:"device_id"`
+	DeviceKeyFingerprint string                                  `json:"device_key_fingerprint"`
+	ManifestDigest       string                                  `json:"manifest_digest"`
+	LeasePublicKey       string                                  `json:"lease_public_key"`
+	LeaseSignature       string                                  `json:"lease_signature"`
+	PageDigest           string                                  `json:"page_digest"`
+	PageSignature        string                                  `json:"page_signature"`
+	AuthorityEpoch       int64                                   `json:"authority_epoch"`
+	PolicyVersion        int                                     `json:"policy_version"`
+	IssuedAt             time.Time                               `json:"issued_at"`
+	ExpiresAt            time.Time                               `json:"expires_at"`
+	GeneratedAt          time.Time                               `json:"generated_at"`
+	PublicKeyPEM         string                                  `json:"public_key_pem"`
+	Tickets              []entities.ScannerOfflineManifestTicket `json:"tickets"`
+	Page                 int                                     `json:"page"`
+	Limit                int                                     `json:"limit"`
+	Total                int                                     `json:"total"`
+	TotalPages           int                                     `json:"total_pages"`
+	HasNext              bool                                    `json:"has_next"`
 }
 
 type OfflineBatchItem struct {
@@ -144,9 +146,14 @@ func writeManifestTicket(h interface{ Write([]byte) (int, error) }, ordinal int,
 }
 
 func canonicalOfflineLease(lease *entities.ScannerOfflineLease) []byte {
+	deviceID := ""
+	if lease != nil && lease.DeviceID != nil {
+		deviceID = lease.DeviceID.String()
+	}
 	return []byte(fmt.Sprintf(
-		"UDUXPASS-OFFLINE-V1|%s|%s|%s|%s|%s|%d|%d|%d|%d|%s|%s|%s",
+		"UDUXPASS-OFFLINE-V2|%s|%s|%s|%s|%s|%s|%s|%d|%d|%d|%d|%s|%s|%s",
 		lease.ID, lease.ScannerID, lease.SessionID, lease.EventID, lease.ManifestID,
+		deviceID, hex.EncodeToString(lease.DeviceKeyFingerprint),
 		lease.AuthorityEpoch, lease.PolicyVersion, lease.PageLimit, lease.TicketCount,
 		hex.EncodeToString(lease.ManifestDigest),
 		lease.IssuedAt.UTC().Format(time.RFC3339Nano),
@@ -159,7 +166,8 @@ func (s *OfflineAuthorityService) leaseToken(lease *entities.ScannerOfflineLease
 }
 
 func (s *OfflineAuthorityService) verifyLease(lease *entities.ScannerOfflineLease, token string) bool {
-	if !s.signingAvailable() || lease == nil || len(lease.Signature) != ed25519.SignatureSize {
+	if !s.signingAvailable() || lease == nil || lease.DeviceID == nil || *lease.DeviceID == uuid.Nil ||
+		len(lease.DeviceKeyFingerprint) != sha256.Size || len(lease.Signature) != ed25519.SignatureSize {
 		return false
 	}
 	expected := s.leaseToken(lease)
@@ -183,11 +191,49 @@ func accountLockedAt(account *entities.ScannerUser, now time.Time) bool {
 	return account != nil && account.LockedUntil != nil && now.Before(*account.LockedUntil)
 }
 
-func (s *OfflineAuthorityService) IssueManifestPage(ctx context.Context, scannerID, eventID uuid.UUID, page, limit int, leaseToken, ticketPublicKey string) (*OfflineManifestPage, error) {
+func validOfflineDevice(device *entities.ScannerDevice, scannerID uuid.UUID) bool {
+	return device != nil &&
+		device.ID != uuid.Nil &&
+		device.ScannerID == scannerID &&
+		device.Status == entities.ScannerDeviceActive &&
+		len(device.PublicKey) == ed25519.PublicKeySize &&
+		len(device.Fingerprint) == sha256.Size
+}
+
+// currentOfflineDevice validates approved-device authority *inside* the same
+// PostgreSQL transaction that ultimately issues or accepts an admission. The
+// detached proof-validation transaction is necessary to reject nonce reuse but
+// is not itself an authorization snapshot for later admission.
+func currentOfflineDevice(
+	ctx context.Context,
+	repo repositories.ScannerOfflineAuthorityRepository,
+	scannerID uuid.UUID,
+	expected *entities.ScannerDevice,
+) error {
+	if !validOfflineDevice(expected, scannerID) {
+		return ErrOfflineAuthorityDenied
+	}
+	current, err := repo.GetDevice(ctx, scannerID, expected.ID)
+	if err != nil {
+		if errors.Is(err, entities.ErrNotFoundError) {
+			return ErrOfflineAuthorityDenied
+		}
+		return fmt.Errorf("load current scanner device authority: %w", err)
+	}
+	if !validOfflineDevice(current, scannerID) ||
+		!bytes.Equal(current.PublicKey, expected.PublicKey) ||
+		!bytes.Equal(current.Fingerprint, expected.Fingerprint) {
+		return ErrOfflineAuthorityDenied
+	}
+	return nil
+}
+
+func (s *OfflineAuthorityService) IssueManifestPage(ctx context.Context, scannerID, eventID uuid.UUID, device *entities.ScannerDevice, page, limit int, leaseToken, ticketPublicKey string) (*OfflineManifestPage, error) {
 	if !s.signingAvailable() {
 		return nil, ErrOfflineAuthorityUnavailable
 	}
-	if scannerID == uuid.Nil || eventID == uuid.Nil || page < 1 || limit < 1 || limit > offlineMaxPageSize || strings.TrimSpace(ticketPublicKey) == "" {
+	if scannerID == uuid.Nil || eventID == uuid.Nil || !validOfflineDevice(device, scannerID) ||
+		page < 1 || limit < 1 || limit > offlineMaxPageSize || strings.TrimSpace(ticketPublicKey) == "" {
 		return nil, ErrOfflineAuthorityDenied
 	}
 	if page > 1 && strings.TrimSpace(leaseToken) == "" {
@@ -205,6 +251,9 @@ func (s *OfflineAuthorityService) IssueManifestPage(ctx context.Context, scanner
 	if strings.TrimSpace(leaseToken) == "" {
 		account, err := lockScannerAuthority(tx.Context(), tx.ScannerUsers(), scannerID, uuid.Nil, uuid.Nil)
 		if err != nil {
+			return nil, err
+		}
+		if err := currentOfflineDevice(tx.Context(), tx.ScannerOfflineAuthority(), scannerID, device); err != nil {
 			return nil, err
 		}
 		now, err := tx.ScannerOfflineAuthority().DatabaseNow(tx.Context())
@@ -237,10 +286,13 @@ func (s *OfflineAuthorityService) IssueManifestPage(ctx context.Context, scanner
 			tickets[i].Ordinal = i
 			writeManifestTicket(digest, i, tickets[i])
 		}
+		deviceID := device.ID
 		lease = &entities.ScannerOfflineLease{
 			ID: uuid.New(), ScannerID: scannerID, SessionID: session.ID, EventID: eventID,
-			ManifestID: uuid.New(), AuthorityEpoch: account.OfflineAuthorityEpoch,
-			PolicyVersion: offlinePolicyVersion, PageLimit: limit, TicketCount: len(tickets),
+			ManifestID: uuid.New(), DeviceID: &deviceID,
+			DeviceKeyFingerprint: append([]byte(nil), device.Fingerprint...),
+			AuthorityEpoch:       account.OfflineAuthorityEpoch,
+			PolicyVersion:        offlinePolicyVersion, PageLimit: limit, TicketCount: len(tickets),
 			ManifestDigest: digest.Sum(nil), IssuedAt: now, ExpiresAt: now.Add(s.leaseTTL),
 		}
 		lease.Signature = ed25519.Sign(s.signingKey, canonicalOfflineLease(lease))
@@ -261,7 +313,9 @@ func (s *OfflineAuthorityService) IssueManifestPage(ctx context.Context, scanner
 		if err != nil || !s.verifyLease(lease, leaseToken) {
 			return nil, ErrOfflineInvalidLease
 		}
-		if lease.ScannerID != scannerID || lease.EventID != eventID || lease.PageLimit != limit {
+		if lease.ScannerID != scannerID || lease.EventID != eventID || lease.PageLimit != limit ||
+			lease.DeviceID == nil || *lease.DeviceID != device.ID ||
+			!bytes.Equal(lease.DeviceKeyFingerprint, device.Fingerprint) {
 			return nil, ErrOfflineInvalidLease
 		}
 		now, err := tx.ScannerOfflineAuthority().DatabaseNow(tx.Context())
@@ -273,6 +327,9 @@ func (s *OfflineAuthorityService) IssueManifestPage(ctx context.Context, scanner
 		}
 		account, err := lockScannerAuthority(tx.Context(), tx.ScannerUsers(), scannerID, eventID, lease.SessionID, entities.ScannerPermissionScanTickets, entities.ScannerPermissionBulkScan)
 		if err != nil {
+			return nil, err
+		}
+		if err := currentOfflineDevice(tx.Context(), tx.ScannerOfflineAuthority(), scannerID, device); err != nil {
 			return nil, err
 		}
 		if account.OfflineAuthorityEpoch != lease.AuthorityEpoch || account.MustChangePassword || accountLockedAt(account, now) {
@@ -327,6 +384,7 @@ func (s *OfflineAuthorityService) buildManifestPage(lease *entities.ScannerOffli
 		EventID: lease.EventID.String(), ScannerID: lease.ScannerID.String(),
 		ManifestSessionID: lease.SessionID.String(), LeaseID: lease.ID.String(),
 		LeaseToken: s.leaseToken(lease), ManifestID: lease.ManifestID.String(),
+		DeviceID: lease.DeviceID.String(), DeviceKeyFingerprint: hex.EncodeToString(lease.DeviceKeyFingerprint),
 		ManifestDigest: hex.EncodeToString(lease.ManifestDigest), LeasePublicKey: s.PublicKeyBase64(),
 		LeaseSignature: base64.RawURLEncoding.EncodeToString(lease.Signature),
 		PageDigest:     hex.EncodeToString(pageDigest), PageSignature: base64.RawURLEncoding.EncodeToString(pageSignature),
@@ -376,12 +434,12 @@ func offlineSemanticHash(scannerID, sessionID, eventID, leaseID, manifestID uuid
 	return sha256.Sum256([]byte(material))
 }
 
-func (s *OfflineAuthorityService) ReconcileBatch(ctx context.Context, scannerID, originalSessionID, manifestID uuid.UUID, leaseToken string, items []OfflineBatchItem) ([]OfflineBatchResult, error) {
+func (s *OfflineAuthorityService) ReconcileBatch(ctx context.Context, scannerID, originalSessionID, manifestID uuid.UUID, device *entities.ScannerDevice, leaseToken string, items []OfflineBatchItem) ([]OfflineBatchResult, error) {
 	if !s.signingAvailable() {
 		return nil, ErrOfflineAuthorityUnavailable
 	}
 	if scannerID == uuid.Nil || originalSessionID == uuid.Nil || manifestID == uuid.Nil ||
-		len(items) == 0 || len(items) > offlineMaxBatchItems {
+		!validOfflineDevice(device, scannerID) || len(items) == 0 || len(items) > offlineMaxBatchItems {
 		return nil, ErrOfflineAuthorityDenied
 	}
 	leaseID, err := parseOfflineLeaseID(leaseToken)
@@ -390,7 +448,7 @@ func (s *OfflineAuthorityService) ReconcileBatch(ctx context.Context, scannerID,
 	}
 	results := make([]OfflineBatchResult, 0, len(items))
 	for _, item := range items {
-		result, err := s.reconcileOne(ctx, scannerID, originalSessionID, manifestID, leaseID, leaseToken, item)
+		result, err := s.reconcileOne(ctx, scannerID, originalSessionID, manifestID, leaseID, device, leaseToken, item)
 		if err != nil {
 			return nil, err
 		}
@@ -399,7 +457,7 @@ func (s *OfflineAuthorityService) ReconcileBatch(ctx context.Context, scannerID,
 	return results, nil
 }
 
-func (s *OfflineAuthorityService) reconcileOne(ctx context.Context, scannerID, originalSessionID, manifestID, leaseID uuid.UUID, leaseToken string, item OfflineBatchItem) (*OfflineBatchResult, error) {
+func (s *OfflineAuthorityService) reconcileOne(ctx context.Context, scannerID, originalSessionID, manifestID, leaseID uuid.UUID, device *entities.ScannerDevice, leaseToken string, item OfflineBatchItem) (*OfflineBatchResult, error) {
 	if !offlineValidationIDPattern.MatchString(item.ClientValidationID) || item.ValidatedAt.IsZero() ||
 		len(item.TicketCode) < 32 || len(item.TicketCode) > 8192 || strings.Count(item.TicketCode, ".") != 2 ||
 		(item.Notes != nil && len(*item.Notes) > 500) {
@@ -421,7 +479,9 @@ func (s *OfflineAuthorityService) reconcileOne(ctx context.Context, scannerID, o
 		return nil, ErrOfflineInvalidLease
 	}
 	if lease.ScannerID != scannerID || lease.SessionID != originalSessionID ||
-		lease.EventID != eventID || lease.ManifestID != manifestID {
+		lease.EventID != eventID || lease.ManifestID != manifestID ||
+		lease.DeviceID == nil || *lease.DeviceID != device.ID ||
+		!bytes.Equal(lease.DeviceKeyFingerprint, device.Fingerprint) {
 		return nil, ErrOfflineInvalidLease
 	}
 
@@ -466,6 +526,14 @@ func (s *OfflineAuthorityService) reconcileOne(ctx context.Context, scannerID, o
 		state, reason = entities.ScannerOfflineRevokedScanner, "Scanner account is no longer authorized for offline admission"
 	} else if account.MustChangePassword || accountLockedAt(account, now) {
 		state, reason = entities.ScannerOfflineRevokedScanner, "Scanner account is not eligible for offline admission"
+	}
+	if state == "" {
+		if err := currentOfflineDevice(tx.Context(), tx.ScannerOfflineAuthority(), scannerID, device); err != nil {
+			if !errors.Is(err, ErrOfflineAuthorityDenied) {
+				return nil, err
+			}
+			state, reason = entities.ScannerOfflineRevokedScanner, "Approved Scanner device authority was revoked"
+		}
 	}
 
 	if state == "" {

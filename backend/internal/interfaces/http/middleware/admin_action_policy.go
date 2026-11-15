@@ -141,6 +141,15 @@ var adminActionPermissions = map[string][]entities.AdminPermission{
 	http.MethodDelete + " /v1/admin/scanner-users/:id/events/:eventId": {
 		entities.PermissionScannerManage,
 	},
+	http.MethodGet + " /v1/admin/scanner-users/:id/devices": {
+		entities.PermissionScannerView,
+	},
+	http.MethodPost + " /v1/admin/scanner-users/:id/devices/:deviceId/approve": {
+		entities.PermissionScannerManage,
+	},
+	http.MethodPost + " /v1/admin/scanner-users/:id/devices/:deviceId/revoke": {
+		entities.PermissionScannerManage,
+	},
 
 	// Admin and organizer account administration.
 	http.MethodGet + " /v1/admin/admin-users":                     {entities.PermissionAdminManagement},

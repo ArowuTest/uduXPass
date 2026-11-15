@@ -1,9 +1,9 @@
 /**
  * Offline sync driver.
  *
- * The server remains authoritative. Offline admission is only provisional and
- * is bound to the exact Ed25519-signed manifest lease that was active when the
- * scan was captured.
+ * PostgreSQL remains final admission authority. Offline admission is provisional
+ * and every accepted receipt is bound to the exact server-signed manifest lease,
+ * Scanner account, session and Admin-approved device key that existed at capture.
  */
 
 import { scannerApi } from './api';
@@ -26,6 +26,16 @@ import {
   saveSyncConflict,
   type SyncQueueItem,
 } from './offlineDB';
+import {
+  currentScannerId,
+  deviceProofHeaders,
+  getLocalDevice,
+  getOrCreateLocalDevice,
+  reconcileDeviceSubject,
+  rotateLocalDevice,
+  saveDeviceRegistration,
+  type LocalScannerDevice,
+} from './deviceIdentity';
 import { isOnline } from './registerServiceWorker';
 
 const OFFLINE_SYNC_BATCH_SIZE = 100;
@@ -46,9 +56,7 @@ function isRetryableSyncFailure(result: { result?: string; valid: boolean; alrea
 
 function chunks<T>(items: T[], size: number): T[][] {
   const result: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    result.push(items.slice(index, index + size));
-  }
+  for (let index = 0; index < items.length; index += size) result.push(items.slice(index, index + size));
   return result;
 }
 
@@ -56,6 +64,9 @@ function queueAuthorityComplete(item: Partial<SyncQueueItem>): item is SyncQueue
   return Boolean(
     item.id &&
     item.event_id &&
+    item.session_id &&
+    item.scanner_id &&
+    item.device_id &&
     item.manifest_session_id &&
     item.manifest_id &&
     item.lease_id &&
@@ -65,6 +76,8 @@ function queueAuthorityComplete(item: Partial<SyncQueueItem>): item is SyncQueue
 
 function authorityKey(item: SyncQueueItem): string {
   return [
+    item.scanner_id,
+    item.device_id,
     item.event_id,
     item.manifest_session_id,
     item.manifest_id,
@@ -73,7 +86,80 @@ function authorityKey(item: SyncQueueItem): string {
   ].join('|');
 }
 
-/** Drain the offline validation queue to the server. Safe to call repeatedly. */
+async function registerFreshDevice(scannerId: string): Promise<LocalScannerDevice> {
+  const local = await getOrCreateLocalDevice(scannerId);
+  const registered = await scannerApi.registerDevice(local.publicKey, 'uduXPass Scanner PWA');
+  return saveDeviceRegistration(scannerId, registered);
+}
+
+/**
+ * Return the current locally-owned device only after the backend confirms it is
+ * ACTIVE. A missing/revoked server device generates a new PENDING key rather than
+ * silently reusing stale authority.
+ */
+export async function ensureApprovedScannerDevice(): Promise<LocalScannerDevice | null> {
+  const scannerId = currentScannerId();
+  if (!scannerId) return null;
+
+  let local = await getOrCreateLocalDevice(scannerId);
+  if (!local.deviceId || !local.status) {
+    local = await registerFreshDevice(scannerId);
+  }
+
+  const devices = await scannerApi.getDevices();
+  const serverDevice = local.deviceId
+    ? devices.find((device) => device.id === local.deviceId)
+    : undefined;
+
+  if (!serverDevice) {
+    local = await rotateLocalDevice(scannerId);
+    const registered = await scannerApi.registerDevice(local.publicKey, 'uduXPass Scanner PWA');
+    await saveDeviceRegistration(scannerId, registered);
+    return null;
+  }
+
+  local = await saveDeviceRegistration(scannerId, serverDevice);
+  if (local.status === 'ACTIVE') return local;
+
+  if (local.status === 'REVOKED') {
+    const rotated = await rotateLocalDevice(scannerId);
+    const registered = await scannerApi.registerDevice(rotated.publicKey, 'uduXPass Scanner PWA');
+    await saveDeviceRegistration(scannerId, registered);
+  }
+  return null;
+}
+
+async function preserveLegacyQueueForReview(raw: SyncQueueItem): Promise<boolean> {
+  const local = await getOfflineValidation(raw.id);
+  const message = 'Offline scan lacks complete approved-device manifest authority and requires manual review.';
+  await markValidationReconciled(raw.id, {
+    valid: false,
+    already_validated: false,
+    message,
+  });
+  let conflict = false;
+  if (local?.result === 'valid') {
+    await saveSyncConflict({
+      id: raw.id,
+      ticket_id: local.ticket_id,
+      serial_number: local.serial_number,
+      event_id: raw.event_id,
+      session_id: raw.session_id,
+      validated_at: raw.validated_at,
+      reconciled_at: Date.now(),
+      local_result: local.result,
+      server_valid: false,
+      server_already_validated: false,
+      server_message: message,
+      acknowledged: false,
+    });
+    conflict = true;
+  }
+  await removeFromSyncQueue(raw.id);
+  return conflict;
+}
+
+/** Drain the offline validation queue. Safe to call repeatedly. */
 export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
   if (syncing || !isOnline()) return { synced: 0, failed: 0, conflicts: 0 };
   syncing = true;
@@ -84,42 +170,14 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
     let synced = 0;
     let failed = 0;
     let conflicts = 0;
-
-    // Pre-v5 queue rows did not retain signed authority evidence. They cannot be
-    // safely replayed into the new reconciliation endpoint. Preserve any locally
-    // admitted ticket as a conflict for operator review, then remove the
-    // unreplayable queue item so it does not spin forever.
     const signedQueue: SyncQueueItem[] = [];
+
     for (const raw of queue) {
       if (queueAuthorityComplete(raw)) {
         signedQueue.push(raw);
         continue;
       }
-      const local = await getOfflineValidation(raw.id);
-      const message = 'Legacy offline scan lacks signed manifest authority and requires manual review.';
-      await markValidationReconciled(raw.id, {
-        valid: false,
-        already_validated: false,
-        message,
-      });
-      if (local?.result === 'valid') {
-        await saveSyncConflict({
-          id: raw.id,
-          ticket_id: local.ticket_id,
-          serial_number: local.serial_number,
-          event_id: raw.event_id,
-          session_id: raw.session_id,
-          validated_at: raw.validated_at,
-          reconciled_at: Date.now(),
-          local_result: local.result,
-          server_valid: false,
-          server_already_validated: false,
-          server_message: message,
-          acknowledged: false,
-        });
-        conflicts++;
-      }
-      await removeFromSyncQueue(raw.id);
+      if (await preserveLegacyQueueForReview(raw)) conflicts++;
       failed++;
     }
 
@@ -132,8 +190,20 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
     }
 
     for (const group of groups.values()) {
+      const first = group[0];
+      const localDevice = await getLocalDevice(first.scanner_id);
+      if (
+        !localDevice ||
+        localDevice.status !== 'ACTIVE' ||
+        localDevice.deviceId !== first.device_id
+      ) {
+        // Do not delete evidence. A revoked/lost device requires supervised
+        // reconciliation rather than rebinding old receipts to a new key.
+        failed += group.length;
+        continue;
+      }
+
       for (const batch of chunks(group, OFFLINE_SYNC_BATCH_SIZE)) {
-        const first = batch[0];
         const authority = {
           manifest_session_id: first.manifest_session_id,
           manifest_id: first.manifest_id,
@@ -147,7 +217,16 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
         }));
 
         try {
-          const results = await scannerApi.syncOfflineBatch(authority, payload);
+          const headers = await deviceProofHeaders(
+            'RECONCILE',
+            reconcileDeviceSubject(
+              first.manifest_session_id,
+              first.manifest_id,
+              first.lease_token,
+            ),
+            first.scanner_id,
+          );
+          const results = await scannerApi.syncOfflineBatch(authority, payload, headers);
           const byId = new Map(results.map((result) => [result.client_validation_id, result]));
 
           for (const item of batch) {
@@ -186,7 +265,7 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
             synced++;
           }
         } catch (error) {
-          console.warn('[Offline] Signed batch reconciliation failed; items remain queued:', error);
+          console.warn('[Offline] Device-bound batch reconciliation failed; evidence remains queued:', error);
           failed += batch.length;
           if (!isOnline()) break;
         }
@@ -203,9 +282,9 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
 }
 
 /**
- * Download and verify one complete signed manifest generation. The previous
- * active manifest remains untouched until every page, lease signature and the
- * global manifest digest have been verified.
+ * Download and verify one complete device-bound signed manifest generation.
+ * The previous active manifest remains untouched until every page and the global
+ * digest have been verified.
  */
 export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
   if (manifestDownload) return manifestDownload;
@@ -216,6 +295,12 @@ export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
       if (pending.length > 0) {
         console.log(`[Offline] Skipping manifest refresh - ${pending.length} scan(s) awaiting reconciliation`);
         return true;
+      }
+
+      const device = await ensureApprovedScannerDevice();
+      if (!device?.deviceId || !device.fingerprint || device.status !== 'ACTIVE') {
+        console.warn('[Offline] Device registration is pending Admin approval; offline admission remains disabled.');
+        return false;
       }
 
       await beginEventManifestStage();
@@ -231,6 +316,7 @@ export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
       do {
         const manifest = await getEventManifestPage(
           eventId,
+          device.scannerId,
           page,
           lease?.pageLimit ?? 2000,
           page > 1 ? lease?.leaseToken : undefined,
@@ -238,6 +324,13 @@ export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
         if (manifest.page !== page) throw new Error(`Unexpected manifest page ${manifest.page}`);
 
         const pageLease = leaseFromSignedPage(manifest);
+        if (
+          pageLease.deviceId !== device.deviceId ||
+          pageLease.deviceKeyFingerprint.toLowerCase() !== device.fingerprint.toLowerCase()
+        ) {
+          throw new Error('Manifest lease is bound to a different Scanner device key');
+        }
+
         if (!lease) {
           lease = pageLease;
           totalPages = manifest.total_pages;
@@ -256,8 +349,7 @@ export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
           }
         }
 
-        const startOrdinal = downloaded;
-        await appendEventManifestPage(eventId, manifest.tickets, startOrdinal);
+        await appendEventManifestPage(eventId, manifest.tickets, downloaded);
         allTickets.push(...manifest.tickets);
         downloaded += manifest.tickets.length;
         page++;
@@ -286,11 +378,11 @@ export async function cacheManifestForEvent(eventId: string): Promise<boolean> {
       });
 
       console.log(
-        `[Offline] Activated signed manifest for event ${eventId}: ${totalTickets} tickets across ${totalPages} page(s)`,
+        `[Offline] Activated device-bound signed manifest for event ${eventId}: ${totalTickets} tickets across ${totalPages} page(s)`,
       );
       return true;
     } catch (error) {
-      console.warn('[Offline] Failed to cache signed event manifest:', error);
+      console.warn('[Offline] Failed to cache device-bound signed event manifest:', error);
       return false;
     } finally {
       manifestDownload = null;

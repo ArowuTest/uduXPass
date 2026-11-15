@@ -252,6 +252,10 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	if err != nil {
 		panic(fmt.Sprintf("scanner offline authority configuration is invalid: %v", err))
 	}
+	scannerDeviceAuthority, err := scanner.NewDeviceAuthorityService(dbManager)
+	if err != nil {
+		panic(fmt.Sprintf("scanner device authority configuration is invalid: %v", err))
+	}
 
 	organizerAuthService := organizerusecase.NewAuthService(
 		dbManager.OrganizerUsers(),
@@ -284,6 +288,7 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		refreshSessions,
 	)
 	scannerHandler.SetOfflineAuthorityService(scannerOfflineAuthority)
+	scannerHandler.SetDeviceAuthorityService(scannerDeviceAuthority)
 	organizerHandler := handlers.NewOrganizerHandler(
 		organizerAuthService,
 		dbManager.Organizers(),
@@ -651,6 +656,8 @@ func (s *Server) setupRoutes() {
 				scannerProtected.POST("/logout-all", s.handleScannerLogoutAll)
 				scannerProtected.GET("/profile", s.scannerHandler.GetProfile)
 				scannerProtected.GET("/events", s.scannerHandler.GetAssignedEvents)
+				scannerProtected.POST("/devices", s.scannerHandler.RegisterDevice)
+				scannerProtected.GET("/devices", s.scannerHandler.ListDevices)
 				scannerProtected.POST("/session/start", s.requireScannerPermission(entities.ScannerPermissionScanTickets), s.scannerHandler.StartSession)
 				scannerProtected.POST("/session/end", s.scannerHandler.EndSession)
 				scannerProtected.GET("/session/current", s.scannerHandler.GetCurrentSession)
@@ -870,6 +877,7 @@ func (s *Server) setupRoutes() {
 				// ── Scanner user management ───────────────────────────────────────
 				scannerMgmt := adminProtected.Group("")
 				scannerMgmt.Use(s.rbacMiddleware.RequireAnyPermission(
+					entities.PermissionScannerView, entities.PermissionScannerManage,
 					entities.PermissionEventCreate, entities.PermissionEventEdit,
 					entities.PermissionAdminManagement,
 				))
@@ -885,6 +893,9 @@ func (s *Server) setupRoutes() {
 					scannerMgmt.GET("/scanner-users/:id/validations", s.adminHandler.GetScannerUserValidations)
 					scannerMgmt.POST("/scanner-users/:id/events", s.adminHandler.AssignScannerUserEvent)
 					scannerMgmt.DELETE("/scanner-users/:id/events/:eventId", s.adminHandler.UnassignScannerUserEvent)
+					scannerMgmt.GET("/scanner-users/:id/devices", s.scannerHandler.ListScannerDevicesAdmin)
+					scannerMgmt.POST("/scanner-users/:id/devices/:deviceId/approve", s.scannerHandler.ApproveScannerDeviceAdmin)
+					scannerMgmt.POST("/scanner-users/:id/devices/:deviceId/revoke", s.scannerHandler.RevokeScannerDeviceAdmin)
 				}
 
 				// ── Admin user management ─────────────────────────────────────────

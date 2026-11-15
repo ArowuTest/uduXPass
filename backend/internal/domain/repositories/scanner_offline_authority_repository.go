@@ -26,6 +26,13 @@ type ScannerOfflineAuthorityRepository interface {
 
 	ActiveAssignmentExists(ctx context.Context, scannerID, eventID uuid.UUID) (bool, error)
 	HistoricalSessionExists(ctx context.Context, scannerID, sessionID, eventID uuid.UUID) (bool, error)
+
+	RegisterDevice(ctx context.Context, device *entities.ScannerDevice) (*entities.ScannerDevice, error)
+	ListDevices(ctx context.Context, scannerID uuid.UUID) ([]*entities.ScannerDevice, error)
+	GetDevice(ctx context.Context, scannerID, deviceID uuid.UUID) (*entities.ScannerDevice, error)
+	SetDeviceStatus(ctx context.Context, scannerID, deviceID, adminID uuid.UUID, status entities.ScannerDeviceStatus) (*entities.ScannerDevice, error)
+	ClaimDeviceNonce(ctx context.Context, deviceID uuid.UUID, nonce string, expiresAt time.Time) error
+
 	DatabaseNow(ctx context.Context) (time.Time, error)
 	BumpAuthorityEpoch(ctx context.Context, scannerID uuid.UUID) error
 }

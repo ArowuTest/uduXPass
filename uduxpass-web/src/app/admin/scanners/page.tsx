@@ -17,7 +17,7 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus, Search, Edit2, Trash2, KeyRound, Power,
-  Ticket, X, ChevronDown, Calendar, CheckCircle2, Users, ScanLine,
+  Ticket, X, ChevronDown, Calendar, CheckCircle2, Users, ScanLine, ShieldCheck,
 } from "lucide-react";
 import { Button, Input, Badge, ErrorMessage } from "@/components/ui";
 import { ROUTES } from "@/lib/utils";
@@ -25,6 +25,7 @@ import { adminApi } from "@/api";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store/auth";
 import AdminPagination, { usePagination } from "@/components/admin/AdminPagination";
+import ScannerDeviceApprovalPanel from "@/components/admin/ScannerDeviceApprovalPanel";
 import { passwordResetSchema, scannerCreateSchema, scannerEditSchema } from "@/lib/validation/forms";
 import { firstValidationError } from "@/lib/validation/auth";
 
@@ -64,7 +65,7 @@ interface AvailableEvent {
   status: string;
 }
 
-type ModalType = "create" | "edit" | "reset-pw" | "assign-events" | "delete" | "scans" | null;
+type ModalType = "create" | "edit" | "reset-pw" | "assign-events" | "delete" | "scans" | "devices" | null;
 
 interface ScanRecord {
   id: string;
@@ -476,6 +477,11 @@ export default function AdminScannersPage() {
                       {/* Actions */}
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1">
+                          <button title="Offline device approvals" aria-label={`Manage offline devices for ${scanner.username}`}
+                            onClick={() => openModal("devices", scanner)}
+                            className="p-1.5 rounded-lg transition-colors hover:bg-white/5" style={{ color: "#94a3b8" }}>
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                          </button>
                           <button title="Scan records" onClick={() => openModal("scans", scanner)}
                             className="p-1.5 rounded-lg transition-colors hover:bg-white/5" style={{ color: "#94a3b8" }}>
                             <ScanLine className="w-3.5 h-3.5" />
@@ -627,6 +633,11 @@ export default function AdminScannersPage() {
                     </div>
                   </form>
                 </div>
+              )}
+
+              {/* Scanner offline device approval and revocation */}
+              {modal === "devices" && selected && (
+                <ScannerDeviceApprovalPanel scannerId={selected.id} scannerUsername={selected.username} onClose={closeModal} />
               )}
 
               {/* Scan Records */}

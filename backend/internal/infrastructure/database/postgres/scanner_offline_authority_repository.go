@@ -60,19 +60,20 @@ func (r *scannerOfflineAuthorityRepository) ListEventManifestTickets(ctx context
 
 func (r *scannerOfflineAuthorityRepository) CreateLeaseWithManifest(ctx context.Context, lease *entities.ScannerOfflineLease, tickets []entities.ScannerOfflineManifestTicket) error {
 	if lease == nil || lease.ID == uuid.Nil || lease.ScannerID == uuid.Nil || lease.SessionID == uuid.Nil ||
-		lease.EventID == uuid.Nil || lease.ManifestID == uuid.Nil || lease.AuthorityEpoch < 1 ||
+		lease.EventID == uuid.Nil || lease.ManifestID == uuid.Nil || lease.DeviceID == nil || *lease.DeviceID == uuid.Nil ||
+		len(lease.DeviceKeyFingerprint) != 32 || lease.AuthorityEpoch < 1 ||
 		lease.PageLimit < 1 || lease.TicketCount != len(tickets) {
 		return entities.ErrInvalidInput
 	}
 	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO scanner_offline_leases(
-			id, scanner_id, session_id, event_id, manifest_id, authority_epoch,
+			id, scanner_id, session_id, event_id, manifest_id, device_id, device_key_fingerprint, authority_epoch,
 			policy_version, page_limit, ticket_count, manifest_digest, signature,
 			issued_at, expires_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 	`, lease.ID, lease.ScannerID, lease.SessionID, lease.EventID, lease.ManifestID,
-		lease.AuthorityEpoch, lease.PolicyVersion, lease.PageLimit, lease.TicketCount,
-		lease.ManifestDigest, lease.Signature, lease.IssuedAt, lease.ExpiresAt)
+		*lease.DeviceID, lease.DeviceKeyFingerprint, lease.AuthorityEpoch, lease.PolicyVersion,
+		lease.PageLimit, lease.TicketCount, lease.ManifestDigest, lease.Signature, lease.IssuedAt, lease.ExpiresAt)
 	if err != nil {
 		return fmt.Errorf("create scanner offline lease: %w", err)
 	}
@@ -114,7 +115,7 @@ func (r *scannerOfflineAuthorityRepository) GetLease(ctx context.Context, leaseI
 	}
 	var lease entities.ScannerOfflineLease
 	err := r.db.GetContext(ctx, &lease, `
-		SELECT id, scanner_id, session_id, event_id, manifest_id, authority_epoch,
+		SELECT id, scanner_id, session_id, event_id, manifest_id, device_id, device_key_fingerprint, authority_epoch,
 		       policy_version, page_limit, ticket_count, manifest_digest, signature,
 		       issued_at, expires_at
 		FROM scanner_offline_leases
@@ -300,6 +301,122 @@ func (r *scannerOfflineAuthorityRepository) BumpAuthorityEpoch(ctx context.Conte
 	}
 	if affected != 1 {
 		return entities.ErrNotFoundError
+	}
+	return nil
+}
+
+func scannerDeviceSelectColumns() string {
+	return "id, scanner_id, public_key, fingerprint, label, status, created_at, approved_by, approved_at, revoked_by, revoked_at"
+}
+
+func (r *scannerOfflineAuthorityRepository) RegisterDevice(ctx context.Context, device *entities.ScannerDevice) (*entities.ScannerDevice, error) {
+	if device == nil || device.ID == uuid.Nil || device.ScannerID == uuid.Nil ||
+		len(device.PublicKey) != 32 || len(device.Fingerprint) != 32 {
+		return nil, entities.ErrInvalidInput
+	}
+	if len(device.Label) > 80 {
+		return nil, entities.ErrInvalidInput
+	}
+	var out entities.ScannerDevice
+	query := "INSERT INTO scanner_devices(id,scanner_id,public_key,fingerprint,label,status) " +
+		"VALUES($1,$2,$3,$4,$5,'PENDING') " +
+		"ON CONFLICT(scanner_id,fingerprint) DO UPDATE SET label=EXCLUDED.label " +
+		"WHERE scanner_devices.status <> 'REVOKED' " +
+		"RETURNING " + scannerDeviceSelectColumns()
+	err := r.db.GetContext(ctx, &out, query,
+		device.ID, device.ScannerID, device.PublicKey, device.Fingerprint, device.Label)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, entities.ErrConflictError
+	}
+	if err != nil {
+		return nil, fmt.Errorf("register scanner device: %w", err)
+	}
+	return &out, nil
+}
+
+func (r *scannerOfflineAuthorityRepository) ListDevices(ctx context.Context, scannerID uuid.UUID) ([]*entities.ScannerDevice, error) {
+	if scannerID == uuid.Nil {
+		return nil, entities.ErrInvalidInput
+	}
+	var devices []*entities.ScannerDevice
+	query := "SELECT " + scannerDeviceSelectColumns() +
+		" FROM scanner_devices WHERE scanner_id=$1 ORDER BY created_at DESC,id DESC"
+	if err := r.db.SelectContext(ctx, &devices, query, scannerID); err != nil {
+		return nil, fmt.Errorf("list scanner devices: %w", err)
+	}
+	if devices == nil {
+		devices = []*entities.ScannerDevice{}
+	}
+	return devices, nil
+}
+
+func (r *scannerOfflineAuthorityRepository) GetDevice(ctx context.Context, scannerID, deviceID uuid.UUID) (*entities.ScannerDevice, error) {
+	if scannerID == uuid.Nil || deviceID == uuid.Nil {
+		return nil, entities.ErrInvalidInput
+	}
+	var device entities.ScannerDevice
+	query := "SELECT " + scannerDeviceSelectColumns() +
+		" FROM scanner_devices WHERE scanner_id=$1 AND id=$2"
+	err := r.db.GetContext(ctx, &device, query, scannerID, deviceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, entities.ErrNotFoundError
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load scanner device: %w", err)
+	}
+	return &device, nil
+}
+
+func (r *scannerOfflineAuthorityRepository) SetDeviceStatus(ctx context.Context, scannerID, deviceID, adminID uuid.UUID, status entities.ScannerDeviceStatus) (*entities.ScannerDevice, error) {
+	if scannerID == uuid.Nil || deviceID == uuid.Nil || adminID == uuid.Nil {
+		return nil, entities.ErrInvalidInput
+	}
+	var query string
+	switch status {
+	case entities.ScannerDeviceActive:
+		query = "UPDATE scanner_devices SET status='ACTIVE',approved_by=$3,approved_at=clock_timestamp() " +
+			"WHERE scanner_id=$1 AND id=$2 AND status='PENDING' RETURNING " + scannerDeviceSelectColumns()
+	case entities.ScannerDeviceRevoked:
+		query = "UPDATE scanner_devices SET status='REVOKED',revoked_by=$3,revoked_at=clock_timestamp() " +
+			"WHERE scanner_id=$1 AND id=$2 AND status <> 'REVOKED' RETURNING " + scannerDeviceSelectColumns()
+	default:
+		return nil, entities.ErrInvalidInput
+	}
+	var out entities.ScannerDevice
+	err := r.db.GetContext(ctx, &out, query, scannerID, deviceID, adminID)
+	if errors.Is(err, sql.ErrNoRows) {
+		existing, getErr := r.GetDevice(ctx, scannerID, deviceID)
+		if getErr != nil {
+			return nil, getErr
+		}
+		if existing.Status == status {
+			return existing, nil
+		}
+		return nil, entities.ErrConflictError
+	}
+	if err != nil {
+		return nil, fmt.Errorf("update scanner device status: %w", err)
+	}
+	return &out, nil
+}
+
+func (r *scannerOfflineAuthorityRepository) ClaimDeviceNonce(ctx context.Context, deviceID uuid.UUID, nonce string, expiresAt time.Time) error {
+	if deviceID == uuid.Nil || nonce == "" || len(nonce) > 64 || expiresAt.IsZero() {
+		return entities.ErrInvalidInput
+	}
+	if _, err := r.db.ExecContext(ctx,
+		"DELETE FROM scanner_device_nonces WHERE device_id=$1 AND expires_at<=clock_timestamp()",
+		deviceID); err != nil {
+		return fmt.Errorf("expire scanner device nonces: %w", err)
+	}
+	_, err := r.db.ExecContext(ctx,
+		"INSERT INTO scanner_device_nonces(device_id,nonce,expires_at) VALUES($1,$2,$3)",
+		deviceID, nonce, expiresAt)
+	if err != nil {
+		if pqErr, ok := err.(*pq.Error); ok && pqErr.Code == "23505" {
+			return entities.ErrConflictError
+		}
+		return fmt.Errorf("claim scanner device nonce: %w", err)
 	}
 	return nil
 }
