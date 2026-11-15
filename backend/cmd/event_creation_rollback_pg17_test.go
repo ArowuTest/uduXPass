@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	_ "github.com/lib/pq"
+	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/infrastructure/database"
 	"github.com/uduxpass/backend/internal/usecases/events"
 )
@@ -70,6 +71,51 @@ func TestRejectedAssignedSeatLayoutRollsBackEventCreationPG17(t *testing.T) {
 	}
 	if stored != 0 {
 		t.Fatalf("invalid tier layout left %d Event rows", stored)
+	}
+
+	// Invalid multi-tier physical overlap and venue-size mismatch must be
+	// rejected in preflight, without beginning a transaction or inserting
+	// Event/Tier/Seat rows.
+	for _, bad := range []struct {
+		slug     string
+		capacity int
+		tiers    []events.TicketTierRequest
+	}{
+		{
+			slug: "duplicate-seat-section-" + suffix[:12], capacity: 20,
+			tiers: []events.TicketTierRequest{
+				{Name: "Early VIP", SeatingType: entities.SeatingTypeAssigned,
+					SeatLayout: &events.SeatLayoutRequest{SectionLabel: "VIP", FlatCount: 2}},
+				{Name: "Late VIP", SeatingType: entities.SeatingTypeAssigned,
+					SeatLayout: &events.SeatLayoutRequest{SectionLabel: "VIP", FlatCount: 2}},
+			},
+		},
+		{
+			slug: "venue-too-small-" + suffix[:12], capacity: 1,
+			tiers: []events.TicketTierRequest{{
+				Name: "Assigned", SeatingType: entities.SeatingTypeAssigned,
+				SeatLayout: &events.SeatLayoutRequest{SectionLabel: "Arena", FlatCount: 2},
+			}},
+		},
+	} {
+		badRequest := &events.CreateEventRequest{
+			OrganizerID: orgID, Name: "Unsafe Physical Seat Plan", Slug: bad.slug,
+			EventDate: time.Now().Add(7 * 24 * time.Hour),
+			VenueName: "Synthetic Venue", VenueAddress: "1 Synthetic Way",
+			VenueCity: "Lagos", VenueCountry: "Nigeria",
+			VenueCapacity: &bad.capacity, TicketTiers: bad.tiers,
+		}
+		if _, err := svc.CreateEvent(ctx, badRequest); err == nil {
+			t.Fatalf("unsafe physical seat plan %s passed preflight", bad.slug)
+		}
+		if err := manager.GetDB().QueryRowxContext(checkCtx,
+			"SELECT count(*) FROM events WHERE organizer_id=$1 AND slug=$2",
+			orgID, bad.slug).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if stored != 0 {
+			t.Fatalf("unsafe physical layout %s left %d Event rows", bad.slug, stored)
+		}
 	}
 
 	// The same one-connection pool must still be able to create and commit a

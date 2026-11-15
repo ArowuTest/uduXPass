@@ -257,6 +257,38 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 		return nil, err
 	}
 
+	// Preflight every assigned-tier layout before any PostgreSQL row is
+	// written. The physical seat count is authoritative, not an arbitrary
+	// 100,000-seat product ceiling, and duplicate section prefixes cannot
+	// create ambiguous Event-scoped seat labels across separate tiers.
+	seatPlans := make([]*assignedSeatPlan, len(req.TicketTiers))
+	usedSections := make(map[string]struct{})
+	var assignedTotal int64
+	for i, tierReq := range req.TicketTiers {
+		if tierReq.SeatingType == entities.SeatingTypeAssigned {
+			plan, planErr := planAssignedSeats(tierReq.Name, tierReq.SeatLayout)
+			if planErr != nil {
+				return nil, fmt.Errorf("invalid assigned layout for tier '%s': %w", tierReq.Name, planErr)
+			}
+			if _, duplicate := usedSections[plan.prefix]; duplicate {
+				return nil, fmt.Errorf("assigned-seat section %q collides with another tier's physical seat labels", plan.prefix)
+			}
+			usedSections[plan.prefix] = struct{}{}
+			if assignedTotal > int64(maximumPhysicalSeats)-int64(plan.total) {
+				return nil, fmt.Errorf("total physical seats exceed the PostgreSQL capacity representation")
+			}
+			assignedTotal += int64(plan.total)
+			seatPlans[i] = plan
+		} else if tierReq.SeatingType != "" && tierReq.SeatingType != entities.SeatingTypeGeneralAdmission {
+			return nil, fmt.Errorf("invalid seating type for tier '%s'", tierReq.Name)
+		} else if tierReq.SeatLayout != nil {
+			return nil, fmt.Errorf("general admission tier '%s' cannot request an assigned seat layout", tierReq.Name)
+		}
+	}
+	if req.VenueCapacity != nil && assignedTotal > int64(*req.VenueCapacity) {
+		return nil, fmt.Errorf("physical assigned seats exceed the Event venue capacity")
+	}
+
 	// Begin transaction for atomic event creation
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {
@@ -274,22 +306,12 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 
 	// Create ticket tiers if provided (strategic implementation)
 	if len(req.TicketTiers) > 0 {
-		for _, tierReq := range req.TicketTiers {
-			// Create ticket tier entity
+		for i, tierReq := range req.TicketTiers {
 			tier := entities.NewTicketTier(event.ID, tierReq.Name, tierReq.Price)
-
-			// Assigned seating: generate the seat pool up front so the tier quota is
-			// DERIVED from the seat count (single source of truth). GA tiers skip all of
-			// this entirely and behave exactly as before.
-			var generatedSeats []*entities.Seat
-			isAssigned := tierReq.SeatingType == entities.SeatingTypeAssigned && tierReq.SeatLayout != nil
+			seatPlan := seatPlans[i]
+			isAssigned := seatPlan != nil
 			if isAssigned {
 				tier.SeatingType = entities.SeatingTypeAssigned
-				seats, serr := buildSeats(event.ID, tier.ID, tierReq.Name, tierReq.SeatLayout)
-				if serr != nil {
-					return nil, fmt.Errorf("invalid seat layout for tier '%s': %w", tierReq.Name, serr)
-				}
-				generatedSeats = seats
 			}
 
 			// Set optional fields
@@ -297,8 +319,9 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 				tier.Description = tierReq.Description
 			}
 			if isAssigned {
-				// Quota = number of generated seats (overrides any quota the admin typed).
-				if err := tier.SetQuota(len(generatedSeats)); err != nil {
+				// Physical seat count remains the sole assigned-tier quota
+				// authority, including for 200,000+ seat layouts.
+				if err := tier.SetQuota(seatPlan.total); err != nil {
 					return nil, fmt.Errorf("invalid seat count for tier '%s': %w", tierReq.Name, err)
 				}
 			} else if tierReq.Quota > 0 {
@@ -331,10 +354,17 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 				return nil, fmt.Errorf("failed to create ticket tier '%s': %w", tierReq.Name, err)
 			}
 
-			// Persist the generated seat pool for assigned tiers (same tx as the tier).
-			if isAssigned && len(generatedSeats) > 0 {
-				if err = tx.Seats().CreateBatch(tx.Context(), generatedSeats); err != nil {
-					return nil, fmt.Errorf("failed to create seats for tier '%s': %w", tierReq.Name, err)
+			// Persist physical seats through the canonical Seat repository and
+			// current UnitOfWork. A failure at any batch rolls back the
+			// Event, Tier, all prior batches and the venue capacity ledger.
+			if isAssigned {
+				err = seatPlan.eachBatch(tx.Context(), event.ID, tier.ID,
+					func(batch []*entities.Seat) error {
+						return tx.Seats().CreateBatch(tx.Context(), batch)
+					},
+				)
+				if err != nil {
+					return nil, fmt.Errorf("generate physical seats for tier '%s': %w", tierReq.Name, err)
 				}
 			}
 		}
@@ -735,76 +765,6 @@ func mapTicketTierAvailabilityToInfo(tier *repositories.TicketTierAvailability) 
 	}
 }
 
-// maxSeatsPerTier guards against accidentally generating an enormous seat pool.
-const maxSeatsPerTier = 100000
-
-// buildSeats generates the seat pool for an assigned tier from a layout spec.
-// Either FlatCount (one block of numbered seats) OR Rows/RowCount + SeatsPerRow.
-func buildSeats(eventID, tierID uuid.UUID, tierName string, layout *SeatLayoutRequest) ([]*entities.Seat, error) {
-	if layout == nil {
-		return nil, fmt.Errorf("seat layout is required for assigned seating")
-	}
-	section := strings.TrimSpace(layout.SectionLabel)
-	if section == "" {
-		section = tierName
-	}
-	prefix := seatLabelPrefix(section)
-	now := time.Now()
-
-	newSeat := func(rowLabel string, seatNum int, label string) *entities.Seat {
-		return &entities.Seat{
-			ID:           uuid.New(),
-			EventID:      eventID,
-			TicketTierID: tierID,
-			SectionLabel: section,
-			RowLabel:     rowLabel,
-			SeatNumber:   seatNum,
-			Label:        label,
-			Status:       entities.SeatStatusAvailable,
-			CreatedAt:    now,
-			UpdatedAt:    now,
-		}
-	}
-
-	var seats []*entities.Seat
-
-	// Flat block (no rows).
-	if layout.FlatCount > 0 {
-		if layout.FlatCount > maxSeatsPerTier {
-			return nil, fmt.Errorf("flat_count %d exceeds max %d", layout.FlatCount, maxSeatsPerTier)
-		}
-		for n := 1; n <= layout.FlatCount; n++ {
-			seats = append(seats, newSeat("", n, fmt.Sprintf("%s-%d", prefix, n)))
-		}
-		return seats, nil
-	}
-
-	// Rowed layout.
-	if layout.SeatsPerRow <= 0 {
-		return nil, fmt.Errorf("seats_per_row must be > 0 (or use flat_count)")
-	}
-	rows := layout.Rows
-	if len(rows) == 0 {
-		if layout.RowCount <= 0 {
-			return nil, fmt.Errorf("provide rows or row_count (or use flat_count)")
-		}
-		rows = generateRowLabels(layout.RowCount)
-	}
-	if len(rows)*layout.SeatsPerRow > maxSeatsPerTier {
-		return nil, fmt.Errorf("layout would create more than %d seats", maxSeatsPerTier)
-	}
-	for _, r := range rows {
-		r = strings.TrimSpace(r)
-		for n := 1; n <= layout.SeatsPerRow; n++ {
-			seats = append(seats, newSeat(r, n, fmt.Sprintf("%s-%s-%d", prefix, r, n)))
-		}
-	}
-	if len(seats) == 0 {
-		return nil, fmt.Errorf("seat layout produced no seats")
-	}
-	return seats, nil
-}
-
 // seatLabelPrefix builds a short uppercase alphanumeric prefix from a section name.
 func seatLabelPrefix(s string) string {
 	var b strings.Builder
@@ -821,15 +781,6 @@ func seatLabelPrefix(s string) string {
 		p = p[:12]
 	}
 	return p
-}
-
-// generateRowLabels yields A, B, …, Z, AA, AB … for n rows.
-func generateRowLabels(n int) []string {
-	labels := make([]string, 0, n)
-	for i := 0; i < n; i++ {
-		labels = append(labels, excelColLabel(i))
-	}
-	return labels
 }
 
 func excelColLabel(i int) string {
