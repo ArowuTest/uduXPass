@@ -84,6 +84,17 @@ The `UserRepository.GetOrCreatePhoneIdentity` port resolves concurrent recipient
 - Isolated PG17 test `TestAssignedSeatRefundNeverReopensRedeemedSeatPG17` PASS, including two connections racing a Scanner redemption against refund, deliberately inactive Event/Tier, exactly one seat reopened and one already-redeemed seat remaining consumed, tier sold=1/held=0 and Event committed=1. No external provider refund was issued in this synthetic inventory race.
 - Open: MoMo manual payout must be represented honestly, and Paystack concurrent provider refund requests require independent financial-custody/duplicate-provider-call acceptance.
 
+## Tranche 7 — manual MoMo payout custody (migration 072)
+
+- The old paid-Order refund path could mark a MoMo payment `refunded` with a literal `MANUAL` reference despite no transfer having occurred, voiding tickets and freeing capacity prematurely. **This is a confirmed source-level financial-finality defect.**
+- The new `ManualPayoutRequest` domain entity, `PaymentRepository.ClaimManualPayoutRequest` port and PostgreSQL adapter now write one immutable, unique-per-payment payout request. The same UoW locks current Order/Payment and records `resolution_required` custody. No new SQL appears in use cases or HTTP handlers.
+- **For completed MoMo payments:** a SuperAdmin refund request returns HTTP **202** with `status=manual_payout_pending` and `refund_completed=false`; Order remains paid, Payment completed, all Ticket statuses and seat/inventory commitments stay unchanged. Repeats cannot mint additional payout requests or claim refunds.
+- **For late-captured/expired MoMo payments:** the existing Admin resolution action uses the same immutable payout-request authority; Payment remains failed/pending with `resolution_required=true`, and no automatic ticket or refund finality is claimed.
+- Migration `072_manual_momo_payout_requests.sql` creates the append-only payout-request ledger and `payment_legacy_manual_payout_review` view to identify historical `refunded`/literal-`MANUAL` cases for Finance investigation. Historical money and ticket records are **not automatically rewritten**, as doing so would be unsafe without independent settlement evidence.
+- The Admin Orders and Payment Resolution screens explicitly distinguish pending external payout from completed refund. Entries already awaiting payout cannot be re-granted or falsely marked refunded through the legacy UI.
+- **PG17 evidence:** fresh isolated PostgreSQL 17 migration 000–072 and strict checksum replay PASS; `TestManualMoMoRefundRequestDoesNotPretendPayoutPG17` PASS, including paid MoMo request/repeat, immutable audit trigger, late-captured funds path, original Ticket unchanged, financial status unchanged and committed capacity unchanged.
+- **External dependency remains:** actual payout instruction execution, provider/bank settlement evidence, independent checker verification, and final payout-confirmation workflow have not been integrated. The platform deliberately does not mark a refund completed without those dependencies.
+
 ## Open acceptance gates / next engineering
 
 1. Independently replay two-connection Scanner authorization/revocation and device nonce concurrency in PG17 with adverse scheduling. Execute real browser Admin approve→Scanner lease→offline capture→reconcile/revoke.

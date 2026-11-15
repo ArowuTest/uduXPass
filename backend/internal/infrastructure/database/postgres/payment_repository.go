@@ -836,3 +836,39 @@ func (r *paymentRepository) RecordTerminalRecheck(
 	}
 	return affected == 1, nil
 }
+
+// ClaimManualPayoutRequest records one immutable request for an external MoMo
+// refund. It does not change Payment/Order finality or Ticket admission rights.
+// The caller must hold current Order/Payment row locks in the same UnitOfWork.
+func (r *paymentRepository) ClaimManualPayoutRequest(ctx context.Context, request *entities.ManualPayoutRequest) (bool, error) {
+	if request == nil || request.ID == uuid.Nil || request.PaymentID == uuid.Nil ||
+		request.OrderID == uuid.Nil || request.RequestedBy == uuid.Nil ||
+		request.Amount <= 0 || request.Currency == "" || request.Reason == "" {
+		return false, entities.ErrInvalidInput
+	}
+	result, err := r.db.NamedExecContext(ctx, `
+		INSERT INTO payment_manual_payout_requests(
+			id,payment_id,order_id,requested_by,amount,currency,reason,requested_at
+		)
+		SELECT :id,:payment_id,:order_id,:requested_by,:amount,:currency,:reason,:requested_at
+		 WHERE EXISTS (
+		  SELECT 1 FROM payments p JOIN orders o ON o.id=p.order_id
+		  WHERE p.id=:payment_id AND o.id=:order_id
+		    AND p.provider='momo'
+		    AND ((p.status='completed' AND o.status='paid')
+		      OR (p.resolution_required=true AND p.status IN ('pending','failed','cancelled')))
+		)
+		ON CONFLICT(payment_id) DO NOTHING
+	`, request)
+	if err != nil {
+		return false, fmt.Errorf("claim immutable manual payout request: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("read manual payout claim result: %w", err)
+	}
+	if affected > 1 {
+		return false, fmt.Errorf("manual payout claim affected %d rows", affected)
+	}
+	return affected == 1, nil
+}

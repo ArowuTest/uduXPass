@@ -140,6 +140,11 @@ type PaymentRepository interface {
 	// Create creates a new payment
 	Create(ctx context.Context, payment *entities.Payment) error
 
+	// ClaimManualPayoutRequest records one immutable MoMo manual payout
+	// instruction in the same UoW as captured-funds custody. This is NOT
+	// evidence of money returned. False means a prior request already exists.
+	ClaimManualPayoutRequest(ctx context.Context, request *entities.ManualPayoutRequest) (bool, error)
+
 	// GetByID retrieves a payment by ID
 	GetByID(ctx context.Context, id uuid.UUID) (*entities.Payment, error)
 

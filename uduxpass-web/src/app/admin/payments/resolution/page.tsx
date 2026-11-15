@@ -33,7 +33,7 @@ export default function AdminPaymentResolutionPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
+  const [toast, setToast] = useState<{ kind: "ok" | "err" | "pending"; msg: string } | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -57,13 +57,13 @@ export default function AdminPaymentResolutionPage() {
     load();
   }, []);
 
-  const flash = (kind: "ok" | "err", msg: string) => {
+  const flash = (kind: "ok" | "err" | "pending", msg: string) => {
     setToast({ kind, msg });
     setTimeout(() => setToast(null), 4000);
   };
 
   const resolve = async (p: ParkedPayment, action: "regrant" | "refund") => {
-    const verb = action === "regrant" ? "re-grant tickets for" : "refund";
+    const verb = action === "regrant" ? "re-grant tickets for" : p.provider === "momo" ? "request externally verified manual payout for" : "refund";
     if (!window.confirm(`Are you sure you want to ${verb} this payment (${fmt(p.amount, p.currency)})? This cannot be undone.`)) return;
     let reason = "";
     if (action === "refund") {
@@ -76,12 +76,15 @@ export default function AdminPaymentResolutionPage() {
         method: "POST",
         body: JSON.stringify({ action, reason }),
       });
-      if (res.ok) {
-        flash("ok", action === "regrant" ? "Tickets re-granted" : "Refund issued");
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 202 && data.status === "manual_payout_pending") {
+        flash("pending", data.message || "MoMo manual payout requested. Money has NOT been confirmed returned.");
+        void load();
+      } else if (res.ok && data.success === true) {
+        flash("ok", action === "regrant" ? "Tickets re-granted" : "Provider refund completed");
         setItems((prev) => prev.filter((x) => x.id !== p.id));
       } else {
-        const d = await res.json().catch(() => ({}));
-        flash("err", d.error || "Action failed");
+        flash("err", data.error || data.message || "Action failed");
       }
     } catch {
       flash("err", "Network error");
@@ -97,7 +100,7 @@ export default function AdminPaymentResolutionPage() {
           <p className="text-xs font-semibold tracking-widest uppercase mb-1" style={{ color: "#F59E0B" }}>Finance</p>
           <h1 className="text-2xl font-bold" style={{ color: "#f1f5f9" }}>Payment Resolutions</h1>
           <p className="text-sm mt-1" style={{ color: "#64748b" }}>
-            Payments confirmed after their order expired — decide to re-grant tickets or refund.
+            Captured-funds exceptions and pending external payouts. A manual payout request is not a completed refund.
           </p>
         </div>
         <button onClick={load} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
@@ -108,8 +111,8 @@ export default function AdminPaymentResolutionPage() {
 
       {toast && (
         <div className="px-4 py-3 rounded-xl text-sm" style={{
-          background: toast.kind === "ok" ? "rgba(16,185,129,0.15)" : "rgba(239,68,68,0.15)",
-          color: toast.kind === "ok" ? "#34d399" : "#f87171",
+          background: toast.kind === "ok" ? "rgba(16,185,129,0.15)" : toast.kind === "pending" ? "rgba(245,158,11,0.15)" : "rgba(239,68,68,0.15)",
+          color: toast.kind === "ok" ? "#34d399" : toast.kind === "pending" ? "#fbbf24" : "#f87171",
         }}>{toast.msg}</div>
       )}
 
@@ -124,7 +127,7 @@ export default function AdminPaymentResolutionPage() {
           <div className="text-center py-12">
             <TicketCheck size={28} style={{ color: "#34d399", margin: "0 auto 10px" }} />
             <p className="text-sm font-medium" style={{ color: "#f1f5f9" }}>Nothing to resolve</p>
-            <p className="text-xs mt-1" style={{ color: "#64748b" }}>No paid-after-expiry payments are awaiting a decision.</p>
+            <p className="text-xs mt-1" style={{ color: "#64748b" }}>No captured-funds exceptions or manual payouts are awaiting action.</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -143,6 +146,11 @@ export default function AdminPaymentResolutionPage() {
                     </div>
                   </div>
                   <div className="flex gap-2">
+                    {p.resolution_note?.startsWith("MANUAL_MOMO_PAYOUT_REQUIRED")
+                      ? <span className="text-xs font-medium px-3 py-2 rounded-lg border border-amber-500/30 text-amber-300">
+                          External payout unverified — Finance review required
+                        </span>
+                      : <>
                     <button disabled={busy === p.id} onClick={() => resolve(p, "regrant")}
                       className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
                       style={{ background: "#10b981", color: "#fff" }}>
@@ -151,8 +159,9 @@ export default function AdminPaymentResolutionPage() {
                     <button disabled={busy === p.id} onClick={() => resolve(p, "refund")}
                       className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
                       style={{ background: "rgba(139,92,246,0.2)", color: "#a78bfa" }}>
-                      <RotateCcw size={13} /> Refund
+                      <RotateCcw size={13} /> {p.provider === "momo" ? "Request manual payout" : "Refund"}
                     </button>
+                    </>}
                   </div>
                 </div>
               </div>

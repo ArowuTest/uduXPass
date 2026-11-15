@@ -123,7 +123,7 @@ export default function AdminOrdersPage() {
         url = `/api/v1/admin/orders/${orderId}/cancel`;
         body = JSON.stringify({ reason });
       } else if (action === "refund") {
-        if (!window.confirm("Refund this order? Tickets will be voided and the seats returned to inventory. This cannot be undone.")) return;
+        if (!window.confirm("Request a refund? Completed provider refunds void unredeemed tickets; MoMo refunds require a separately verified manual payout and remain pending until then.")) return;
         const reason = window.prompt("Reason for refund:")?.trim();
         if (!reason) return;
         url = `/api/v1/admin/orders/${orderId}/refund`;
@@ -132,8 +132,18 @@ export default function AdminOrdersPage() {
         url = `/api/v1/admin/orders/${orderId}`; method = "PUT"; body = JSON.stringify({ status: action });
       }
       const res = await adminFetch(url, { method, body });
-      if (res.ok) { toast.success("Order updated"); fetchOrders(); setSelected(null); }
-      else { const d = await res.json().catch(() => ({})); toast.error(d.error || "Failed to update"); }
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 202 && data.status === "manual_payout_pending") {
+        toast.warning(data.message || "MoMo payout is pending. Funds have not yet been returned.");
+        fetchOrders();
+        setSelected(null);
+      } else if (res.ok && data.success === true) {
+        toast.success(action === "refund" ? "Provider refund completed" : "Order updated");
+        fetchOrders();
+        setSelected(null);
+      } else {
+        toast.error(data.error || data.message || "Failed to update");
+      }
     } catch { toast.error("An error occurred"); }
   };
 

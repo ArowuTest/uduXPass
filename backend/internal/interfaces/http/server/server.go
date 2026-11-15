@@ -2566,9 +2566,11 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
 }
 
-// handleAdminRefundOrder refunds a paid order: issues a provider refund (Paystack)
-// or flags a manual MoMo payout, voids the tickets (so they can't be scanned) and
-// returns the seats to inventory. Super-admin only.
+// handleAdminRefundOrder completes a provider-confirmed Paystack refund
+// transactionally (ticket voiding and only unredeemed inventory returned).
+// For MoMo it records an immutable manual payout request and returns HTTP 202:
+// no money movement, ticket voiding or refund finality is claimed.
+// Super-admin role and the existing Admin action permission are required.
 func (s *Server) handleAdminRefundOrder(c *gin.Context) {
 	orderID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -2588,6 +2590,14 @@ func (s *Server) handleAdminRefundOrder(c *gin.Context) {
 		return
 	}
 	if err := s.paymentService.RefundOrder(c.Request.Context(), orderID, body.Reason, &adminID); err != nil {
+		if br, ok := err.(*entities.BusinessRuleError); ok && br.Rule == "manual_payout_pending" {
+			c.JSON(http.StatusAccepted, gin.H{
+				"status":           "manual_payout_pending",
+				"refund_completed": false,
+				"message":          br.Message,
+			})
+			return
+		}
 		statusCode := http.StatusInternalServerError
 		message := ""
 		if isNotFoundError(err) {
@@ -2685,6 +2695,14 @@ func (s *Server) handleAdminResolvePayment(c *gin.Context) {
 		return
 	}
 	if err := s.paymentService.ResolveExpiredPayment(c.Request.Context(), paymentID, paymentservice.ResolveAction(body.Action), body.Reason, &adminID); err != nil {
+		if br, ok := err.(*entities.BusinessRuleError); ok && br.Rule == "manual_payout_pending" {
+			c.JSON(http.StatusAccepted, gin.H{
+				"status":           "manual_payout_pending",
+				"refund_completed": false,
+				"message":          br.Message,
+			})
+			return
+		}
 		statusCode := http.StatusInternalServerError
 		message := ""
 		if isNotFoundError(err) {

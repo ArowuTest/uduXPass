@@ -87,22 +87,35 @@ func (s *PaymentService) ResolveExpiredPayment(ctx context.Context, paymentID uu
 
 	if action == ResolveActionRefund {
 		if manual {
-			// MoMo's existing adapter only creates a MANUAL payout intent.
-			// It does NOT move money. Never mark payment REFUNDED or report
-			// that funds were returned before an independently evidenced payout.
-			payment.MarkResolutionRequired("MANUAL_MOMO_PAYOUT_REQUIRED: authorised refund decision recorded; payment remains in financial custody until actual payout is proven. " + reason)
+			// The existing MoMo adapter cannot transfer refund funds.
+			// Persist one append-only request, not a fictitious refunded
+			// payment. Original Order and Ticket authority remains intact.
+			request, err := entities.NewManualPayoutRequest(payment, *adminID, reason)
+			if err != nil {
+				return err
+			}
+			claimed, err := tx.Payments().ClaimManualPayoutRequest(tx.Context(), request)
+			if err != nil {
+				return fmt.Errorf("record immutable MoMo payout request: %w", err)
+			}
+			if !claimed {
+				return entities.NewBusinessRuleError("manual_payout_pending",
+					"Manual payout request already recorded; returned funds have not been verified", nil)
+			}
+			payment.MarkResolutionRequired("MANUAL_MOMO_PAYOUT_REQUIRED: payout not verified; request " + request.ID.String())
 			payment.UpdateProviderResponse(map[string]interface{}{
+				"manual_payout_request_id":   request.ID.String(),
 				"manual_payout_requested_by": adminID.String(),
-				"manual_payout_requested_at": time.Now().UTC().Format(time.RFC3339Nano),
+				"manual_payout_requested_at": request.RequestedAt.Format(time.RFC3339Nano),
 			})
 			if err := tx.Payments().Update(tx.Context(), payment); err != nil {
-				return fmt.Errorf("persist manual payout custody: %w", err)
+				return fmt.Errorf("persist manual payout financial custody: %w", err)
 			}
 			if err := tx.Commit(); err != nil {
-				return fmt.Errorf("commit manual payout custody: %w", err)
+				return fmt.Errorf("commit manual payout request: %w", err)
 			}
-			return entities.NewBusinessRuleError("manual_payout_required",
-				"MoMo payout was not executed. The payment remains in the Admin resolution queue until verified manual payout evidence is processed.", nil)
+			return entities.NewBusinessRuleError("manual_payout_pending",
+				"Manual MoMo payout requested, not completed. Finance must verify external payout before final refund settlement.", nil)
 		}
 		if err := payment.RefundResolvedPending(); err != nil {
 			return err
