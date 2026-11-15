@@ -2,8 +2,8 @@ package entities
 
 import (
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -97,19 +97,38 @@ func NewOrder(eventID string, email string) *Order {
 	}
 }
 
-// generateOrderCode generates a unique, human-friendly order reference.
-// Format: UDX-XXXXXXXX (uppercase hex). Shown to buyers and admins as the order ref;
-// the UUID remains the internal primary key.
+// New references preserve the established UDX- prefix but use 60 random bits
+// encoded as twelve Crockford Base32 characters (no I/L/O/U ambiguity). The
+// resulting 16 characters fit orders.code VARCHAR(16). Existing older UDX-
+// references remain valid; the DB's UNIQUE(code) index is still the authority.
 func generateOrderCode() string {
-	bytes := make([]byte, 4)
-	_, _ = rand.Read(bytes)
-	return "UDX-" + strings.ToUpper(hex.EncodeToString(bytes))
+	var entropy [8]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		panic("secure randomness unavailable for order code generation")
+	}
+	const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	value := binary.BigEndian.Uint64(entropy[:]) & ((uint64(1) << 60) - 1)
+	var code [16]byte
+	copy(code[:], "UDX-")
+	for i := len(code) - 1; i >= 4; i-- {
+		code[i] = alphabet[value&31]
+		value >>= 5
+	}
+	return string(code[:])
+}
+
+// RegenerateCode is called only when PostgreSQL reports a code collision at
+// initial insert. It never mutates an Order that has already been persisted.
+func (o *Order) RegenerateCode() {
+	o.Code = generateOrderCode()
 }
 
 // generateSecret generates a secret for order verification
 func generateSecret() string {
 	bytes := make([]byte, 16)
-	_, _ = rand.Read(bytes)
+	if _, err := rand.Read(bytes); err != nil {
+		panic("secure randomness unavailable for order secret generation")
+	}
 	return hex.EncodeToString(bytes)
 }
 

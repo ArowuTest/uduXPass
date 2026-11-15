@@ -71,17 +71,33 @@ func (r *orderRepository) Create(ctx context.Context, order *entities.Order) err
 			COALESCE(:meta_info, CAST('{}' AS jsonb)), :expires_at, :created_at, :updated_at
 		)`
 
-	_, err := tx.NamedExecContext(ctx, orderQuery, order)
-	if err != nil {
-		if pqErr, ok := err.(*pq.Error); ok {
-			switch pqErr.Code {
-			case "23505": // unique_violation
-				if strings.Contains(pqErr.Detail, "code") {
-					return entities.ErrOrderCodeExists
-				}
-			}
+	// PostgreSQL's orders(code) UNIQUE index, rather than a preflight read,
+	// is the concurrency authority. ON CONFLICT(code) avoids poisoning the
+	// current UoW when a generated reference collides, so we can retry the
+	// human-friendly code without replacing the immutable Order UUID.
+	// The retry bound is a defensive engineering limit, not a ticket policy.
+	const maxCodeAttempts = 6
+	inserted := false
+	for attempt := 0; attempt < maxCodeAttempts; attempt++ {
+		result, err := tx.NamedExecContext(ctx, orderQuery+" ON CONFLICT (code) DO NOTHING", order)
+		if err != nil {
+			return fmt.Errorf("failed to create order: %w", err)
 		}
-		return fmt.Errorf("failed to create order: %w", err)
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to confirm order insertion: %w", err)
+		}
+		if affected == 1 {
+			inserted = true
+			break
+		}
+		if affected != 0 {
+			return fmt.Errorf("unexpected order insert rows affected: %d", affected)
+		}
+		order.RegenerateCode()
+	}
+	if !inserted {
+		return entities.ErrOrderCodeExists
 	}
 
 	// Insert order lines
@@ -98,8 +114,7 @@ func (r *orderRepository) Create(ctx context.Context, order *entities.Order) err
 			)`
 
 		for _, line := range order.OrderLines {
-			_, err = tx.NamedExecContext(ctx, lineQuery, line)
-			if err != nil {
+			if _, err := tx.NamedExecContext(ctx, lineQuery, line); err != nil {
 				return fmt.Errorf("failed to create order line: %w", err)
 			}
 		}
