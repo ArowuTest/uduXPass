@@ -17,6 +17,7 @@ type TicketTier struct {
 	Currency    string          `json:"currency" db:"currency"`
 	Quota       int             `json:"quota" db:"quota"`
 	Sold        int             `json:"sold" db:"sold"`
+	HeldCount   int             `json:"held_count" db:"held_count"`
 	MinPurchase int             `json:"min_per_order" db:"min_per_order"`
 	MaxPurchase int             `json:"max_per_order" db:"max_per_order"`
 	SaleStart   *time.Time      `json:"sale_start,omitempty" db:"sale_start"`

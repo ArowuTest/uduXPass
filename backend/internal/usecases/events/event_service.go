@@ -257,11 +257,10 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
+	// A rejected tier layout or validation error may use an inner, shadowed
+	// err variable. Always roll back an unfinished UnitOfWork; Rollback is a
+	// safe no-op after a successful Commit and prevents abandoned DB locks.
+	defer func() { _ = tx.Rollback() }()
 
 	// Create event within transaction
 	if err = tx.Events().Create(tx.Context(), event); err != nil {

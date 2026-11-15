@@ -258,8 +258,12 @@ func (e *Event) GetAvailableTickets() int {
 	total := 0
 	for _, tier := range e.TicketTiers {
 		if tier.IsActive {
-			// Calculate available tickets (quota minus sold)
-			total += (tier.Quota - tier.Sold)
+			// Availability is net of both paid sales and temporary
+			// checkout holds; an active pending Order is not sellable twice.
+			left := tier.Quota - tier.Sold - tier.HeldCount
+			if left > 0 {
+				total += left
+			}
 		}
 	}
 	return total
@@ -276,11 +280,18 @@ func (e *Event) GetTotalCapacity() int {
 	return total
 }
 
-// GetSoldTickets returns the total number of sold tickets
+// GetSoldTickets sums committed inventory across all loaded tiers, including
+// soft-disabled tiers that still own valid sold/redeemed Tickets. The Event
+// aggregate is only authoritative when its TicketTiers relation was loaded;
+// database reporting must use the canonical EventStats repository.
 func (e *Event) GetSoldTickets() int {
-	// This would need to be calculated from actual orders/tickets
-	// For now, return 0 as placeholder
-	return 0
+	total := 0
+	for _, tier := range e.TicketTiers {
+		if tier.Sold > 0 {
+			total += tier.Sold
+		}
+	}
+	return total
 }
 
 // GetRevenue returns the total revenue from ticket sales

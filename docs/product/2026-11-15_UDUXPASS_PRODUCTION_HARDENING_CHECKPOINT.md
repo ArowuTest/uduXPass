@@ -113,6 +113,14 @@ A new append-only `payment_refund_observations` PostgreSQL ledger records each i
 
 **PG17 evidence:** strict migration 000–075 checksum replay PASS; pending,processing,needs-attention,processed each have append-only evidence; attempted audit UPDATE and processed-refund evidence mutation rejected by SQLSTATE23514; deliberate fault-injected audit INSERT rejection rolls back the operation status completely. Both targeted integration tests PASS. The separate Paystack operational release flag remains default OFF pending provider sandbox and independent signoff.
 
+## Tranche 10 — Event transaction rollback and inventory aggregate corrections
+
+- `EventService.CreateEvent` now uses unconditional deferred UoW rollback. A rejected assigned layout previously returned through a shadowed error, potentially leaving its PostgreSQL transaction unclosed. A committed operation is unaffected by the harmless post-commit Rollback.
+- `TicketTier.HeldCount` is now a first-class canonical entity field sourced from existing PostgreSQL `held_count` in the tier repository's detail/list/active projections; no parallel capacity model or handler SQL introduced.
+- `Event.GetAvailableTickets` subtracts both Sold and Held counts for loaded active tiers rather than treating held inventory as immediately sellable. `Event.GetSoldTickets` no longer returns placeholder zero; it aggregates sold across loaded tiers, including retired tiers that can still hold valid issued tickets. Full unbounded database figures remain the EventStats repository's authority.
+- Isolated PG17 `TestRejectedAssignedSeatLayoutRollsBackEventCreationPG17` PASS with pool MaxOpenConns=1, verifying rejected layout leaves no Event/ledger row, the same connection immediately creates a valid Event, and active held_count=2 is read correctly through canonical TicketTierRepository. Unit tests and full Go short suite/vet/build PASS.
+- Next high-priority security scope: public Event creation/update status must not bypass dedicated `event_publish` permission. The published state must use a conditional transaction rather than a stale read→write.
+
 ## Open acceptance gates / next engineering
 
 1. Independently replay two-connection Scanner authorization/revocation and device nonce concurrency in PG17 with adverse scheduling. Execute real browser Admin approve→Scanner lease→offline capture→reconcile/revoke.

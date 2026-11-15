@@ -68,7 +68,7 @@ func (r *ticketTierRepository) GetByID(ctx context.Context, id uuid.UUID) (*enti
 	var tier entities.TicketTier
 	query := `
 			SELECT tt.id, tt.event_id, tt.name, tt.description, tt.price, tt.currency,
-				   tt.quota, tt.sold,
+				   tt.quota, tt.sold, tt.held_count,
 				   tt.min_per_order, tt.max_per_order, tt.sale_start, tt.sale_end,
 			   tt.is_active, tt.seating_type, tt.created_at, tt.updated_at
 		FROM ticket_tiers tt
@@ -103,7 +103,7 @@ func (r *ticketTierRepository) GetActiveByEvent(ctx context.Context, eventID uui
 
 	query := `
 		SELECT tt.id, tt.event_id, tt.name, tt.description, tt.price, tt.currency,
-			   tt.quota, tt.sold,
+			   tt.quota, tt.sold, tt.held_count,
 			   tt.min_per_order, tt.max_per_order,
 			   tt.sale_start, tt.sale_end, tt.is_active, tt.position, tt.seating_type,
 			   tt.created_at, tt.updated_at
@@ -326,7 +326,7 @@ func (r *ticketTierRepository) List(ctx context.Context, filter repositories.Tic
 	offset := (filter.Page - 1) * filter.Limit
 	query := fmt.Sprintf(`
 		SELECT tt.id, tt.event_id, tt.name, tt.description, tt.price, tt.currency,
-			   tt.quota, tt.sold, tt.min_per_order, tt.max_per_order, tt.sale_start, tt.sale_end,
+			   tt.quota, tt.sold, tt.held_count, tt.min_per_order, tt.max_per_order, tt.sale_start, tt.sale_end,
 			   tt.image_url, tt.meta_info, tt.is_active, tt.position, tt.seating_type, tt.created_at, tt.updated_at
 		FROM ticket_tiers tt
 		LEFT JOIN events e ON tt.event_id = e.id
