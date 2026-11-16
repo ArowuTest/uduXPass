@@ -7,6 +7,7 @@
  */
 
 import { importSPKI, jwtVerify } from 'jose';
+import { isTrustedTicketRS256PublicKey } from './trustedSigningKeys';
 import {
   getCachedTicketById,
   getOfflineAuthorization,
@@ -39,7 +40,9 @@ let cachedKey: CryptoKey | null = null;
 let cachedKeyPem: string | null = null;
 
 async function getVerificationKey(pem: string): Promise<CryptoKey | null> {
-  if (!pem) return null;
+  // Re-evaluate the independent trust anchor BEFORE using a cached CryptoKey;
+  // mutated IndexedDB metadata must never change which key signs admission.
+  if (!pem || !(await isTrustedTicketRS256PublicKey(pem))) return null;
   if (cachedKey && cachedKeyPem === pem) return cachedKey;
   try {
     cachedKey = await importSPKI(pem, 'RS256');

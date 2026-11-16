@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   activateEventManifest,
   appendEventManifestPage,
@@ -29,6 +29,18 @@ function b64url(bytes: Uint8Array): string {
 async function signedFixture(suffix: string) {
   const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']) as CryptoKeyPair;
   const publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  vi.stubEnv('VITE_SCANNER_OFFLINE_ED25519_PUBLIC_KEY_B64', b64(publicKey));
+  const ticketKeyPair = await crypto.subtle.generateKey({
+    name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048,
+    publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256',
+  }, true, ['sign', 'verify']) as CryptoKeyPair;
+  const ticketSPKI = new Uint8Array(await crypto.subtle.exportKey('spki', ticketKeyPair.publicKey));
+  const ticketBase64 = b64(ticketSPKI);
+  const publicKeyPem = '-----BEGIN PUBLIC KEY-----\n' +
+    (ticketBase64.match(/.{1,64}/g) ?? []).join('\n') + '\n-----END PUBLIC KEY-----';
+  const fingerprint = new Uint8Array(await crypto.subtle.digest('SHA-256', ticketSPKI));
+  vi.stubEnv('VITE_SCANNER_TICKET_RS256_SPKI_SHA256',
+    Array.from(fingerprint, (byte) => byte.toString(16).padStart(2, '0')).join(''));
   const scannerId = `aaaaaaaa-aaaa-4aaa-8aaa-${suffix.padStart(12, 'a').slice(0, 12)}`;
   const sessionId = `bbbbbbbb-bbbb-4bbb-8bbb-${suffix.padStart(12, 'b').slice(0, 12)}`;
   const eventId = `cccccccc-cccc-4ccc-8ccc-${suffix.padStart(12, 'c').slice(0, 12)}`;
@@ -76,7 +88,7 @@ async function signedFixture(suffix: string) {
   await appendEventManifestPage(eventId, [ticket], 0);
   await activateEventManifest({
     eventId,
-    publicKeyPem: '-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----',
+    publicKeyPem,
     manifestId,
     totalTickets: 1,
     cachedAt: now,
@@ -89,6 +101,7 @@ async function signedFixture(suffix: string) {
 }
 
 describe('offline admission storage authority', () => {
+  afterEach(() => vi.unstubAllEnvs());
   beforeEach(async () => {
     // Each test activates a unique event/lease/ticket. Existing immutable audit
     // history is intentionally left intact; production code has no blanket clear.
@@ -109,6 +122,17 @@ describe('offline admission storage authority', () => {
     expect(queue[0].manifest_session_id).toBe(identity.sessionId);
     expect(queue[0].manifest_id).toBe((await getManifestMetadata())!.manifestId);
     expect(queue[0].lease_token).toContain('.');
+  });
+
+  it('denies a signed manifest when its ticket RSA trust root is replaced', async () => {
+    const { identity, ticketId } = await signedFixture('000000000004');
+    vi.stubEnv('VITE_SCANNER_TICKET_RS256_SPKI_SHA256', 'f'.repeat(64));
+    const gate = await getOfflineAuthorization(identity);
+    expect(gate.authorized).toBe(false);
+    expect(gate.reason).toMatch(/ticket signing key.*trusted/i);
+    await expect(commitOfflineAdmission(identity, (await getManifestMetadata())!,
+      ticketId, 'forged-qr', crypto.randomUUID(), Date.now()))
+      .rejects.toThrow(/independently trusted signing keys/i);
   });
 
   it('denies unsigned legacy metadata as offline authority', async () => {

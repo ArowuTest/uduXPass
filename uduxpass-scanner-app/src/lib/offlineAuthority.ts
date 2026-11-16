@@ -6,6 +6,11 @@
  * storage is allowed to become offline admission authority.
  */
 
+import {
+  isTrustedOfflineAuthorityPublicKey,
+  trustedOfflineAuthorityPublicKey,
+} from './trustedSigningKeys';
+
 export interface SignedOfflineLease {
   scannerId: string;
   sessionId: string;
@@ -58,7 +63,6 @@ export interface SignedManifestPageLike {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const RFC3339 = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/;
 const encoder = new TextEncoder();
@@ -73,16 +77,6 @@ function validUuid(value: unknown): value is string {
 
 function validTime(value: unknown): value is string {
   return typeof value === 'string' && RFC3339.test(value) && Number.isFinite(Date.parse(value));
-}
-
-function decodeBase64(value: string): Uint8Array | null {
-  if (!BASE64.test(value) || value.length > 128 || value.length % 4 !== 0) return null;
-  try {
-    const raw = atob(value);
-    return Uint8Array.from(raw, (ch) => ch.charCodeAt(0));
-  } catch {
-    return null;
-  }
 }
 
 function decodeBase64Url(value: string): Uint8Array | null {
@@ -167,10 +161,13 @@ export function canonicalLeaseText(lease: SignedOfflineLease): string {
 }
 
 async function importLeaseKey(lease: SignedOfflineLease): Promise<CryptoKey | null> {
-  const raw = decodeBase64(lease.leasePublicKey);
-  if (!raw || raw.length !== 32) return null;
+  // A correctly self-signed attacker manifest is not server authority. Only
+  // the independent, deployment-provisioned public key is a trust root.
+  if (!isTrustedOfflineAuthorityPublicKey(lease.leasePublicKey)) return null;
+  const pinned = trustedOfflineAuthorityPublicKey();
+  if (!pinned) return null;
   try {
-    return await crypto.subtle.importKey('raw', raw, { name: 'Ed25519' }, false, ['verify']);
+    return await crypto.subtle.importKey('raw', pinned, { name: 'Ed25519' }, false, ['verify']);
   } catch {
     return null;
   }

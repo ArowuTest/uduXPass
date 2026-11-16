@@ -7,6 +7,7 @@
  */
 
 import { verifySignedOfflineLease, type SignedOfflineLease } from './offlineAuthority';
+import { isTrustedTicketRS256PublicKey } from './trustedSigningKeys';
 
 const DB_NAME = 'uduxpass-scanner-offline';
 const DB_VERSION = 5;
@@ -381,7 +382,8 @@ export async function getUsableManifestAuthority(
     metadata.manifestId !== lease.manifestId ||
     lease.eventId !== eventId ||
     lease.sessionId !== sessionId ||
-    !(await verifySignedOfflineLease(lease))
+    !(await verifySignedOfflineLease(lease)) ||
+    !(await isTrustedTicketRS256PublicKey(metadata.publicKeyPem))
   ) {
     return null;
   }
@@ -574,6 +576,9 @@ export async function getOfflineAuthorization(
   if (!(await verifySignedOfflineLease(lease))) {
     return { authorized: false, reason: 'Offline authority signature is invalid.' };
   }
+  if (!(await isTrustedTicketRS256PublicKey(manifest.publicKeyPem))) {
+    return { authorized: false, reason: 'Offline ticket signing key is not independently trusted.' };
+  }
 
   const issuedAt = Date.parse(lease.issuedAt);
   const expiresAt = Date.parse(lease.expiresAt);
@@ -661,6 +666,12 @@ export async function commitOfflineAdmission(
 ): Promise<OfflineValidation> {
   if (!manifest.lease) throw new Error('signed offline authority is required');
   const lease = manifest.lease;
+  // Defend the atomic provisional-admission boundary, not just the UI gate:
+  // a forged self-signed lease or substituted ticket key is not authority.
+  if (!(await verifySignedOfflineLease(lease)) ||
+      !(await isTrustedTicketRS256PublicKey(manifest.publicKeyPem))) {
+    throw new Error('offline admission requires independently trusted signing keys');
+  }
   if (
     lease.scannerId !== identity.scannerId ||
     lease.sessionId !== identity.sessionId ||

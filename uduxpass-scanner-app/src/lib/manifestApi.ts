@@ -1,4 +1,5 @@
 import api from './api';
+import { isTrustedTicketRS256PublicKey } from './trustedSigningKeys';
 import {
   verifySignedManifestPage,
   type SignedManifestPageLike,
@@ -134,6 +135,11 @@ export async function getEventManifestPage(
     typeof data.public_key_pem !== 'string' ||
     !/^-----BEGIN PUBLIC KEY-----\r?\n[\s\S]+\r?\n-----END PUBLIC KEY-----\s*$/.test(data.public_key_pem)
   ) throw new Error('Ticket signing key missing');
+  // The RSA ticket key is not covered by the manifest's Ed25519 digest.
+  // Refuse an attacker-controlled public key even inside a valid-looking page.
+  if (!(await isTrustedTicketRS256PublicKey(data.public_key_pem))) {
+    throw new Error('Ticket signing key does not match the independent deployment trust anchor');
+  }
 
   if (
     data.page !== page ||

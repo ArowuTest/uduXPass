@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   canonicalLeaseText,
   leaseFromSignedPage,
@@ -22,6 +22,8 @@ function b64url(bytes: Uint8Array): string {
 async function fixture() {
   const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']) as CryptoKeyPair;
   const publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  // Deployment trust is independent of the response's embedded signing key.
+  vi.stubEnv('VITE_SCANNER_OFFLINE_ED25519_PUBLIC_KEY_B64', b64(publicKey));
   const tickets = [
     { ticket_id: '11111111-1111-4111-8111-111111111111', serial_number: 'TIX-ABC123-11111111111141118111111111111111', status: 'active' },
     { ticket_id: '22222222-2222-4222-8222-222222222222', serial_number: 'TIX-ABC123-22222222222242228222222222222222', status: 'active' },
@@ -89,6 +91,26 @@ async function fixture() {
 }
 
 describe('signed offline authority', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('rejects a self-signed attacker manifest after trusting the independent deployment key', async () => {
+    const trusted = await fixture();
+    const forged = await fixture();
+    // Different, valid Ed25519 key pair; both forged lease and page were
+    // signed correctly with the key included inside the attacker payload.
+    vi.stubEnv('VITE_SCANNER_OFFLINE_ED25519_PUBLIC_KEY_B64', trusted.lease.leasePublicKey);
+    await expect(verifySignedOfflineLease(forged.lease)).resolves.toBe(false);
+    await expect(verifySignedManifestPage(forged.page)).resolves.toBe(false);
+    await expect(verifyCompleteSignedManifest(forged.lease, forged.tickets)).resolves.toBe(false);
+    // The original lease must remain usable with the exact pinned key.
+    await expect(verifySignedOfflineLease(trusted.lease)).resolves.toBe(true);
+  });
+
+  it('fails closed when the independent signing key is not deployed', async () => {
+    const { lease } = await fixture();
+    vi.stubEnv('VITE_SCANNER_OFFLINE_ED25519_PUBLIC_KEY_B64', '');
+    await expect(verifySignedOfflineLease(lease)).resolves.toBe(false);
+  });
   it('verifies an authentic lease, page and complete manifest', async () => {
     const { lease, page, tickets } = await fixture();
     await expect(verifySignedOfflineLease(lease)).resolves.toBe(true);
