@@ -19,6 +19,9 @@ type EmailAttachment struct {
 
 // sendEmailWithAttachments sends an email with PDF attachments
 func (s *SMTPEmailService) sendEmailWithAttachments(to, subject, htmlBody string, attachments []EmailAttachment) error {
+	if err := rejectUnsafeMailHeaders(to, subject, s.fromHeader()); err != nil {
+		return err
+	}
 	configured, err := s.validateSendConfig(to)
 	if err != nil {
 		return err

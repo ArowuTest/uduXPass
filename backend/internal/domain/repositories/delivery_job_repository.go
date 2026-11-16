@@ -22,4 +22,12 @@ type DeliveryJobRepository interface {
 	// reclaimed by another worker cannot finalize a job it no longer owns.
 	MarkCompleted(ctx context.Context, id uuid.UUID, workerID string) error
 	MarkRetry(ctx context.Context, id uuid.UUID, workerID string, availableAt time.Time, lastError string, dead bool) error
+
+	// ListRecipientReceipts returns previously accepted recipient deliveries
+	// for a single leased order-level ticket_email job. A subsequent retry
+	// must never knowingly resend those signed admission tokens.
+	ListRecipientReceipts(ctx context.Context, jobID uuid.UUID) (map[uuid.UUID]bool, error)
+	// RecordRecipientSent is fenced by the current worker and job claim attempt.
+	// The destination is stored only as a SHA-256 digest, never raw recipient PII.
+	RecordRecipientSent(ctx context.Context, jobID, recipientID uuid.UUID, workerID string, attempt int, verifiedEmail string) error
 }

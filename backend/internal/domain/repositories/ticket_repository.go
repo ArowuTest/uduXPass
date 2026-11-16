@@ -39,6 +39,10 @@ type TicketRepository interface {
 
 	// GetByOrder retrieves tickets for a specific order
 	GetByOrder(ctx context.Context, orderID uuid.UUID) ([]*entities.Ticket, error)
+	// GetByOrderForDelivery loads every committed issued Ticket without public
+	// Event/Tier is_active filters. Email delivery cannot silently omit valid
+	// recipients just because a venue or tier was later unpublished.
+	GetByOrderForDelivery(ctx context.Context, orderID uuid.UUID) ([]*entities.Ticket, error)
 
 	// GetByOrderForUpdate locks each Ticket row in the current UnitOfWork so
 	// concurrent Scanner admission cannot race a refund's active-ticket

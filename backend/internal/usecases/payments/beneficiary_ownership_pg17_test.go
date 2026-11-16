@@ -334,6 +334,19 @@ func TestVerifiedPurchaserBeneficiarySeparationAndRevokedIdentityPG17(t *testing
 		newTickets[1].BeneficiaryUserID == nil {
 		t.Fatalf("re-grant omitted verified recipient identity: %+v", newTickets)
 	}
+	// Delivery workers must read every committed Ticket even after the
+	// Organizer disables a public Event or tier. Public-discovery filtering
+	// may not silently suppress recipients and mark an email job complete.
+	if _, err := raw.ExecContext(ctx, "UPDATE ticket_tiers SET is_active=false WHERE id=$1", tier.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, "UPDATE events SET is_active=false WHERE id=$1", event.ID); err != nil {
+		t.Fatal(err)
+	}
+	allForDelivery, err := manager.Tickets().GetByOrderForDelivery(ctx, orderResp.Order.ID)
+	if err != nil || len(allForDelivery) != 2 {
+		t.Fatalf("privileged delivery silently omitted issued Tickets after public flags disabled: %d %v", len(allForDelivery), err)
+	}
 	_ = line
 	t.Log("PG17 purchaser vs attendee separation, signed issued ticket ownership, revoked identity custody and supervised re-grant PASS")
 }

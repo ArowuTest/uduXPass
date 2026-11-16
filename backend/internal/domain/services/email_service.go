@@ -12,6 +12,9 @@ type EmailService interface {
 
 	// SendTicketPDFEmail sends ticket PDFs to the customer
 	SendTicketPDFEmail(ctx context.Context, order *entities.Order, tickets []*entities.Ticket, orderLines []*entities.OrderLine, event *entities.Event) error
+	// SendAttendeeTicketPDFEmail sends only this verified user's own signed
+	// admission tickets, without disclosing the purchaser's financial Order.
+	SendAttendeeTicketPDFEmail(ctx context.Context, recipient *entities.User, tickets []*entities.Ticket, orderLines []*entities.OrderLine, event *entities.Event) error
 
 	// SendOrderConfirmation sends order confirmation email
 	SendOrderConfirmation(ctx context.Context, order *entities.Order) error

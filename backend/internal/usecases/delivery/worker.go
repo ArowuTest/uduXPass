@@ -133,13 +133,17 @@ func (w *Worker) process(ctx context.Context, job *entities.DeliveryJob) error {
 	}
 	switch job.Kind {
 	case entities.DeliveryJobKindTicketEmail:
-		return w.sendTicketEmail(ctx, job.AggregateID)
+		return w.sendTicketEmail(ctx, job)
 	default:
 		return fmt.Errorf("unsupported delivery job kind %q", job.Kind)
 	}
 }
 
-func (w *Worker) sendTicketEmail(ctx context.Context, orderID uuid.UUID) error {
+func (w *Worker) sendTicketEmail(ctx context.Context, job *entities.DeliveryJob) error {
+	if job == nil || job.ID == uuid.Nil || job.AggregateID == uuid.Nil {
+		return fmt.Errorf("invalid durable ticket delivery job")
+	}
+	orderID := job.AggregateID
 	if w.email == nil {
 		return fmt.Errorf("email delivery service is not configured")
 	}
@@ -147,12 +151,24 @@ func (w *Worker) sendTicketEmail(ctx context.Context, orderID uuid.UUID) error {
 	if err != nil {
 		return fmt.Errorf("load order: %w", err)
 	}
-	tickets, err := w.tickets.GetByOrder(ctx, orderID)
+	// A queued email must not advertise refunded, expired or cancelled
+	// purchases as valid admission merely because tickets were once issued.
+	if order.Status != entities.OrderStatusPaid && order.Status != entities.OrderStatusConfirmed {
+		return fmt.Errorf("ticket delivery blocked: financial Order is not paid or confirmed")
+	}
+	tickets, err := w.tickets.GetByOrderForDelivery(ctx, orderID)
 	if err != nil {
 		return fmt.Errorf("load tickets: %w", err)
 	}
 	if len(tickets) == 0 {
 		return fmt.Errorf("order has no committed tickets")
+	}
+	groups, historical, err := groupTicketsByRecipient(order, tickets)
+	if err != nil {
+		return fmt.Errorf("validate ticket recipient delivery boundaries: %w", err)
+	}
+	if !historical {
+		return w.sendBeneficiaryTicketEmails(ctx, job, order, groups)
 	}
 	// The historical single-recipient email template sends EVERY attachment
 	// to the purchaser. Never distribute a different verified attendee's

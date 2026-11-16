@@ -120,7 +120,11 @@ func (g *TicketPDFGenerator) GenerateTicketPDF(ticket TicketData) ([]byte, error
 	pdf.SetFont("Arial", "", 11)
 	g.addInfoRow(pdf, "Name:", ticket.CustomerName)
 	g.addInfoRow(pdf, "Email:", ticket.CustomerEmail)
-	g.addInfoRow(pdf, "Order ID:", ticket.OrderID)
+	// A gifted attendee must not learn the payer's private Order identity.
+	// Historical purchaser PDFs retain their normal Order reference.
+	if ticket.OrderID != "" {
+		g.addInfoRow(pdf, "Order ID:", ticket.OrderID)
+	}
 	g.addInfoRow(pdf, "Ticket:", fmt.Sprintf("%d of %d", ticket.TicketNumber, ticket.TotalTickets))
 	pdf.Ln(10)
 

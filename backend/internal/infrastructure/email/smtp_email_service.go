@@ -286,6 +286,9 @@ func (s *SMTPEmailService) SendEventPublishedEmail(ctx context.Context, to, cont
 
 // sendEmail sends an email using SMTP
 func (s *SMTPEmailService) sendEmail(to, subject, body string) error {
+	if err := rejectUnsafeMailHeaders(to, subject, s.fromHeader()); err != nil {
+		return err
+	}
 	configured, err := s.validateSendConfig(to)
 	if err != nil {
 		return err
