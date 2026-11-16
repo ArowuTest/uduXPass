@@ -223,6 +223,16 @@ func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, ti
 	if err := tx.OrderLines().Create(txc, orderLine); err != nil {
 		return "failed", "could not create order line"
 	}
+	// The complimentary beneficiary was established by Admin phone
+	// allocation. A newly provisioned account remains OTP-unverified until
+	// the recipient claims it; comp delivery is not identity verification.
+	if err := tx.OrderLines().CreateBeneficiaries(txc,
+		[]*entities.OrderLineBeneficiary{
+			entities.NewOrderLineBeneficiary(orderLine.ID, 1, user.ID),
+		},
+	); err != nil {
+		return "failed", "could not persist comp beneficiary"
+	}
 
 	// Sign and persist the ticket (same RS256 QR as paid tickets).
 	ticketID := uuid.New()
@@ -234,6 +244,9 @@ func (s *CompService) allocateOne(ctx context.Context, event *entities.Event, ti
 	ticket := entities.NewTicket(orderLine.ID, serial, qrData)
 	ticket.ID = ticketID
 	ticket.OrderID = order.ID
+	ticket.BeneficiaryUserID = &user.ID
+	ordinal := 1
+	ticket.BeneficiaryOrdinal = &ordinal
 	if img, qrErr := s.qr.GenerateQRCodeBase64(qrData); qrErr == nil {
 		ticket.QRCodeImageURL = &img
 	}

@@ -15,9 +15,16 @@ type UserRepository interface {
 
 	// GetByID retrieves a user by ID
 	GetByID(ctx context.Context, id uuid.UUID) (*entities.User, error)
+	// GetByIDForShare reads current verified beneficiary identity under
+	// a UoW row lock, blocking a concurrent deactivation/verification change
+	// during capacity reservation or final ticket issuance.
+	GetByIDForShare(ctx context.Context, id uuid.UUID) (*entities.User, error)
 
 	// GetByEmail retrieves a user by email
 	GetByEmail(ctx context.Context, email string) (*entities.User, error)
+	// GetByVerifiedEmailForShare resolves a declared recipient under a UoW
+	// lock only when that exact email identity has been verified.
+	GetByVerifiedEmailForShare(ctx context.Context, email string) (*entities.User, error)
 
 	// GetOrCreatePhoneIdentity returns the canonical customer identity under
 	// users(phone) uniqueness. A recipient pre-created for Admin allocation is

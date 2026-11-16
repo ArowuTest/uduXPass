@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import {
   checkoutFingerprint,
+  checkoutBeneficiaryFingerprint,
   normalizeCheckoutItems,
   orderMatchesCheckout,
   parseResumableOrder,
@@ -94,5 +95,37 @@ test.describe("pending checkout reservation safety", () => {
       expires_at: "not-a-date",
       order_lines: [{ ticket_tier_id: "ga", quantity: 1 }],
     })).toBeNull();
+  });
+});
+
+test.describe("verified attendee reservation fingerprint", () => {
+  test("matches canonical Go SHA256 and rejects changed beneficiary identity", async () => {
+    const allocations = [
+      { tier_id: "22222222-2222-4222-8222-222222222222", quantity: 1,
+        beneficiaries: [{ self: true }] },
+      { tier_id: "11111111-1111-4111-8111-111111111111", quantity: 2,
+        beneficiaries: [{ self: true }, { self: false, email: "Guest@Example.COM" }] },
+    ];
+    const expected = "6eed5b07211cc4543e6a381dd90e21c58787e771ba0050f1fd1127f8f7e7de33";
+    const actual = await checkoutBeneficiaryFingerprint(allocations);
+    expect(actual).toBe(expected);
+    expect(await checkoutBeneficiaryFingerprint([...allocations].reverse())).toBe(expected);
+    const other = [
+      ...allocations.slice(0, 1),
+      { ...allocations[1], beneficiaries: [{ self: true }, { self: false, email: "another@example.com" }] },
+    ];
+    expect(await checkoutBeneficiaryFingerprint(other)).not.toBe(expected);
+
+    const now=Date.UTC(2026,10,16,6,0);
+    const snapshot=parseResumableOrder({
+      order:{id:"order-guest", event_id:"event-1",status:"pending",
+        expires_at:new Date(now+300_000).toISOString(),
+        meta_info:{beneficiary_contract_version:1,beneficiary_input_fingerprint:expected}},
+      order_lines:allocations.map(x=>({ticket_tier_id:x.tier_id,quantity:x.quantity})),
+    });
+    expect(snapshot).not.toBeNull();
+    expect(orderMatchesCheckout(snapshot!,"event-1",allocations,now,expected)).toBe(true);
+    expect(orderMatchesCheckout(snapshot!,"event-1",allocations,now,
+      await checkoutBeneficiaryFingerprint(other))).toBe(false);
   });
 });

@@ -50,16 +50,18 @@ func IsSupportedTicketSerial(code string) bool {
 
 // Ticket represents individual tickets generated from paid orders
 type Ticket struct {
-	ID             uuid.UUID    `json:"id" db:"id"`
-	OrderLineID    uuid.UUID    `json:"order_line_id" db:"order_line_id"`
-	OrderID        uuid.UUID    `json:"order_id,omitempty" db:"order_id"` // set when generating tickets
-	EventID        uuid.UUID    `json:"event_id,omitempty" db:"event_id"` // populated via JOIN in GetBySerialNumber
-	SerialNumber   string       `json:"serial_number" db:"serial_number"`
-	QRCodeData     string       `json:"qr_code_data" db:"qr_code_data"`
-	QRCodeImageURL *string      `json:"qr_code_image_url,omitempty" db:"qr_code_image_url"`
-	Status         TicketStatus `json:"status" db:"status"`
-	RedeemedAt     *time.Time   `json:"redeemed_at,omitempty" db:"redeemed_at"`
-	RedeemedBy     *string      `json:"redeemed_by,omitempty" db:"redeemed_by"`
+	ID                 uuid.UUID    `json:"id" db:"id"`
+	OrderLineID        uuid.UUID    `json:"order_line_id" db:"order_line_id"`
+	OrderID            uuid.UUID    `json:"order_id,omitempty" db:"order_id"` // payer's Order, NOT necessarily the attendee
+	BeneficiaryUserID  *uuid.UUID   `json:"beneficiary_user_id,omitempty" db:"beneficiary_user_id"`
+	BeneficiaryOrdinal *int         `json:"beneficiary_ordinal,omitempty" db:"beneficiary_ordinal"`
+	EventID            uuid.UUID    `json:"event_id,omitempty" db:"event_id"` // populated via JOIN in GetBySerialNumber
+	SerialNumber       string       `json:"serial_number" db:"serial_number"`
+	QRCodeData         string       `json:"qr_code_data" db:"qr_code_data"`
+	QRCodeImageURL     *string      `json:"qr_code_image_url,omitempty" db:"qr_code_image_url"`
+	Status             TicketStatus `json:"status" db:"status"`
+	RedeemedAt         *time.Time   `json:"redeemed_at,omitempty" db:"redeemed_at"`
+	RedeemedBy         *string      `json:"redeemed_by,omitempty" db:"redeemed_by"`
 	// Assigned seating — null for general-admission tickets (GA flow unaffected).
 	SeatID    *uuid.UUID `json:"seat_id,omitempty" db:"seat_id"`
 	SeatLabel *string    `json:"seat_label,omitempty" db:"seat_label"`
@@ -93,6 +95,13 @@ func NewTicket(orderLineID uuid.UUID, serialNumber, qrCodeData string) *Ticket {
 
 // Validate performs business rule validation for the ticket
 func (t *Ticket) Validate() error {
+	if (t.BeneficiaryUserID == nil) != (t.BeneficiaryOrdinal == nil) {
+		return NewValidationError("beneficiary", "beneficiary identity and ordinal must be supplied together")
+	}
+	if t.BeneficiaryUserID != nil &&
+		(*t.BeneficiaryUserID == uuid.Nil || *t.BeneficiaryOrdinal < 1) {
+		return NewValidationError("beneficiary", "ticket recipient and position must be valid")
+	}
 	if t.SerialNumber == "" {
 		return NewValidationError("serial_number", "serial number is required")
 	}

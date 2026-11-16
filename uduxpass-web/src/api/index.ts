@@ -257,10 +257,12 @@ export const ordersApi = {
   // accepts either old { lines } format OR new { items: {tier_id, quantity}[] } format from checkout
   create: (data: {
     event_id: string;
-    items?: { tier_id: string; quantity: number }[];
-    lines?: { ticket_tier_id: string; quantity: number }[];
+    items?: { tier_id: string; quantity: number; beneficiaries?: { self: boolean; email?: string }[] }[];
+    lines?: { ticket_tier_id: string; quantity: number; beneficiaries?: { self: boolean; email?: string }[] }[];
   }) => {
-    const order_lines = data.lines ?? (data.items ?? []).map(i => ({ ticket_tier_id: i.tier_id, quantity: i.quantity }));
+    const order_lines = data.lines ?? (data.items ?? []).map(i => ({
+      ticket_tier_id: i.tier_id, quantity: i.quantity, beneficiaries: i.beneficiaries,
+    }));
     // Attach the waiting-room entry token if we hold one for this event (no-op otherwise).
     const queueToken = getQueueToken(data.event_id);
     const headers = queueToken ? { "X-Queue-Token": queueToken } : undefined;

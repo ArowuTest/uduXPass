@@ -43,6 +43,12 @@ type OrderLineStats struct {
 type OrderLineRepository interface {
 	// Basic CRUD operations
 	Create(ctx context.Context, orderLine *entities.OrderLine) error
+	// CreateBeneficiaries declares immutable ticket recipients in the same
+	// checkout UnitOfWork as OrderLine and capacity hold.
+	CreateBeneficiaries(ctx context.Context, entries []*entities.OrderLineBeneficiary) error
+	// GetBeneficiariesByOrder returns deterministic ordinal declarations,
+	// including the payer's own place, for payment issuance validation.
+	GetBeneficiariesByOrder(ctx context.Context, orderID uuid.UUID) ([]*entities.OrderLineBeneficiary, error)
 	GetByID(ctx context.Context, id uuid.UUID) (*entities.OrderLine, error)
 	Update(ctx context.Context, orderLine *entities.OrderLine) error
 	Delete(ctx context.Context, id uuid.UUID) error

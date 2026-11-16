@@ -61,6 +61,8 @@ const ticketSelectColumns = `
 	t.redeemed_by,
 	t.seat_id,
 	t.seat_label,
+	t.beneficiary_user_id,
+	t.beneficiary_ordinal,
 	t.created_at,
 	t.updated_at,
 	e.name AS event_name,
@@ -69,9 +71,12 @@ const ticketSelectColumns = `
 	e.venue_name,
 	tt.name AS tier_name,
 	tt.price AS tier_price,
-	COALESCE(o.customer_first_name, u.first_name) AS customer_first_name,
-	COALESCE(o.customer_last_name, u.last_name) AS customer_last_name,
-	COALESCE(o.customer_email, o.email) AS customer_email`
+	CASE WHEN t.beneficiary_user_id IS NOT NULL
+	     THEN b.first_name ELSE COALESCE(o.customer_first_name,u.first_name) END AS customer_first_name,
+	CASE WHEN t.beneficiary_user_id IS NOT NULL
+	     THEN b.last_name ELSE COALESCE(o.customer_last_name,u.last_name) END AS customer_last_name,
+	CASE WHEN t.beneficiary_user_id IS NOT NULL
+	     THEN b.email ELSE COALESCE(o.customer_email,o.email) END AS customer_email`
 
 // ticketJoinClause is the standard JOIN chain from tickets through to orders.
 const ticketJoinClause = `
@@ -79,17 +84,20 @@ const ticketJoinClause = `
 	JOIN ticket_tiers tt ON ol.ticket_tier_id = tt.id
 	JOIN events e ON tt.event_id = e.id
 	JOIN orders o ON ol.order_id = o.id
-	LEFT JOIN users u ON o.user_id = u.id`
+	LEFT JOIN users u ON o.user_id = u.id
+	LEFT JOIN users b ON t.beneficiary_user_id = b.id`
 
 // Create inserts a single ticket using only the entity's actual DB columns.
 func (r *ticketRepository) Create(ctx context.Context, ticket *entities.Ticket) error {
 	query := `
 		INSERT INTO tickets (
 			id, order_line_id, order_id, serial_number, qr_code_data, qr_code_image_url,
-			status, redeemed_at, redeemed_by, seat_id, seat_label, created_at, updated_at
+			status, redeemed_at, redeemed_by, seat_id, seat_label,
+			beneficiary_user_id, beneficiary_ordinal, created_at, updated_at
 		) VALUES (
 			:id, :order_line_id, :order_id, :serial_number, :qr_code_data, :qr_code_image_url,
-			:status, :redeemed_at, :redeemed_by, :seat_id, :seat_label, :created_at, :updated_at
+			:status, :redeemed_at, :redeemed_by, :seat_id, :seat_label,
+			:beneficiary_user_id, :beneficiary_ordinal, :created_at, :updated_at
 		)`
 
 	_, err := r.db.NamedExecContext(ctx, query, ticket)
@@ -125,10 +133,12 @@ func (r *ticketRepository) CreateBatch(ctx context.Context, tickets []*entities.
 	query := `
 		INSERT INTO tickets (
 			id, order_line_id, order_id, serial_number, qr_code_data, qr_code_image_url,
-			status, redeemed_at, redeemed_by, seat_id, seat_label, created_at, updated_at
+			status, redeemed_at, redeemed_by, seat_id, seat_label,
+			beneficiary_user_id, beneficiary_ordinal, created_at, updated_at
 		) VALUES (
 			:id, :order_line_id, :order_id, :serial_number, :qr_code_data, :qr_code_image_url,
-			:status, :redeemed_at, :redeemed_by, :seat_id, :seat_label, :created_at, :updated_at
+			:status, :redeemed_at, :redeemed_by, :seat_id, :seat_label,
+			:beneficiary_user_id, :beneficiary_ordinal, :created_at, :updated_at
 		)`
 
 	_, err := r.db.NamedExecContext(ctx, query, tickets)
@@ -324,7 +334,7 @@ func (r *ticketRepository) GetUpcoming(ctx context.Context, userID uuid.UUID) ([
 		SELECT %s
 		FROM tickets t
 		%s
-		WHERE o.user_id = $1
+		WHERE (t.beneficiary_user_id=$1 OR (t.beneficiary_user_id IS NULL AND o.user_id=$1))
 		  AND t.status = 'active'
 		  AND e.event_date > NOW()
 		  AND tt.is_active = true
@@ -357,7 +367,7 @@ func (r *ticketRepository) GetTicketStats(ctx context.Context, filter repositori
 	}
 
 	if filter.UserID != nil {
-		whereConditions = append(whereConditions, fmt.Sprintf("o.user_id = $%d", argIndex))
+		whereConditions = append(whereConditions, fmt.Sprintf("(t.beneficiary_user_id = $%d OR (t.beneficiary_user_id IS NULL AND o.user_id = $%d))", argIndex, argIndex))
 		args = append(args, *filter.UserID)
 		argIndex++
 	}
@@ -592,7 +602,7 @@ func (r *ticketRepository) List(ctx context.Context, filter repositories.TicketF
 	}
 
 	if filter.UserID != nil {
-		whereConditions = append(whereConditions, fmt.Sprintf("o.user_id = $%d", argIndex))
+		whereConditions = append(whereConditions, fmt.Sprintf("(t.beneficiary_user_id = $%d OR (t.beneficiary_user_id IS NULL AND o.user_id = $%d))", argIndex, argIndex))
 		args = append(args, *filter.UserID)
 		argIndex++
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -90,14 +91,23 @@ func (r *CreateOrderRequest) Validate() error {
 }
 
 // CreateOrderLineItem represents an order line item
+// BeneficiaryReference declares one intended attendee. Self refers only to
+// the authenticated payer; email requires a separately verified account.
+type BeneficiaryReference struct {
+	Self  bool   `json:"self,omitempty"`
+	Email string `json:"email,omitempty"`
+}
+
 type CreateOrderLineItem struct {
-	TicketTierID uuid.UUID `json:"ticket_tier_id" validate:"required"`
-	Quantity     int       `json:"quantity" validate:"required,min=1,max=1000"`
+	TicketTierID  uuid.UUID              `json:"ticket_tier_id" validate:"required"`
+	Quantity      int                    `json:"quantity" validate:"required,min=1,max=1000"`
+	Beneficiaries []BeneficiaryReference `json:"beneficiaries,omitempty"`
 }
 
 type normalizedOrderLine struct {
-	TicketTierID uuid.UUID
-	Quantity     int
+	TicketTierID  uuid.UUID
+	Quantity      int
+	Beneficiaries []BeneficiaryReference
 }
 
 // CustomerInfo represents customer information
@@ -204,6 +214,12 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	}
 
 	order := entities.NewOrder(req.EventID.String(), customerEmail)
+	// New Orders declare exact attendee ownership in immutable OrderLine
+	// allocations; historical Orders without this contract remain readable.
+	order.MetaInfo = entities.JSONB{
+		"beneficiary_contract_version":  1,
+		"beneficiary_input_fingerprint": beneficiaryInputFingerprint(lines),
+	}
 	// Set the user ID on the order so ownership checks work
 	order.UserID = &req.UserID
 
@@ -239,6 +255,18 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		return nil, fmt.Errorf("failed to begin order transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Resolve every recipient under the same PostgreSQL UnitOfWork as the
+	// capacity hold, so an email verification or account deactivation cannot
+	// race while the intended attendee identity is first recorded.
+	beneficiaryIDs := make(map[uuid.UUID][]uuid.UUID, len(lines))
+	for _, line := range lines {
+		ids, resolveErr := resolveLineBeneficiaries(tx.Context(), tx, req.UserID, line.Beneficiaries)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		beneficiaryIDs[line.TicketTierID] = ids
+	}
 
 	// Save order
 	if err := tx.Orders().Create(tx.Context(), order); err != nil {
@@ -328,6 +356,17 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		if err := tx.OrderLines().Create(tx.Context(), orderLine); err != nil {
 			return nil, fmt.Errorf("failed to create order line: %w", err)
 		}
+		entries := make([]*entities.OrderLineBeneficiary, 0, lineItem.Quantity)
+		for i, userID := range beneficiaryIDs[lineItem.TicketTierID] {
+			entries = append(entries, entities.NewOrderLineBeneficiary(orderLine.ID, i+1, userID))
+		}
+		if len(entries) != lineItem.Quantity {
+			return nil, entities.NewBusinessRuleError("beneficiary_mapping_incomplete",
+				"attendee identity count does not match reserved tickets", nil)
+		}
+		if err := tx.OrderLines().CreateBeneficiaries(tx.Context(), entries); err != nil {
+			return nil, fmt.Errorf("create immutable attendee declarations: %w", err)
+		}
 
 		orderLines = append(orderLines, orderLine)
 		totalAmount += float64(lineItem.Quantity) * ticketTier.Price
@@ -362,37 +401,44 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 
 func normalizeOrderLines(items []CreateOrderLineItem) ([]normalizedOrderLine, error) {
 	if len(items) == 0 {
-		return nil, fmt.Errorf("at least one order line item is required")
+		return nil, entities.NewValidationError("order_lines", "at least one order line is required")
 	}
-
-	quantities := make(map[uuid.UUID]int, len(items))
-	order := make([]uuid.UUID, 0, len(items))
+	byTier := make(map[uuid.UUID]*normalizedOrderLine, len(items))
 	for _, item := range items {
-		if item.TicketTierID == uuid.Nil {
-			return nil, entities.NewValidationError("ticket_tier_id", "ticket tier is required")
+		if item.TicketTierID == uuid.Nil || item.Quantity < 1 || item.Quantity > 1000 {
+			return nil, entities.NewValidationError("order_lines", "valid tier and positive quantity required")
 		}
-		if item.Quantity < 1 {
-			return nil, entities.NewValidationError("quantity", "quantity must be at least 1")
+		refs := item.Beneficiaries
+		if len(refs) == 0 {
+			if item.Quantity != 1 {
+				return nil, entities.NewValidationError("beneficiaries",
+					"declare one verified attendee per purchased ticket")
+			}
+			refs = []BeneficiaryReference{{Self: true}}
 		}
-		if _, seen := quantities[item.TicketTierID]; !seen {
-			order = append(order, item.TicketTierID)
+		if len(refs) != item.Quantity {
+			return nil, entities.NewValidationError("beneficiaries",
+				"attendee declarations must equal purchased ticket quantity")
 		}
-		quantities[item.TicketTierID] += item.Quantity
+		for _, ref := range refs {
+			email := strings.TrimSpace(ref.Email)
+			if ref.Self == (email != "") {
+				return nil, entities.NewValidationError("beneficiaries",
+					"choose self or a registered attendee email for each ticket")
+			}
+		}
+		line, exists := byTier[item.TicketTierID]
+		if !exists {
+			line = &normalizedOrderLine{TicketTierID: item.TicketTierID}
+			byTier[item.TicketTierID] = line
+		}
+		line.Quantity += item.Quantity
+		line.Beneficiaries = append(line.Beneficiaries, refs...)
 	}
-
-	lines := make([]normalizedOrderLine, 0, len(order))
-	for _, tierID := range order {
-		lines = append(lines, normalizedOrderLine{
-			TicketTierID: tierID,
-			Quantity:     quantities[tierID],
-		})
+	lines := make([]normalizedOrderLine, 0, len(byTier))
+	for _, line := range byTier {
+		lines = append(lines, *line)
 	}
-
-	// Deadlock avoidance: AtomicClaimCapacity locks each tier row as it claims.
-	// Two concurrent multi-tier orders that touch the same tiers in opposite
-	// insertion order would acquire row locks in opposite order and deadlock.
-	// Claiming in a single canonical order (ascending TicketTierID) guarantees a
-	// global lock-acquisition order, so at most one waits — it never deadlocks.
 	sort.Slice(lines, func(i, j int) bool {
 		return bytes.Compare(lines[i].TicketTierID[:], lines[j].TicketTierID[:]) < 0
 	})

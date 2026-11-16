@@ -12,6 +12,8 @@ import { authApi, eventsApi, ordersApi, paymentsApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import {
   checkoutFingerprint,
+  checkoutBeneficiaryFingerprint,
+  type CheckoutBeneficiaryLine,
   clearPendingCheckout,
   normalizeCheckoutItems,
   orderMatchesCheckout,
@@ -57,6 +59,27 @@ function CheckoutPageInner() {
     }),
   ), [itemsParam]);
   const fingerprint = useMemo(() => checkoutFingerprint(eventId, items), [eventId, items]);
+  const totalTicketCount = useMemo(() => items.reduce((sum,item) => sum+item.quantity,0), [items]);
+  const [attendeeMode, setAttendeeMode] = useState<"all-mine" | "registered" | null>(null);
+  const [attendeesConfirmed, setAttendeesConfirmed] = useState(false);
+  const [attendeeEmails, setAttendeeEmails] = useState<Record<string,string>>({});
+  const [attendeeSelf, setAttendeeSelf] = useState<Record<string,boolean>>({});
+  const beneficiaryLines = useMemo<CheckoutBeneficiaryLine[]>(() => items.map(item => ({
+    ...item,
+    beneficiaries: Array.from({ length: item.quantity },(_,index) => {
+      const key=`${item.tier_id}:${index}`;
+      return attendeeMode === "registered" && !attendeeSelf[key]
+        ? { self: false, email: (attendeeEmails[key] ?? "").trim() }
+        : { self: true };
+    }),
+  })),[items,attendeeMode,attendeeEmails,attendeeSelf]);
+  const emailRecipientsValid = attendeeMode === "registered" &&
+    beneficiaryLines.every(line => line.beneficiaries.every(b =>
+      b.self || Boolean(b.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.email))
+    ));
+  const recipientsReady = totalTicketCount > 0 &&
+    (totalTicketCount === 1 || (attendeesConfirmed &&
+      (attendeeMode === "all-mine" || emailRecipientsValid)));
 
   const [method, setMethod] = useState<PaymentMethod>("card");
   const [phone, setPhone] = useState("");
@@ -74,6 +97,13 @@ function CheckoutPageInner() {
   const [checkingMomoEligibility, setCheckingMomoEligibility] = useState(false);
   const creatingRef = useRef(false);
   const { remaining, formatted, expired } = useCountdown(orderExpiresAt);
+
+  useEffect(() => {
+    setAttendeeMode(totalTicketCount === 1 ? "all-mine" : null);
+    setAttendeeEmails({});
+    setAttendeeSelf({});
+    setAttendeesConfirmed(false);
+  }, [fingerprint, totalTicketCount]);
 
   useEffect(() => {
     let cancelled = false;
@@ -165,9 +195,11 @@ function CheckoutPageInner() {
   }, []);
 
   const createFreshOrder = useCallback(async () => {
-    const res = await ordersApi.create({ event_id: eventId, items });
+    if (!recipientsReady) throw new Error("ATTENDEES_REQUIRED");
+    const expectedFingerprint = await checkoutBeneficiaryFingerprint(beneficiaryLines);
+    const res = await ordersApi.create({ event_id: eventId, items: beneficiaryLines });
     const snapshot = parseResumableOrder(res.data?.data);
-    if (!snapshot || !orderMatchesCheckout(snapshot, eventId, items)) {
+    if (!snapshot || !orderMatchesCheckout(snapshot, eventId, items, Date.now(), expectedFingerprint)) {
       // The server may already have created a hold. Never blindly retry and
       // create another one when its response cannot be safely interpreted.
       throw new Error("RESERVATION_RESPONSE_INVALID");
@@ -180,14 +212,15 @@ function CheckoutPageInner() {
       fingerprint,
       expiresAt: snapshot.expiresAt,
     });
-  }, [eventId, fingerprint, hydrateOrder, items]);
+  }, [eventId, fingerprint, hydrateOrder, items, beneficiaryLines, recipientsReady]);
 
   const reserveOrResumeTickets = useCallback(async () => {
-    if (!eventId || items.length === 0 || creatingRef.current) return;
+    if (!eventId || items.length === 0 || !recipientsReady || creatingRef.current) return;
     creatingRef.current = true;
     setError("");
 
     try {
+      const expectedFingerprint = await checkoutBeneficiaryFingerprint(beneficiaryLines);
       const pending = readPendingCheckout(window.localStorage, eventId, items);
       if (pending) {
         try {
@@ -198,7 +231,7 @@ function CheckoutPageInner() {
             creatingRef.current = false;
             return;
           }
-          if (orderMatchesCheckout(snapshot, eventId, items)) {
+          if (orderMatchesCheckout(snapshot, eventId, items, Date.now(), expectedFingerprint)) {
             hydrateOrder(snapshot);
             writePendingCheckout(window.localStorage, {
               orderId: snapshot.id,
@@ -209,6 +242,12 @@ function CheckoutPageInner() {
             return;
           }
 
+          if (orderMatchesCheckout(snapshot, eventId, items) &&
+              snapshot.beneficiaryFingerprint !== expectedFingerprint) {
+            setError("An active reservation for these tickets belongs to a different set of attendees. Cancel or complete that reservation before creating another.");
+            creatingRef.current = false;
+            return;
+          }
           clearPendingCheckout(window.localStorage, eventId, items);
           if (snapshot.status === "paid" || snapshot.status === "confirmed") {
             router.replace(ROUTES.orderConfirmation(snapshot.id));
@@ -246,12 +285,12 @@ function CheckoutPageInner() {
       setError(response?.data?.error ?? response?.data?.message ?? "We couldn't reserve your tickets. Please try again.");
       creatingRef.current = false;
     }
-  }, [createFreshOrder, eventId, fingerprint, hydrateOrder, items, router]);
+  }, [createFreshOrder, eventId, fingerprint, hydrateOrder, items, router, recipientsReady, beneficiaryLines]);
 
   useEffect(() => {
-    if (!authReady || !eventReady || orderId) return;
+    if (!authReady || !eventReady || orderId || !recipientsReady) return;
     void reserveOrResumeTickets();
-  }, [authReady, eventReady, orderId, reserveOrResumeTickets]);
+  }, [authReady, eventReady, orderId, recipientsReady, reserveOrResumeTickets]);
 
   useEffect(() => {
     if (expired && !processing) {
@@ -348,6 +387,88 @@ function CheckoutPageInner() {
           <Card>
             <h1 className="text-xl font-black mb-4">Review &amp; Pay</h1>
 
+            {totalTicketCount > 1 && !orderId && (
+              <section className="rounded-xl border border-[var(--color-border)] p-4 mb-5 space-y-3"
+                aria-labelledby="attendee-choice-heading">
+                <h2 id="attendee-choice-heading" className="font-bold">Who will attend?</h2>
+                <p className="text-sm text-[var(--color-text-muted)]">
+                  Each ticket must belong to a verified uduXPass account before reservation.
+                  The purchaser and attendee can be different people.
+                </p>
+                <div className="space-y-2" role="radiogroup" aria-label="Ticket recipient option">
+                  <label className="flex items-start gap-2 cursor-pointer text-sm">
+                    <input type="radio" name="attendee-mode"
+                      checked={attendeeMode === "all-mine"}
+                      onChange={() => { setAttendeeMode("all-mine"); setAttendeesConfirmed(false); }} />
+                    <span>All {totalTicketCount} tickets belong to my verified account</span>
+                  </label>
+                  <label className="flex items-start gap-2 cursor-pointer text-sm">
+                    <input type="radio" name="attendee-mode"
+                      checked={attendeeMode === "registered"}
+                      onChange={() => { setAttendeeMode("registered"); setAttendeesConfirmed(false); }} />
+                    <span>Assign tickets to other registered, email-verified accounts</span>
+                  </label>
+                </div>
+                {attendeeMode === "registered" && (
+                  <div className="space-y-4">
+                    {items.map(item => {
+                      const tier = eventData?.tiers?.find((candidate: any) =>
+                        candidate.id === item.tier_id);
+                      return (
+                        <div key={item.tier_id} className="space-y-2">
+                          <h3 className="text-sm font-semibold">
+                            {tier?.name ?? "Ticket tier"} — {item.quantity} tickets
+                          </h3>
+                          {Array.from({ length: item.quantity }, (_,index) => {
+                            const entryKey = `${item.tier_id}:${index}`;
+                            return (
+                              <label key={entryKey} className="block text-sm">
+                                <span className="block mb-1">Ticket {index+1} — intended attendee</span>
+                                <span className="flex items-center gap-2 mb-2 text-xs">
+                                  <input type="checkbox" checked={Boolean(attendeeSelf[entryKey])}
+                                    onChange={event => {
+                                      setAttendeeSelf(previous => ({
+                                        ...previous, [entryKey]: event.target.checked,
+                                      }));
+                                      setAttendeesConfirmed(false);
+                                    }} />
+                                  This ticket is for my verified account
+                                </span>
+                                {!attendeeSelf[entryKey] && (
+                                  <input type="email" autoComplete="off"
+                                    required value={attendeeEmails[entryKey] ?? ""}
+                                    onChange={event => {
+                                      setAttendeeEmails(previous => ({
+                                        ...previous, [entryKey]: event.target.value,
+                                      }));
+                                      setAttendeesConfirmed(false);
+                                    }}
+                                    placeholder="Verified attendee email"
+                                    className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2.5 text-sm focus:outline-none focus:border-[var(--color-primary)]" />
+                                )}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      The attendee must already control a verified email on uduXPass.
+                      Unregistered or unverified addresses cannot receive admission tickets.
+                    </p>
+                  </div>
+                )}
+                {attendeeMode && (
+                  <Button type="button" variant="primary"
+                    disabled={attendeesConfirmed ||
+                      (attendeeMode === "registered" && !emailRecipientsValid)}
+                    onClick={() => { setAttendeesConfirmed(true); }}>
+                    {attendeesConfirmed ? "Attendees confirmed — reserving" : "Confirm attendees & reserve tickets"}
+                  </Button>
+                )}
+              </section>
+            )}
+
             {eventData && (
               <div className="mb-4 pb-4 border-b border-[var(--color-border)]">
                 <div className="font-bold">{eventData.name}</div>
@@ -440,9 +561,12 @@ function CheckoutPageInner() {
                 )}
               </div>
             ) : !noMethods && (
-              <Button variant="primary" className="w-full mt-1" loading={paying || !orderId} disabled={!orderId || paying || !eventReady}
+              <Button variant="primary" className="w-full mt-1"
+                loading={paying || (!orderId && recipientsReady)}
+                disabled={!orderId || paying || !eventReady}
                 data-testid="pay-now-button" onClick={handlePay}>
-                {orderId ? `Pay ${formatCurrency(amountDue, eventData?.currency)}` : "Reserving tickets…"}
+                {orderId ? `Pay ${formatCurrency(amountDue, eventData?.currency)}` :
+                  recipientsReady ? "Reserving tickets…" : "Confirm attendees before reservation"}
               </Button>
             )}
             <p className="mt-3 text-center text-xs text-[var(--color-text-tertiary)]">

@@ -3,6 +3,32 @@ export interface CheckoutItem {
   quantity: number;
 }
 
+export interface CheckoutBeneficiary {
+  self: boolean;
+  email?: string;
+}
+
+export interface CheckoutBeneficiaryLine extends CheckoutItem {
+  beneficiaries: CheckoutBeneficiary[];
+}
+
+// The server computes the same canonical SHA-256 from its normalized
+// OrderLines, so a browser cannot resume a hold for different recipients
+// just because the Event, tiers and quantities look identical.
+export async function checkoutBeneficiaryFingerprint(lines: CheckoutBeneficiaryLine[]): Promise<string> {
+  const normalized = [...lines].sort((a,b) => a.tier_id.localeCompare(b.tier_id));
+  const source = normalized.map(line =>
+    `${line.tier_id}:${line.quantity}:${line.beneficiaries.map(ref =>
+      ref.self ? "self|" : `email:${(ref.email ?? "").trim().toLowerCase()}|`
+    ).join("")};`
+  ).join("");
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("Secure browser identity validation is unavailable.");
+  }
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,"0")).join("");
+}
+
 export interface PendingCheckoutRecord {
   version: 1;
   orderId: string;
@@ -108,6 +134,7 @@ interface ServerOrderLine {
 }
 
 export interface ResumableOrderSnapshot {
+  beneficiaryFingerprint?: string | null;
   id: string;
   status: string;
   eventId: string;
@@ -158,7 +185,13 @@ export function parseResumableOrder(payload: unknown): ResumableOrderSnapshot | 
       : 0;
 
   if (!id || !status || !eventId || !Number.isFinite(expiresAt) || lines.length === 0) return null;
-  return { id, status, eventId, expiresAt, totalAmount, bookingFee, lines };
+  const metadata = nested.meta_info && typeof nested.meta_info === "object"
+    ? nested.meta_info as Record<string, unknown>
+    : null;
+  const beneficiaryFingerprint = typeof metadata?.beneficiary_input_fingerprint === "string"
+    ? metadata.beneficiary_input_fingerprint
+    : null;
+  return { id, status, eventId, expiresAt, totalAmount, bookingFee, lines, beneficiaryFingerprint };
 }
 
 export function orderMatchesCheckout(
@@ -166,8 +199,11 @@ export function orderMatchesCheckout(
   eventId: string,
   items: CheckoutItem[],
   now = Date.now(),
+  expectedBeneficiaryFingerprint?: string,
 ): boolean {
-  return order.status === "pending" &&
+  return (!expectedBeneficiaryFingerprint ||
+    order.beneficiaryFingerprint === expectedBeneficiaryFingerprint) &&
+    order.status === "pending" &&
     order.eventId === eventId &&
     order.expiresAt > now &&
     checkoutFingerprint(order.eventId, order.lines) === checkoutFingerprint(eventId, items);

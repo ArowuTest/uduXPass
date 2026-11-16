@@ -557,6 +557,30 @@ func (s *PaymentService) completeVerifiedPayment(ctx context.Context, paymentID 
 		return payment, order, false, nil
 	}
 
+	// Provider-confirmed money is NOT authority to mint the wrong person's
+	// ticket. Re-read the immutable attendee source and lock currently
+	// verified user identities before changing any payment, Order or seat
+	// status. If an attendee was deactivated/revoked after checkout, keep
+	// captured funds under resolution custody with ZERO issued tickets.
+	if _, beneficiaryErr := beneficiaryTicketPlan(tx.Context(), tx, order); beneficiaryErr != nil {
+		var invalid *entities.BusinessRuleError
+		if errors.As(beneficiaryErr, &invalid) {
+			if err := payment.ParkVerifiedCapture("Verified captured funds require attendee identity resolution: " + invalid.Rule); err != nil {
+				return nil, nil, false, err
+			}
+			if err := tx.Payments().Update(tx.Context(), payment); err != nil {
+				return nil, nil, false, err
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, nil, false, err
+			}
+			log.Printf("CRITICAL: captured funds held, recipient verification changed payment=%s order=%s",
+				payment.ID, order.ID)
+			return payment, order, false, nil
+		}
+		return nil, nil, false, fmt.Errorf("verify beneficiary allocation before settlement: %w", beneficiaryErr)
+	}
+
 	if err := payment.MarkCompleted(); err != nil {
 		return nil, nil, false, err
 	}
@@ -718,6 +742,13 @@ func amountMatches(expectedAmount float64, expectedCurrency string, settledAmoun
 // which atomically converts held capacity to sold after ticket creation. This keeps
 // total committed inventory constant at every database statement boundary.
 func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Transaction, order *entities.Order) error {
+	// Verify again for other issuance entrypoints such as supervised
+	// financial resolution. All Tickets retain their original recipient
+	// identity at the moment signed QR issuance actually commits.
+	plan, err := beneficiaryTicketPlan(ctx, tx, order)
+	if err != nil {
+		return fmt.Errorf("attendee verification blocked ticket issuance: %w", err)
+	}
 	// Get order lines
 	orderLines, err := tx.OrderLines().GetByOrder(ctx, order.ID)
 	if err != nil {
@@ -748,7 +779,17 @@ func (s *PaymentService) generateTickets(ctx context.Context, tx repositories.Tr
 
 			ticket := entities.NewTicket(line.ID, serialNumber, qrCodeData)
 			ticket.ID = ticketID      // Use the pre-generated ID so JWT matches
-			ticket.OrderID = order.ID // Set order_id so tickets are queryable by order
+			ticket.OrderID = order.ID // Purchaser's Order, not the attendee
+			if allocated := plan[line.ID]; allocated != nil {
+				if i >= len(allocated) || allocated[i] == nil {
+					return entities.NewBusinessRuleError("beneficiary_source_incomplete",
+						"cannot issue Ticket without its designated attendee", nil)
+				}
+				recipient := allocated[i].BeneficiaryUserID
+				ordinal := allocated[i].BeneficiaryOrdinal
+				ticket.BeneficiaryUserID = &recipient
+				ticket.BeneficiaryOrdinal = &ordinal
+			}
 
 			// Generate QR code image as base64 (stored for PDF/email delivery)
 			qrImageBase64, err := s.qrGenerator.GenerateQRCodeBase64(qrCodeData)

@@ -564,3 +564,60 @@ func (r *orderLineRepository) UpdateBatch(ctx context.Context, orderLines []*ent
 func (r *orderLineRepository) GetByOrderID(ctx context.Context, orderID uuid.UUID) ([]*entities.OrderLine, error) {
 	return r.GetByOrder(ctx, orderID)
 }
+
+// CreateBeneficiaries persists the exact ordinal->user identity under the
+// existing OrderLine transaction. PostgreSQL uniqueness + foreign keys are
+// the final integrity authority; errors abort the whole checkout UnitOfWork.
+func (r *orderLineRepository) CreateBeneficiaries(
+	ctx context.Context, entries []*entities.OrderLineBeneficiary,
+) error {
+	if len(entries) == 0 {
+		return entities.ErrInvalidInput
+	}
+	seen := make(map[uuid.UUID]map[int]struct{})
+	for _, entry := range entries {
+		if entry == nil || entry.OrderLineID == uuid.Nil || entry.BeneficiaryUserID == uuid.Nil || entry.BeneficiaryOrdinal < 1 {
+			return entities.ErrInvalidInput
+		}
+		if seen[entry.OrderLineID] == nil {
+			seen[entry.OrderLineID] = make(map[int]struct{})
+		}
+		if _, dup := seen[entry.OrderLineID][entry.BeneficiaryOrdinal]; dup {
+			return entities.ErrConflictError
+		}
+		seen[entry.OrderLineID][entry.BeneficiaryOrdinal] = struct{}{}
+	}
+	_, err := r.db.NamedExecContext(ctx, `
+		INSERT INTO order_line_beneficiaries(
+			order_line_id,beneficiary_ordinal,beneficiary_user_id,assigned_at
+		) VALUES(
+			:order_line_id,:beneficiary_ordinal,:beneficiary_user_id,:assigned_at
+		)
+	`, entries)
+	if err != nil {
+		return fmt.Errorf("persist immutable ticket beneficiary mapping: %w", err)
+	}
+	return nil
+}
+
+// GetBeneficiariesByOrder preserves deterministic order across tiers and
+// multiple tickets on the same line. Never silently drops historical rows or
+// applies public discovery is_active filters to financial custody.
+func (r *orderLineRepository) GetBeneficiariesByOrder(
+	ctx context.Context, orderID uuid.UUID,
+) ([]*entities.OrderLineBeneficiary, error) {
+	if orderID == uuid.Nil {
+		return nil, entities.ErrInvalidInput
+	}
+	entries := make([]*entities.OrderLineBeneficiary, 0)
+	err := r.db.SelectContext(ctx, &entries, `
+		SELECT b.order_line_id,b.beneficiary_ordinal,b.beneficiary_user_id,b.assigned_at
+		  FROM order_line_beneficiaries b
+		  JOIN order_lines ol ON b.order_line_id=ol.id
+		 WHERE ol.order_id=$1 ORDER BY ol.id,b.beneficiary_ordinal
+	`, orderID)
+	if err != nil {
+		return nil, fmt.Errorf("load immutable beneficiary source for Order: %w", err)
+	}
+	return entries, nil
+}

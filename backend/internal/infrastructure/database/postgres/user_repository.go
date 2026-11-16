@@ -592,3 +592,59 @@ func (r *userRepository) GetOrCreatePhoneIdentity(ctx context.Context, phone str
 	}
 	return user, nil
 }
+
+// GetByIDForShare locks live user verification/state until the current UoW
+// commits. The lock prevents an attendee account being deactivated between
+// verification and a signed Ticket being minted.
+func (r *userRepository) GetByIDForShare(ctx context.Context, id uuid.UUID) (*entities.User, error) {
+	if id == uuid.Nil {
+		return nil, entities.ErrInvalidInput
+	}
+	var user entities.User
+	err := r.db.GetContext(ctx, &user, `
+		SELECT id,first_name,last_name,email,phone,password_hash,
+		       auth_provider,momo_id,email_verified,phone_verified,
+		       is_active,last_login,created_at,updated_at
+		  FROM users WHERE id=$1 AND is_active=true FOR SHARE
+	`, id)
+	if err == sql.ErrNoRows {
+		return nil, entities.ErrUserNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock beneficiary user identity: %w", err)
+	}
+	return &user, nil
+}
+
+// GetByVerifiedEmailForShare rejects a mere unverified association between a
+// user account and a claimed email address. Caller holds the row lock until
+// Order/beneficiary mapping or issuance transaction commits.
+func (r *userRepository) GetByVerifiedEmailForShare(ctx context.Context, email string) (*entities.User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return nil, entities.ErrInvalidInput
+	}
+	// The historical DB email uniqueness constraint can be case-sensitive.
+	// Resolve at most two matching *verified* accounts and reject ambiguous
+	// case variants instead of silently assigning an attendee to one of them.
+	users := make([]*entities.User, 0, 2)
+	err := r.db.SelectContext(ctx, &users, `
+		SELECT id,first_name,last_name,email,phone,password_hash,
+		       auth_provider,momo_id,email_verified,phone_verified,
+		       is_active,last_login,created_at,updated_at
+		  FROM users
+		 WHERE lower(email)=$1 AND email_verified=true AND is_active=true
+		 ORDER BY id LIMIT 2 FOR SHARE
+	`, email)
+	if err != nil {
+		return nil, fmt.Errorf("lock verified beneficiary email identity: %w", err)
+	}
+	if len(users) == 0 {
+		return nil, entities.ErrUserNotFound
+	}
+	if len(users) != 1 {
+		return nil, entities.NewBusinessRuleError("ambiguous_beneficiary_identity",
+			"multiple verified accounts have the same normalized email", nil)
+	}
+	return users[0], nil
+}
