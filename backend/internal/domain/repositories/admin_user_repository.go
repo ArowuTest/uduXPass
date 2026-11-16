@@ -13,6 +13,9 @@ type AdminUserRepository interface {
 	// Basic CRUD operations
 	Create(ctx context.Context, adminUser *entities.AdminUser) error
 	GetByID(ctx context.Context, id uuid.UUID) (*entities.AdminUser, error)
+	// GetByIDForShare locks current Admin authority until the Event creation
+	// UoW commits. Suspension/permission removal cannot race mid-creation.
+	GetByIDForShare(ctx context.Context, id uuid.UUID) (*entities.AdminUser, error)
 	GetByEmail(ctx context.Context, email string) (*entities.AdminUser, error)
 	Update(ctx context.Context, adminUser *entities.AdminUser) error
 	Delete(ctx context.Context, id uuid.UUID) error

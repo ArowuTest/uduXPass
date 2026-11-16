@@ -282,6 +282,11 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 		emailService,
 		refreshSessions,
 	)
+	creationCoordinator := events.NewCreationCoordinator(
+		eventService, dbManager.EventCreationOperations(),
+		dbManager.Events(), dbManager.AdminUsers(), cfg,
+	)
+	adminHandler.SetCreationCoordinator(creationCoordinator)
 	scannerHandler := handlers.NewScannerHandler(
 		scannerAuthService,
 		dbManager,
@@ -340,6 +345,12 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// payment_reconcile_enabled admin setting.
 	go paymentservice.NewReconciler(paymentService, cfg).Run(context.Background())
 	log.Println("[reconcile] payment reconciliation worker started")
+
+	// Multiple API replicas can run the durable creation worker. PostgreSQL
+	// SKIP LOCKED leases, attempt fencing and reserved Event/Tier IDs prevent
+	// duplicate physical inventory after timeout or lost HTTP acknowledgements.
+	go creationCoordinator.Run(context.Background())
+	log.Println("[event-creation] durable assigned-seat worker started")
 
 	server := &Server{
 		config:                  config,
@@ -776,7 +787,9 @@ func (s *Server) setupRoutes() {
 					entities.PermissionEventCreate, entities.PermissionEventEdit,
 				))
 				{
-					eventsWrite.POST("/events", s.adminHandler.CreateEvent)
+					eventsWrite.POST("/events", middleware.PrincipalRateLimit("admin-event-create", "admin_id", 20, 25), s.adminHandler.CreateEvent)
+					eventsWrite.GET("/events/creation-operations/:operationId", s.adminHandler.GetEventCreationStatus)
+					eventsWrite.GET("/events/creation-operations/by-key/:key", s.adminHandler.GetEventCreationStatusByKey)
 					eventsWrite.PUT("/events/:id", s.adminHandler.UpdateEvent)
 					// Bulk-allocate complimentary tickets to a list of MSISDNs (partner events).
 					eventsWrite.POST("/events/:id/comp-tickets", middleware.PrincipalRateLimit("admin-comp-tickets", "admin_id", 20, 25), s.handleAdminAllocateFreeTickets)

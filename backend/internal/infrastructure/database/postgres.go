@@ -38,6 +38,7 @@ type DatabaseManager struct {
 	orderLineRepo               repositories.OrderLineRepository
 	organizerRepo               repositories.OrganizerRepository
 	eventRepo                   repositories.EventRepository
+	eventCreationRepo           repositories.EventCreationOperationRepository
 	ticketTierRepo              repositories.TicketTierRepository
 	tourRepo                    repositories.TourRepository
 	ticketRepo                  repositories.TicketRepository
@@ -106,6 +107,7 @@ func NewDatabaseManager(databaseURL string) (*DatabaseManager, error) {
 		orderLineRepo:               postgres.NewOrderLineRepository(db),
 		organizerRepo:               postgres.NewOrganizerRepository(db),
 		eventRepo:                   postgres.NewEventRepository(db),
+		eventCreationRepo:           postgres.NewEventCreationRepository(db),
 		ticketTierRepo:              postgres.NewTicketTierRepository(db),
 		tourRepo:                    postgres.NewTourRepository(db),
 		ticketRepo:                  postgres.NewTicketRepository(db),
@@ -153,6 +155,12 @@ func (dm *DatabaseManager) Organizers() repositories.OrganizerRepository {
 
 func (dm *DatabaseManager) Events() repositories.EventRepository {
 	return dm.eventRepo
+}
+
+// EventCreationOperations owns durable idempotency and worker leases only.
+// Canonical EventService UnitOfWork still owns actual Event/Tier/Seat rows.
+func (dm *DatabaseManager) EventCreationOperations() repositories.EventCreationOperationRepository {
+	return dm.eventCreationRepo
 }
 
 func (dm *DatabaseManager) TicketTiers() repositories.TicketTierRepository {

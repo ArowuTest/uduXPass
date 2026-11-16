@@ -1124,3 +1124,23 @@ func (r *adminUserRepository) UpdateTwoFactorSecret(ctx context.Context, id uuid
 
 	return nil
 }
+
+// GetByIDForShare keeps current authorization source locked until the
+// caller's canonical UnitOfWork commits or rolls back. Do not call it outside
+// a transaction for long-running work.
+func (r *adminUserRepository) GetByIDForShare(ctx context.Context, id uuid.UUID) (*entities.AdminUser, error) {
+	admin := &entities.AdminUser{}
+	err := r.db.QueryRowxContext(ctx, `
+		SELECT id,email,password_hash,first_name,last_name,role,permissions,
+		       permissions_explicit,is_active,two_factor_enabled,two_factor_secret,
+		       login_attempts,locked_until,last_login,created_at,updated_at
+		  FROM admin_users WHERE id=$1 FOR SHARE
+	`, id).StructScan(admin)
+	if err == sql.ErrNoRows {
+		return nil, entities.ErrAdminUserNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock current Admin creation authority: %w", err)
+	}
+	return admin, nil
+}

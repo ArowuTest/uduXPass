@@ -99,6 +99,12 @@ var Registry = []Setting{
 	// as an operational toggle that would silently weaken publication review.
 
 	// ── Events ───────────────────────────────────────────────────────
+	{Key: "event_creation_max_pending", Kind: KindInt, Default: "32", Group: "Events", Label: "Outstanding Event creations", Help: "Multi-instance queued/processing assigned-seat operation limit.", Min: f(1), Max: f(500)},
+	{Key: "event_creation_poll_seconds", Kind: KindInt, Default: "5", Group: "Events", Label: "Creation polling (seconds)", Help: "Worker queue polling interval.", Min: f(1), Max: f(60)},
+	{Key: "event_creation_worker_lease_seconds", Kind: KindInt, Default: "180", Group: "Events", Label: "Creation worker lease (seconds)", Help: "Must exceed the execution budget.", Min: f(30), Max: f(3600)},
+	{Key: "event_creation_execution_budget_seconds", Kind: KindInt, Default: "120", Group: "Events", Label: "Creation execution budget (seconds)", Help: "Maximum one physical-seat transaction execution.", Min: f(30), Max: f(300)},
+	{Key: "event_creation_max_attempts", Kind: KindInt, Default: "5", Group: "Events", Label: "Creation recovery attempts", Help: "Use identical reserved Event/Tier IDs for all retries.", Min: f(1), Max: f(20)},
+	{Key: "event_creation_retry_backoff_seconds", Kind: KindInt, Default: "30", Group: "Events", Label: "Creation retry delay", Help: "Delay between retryable operation attempts.", Min: f(10), Max: f(3600)},
 	{Key: "event_archive_after_days", Kind: KindInt, Default: "30", Group: "Events", Label: "Archive completed events after (days)", Help: "How long a finished event stays visible in the public \"Completed\" tab (view-only, no ticket purchase) before it's hidden from all public pages entirely. Admin/organizer can still see and manage it at any time regardless of this setting.", Min: f(1), Max: f(365)},
 }
 

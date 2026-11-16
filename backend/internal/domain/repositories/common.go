@@ -87,6 +87,10 @@ type Transaction interface {
 	// OTPTokens returns the OTP token repository within this transaction
 	OTPTokens() OTPTokenRepository
 
+	// AdminUsers returns current Admin authority locked inside the Event
+	// transaction, preventing revocation mid-way through large seat creation.
+	AdminUsers() AdminUserRepository
+
 	// ScannerUsers returns the scanner repository bound to the same transaction.
 	// Ticket redemption, validation audit and session statistics therefore commit
 	// or roll back together for a successful gate admission.

@@ -3,7 +3,7 @@
  * Admin Create Event Page — ported from frontend/src/pages/admin/AdminEventCreatePage.tsx
  * All features: media upload, gallery, ticket tiers, payment toggles, organizer/category fetch
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2, ArrowLeft, Calendar, MapPin, Ticket, CreditCard, Image as ImageIcon, Radio } from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
@@ -45,6 +45,12 @@ export default function AdminEventCreatePage() {
   const [loadingOrgs, setLoadingOrgs] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  // Stable for retries after an ambiguous HTTP ACK. Neither the client nor
+  // the API may silently generate a second Event for the same form action.
+  const createKeyRef = useRef<string | null>(null);
+  const createNonceRef = useRef<string | null>(null);
+  const [pendingOperationId, setPendingOperationId] = useState<string | null>(null);
+  const [recoverableRequest, setRecoverableRequest] = useState(false);
 
   const [eventData, setEventData] = useState({
     title: "", description: "", category: "",
@@ -59,6 +65,9 @@ export default function AdminEventCreatePage() {
   });
 
   useEffect(() => {
+    const pending = window.sessionStorage.getItem("uduxpass_admin_pending_event_creation");
+    if (pending) setPendingOperationId(pending);
+    setRecoverableRequest(Boolean(window.sessionStorage.getItem("uduxpass_pending_event_request")));
     adminFetch("/api/v1/categories").then(r => r.json()).then(d => {
       if (d.success && d.data) setCategories(d.data);
     }).catch(console.error).finally(() => setLoadingCats(false));
@@ -123,7 +132,8 @@ export default function AdminEventCreatePage() {
       const body: Record<string, unknown> = {
         organizer_id: selectedOrganizerId,
         name: eventData.title,
-        slug: eventData.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Date.now().toString(36),
+        slug: eventData.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") +
+          "-" + (createNonceRef.current ??= Date.now().toString(36)),
         description: eventData.description || undefined,
         event_date: new Date(eventData.startDate).toISOString(),
         // Was captured in form state but never actually sent — silently discarded
@@ -168,21 +178,107 @@ export default function AdminEventCreatePage() {
       if (eventData.hasLivestream && eventData.livestreamUrl) body.livestream_url = eventData.livestreamUrl;
       if (eventData.seatingChartUrl) body.seating_chart_url = eventData.seatingChartUrl;
 
+      const assigned = validTiers.some(t => t.seatingType === "assigned");
+      const serializedBody = JSON.stringify(body);
+      if (assigned) {
+        const saved = window.sessionStorage.getItem("uduxpass_pending_event_request");
+        if (saved) {
+          try {
+            const previous = JSON.parse(saved) as { key: string; payload: string };
+            if (previous.payload !== serializedBody) {
+              setSubmitError("Another assigned-seat Event request is unresolved. Recover its status before submitting a changed Event.");
+              return;
+            }
+            createKeyRef.current = previous.key;
+          } catch {
+            setSubmitError("A previous Event request is corrupted in this session. Ask an administrator to verify it before resubmitting.");
+            return;
+          }
+        }
+        if (!createKeyRef.current) {
+          if (!window.crypto?.randomUUID) {
+            setSubmitError("Secure browser identity unavailable. Assigned-seat creation cannot be submitted safely.");
+            return;
+          }
+          createKeyRef.current = window.crypto.randomUUID();
+        }
+        // Persist *before* POST so a lost acknowledgement and browser reload
+        // can recover the same key and exact payload without duplicating seats.
+        window.sessionStorage.setItem("uduxpass_pending_event_request",
+          JSON.stringify({ key: createKeyRef.current, payload: serializedBody }));
+        setRecoverableRequest(true);
+      }
       const res = await adminFetch("/api/v1/admin/events", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        headers: {
+          "Content-Type": "application/json",
+          ...(assigned ? { "Idempotency-Key": createKeyRef.current! } : {}),
+        },
+        body: serializedBody,
       });
-      if (res.ok) {
+      const result = await res.json().catch(() => ({}));
+      if (res.status === 202 && result.success && typeof result.data?.operation?.id === "string") {
+        const id = result.data.operation.id as string;
+        window.sessionStorage.setItem("uduxpass_admin_pending_event_creation", id);
+        setPendingOperationId(id);
+        router.push(`/admin/events/creation-operations/${id}`);
+      } else if (res.status === 201 && result.success) {
         router.push("/admin/events");
       } else {
-        const err = await res.json().catch(() => ({}));
-        setSubmitError(err.error || err.message || "Failed to create event");
+        if (assigned && res.status === 400) {
+          // An authoritative validation error never enqueued an operation.
+          window.sessionStorage.removeItem("uduxpass_pending_event_request");
+          createKeyRef.current = null;
+          setRecoverableRequest(false);
+        }
+        setSubmitError(result.message || result.error ||
+          "Event creation was not confirmed. Retry this unchanged request to recover the same operation.");
       }
     } catch {
-      setSubmitError("An error occurred while creating the event.");
+      setSubmitError("Network acknowledgement unavailable. Retrying this form will use the same Event idempotency key.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // Lookup uses the actor+key source, not the Event slug. This handles the
+  // worst case: an HTTP202 acknowledgement was lost before the client learned
+  // the generated operation ID. No fresh key or Event identity is invented.
+  const recoverSubmittedEvent = async () => {
+    const raw = window.sessionStorage.getItem("uduxpass_pending_event_request");
+    if (!raw) return;
+    setSubmitError("");
+    try {
+      const stored = JSON.parse(raw) as { key: string; payload: string };
+      if (!stored.key || !stored.payload) throw new Error("Stored request is incomplete.");
+      const lookup = await adminFetch(
+        `/api/v1/admin/events/creation-operations/by-key/${encodeURIComponent(stored.key)}`);
+      if (lookup.ok) {
+        const response = await lookup.json();
+        const id = response.data?.id;
+        if (typeof id !== "string") throw new Error("Stored operation identity is unavailable.");
+        window.sessionStorage.setItem("uduxpass_admin_pending_event_creation", id);
+        router.push(`/admin/events/creation-operations/${id}`);
+        return;
+      }
+      if (lookup.status !== 404) throw new Error("The creation operation could not be verified.");
+      if (!window.confirm(
+        "No existing operation was found under the current Admin. Re-submit the exact saved request using its original idempotency key?"
+      )) return;
+      const retry = await adminFetch("/api/v1/admin/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": stored.key },
+        body: stored.payload,
+      });
+      const response = await retry.json().catch(() => ({}));
+      if (retry.status !== 202 || typeof response.data?.operation?.id !== "string") {
+        throw new Error(response.message || response.error || "Creation acknowledgement remains unconfirmed.");
+      }
+      const id = response.data.operation.id as string;
+      window.sessionStorage.setItem("uduxpass_admin_pending_event_creation", id);
+      router.push(`/admin/events/creation-operations/${id}`);
+    } catch {
+      setSubmitError("Previous creation cannot be verified. Preserve this browser session and contact an authorised administrator.");
     }
   };
 
@@ -199,6 +295,18 @@ export default function AdminEventCreatePage() {
         </button>
         <h1 className="text-2xl font-bold" style={{ color: "#f1f5f9" }}>Create New Event</h1>
         <p className="text-sm mt-1" style={{ color: "#64748b" }}>Set up your event with media, venue details, and ticket tiers</p>
+        {pendingOperationId && (
+          <button type="button" onClick={() => router.push(`/admin/events/creation-operations/${pendingOperationId}`)}
+            className="mt-3 text-sm underline text-amber-300">
+            View your previously submitted Event creation
+          </button>
+        )}
+        {recoverableRequest && (
+          <button type="button" onClick={() => void recoverSubmittedEvent()}
+            className="mt-3 ml-4 text-sm underline text-amber-300">
+            Recover an unconfirmed Event submission
+          </button>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">

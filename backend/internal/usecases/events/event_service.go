@@ -93,7 +93,12 @@ type CreateEventRequest struct {
 	// CreatedByRole is set server-side only (never bound from client JSON) — the admin
 	// handler leaves it empty (defaults to "admin" in NewEvent), the organizer handler
 	// sets it to "organizer".
-	CreatedByRole       string              `json:"-"`
+	CreatedByRole string `json:"-"`
+	// Assigned only by the persisted creation worker; client JSON cannot
+	// supply or replace immutable server-generated Event/Tier identities.
+	ReservedEventID     uuid.UUID           `json:"-"`
+	ReservedTierIDs     []uuid.UUID         `json:"-"`
+	ReservedAdminID     uuid.UUID           `json:"-"`
 	Description         *string             `json:"description,omitempty"`
 	EventDate           time.Time           `json:"event_date" validate:"required"`
 	EventEndDate        *time.Time          `json:"event_end_date,omitempty"`
@@ -173,6 +178,20 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 		return nil, entities.NewConflictError("event", "event with this slug already exists for this organizer", nil)
 	}
 
+	// Enforce all-or-nothing server-assigned identity reuse during retries.
+	if req.ReservedEventID != uuid.Nil {
+		if len(req.ReservedTierIDs) != len(req.TicketTiers) {
+			return nil, fmt.Errorf("creation operation must reserve one Tier ID per request Tier")
+		}
+		for _, id := range req.ReservedTierIDs {
+			if id == uuid.Nil {
+				return nil, fmt.Errorf("creation operation contains empty Tier ID")
+			}
+		}
+	} else if len(req.ReservedTierIDs) != 0 {
+		return nil, fmt.Errorf("reserved Tier IDs require a reserved Event ID")
+	}
+
 	// Create event entity
 	event := entities.NewEvent(
 		req.OrganizerID,
@@ -184,6 +203,9 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 		req.VenueCity,
 		req.VenueCountry,
 	)
+	if req.ReservedEventID != uuid.Nil {
+		event.ID = req.ReservedEventID
+	}
 	if req.CreatedByRole != "" {
 		event.CreatedByRole = req.CreatedByRole
 	}
@@ -299,6 +321,33 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	// safe no-op after a successful Commit and prevents abandoned DB locks.
 	defer func() { _ = tx.Rollback() }()
 
+	// The event-creation worker holds a SHARE lock on current Admin
+	// event_create authority through the whole transaction. Permission
+	// revocation or suspension cannot commit mid-way through a 200K build.
+	if req.ReservedEventID != uuid.Nil {
+		if req.ReservedAdminID == uuid.Nil {
+			return nil, entities.NewBusinessRuleError("admin_authority_required",
+				"durable creation requires a current Admin principal", nil)
+		}
+		actor, authErr := tx.AdminUsers().GetByIDForShare(tx.Context(), req.ReservedAdminID)
+		if authErr != nil {
+			return nil, fmt.Errorf("lock current Admin creation source: %w", authErr)
+		}
+		allowed := false
+		if actor.IsActive && !actor.MustChangePassword &&
+			(actor.LockedUntil == nil || actor.LockedUntil.Before(time.Now().UTC())) {
+			for _, permission := range actor.Permissions {
+				if permission == entities.PermissionEventCreate {
+					allowed = true
+					break
+				}
+			}
+		}
+		if !allowed {
+			return nil, entities.NewBusinessRuleError("admin_authority_revoked",
+				"Admin no longer has active event_create permission", nil)
+		}
+	}
 	// Create event within transaction
 	if err = tx.Events().Create(tx.Context(), event); err != nil {
 		return nil, fmt.Errorf("failed to create event: %w", err)
@@ -308,6 +357,9 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 	if len(req.TicketTiers) > 0 {
 		for i, tierReq := range req.TicketTiers {
 			tier := entities.NewTicketTier(event.ID, tierReq.Name, tierReq.Price)
+			if req.ReservedEventID != uuid.Nil {
+				tier.ID = req.ReservedTierIDs[i]
+			}
 			seatPlan := seatPlans[i]
 			isAssigned := seatPlan != nil
 			if isAssigned {

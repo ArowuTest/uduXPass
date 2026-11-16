@@ -33,6 +33,7 @@ const adminManagedAccountBcryptCost = 12
 type AdminHandlerExtended struct {
 	adminAuthService  *admin.AdminAuthService
 	eventService      *events.EventService
+	eventCreation     *events.CreationCoordinator
 	userRepo          repositories.UserRepository
 	orderRepo         repositories.OrderRepository
 	ticketRepo        repositories.TicketRepository
@@ -325,6 +326,12 @@ func (h *AdminHandlerExtended) GetEvents(c *gin.Context) {
 	})
 }
 
+// SetCreationCoordinator wires durable assigned-seat operation custody
+// without introducing a second Event service or changing legacy constructors.
+func (h *AdminHandlerExtended) SetCreationCoordinator(c *events.CreationCoordinator) {
+	h.eventCreation = c
+}
+
 func (h *AdminHandlerExtended) CreateEvent(c *gin.Context) {
 	var req events.CreateEventRequest
 	if err := bindStrictJSON(c, &req); err != nil {
@@ -335,16 +342,143 @@ func (h *AdminHandlerExtended) CreateEvent(c *gin.Context) {
 		return
 	}
 
+	if events.HasAssignedSeats(&req) {
+		if h.eventCreation == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "durable assigned-seat creation is unavailable"})
+			return
+		}
+		var adminID uuid.UUID
+		switch value, _ := c.Get("admin_id"); v := value.(type) {
+		case uuid.UUID:
+			adminID = v
+		case string:
+			adminID, _ = uuid.Parse(v)
+		}
+		if adminID == uuid.Nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "current Admin principal required"})
+			return
+		}
+		op, created, err := h.eventCreation.QueueAssigned(c.Request.Context(), adminID,
+			strings.TrimSpace(c.GetHeader("Idempotency-Key")), &req)
+		if err != nil {
+			var validation *entities.ValidationError
+			var business *entities.BusinessRuleError
+			switch {
+			case errors.As(err, &validation):
+				c.JSON(http.StatusBadRequest, gin.H{"error": validation.Message})
+			case errors.As(err, &business):
+				status := http.StatusConflict
+				if business.Rule == "creation_queue_full" {
+					status = http.StatusServiceUnavailable
+				}
+				c.JSON(status, gin.H{"error": business.Rule, "message": business.Message})
+			case errors.Is(err, entities.ErrConflictError):
+				c.JSON(http.StatusConflict, gin.H{"error": "idempotency_key_payload_conflict"})
+			default:
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "could not enqueue durable Event creation"})
+			}
+			return
+		}
+		statusPath := "/v1/admin/events/creation-operations/" + op.ID.String()
+		c.Header("Location", statusPath)
+		c.Header("Retry-After", "3")
+		c.Header("Cache-Control", "private, no-store")
+		c.JSON(http.StatusAccepted, gin.H{"success": true, "data": gin.H{
+			"operation": op, "status_url": statusPath, "idempotent_replay": !created,
+		}})
+		return
+	}
 	response, err := h.eventService.CreateEvent(c.Request.Context(), &req)
 	if err != nil {
 		handleError(c, err)
 		return
 	}
-
 	c.JSON(http.StatusCreated, gin.H{
 		"success": true,
 		"data":    response,
 	})
+}
+
+// GetEventCreationStatus returns only the authenticated requesting Admin's
+// persisted status; it never trusts a caller-supplied Event/actor ID.
+func (h *AdminHandlerExtended) GetEventCreationStatus(c *gin.Context) {
+	if h.eventCreation == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Event creation status unavailable"})
+		return
+	}
+	id, err := uuid.Parse(c.Param("operationId"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid creation operation"})
+		return
+	}
+	var adminID uuid.UUID
+	switch raw, _ := c.Get("admin_id"); v := raw.(type) {
+	case uuid.UUID:
+		adminID = v
+	case string:
+		adminID, _ = uuid.Parse(v)
+	}
+	if adminID == uuid.Nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "current Admin required"})
+		return
+	}
+	op, err := h.eventCreation.GetForActor(c.Request.Context(), id, adminID)
+	if err != nil {
+		if errors.Is(err, entities.ErrNotFoundError) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "creation operation not found"})
+			return
+		}
+		var business *entities.BusinessRuleError
+		if errors.As(err, &business) {
+			c.JSON(http.StatusForbidden, gin.H{"error": business.Rule})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "creation status unavailable"})
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": op})
+}
+
+// GetEventCreationStatusByKey recovers the same durable Event operation
+// when an HTTP202 response was lost before the client learned its UUID.
+func (h *AdminHandlerExtended) GetEventCreationStatusByKey(c *gin.Context) {
+	if h.eventCreation == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Event creation unavailable"})
+		return
+	}
+	var actor uuid.UUID
+	switch raw, _ := c.Get("admin_id"); v := raw.(type) {
+	case uuid.UUID:
+		actor = v
+	case string:
+		actor, _ = uuid.Parse(v)
+	}
+	if actor == uuid.Nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Admin required"})
+		return
+	}
+	op, err := h.eventCreation.GetByActorKey(c.Request.Context(), actor, c.Param("key"))
+	if err != nil {
+		if errors.Is(err, entities.ErrNotFoundError) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "no operation for this Admin and key"})
+			return
+		}
+		var v *entities.ValidationError
+		if errors.As(err, &v) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": v.Message})
+			return
+		}
+		var b *entities.BusinessRuleError
+		if errors.As(err, &b) {
+			c.JSON(http.StatusForbidden, gin.H{"error": b.Rule})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "creation recovery unavailable"})
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": op})
 }
 
 func (h *AdminHandlerExtended) GetEvent(c *gin.Context) {
