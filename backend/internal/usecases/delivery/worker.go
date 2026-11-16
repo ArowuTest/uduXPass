@@ -28,6 +28,7 @@ const (
 type Worker struct {
 	jobs       repositories.DeliveryJobRepository
 	orders     repositories.OrderRepository
+	users      repositories.UserRepository
 	tickets    repositories.TicketRepository
 	orderLines repositories.OrderLineRepository
 	events     repositories.EventRepository
@@ -41,6 +42,7 @@ type Worker struct {
 func NewWorker(
 	jobs repositories.DeliveryJobRepository,
 	orders repositories.OrderRepository,
+	users repositories.UserRepository,
 	tickets repositories.TicketRepository,
 	orderLines repositories.OrderLineRepository,
 	events repositories.EventRepository,
@@ -53,6 +55,7 @@ func NewWorker(
 	return &Worker{
 		jobs:       jobs,
 		orders:     orders,
+		users:      users,
 		tickets:    tickets,
 		orderLines: orderLines,
 		events:     events,
@@ -151,6 +154,34 @@ func (w *Worker) sendTicketEmail(ctx context.Context, orderID uuid.UUID) error {
 	if len(tickets) == 0 {
 		return fmt.Errorf("order has no committed tickets")
 	}
+	// The historical single-recipient email template sends EVERY attachment
+	// to the purchaser. Never distribute a different verified attendee's
+	// signed admission QR by that path. Such orders require per-beneficiary
+	// delivery; the attendee's authenticated ticket feed remains authoritative.
+	if !ticketPDFBundleSafeForPurchaser(order, tickets) {
+		return fmt.Errorf("ticket PDF bundle contains admission tokens owned by another verified attendee; purchaser delivery is prohibited")
+	}
+	// New beneficiary-aware Orders can only send signed PDF credentials to
+	// the purchaser's CURRENT verified account email. An unchecked billing or
+	// checkout contact address must never become an admission-token destination.
+	deliveryOrder := order
+	for _, ticket := range tickets {
+		if ticket.BeneficiaryUserID == nil {
+			continue // historical Orders retain their original delivery handling
+		}
+		if w.users == nil || order.UserID == nil {
+			return fmt.Errorf("verified purchaser identity repository unavailable for ticket email")
+		}
+		purchaser, lookupErr := w.users.GetByID(ctx, *order.UserID)
+		if lookupErr != nil {
+			return fmt.Errorf("verify purchaser email delivery identity: %w", lookupErr)
+		}
+		deliveryOrder, lookupErr = verifiedPurchaserTicketEmailOrder(order, purchaser)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		break
+	}
 	eventID, err := uuid.Parse(order.EventID)
 	if err != nil {
 		return fmt.Errorf("invalid order event id: %w", err)
@@ -163,10 +194,48 @@ func (w *Worker) sendTicketEmail(ctx context.Context, orderID uuid.UUID) error {
 	if err != nil {
 		return fmt.Errorf("load order lines: %w", err)
 	}
-	if err := w.email.SendTicketPDFEmail(ctx, order, tickets, lines, event); err != nil {
+	if err := w.email.SendTicketPDFEmail(ctx, deliveryOrder, tickets, lines, event); err != nil {
 		return fmt.Errorf("send ticket email: %w", err)
 	}
 	return nil
+}
+
+// verifiedPurchaserTicketEmailOrder rebinds the delivery destination to a
+// currently active, email-verified purchaser without changing the persisted
+// financial receipt. A phone-only/OTP-verified account cannot invent an
+// unverified email destination merely to receive a signed admission PDF.
+func verifiedPurchaserTicketEmailOrder(order *entities.Order, user *entities.User) (*entities.Order, error) {
+	if order == nil || order.UserID == nil || user == nil ||
+		*order.UserID != user.ID || !user.IsActive || !user.EmailVerified ||
+		user.Email == nil || strings.TrimSpace(*user.Email) == "" {
+		return nil, fmt.Errorf("verified purchaser email destination is unavailable for signed ticket delivery")
+	}
+	copy := *order
+	copy.CustomerEmail = user.Email
+	copy.Email = strings.TrimSpace(*user.Email)
+	copy.CustomerFirstName = user.FirstName
+	copy.CustomerLastName = user.LastName
+	return &copy, nil
+}
+
+// ticketPDFBundleSafeForPurchaser is a fail-closed compatibility gate for
+// the historical one-recipient SMTP/PDF implementation. Payment ownership
+// never transfers a new beneficiary's admission authority to the payer.
+// Historical anonymous Tickets retain their former email behaviour.
+func ticketPDFBundleSafeForPurchaser(order *entities.Order, tickets []*entities.Ticket) bool {
+	if order == nil || len(tickets) == 0 {
+		return false
+	}
+	for _, ticket := range tickets {
+		if ticket == nil {
+			return false
+		}
+		if ticket.BeneficiaryUserID != nil &&
+			(order.UserID == nil || !ticket.CanBeViewedBy(*order.UserID, order.UserID)) {
+			return false
+		}
+	}
+	return true
 }
 
 func retryDelay(attempt int) time.Duration {

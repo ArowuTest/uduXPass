@@ -93,6 +93,21 @@ func NewTicket(orderLineID uuid.UUID, serialNumber, qrCodeData string) *Ticket {
 	}
 }
 
+// CanBeViewedBy is the canonical admission-token ownership rule. For new
+// beneficiary-aware purchases the verified attendee owns the Ticket/QR,
+// irrespective of who paid for the Order. Only historical tickets with no
+// beneficiary mapping preserve purchaser access. This is separate from
+// privileged, audited Admin/Scanner access to ticket records.
+func (t *Ticket) CanBeViewedBy(principalID uuid.UUID, purchaserID *uuid.UUID) bool {
+	if t == nil || principalID == uuid.Nil {
+		return false
+	}
+	if t.BeneficiaryUserID != nil {
+		return *t.BeneficiaryUserID != uuid.Nil && *t.BeneficiaryUserID == principalID
+	}
+	return purchaserID != nil && *purchaserID != uuid.Nil && *purchaserID == principalID
+}
+
 // Validate performs business rule validation for the ticket
 func (t *Ticket) Validate() error {
 	if (t.BeneficiaryUserID == nil) != (t.BeneficiaryOrdinal == nil) {

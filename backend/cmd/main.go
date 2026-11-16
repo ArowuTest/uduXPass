@@ -145,6 +145,7 @@ func main() {
 		deliveryWorker := delivery.NewWorker(
 			dbManager.DeliveryJobs(),
 			dbManager.Orders(),
+			dbManager.Users(),
 			dbManager.Tickets(),
 			dbManager.OrderLines(),
 			dbManager.Events(),

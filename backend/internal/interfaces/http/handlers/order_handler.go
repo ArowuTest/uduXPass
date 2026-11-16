@@ -131,15 +131,15 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 	// Verify order belongs to user (unless admin)
 	// Note: userID is stored as string in auth middleware
 	userRole, _ := c.Get("user_role")
-	if userRole != "admin" && userRole != "super_admin" {
-		userIDStr, _ := userID.(string)
-		if order.UserID.String() != userIDStr {
-			c.JSON(http.StatusForbidden, gin.H{
-				"success": false,
-				"message": "Access denied",
-			})
-			return
-		}
+	isAdmin := userRole == "admin" || userRole == "super_admin"
+	userIDStr, _ := userID.(string)
+	viewerID, viewerErr := uuid.Parse(userIDStr)
+	if !isAdmin && (viewerErr != nil || order.UserID == nil || *order.UserID != viewerID) {
+		c.JSON(http.StatusForbidden, gin.H{
+			"success": false,
+			"message": "Access denied",
+		})
+		return
 	}
 
 	tickets, err := h.ticketRepo.GetByOrder(c.Request.Context(), orderID)
@@ -154,8 +154,13 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 		SeatLabel    *string `json:"seat_label,omitempty"`
 		Price        float64 `json:"price"`
 	}
-	ticketItems := make([]ticketItem, len(tickets))
-	for i, ticket := range tickets {
+	// A payment receipt may show the purchased quantity, but it must not
+	// expose a different attendee's admission serial or ticket identifier.
+	ticketItems := make([]ticketItem, 0, len(tickets))
+	for _, ticket := range tickets {
+		if !isAdmin && !ticket.CanBeViewedBy(viewerID, order.UserID) {
+			continue
+		}
 		tierName := ""
 		if ticket.TierName != nil {
 			tierName = *ticket.TierName
@@ -164,13 +169,13 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 		if ticket.TierPrice != nil {
 			price = *ticket.TierPrice
 		}
-		ticketItems[i] = ticketItem{
+		ticketItems = append(ticketItems, ticketItem{
 			ID:           ticket.ID.String(),
 			SerialNumber: ticket.SerialNumber,
 			TierName:     tierName,
 			SeatLabel:    ticket.SeatLabel,
 			Price:        price,
-		}
+		})
 	}
 
 	eventName := ""

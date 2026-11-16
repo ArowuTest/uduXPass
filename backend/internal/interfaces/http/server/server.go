@@ -1964,7 +1964,9 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 
 	// Ownership check — fetch order to verify user
 	order, err := s.dbManager.Orders().GetByID(c.Request.Context(), ticket.OrderID)
-	if err != nil || order.UserID == nil || *order.UserID != userID {
+	// New beneficiary-aware Tickets belong to their verified attendee, not
+	// automatically to the purchaser. Preserve only historical NULL ownership.
+	if err != nil || !ticket.CanBeViewedBy(userID, order.UserID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
 		return
 	}
@@ -1986,11 +1988,11 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 		RedeemedAt   *string `json:"redeemed_at,omitempty"`
 	}
 	holderName := ""
-	if order.CustomerFirstName != nil {
-		holderName = *order.CustomerFirstName
+	if ticket.CustomerFirstName != nil {
+		holderName = *ticket.CustomerFirstName
 	}
-	if order.CustomerLastName != nil {
-		holderName += " " + *order.CustomerLastName
+	if ticket.CustomerLastName != nil {
+		holderName += " " + *ticket.CustomerLastName
 	}
 	eventDate := ""
 	if ticket.EventDate != nil {
@@ -2964,7 +2966,16 @@ func (s *Server) handleGetOrderTickets(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch tickets"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": tickets, "total": len(tickets)}})
+	// The purchaser owns the financial Order but not the admission tokens
+	// of separately verified beneficiaries. Keep full QR payloads in this
+	// response scoped to tickets the signed-in principal actually owns.
+	visibleTickets := make([]*entities.Ticket, 0, len(tickets))
+	for _, ticket := range tickets {
+		if ticket.CanBeViewedBy(userID, order.UserID) {
+			visibleTickets = append(visibleTickets, ticket)
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": visibleTickets, "total": len(visibleTickets)}})
 }
 
 func (s *Server) Start() error {
