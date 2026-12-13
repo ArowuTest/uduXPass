@@ -200,6 +200,82 @@ func TestPaymentInitiationAuthorityPG17(t *testing.T) {
 		}
 	}
 
+	// A provider that still reports pending after the configured age has
+	// not rejected the original payment. Never authorize another POST.
+	req.OrderID = reserve()
+	mode.Store(1)
+	before := posts.Load()
+	_, err = svc("test-only").InitiatePayment(ctx, req)
+	if !errors.Is(err, infra.ErrPaystackInitiationUncertain) {
+		t.Fatalf("expected lost initiation acknowledgement: %v", err)
+	}
+	var agedID uuid.UUID
+	if err = db.QueryRowContext(ctx, "UPDATE payments SET created_at=now()-interval '2 hours' WHERE order_id=$1 RETURNING id", req.OrderID).Scan(&agedID); err != nil {
+		t.Fatal(err)
+	}
+	var verificationStatus = "pending"
+	http.DefaultTransport = payerTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" || r.URL.Path != "/transaction/verify/"+agedID.String() {
+			return nil, fmt.Errorf("unexpected provider request: %s", r.Method)
+		}
+		body, _ := json.Marshal(map[string]any{"status": true, "data": map[string]any{"reference": agedID.String(), "status": verificationStatus, "amount": 250000, "currency": "NGN"}})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body))), Header: make(http.Header)}, nil
+	})
+	aged, err := m.Payments().GetByID(ctx, agedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc("test-only").reconcilePayment(ctx, aged, time.Hour)
+	aged, err = m.Payments().GetByID(ctx, agedID)
+	if err != nil || aged.Status != entities.PaymentStatusPending {
+		t.Fatalf("elapsed time incorrectly released financial custody: status=%v err=%v", aged.Status, err)
+	}
+	_, err = svc("test-only").InitiatePayment(ctx, req)
+	rule(err, "payment_in_progress")
+	if count(req.OrderID) != 1 || posts.Load() != before+1 {
+		t.Fatal("aged pending payment allowed duplicate initiation")
+	}
+	recovery, err := svc("test-only").UnresolvedPaymentsForBuyer(ctx, req.OrderID, buyer.ID)
+	if err != nil || len(recovery) != 1 || recovery[0].PaymentID != agedID || !recovery[0].Overdue || recovery[0].ResolutionRequired {
+		t.Fatalf("incorrect buyer recovery projection: %+v %v", recovery, err)
+	}
+	if _, err = svc("test-only").UnresolvedPaymentsForBuyer(ctx, req.OrderID, uuid.New()); err == nil {
+		t.Fatal("foreign buyer obtained payment recovery")
+	}
+	if aged.ReconciledAt == nil || aged.ReconcileAttempts < 1 {
+		t.Fatal("pending reconciliation did not record a retry")
+	}
+	eligible, err := m.Payments().ListStalePending(ctx, time.Now().Add(-time.Minute), 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range eligible {
+		if candidate.ID == agedID {
+			t.Fatal("just-reconciled payment immediately reselected")
+		}
+	}
+	// Explicit provider failure, not elapsed time, releases the pending fence.
+	verificationStatus = "failed"
+	svc("test-only").reconcilePayment(ctx, aged, time.Hour)
+	aged, err = m.Payments().GetByID(ctx, agedID)
+	if err != nil || aged.Status != entities.PaymentStatusFailed {
+		t.Fatalf("verified failure not applied: %v", err)
+	}
+	// A later verified capture on that negative payment must block another
+	// initiation until supervised financial resolution, even without a pending row.
+	if _, _, _, err = svc("test-only").completeVerifiedPayment(ctx, agedID, map[string]interface{}{"status": "success"}); err != nil {
+		t.Fatal(err)
+	}
+	recovery, err = svc("test-only").UnresolvedPaymentsForBuyer(ctx, req.OrderID, buyer.ID)
+	if err != nil || len(recovery) != 1 || !recovery[0].ResolutionRequired {
+		t.Fatalf("captured funds absent from recovery projection: %+v %v", recovery, err)
+	}
+	_, err = svc("test-only").InitiatePayment(ctx, req)
+	rule(err, "payment_in_progress")
+	if count(req.OrderID) != 1 {
+		t.Fatal("unresolved captured funds allowed another payment row")
+	}
+
 	// MoMo discount and lost acknowledgement: inspect the committed row from
 	// another connection at the instant the simulated provider receives the POST.
 	if _, err = db.ExecContext(ctx, "UPDATE events SET momo_discount_enabled=true,momo_discount_percent=12.5 WHERE id=$1", event.ID); err != nil {

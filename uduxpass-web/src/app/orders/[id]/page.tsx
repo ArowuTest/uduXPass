@@ -21,6 +21,7 @@ interface OrderData {
   payment_method: string; paid_at: string;
   status?: string;
   order?: { status?: string };
+  payment_recovery?: { payment_id: string; status: string; resolution_required: boolean; overdue: boolean }[];
 }
 
 type LoadFailure = {
@@ -105,16 +106,35 @@ function OrderConfirmationInner() {
           for (let attempt = 0; attempt < 6; attempt += 1) {
             const verifyRes = await paymentsApi.verify(paymentReference);
             const verification = verifyRes.data?.data;
-            confirmedOrderId = verification?.order_id ?? confirmedOrderId;
+            if (verification?.order_id !== orderId) throw new Error("Payment does not match this order");
+            confirmedOrderId = orderId;
             verificationStatus = String(verification?.order_status ?? verification?.status ?? "").toLowerCase();
             if (verificationStatus === "paid" || verificationStatus === "confirmed" || verificationStatus === "completed") break;
             if (attempt < 5) await wait(2_000);
           }
         }
 
-        const res = await ordersApi.getById(confirmedOrderId);
+        let res = await ordersApi.getById(confirmedOrderId);
         if (cancelled) return;
-        const data = res.data?.data as OrderData;
+        let data = res.data?.data as OrderData;
+        // A lost initiation response or MoMo return may have no callback
+        // reference. Recover using the buyer-owned payment IDs from the server.
+        if (!paymentReference && Array.isArray(data.payment_recovery)) {
+          for (const payment of data.payment_recovery) {
+            if (cancelled) return;
+            if (payment.status === "pending" && !payment.resolution_required) {
+              const verified = await paymentsApi.verify(payment.payment_id);
+              if (verified.data?.data?.order_id !== orderId) throw new Error("Payment does not match this order");
+            }
+          }
+          res = await ordersApi.getById(confirmedOrderId);
+          if (cancelled) return;
+          data = res.data?.data as OrderData;
+        }
+        if (data.payment_recovery?.some(p => p.resolution_required || p.overdue)) {
+          setFailure({kind:"pending", message:"An earlier payment requires investigation. Do not pay again. Contact support with your order reference."});
+          return;
+        }
         const authoritativeStatus = String(data?.order?.status ?? data?.status ?? verificationStatus).toLowerCase();
         const paid = authoritativeStatus === "paid" || authoritativeStatus === "confirmed" || authoritativeStatus === "completed";
 

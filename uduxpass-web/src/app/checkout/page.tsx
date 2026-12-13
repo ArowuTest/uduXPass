@@ -269,6 +269,12 @@ function CheckoutPageInner() {
         if (buyerTokenActor(useAuthStore.getState().accessToken) !== actor) throw new Error("RESERVATION_ACCOUNT_CHANGED");
         writeReservationAttempt(storage, actor, fingerprint, { ...attempt, orderId: snapshot.id });
         if (["paid", "confirmed", "refunded", "expired", "cancelled"].includes(snapshot.status)) {
+          const detail = await ordersApi.get(snapshot.id, actor);
+          if (!Array.isArray(detail.data?.data?.payment_recovery)) throw new Error("RESERVATION_RESPONSE_INVALID");
+          if (detail.data.data.payment_recovery.length > 0) {
+            router.replace(ROUTES.orderConfirmation(snapshot.id));
+            return;
+          }
           setClosedAttempt({ actor, key: attempt.key, orderId: snapshot.id });
           setError("Your previous reservation has ended. View that order or explicitly start a new reservation.");
           return;
@@ -355,6 +361,14 @@ function CheckoutPageInner() {
     setPaying(true);
     setProcessing(true);
     try {
+      const actor = buyerTokenActor(useAuthStore.getState().accessToken);
+      if (!actor) throw new Error("Sign in again to continue.");
+      const detail = await ordersApi.get(orderId, actor);
+      if (!Array.isArray(detail.data?.data?.payment_recovery)) throw new Error("Unable to verify existing payment state.");
+      if (detail.data.data.payment_recovery.length > 0) {
+        router.replace(ROUTES.orderConfirmation(orderId));
+        return;
+      }
       const res = await paymentsApi.initiate({
         order_id: orderId,
         method,
@@ -372,6 +386,12 @@ function CheckoutPageInner() {
         setTimeout(() => router.push(ROUTES.orderConfirmation(orderId)), 8000);
       }
     } catch (err: any) {
+      if (err?.response?.data?.code === "payment_in_progress" || !err?.response || err.response.status >= 500) {
+        // The provider may have received the request even when the browser did
+        // not receive its response. Recover the same order, not a new charge.
+        router.replace(ROUTES.orderConfirmation(orderId));
+        return;
+      }
       setPayerEmailRequired(err?.response?.data?.code === "payer_email_verification_required");
       setError(err?.response?.data?.error ?? err?.response?.data?.message ?? "Payment could not be started. Please try again.");
       setProcessing(false);

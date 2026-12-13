@@ -212,7 +212,7 @@ type PaymentRepository interface {
 	// MarkWebhookReceived marks when a webhook was received
 	MarkWebhookReceived(ctx context.Context, paymentID uuid.UUID) error
 
-	// ListStalePending returns pending payments created at/before olderThan that
+	// ListStalePending returns pending payments last observed or created at/before olderThan that
 	// are not parked for admin resolution — the reconciliation worker's work list.
 	ListStalePending(ctx context.Context, olderThan time.Time, limit int) ([]*entities.Payment, error)
 

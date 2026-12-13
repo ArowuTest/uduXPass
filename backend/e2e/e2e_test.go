@@ -631,6 +631,60 @@ func TestScannerLogoutRevokesBearer(t *testing.T) {
 	}
 }
 
+func TestBuyerPaymentRecoveryOwnership(t *testing.T) {
+	buyer := buyerToken(t)
+	st, body := req(t, "POST", "/v1/orders", buyer, map[string]any{
+		"event_id":    demoEventID,
+		"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 1, "beneficiaries": []map[string]any{{"self": true}}}},
+	})
+	if st != 201 {
+		t.Fatalf("reserve = %d", st)
+	}
+	id, _ := dataMap(body)["order_id"].(string)
+	db, err := sql.Open("postgres", auditDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Test-only fixture: model a provider acknowledgement lost after durable
+	// payment creation. No external payment request is made.
+	var paymentID string
+	err = db.QueryRow(`INSERT INTO payments(id,order_id,provider,provider_transaction_id,amount,currency,status,provider_response)
+ SELECT gen_random_uuid(),id,'paystack',gen_random_uuid()::text,total_amount,currency,'pending',
+ '{"reconciliation_overdue":true,"access_code":"private-test-marker"}'::jsonb FROM orders WHERE id=$1 RETURNING id`, id).Scan(&paymentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		st, b := req(t, "GET", "/v1/orders/"+id, buyer, nil)
+		if st != 200 {
+			t.Fatalf("owned recovery = %d", st)
+		}
+		rows, ok := dataMap(b)["payment_recovery"].([]any)
+		if !ok || len(rows) != 1 {
+			t.Fatalf("missing recovery projection: %v", dataMap(b)["payment_recovery"])
+		}
+		row, ok := rows[0].(map[string]any)
+		if !ok || row["payment_id"] != paymentID || row["status"] != "pending" || row["overdue"] != true || row["resolution_required"] != false {
+			t.Fatalf("wrong recovery projection: %v", row)
+		}
+		encoded, _ := json.Marshal(b)
+		if bytes.Contains(encoded, []byte("private-test-marker")) {
+			t.Fatal("provider private evidence leaked")
+		}
+	}
+	check()
+	other := buyerToken(t)
+	if st, _ := req(t, "GET", "/v1/orders/"+id, other, nil); st != 403 {
+		t.Fatalf("foreign recovery = %d", st)
+	}
+	if st, _ := req(t, "POST", "/v1/orders/"+id+"/cancel", buyer, nil); st != 200 {
+		t.Fatalf("cancel test hold = %d", st)
+	}
+	check()
+}
+
 func TestReservationRecoveryAndQueueGate(t *testing.T) {
 	buyer := buyerToken(t)
 	admin := adminLogin(t)

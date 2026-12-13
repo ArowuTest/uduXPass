@@ -309,6 +309,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     });
     try {
       final api = ref.read(apiProvider);
+      final current = await api.order(order.id);
+      if (!mounted) return;
+      if (current.paymentRecovery.isNotEmpty) {
+        setState(() => _error = 'An earlier payment is unresolved. Check its status in My Tickets > Orders. Do not pay again.');
+        return;
+      }
       final init = await api.initiatePayment(
         orderId: order.id,
         method: _method,
@@ -325,10 +331,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       context.pushReplacement(
           Uri(path: '/pay', queryParameters: qp).toString());
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.code == 'payment_in_progress' || e.statusCode == null || e.statusCode! >= 500
+          ? 'Payment could not be confirmed. Check My Tickets > Orders before paying again.'
+          : e.message);
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Unable to start payment. Please retry.');
+        setState(() => _error = 'Payment could not be confirmed. Check My Tickets > Orders before paying again.');
       }
     } finally {
       if (mounted) setState(() => _initiating = false);

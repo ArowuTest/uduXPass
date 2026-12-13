@@ -151,6 +151,17 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 		return
 	}
 
+	// Buyer-owned recovery data is required even when inventory has expired.
+	// Do not return a false empty payment state when the database is unavailable.
+	var recovery []payments.PaymentRecovery
+	if order.UserID != nil && *order.UserID == viewerID {
+		recovery, err = h.paymentService.UnresolvedPaymentsForBuyer(c.Request.Context(), orderID, viewerID)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+	}
+
 	tickets, err := h.ticketRepo.GetByOrder(c.Request.Context(), orderID)
 	if err != nil {
 		tickets = nil
@@ -208,17 +219,18 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"id":             order.ID,
-			"code":           order.Code,
-			"event_name":     eventName,
-			"event_date":     eventDate,
-			"event_venue":    eventVenue,
-			"total_amount":   order.TotalAmount,
-			"tickets":        ticketItems,
-			"payment_method": paymentMethod,
-			"paid_at":        paidAt,
-			"order":          order,
-			"order_lines":    orderLines,
+			"id":               order.ID,
+			"code":             order.Code,
+			"event_name":       eventName,
+			"event_date":       eventDate,
+			"event_venue":      eventVenue,
+			"total_amount":     order.TotalAmount,
+			"tickets":          ticketItems,
+			"payment_method":   paymentMethod,
+			"paid_at":          paidAt,
+			"order":            order,
+			"order_lines":      orderLines,
+			"payment_recovery": recovery,
 		},
 	})
 }

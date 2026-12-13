@@ -191,7 +191,7 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 		return nil, err
 	}
 	for _, existing := range prior {
-		if existing.Status == entities.PaymentStatusPending {
+		if existing.Status == entities.PaymentStatusPending || existing.ResolutionRequired {
 			return nil, translatePaymentCreateError(entities.ErrPaymentAlreadyInProgress)
 		}
 	}
@@ -456,8 +456,15 @@ func (s *PaymentService) VerifyPayment(ctx context.Context, req *VerifyPaymentRe
 		// verified-success request may already have committed paid Order +
 		// Tickets while this request still holds an old pending snapshot.
 		// Preserve audit facts with a status-guarded repository UPDATE only.
-		if _, err := s.paymentRepo.UpdateProviderEvidenceIfPending(ctx, payment.ID, providerResponse); err != nil {
-			return nil, fmt.Errorf("failed to persist pending payment verification evidence: %w", err)
+		switch providerReportedStatus(providerResponse) {
+		case payments.PaymentStatusFailed, payments.PaymentStatusCancelled, payments.PaymentStatusExpired:
+			if _, err := s.paymentRepo.MarkTerminalStatusIfPending(ctx, payment.ID, entities.PaymentStatusFailed, providerResponse); err != nil {
+				return nil, fmt.Errorf("failed to persist verified terminal payment evidence: %w", err)
+			}
+		default:
+			if _, err := s.paymentRepo.UpdateProviderEvidenceIfPending(ctx, payment.ID, providerResponse); err != nil {
+				return nil, fmt.Errorf("failed to persist pending payment verification evidence: %w", err)
+			}
 		}
 		payment, err = s.paymentRepo.GetByID(ctx, payment.ID)
 		if err != nil {
@@ -1015,7 +1022,7 @@ func translatePaymentCreateError(err error) error {
 	}
 	return entities.NewBusinessRuleError(
 		"payment_in_progress",
-		"a payment is already being initiated for this order, please wait a moment and try again",
+		"an earlier payment for this order is unresolved; check its status before attempting another payment",
 		nil,
 	)
 }
