@@ -36,7 +36,7 @@ test.describe("buyer checkout browser gate", () => {
     await page.goto("/auth/verify-otp");
     await page.getByLabel("Phone Number").fill(phone);
     const sendResponse = page.waitForResponse(response =>
-      response.url().includes("/auth/phone/initiate") && response.request().method() === "POST");
+      response.url().includes("/auth/momo/initiate") && response.request().method() === "POST");
     await page.getByRole("button", { name: "Send OTP", exact: true }).click();
     expect((await sendResponse).ok()).toBeTruthy();
     await expect(page.getByRole("heading", { name: "Enter your code" })).toBeVisible();
@@ -58,7 +58,7 @@ test.describe("buyer checkout browser gate", () => {
     await expect(digits).toHaveCount(6);
     for (let i = 0; i < 6; i++) await digits.nth(i).fill(otp[i]);
     const verifyResponse = page.waitForResponse(response =>
-      response.url().includes("/auth/phone/verify") && response.request().method() === "POST");
+      response.url().includes("/auth/momo/verify") && response.request().method() === "POST");
     await page.getByRole("button", { name: "Verify & Sign In" }).click();
     expect((await verifyResponse).ok()).toBeTruthy();
     await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
@@ -94,28 +94,30 @@ test.describe("buyer checkout browser gate", () => {
     expect(styles.width).toBeGreaterThan(220);
     expect(styles.height).toBeGreaterThan(44);
 
-    // Single-step "Review & Pay" checkout: clicking the CTA navigates to /checkout, which
-    // reserves the order (and inventory hold) on mount — there is no separate "Continue to
-    // Payment" step anymore. Arm the /orders watcher before navigating so we catch the POST.
-    const orderResponsePromise = page
-      .waitForResponse(
-        (response) => response.url().includes("/orders") && response.request().method() === "POST",
-        { timeout: 30_000 },
-      )
-      .catch(() => null);
+    // Commit the first real reservation on the backend, then lose its response.
+    // Recovery after a full browser reload must replay the exact same key/order.
+    const observed: { key: string; id: string }[] = [];
+    await page.route("**/v1/orders", async route => {
+      if (route.request().method() !== "POST") { await route.continue(); return; }
+      const key = route.request().headers()["idempotency-key"];
+      const response = await route.fetch();
+      const payload = await response.json();
+      if (!response.ok()) { await route.fulfill({ response }); return; }
+      observed.push({ key, id: payload.data.order_id });
+      if (observed.length === 1) await route.abort("failed");
+      else await route.fulfill({ response });
+    });
     await checkoutCta.click();
     await expect(page).toHaveURL(/\/checkout\?event_id=.*items=/, { timeout: 30_000 });
-    await expect(page.getByRole("heading", { name: /Review & Pay/i }))
-      .toBeVisible({ timeout: 30_000 })
-      .catch(async (error) => {
-        const pageText = await page.locator("body").innerText();
-        throw new Error(`${error.message}\nCheckout page text:\n${pageText}`);
-      });
-    const orderResponse = await orderResponsePromise;
-    if (!orderResponse) throw new Error("Reservation request was not observed");
-    if (!orderResponse.ok()) {
-      throw new Error(`Order API failed with ${orderResponse.status()}: ${await orderResponse.text()}`);
-    }
+    await expect(page.getByRole("heading", { name: /Review & Pay/i })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Verify again" })).toBeEnabled({ timeout: 30_000 });
+    expect(observed).toHaveLength(1);
+    expect(observed[0].key).toMatch(/^[A-Za-z0-9_-]{16,128}$/);
+    expect(observed[0].id).toBeTruthy();
+    await page.reload();
+    await expect(page.getByTestId("pay-now-button")).toBeEnabled({ timeout: 30_000 });
+    expect(observed).toHaveLength(2);
+    expect(observed[1]).toEqual(observed[0]);
     await expect(page.getByTestId("pay-now-button")).toBeVisible({ timeout: 30_000 });
     // The Pay button shows the amount actually charged = subtotal + admin booking fee,
     // so it is a valid (non-zero) currency amount and may exceed the pre-fee subtotal.
