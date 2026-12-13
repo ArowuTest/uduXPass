@@ -596,6 +596,22 @@ func (r *paymentRepository) ListResolutionRequired(ctx context.Context, limit, o
 	return payments, nil
 }
 
+// ListOverduePending is an investigation queue, not evidence of capture.
+// Include never-observed rows even when the reconciliation worker is disabled.
+func (r *paymentRepository) ListOverduePending(ctx context.Context, cutoff time.Time, limit, offset int) ([]*entities.Payment, error) {
+	if limit < 1 || limit > 200 || offset < 0 {
+		return nil, fmt.Errorf("invalid overdue payment pagination")
+	}
+	var rows []*entities.Payment
+	query := fmt.Sprintf(`SELECT %s FROM payments p
+ WHERE p.status = 'pending' AND p.resolution_required = false AND p.created_at <= $1
+ ORDER BY p.created_at, p.id LIMIT $2 OFFSET $3`, paymentSelectColumns)
+	if err := r.db.SelectContext(ctx, &rows, query, cutoff, limit, offset); err != nil {
+		return nil, fmt.Errorf("list overdue pending payments: %w", err)
+	}
+	return rows, nil
+}
+
 // GetPaymentStats retrieves payment statistics
 func (r *paymentRepository) GetPaymentStats(ctx context.Context, filter repositories.PaymentStatsFilter) (*repositories.PaymentStats, error) {
 	var stats repositories.PaymentStats

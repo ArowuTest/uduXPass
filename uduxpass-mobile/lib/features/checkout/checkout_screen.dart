@@ -331,9 +331,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       context.pushReplacement(
           Uri(path: '/pay', queryParameters: qp).toString());
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.code == 'payment_in_progress' || e.statusCode == null || e.statusCode! >= 500
-          ? 'Payment could not be confirmed. Check My Tickets > Orders before paying again.'
-          : e.message);
+      if (mounted) {
+        setState(() => _error = e.code == 'payment_in_progress' || e.statusCode == null || e.statusCode! >= 500
+            ? 'Payment could not be confirmed. Check My Tickets > Orders before paying again.'
+            : e.message);
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _error = 'Payment could not be confirmed. Check My Tickets > Orders before paying again.');

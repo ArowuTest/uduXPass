@@ -100,6 +100,9 @@ var adminActionPermissions = map[string][]entities.AdminPermission{
 	http.MethodPost + " /v1/admin/orders/:id/cancel": {
 		entities.PermissionOrderCancel,
 	},
+	http.MethodGet + " /v1/admin/payments/overdue": {
+		entities.PermissionOrderView, entities.PermissionOrderRefund,
+	},
 	http.MethodGet + " /v1/admin/payments/resolution": {
 		entities.PermissionOrderView,
 		entities.PermissionOrderRefund,

@@ -228,6 +228,7 @@ type PaymentRepository interface {
 	// ListResolutionRequired returns payments confirmed by the provider after the
 	// order expired, awaiting an admin re-grant/refund decision.
 	ListResolutionRequired(ctx context.Context, limit, offset int) ([]*entities.Payment, error)
+	ListOverduePending(ctx context.Context, cutoff time.Time, limit, offset int) ([]*entities.Payment, error)
 
 	// GetPaymentStats retrieves payment statistics
 	GetPaymentStats(ctx context.Context, filter PaymentStatsFilter) (*PaymentStats, error)

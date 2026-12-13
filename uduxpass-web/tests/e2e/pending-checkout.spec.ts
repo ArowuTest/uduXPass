@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 import {
@@ -139,7 +140,7 @@ test.describe("verified attendee reservation fingerprint", () => {
 test.describe("durable web reservation custody", () => {
   const actor = "buyer-a";
   const cart = "event|ga:1";
-  const attempt = { version: 1 as const, key: "reservation-key-123456", beneficiaryFingerprint: "a".repeat(64) };
+  const attempt = { version: 1 as const, key: randomUUID(), beneficiaryFingerprint: "a".repeat(64) };
   test("retains the original key before and after an ambiguous response", () => {
     const storage = new MemoryStorage();
     writeReservationAttempt(storage, actor, cart, attempt);

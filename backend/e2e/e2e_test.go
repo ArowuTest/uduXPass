@@ -632,6 +632,12 @@ func TestScannerLogoutRevokesBearer(t *testing.T) {
 }
 
 func TestBuyerPaymentRecoveryOwnership(t *testing.T) {
+	admin := adminLogin(t)
+	// This fixture has no provider transaction. Disable the worker so it
+	// cannot contact an external provider for a deliberately synthetic row.
+	if st, _ := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"payment_reconcile_enabled": "false"}); st != 200 {
+		t.Fatalf("disable fixture reconciliation = %d", st)
+	}
 	buyer := buyerToken(t)
 	st, body := req(t, "POST", "/v1/orders", buyer, map[string]any{
 		"event_id":    demoEventID,
@@ -649,9 +655,9 @@ func TestBuyerPaymentRecoveryOwnership(t *testing.T) {
 	// Test-only fixture: model a provider acknowledgement lost after durable
 	// payment creation. No external payment request is made.
 	var paymentID string
-	err = db.QueryRow(`INSERT INTO payments(id,order_id,provider,provider_transaction_id,amount,currency,status,provider_response)
+	err = db.QueryRow(`INSERT INTO payments(id,order_id,provider,provider_transaction_id,amount,currency,status,provider_response,created_at)
  SELECT gen_random_uuid(),id,'paystack',gen_random_uuid()::text,total_amount,currency,'pending',
- '{"reconciliation_overdue":true,"access_code":"private-test-marker"}'::jsonb FROM orders WHERE id=$1 RETURNING id`, id).Scan(&paymentID)
+ '{"reconciliation_overdue":true,"access_code":"private-test-marker"}'::jsonb,now()-interval '2 days' FROM orders WHERE id=$1 RETURNING id`, id).Scan(&paymentID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -675,6 +681,70 @@ func TestBuyerPaymentRecoveryOwnership(t *testing.T) {
 		}
 	}
 	check()
+	path := "/v1/admin/payments/overdue"
+	st, listing := req(t, "GET", path+"?limit=100", admin, nil)
+	if st != 200 {
+		t.Fatalf("admin investigation queue = %d", st)
+	}
+	rows, ok := dataMap(listing)["payments"].([]any)
+	if !ok {
+		t.Fatal("missing investigation list")
+	}
+	found := false
+	for _, value := range rows {
+		row := value.(map[string]any)
+		if row["id"] == paymentID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("aged unresolved payment absent from investigation queue")
+	}
+	// Discovery is based on authoritative creation age, not a worker flag.
+	if _, err := db.Exec("UPDATE payments SET provider_response=provider_response-'reconciliation_overdue' WHERE id=$1", paymentID); err != nil {
+		t.Fatal(err)
+	}
+	st, unmarked := req(t, "GET", path+"?limit=100", admin, nil)
+	if st != 200 {
+		t.Fatalf("unmarked overdue list = %d", st)
+	}
+	found = false
+	for _, value := range dataMap(unmarked)["payments"].([]any) {
+		if value.(map[string]any)["id"] == paymentID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("never-observed payment absent from investigation queue")
+	}
+	if _, err := db.Exec(`UPDATE payments SET provider_response=provider_response||'{"reconciliation_overdue":true}'::jsonb WHERE id=$1`, paymentID); err != nil {
+		t.Fatal(err)
+	}
+
+	encoded, _ := json.Marshal(listing)
+	if bytes.Contains(encoded, []byte("private-test-marker")) {
+		t.Fatal("private provider evidence leaked in admin list")
+	}
+	if st, _ := req(t, "GET", path, buyer, nil); st != 401 && st != 403 {
+		t.Fatalf("buyer admin investigation = %d", st)
+	}
+	if st, _ := req(t, "GET", path+"?limit=101", admin, nil); st != 400 {
+		t.Fatalf("invalid limit = %d", st)
+	}
+	if st, _ := req(t, "POST", "/v1/admin/payments/"+paymentID+"/resolve", admin, map[string]string{"action": "regrant", "reason": "test unconfirmed payment"}); st != 409 {
+		t.Fatalf("unconfirmed payment regrant = %d", st)
+	}
+	var amount float64
+	if err := db.QueryRow("SELECT total_amount FROM orders WHERE id=$1", id).Scan(&amount); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := req(t, "POST", "/v1/admin/orders/"+id+"/confirm-payment", admin, map[string]any{"payment_reference": "test-bank-reference", "amount": amount, "reason": "isolated test of unresolved payment fence"}); st != 409 {
+		t.Fatalf("manual confirmation bypass = %d", st)
+	}
+	var state string
+	if err := db.QueryRow("SELECT status FROM orders WHERE id=$1", id).Scan(&state); err != nil || state != "pending" {
+		t.Fatalf("manual confirmation changed order: %s %v", state, err)
+	}
 	other := buyerToken(t)
 	if st, _ := req(t, "GET", "/v1/orders/"+id, other, nil); st != 403 {
 		t.Fatalf("foreign recovery = %d", st)

@@ -857,6 +857,7 @@ func (s *Server) setupRoutes() {
 				))
 				{
 					paymentsAdmin.GET("/payments/resolution", s.handleAdminListResolution)
+					paymentsAdmin.GET("/payments/overdue", s.handleAdminListOverduePayments)
 					paymentsAdmin.POST(
 						"/payments/:id/resolve",
 						s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin),
@@ -2534,6 +2535,10 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 		UserAgent:        c.GetHeader("User-Agent"),
 	})
 	if err != nil {
+		if br, ok := err.(*entities.BusinessRuleError); ok && br.Rule == "payment_in_progress" {
+			c.JSON(http.StatusConflict, gin.H{"error": br.Message, "code": br.Rule})
+			return
+		}
 		statusCode := http.StatusInternalServerError
 		if isNotFoundError(err) {
 			statusCode = http.StatusNotFound
@@ -2662,6 +2667,35 @@ func (s *Server) handleAdminListResolution(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": items})
+}
+
+// handleAdminListOverduePayments exposes unresolved provider outcomes without
+// granting any ability to mark them failed, refund, or re-grant tickets.
+func (s *Server) handleAdminListOverduePayments(c *gin.Context) {
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	if err != nil || limit < 1 || limit > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be between 1 and 100"})
+		return
+	}
+	offset, err := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	if err != nil || offset < 0 || offset > 1000000 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid offset"})
+		return
+	}
+	age := s.cfg.GetInt(c.Request.Context(), "payment_pending_max_age_seconds")
+	if age <= 0 {
+		age = 3600
+	}
+	items, err := s.paymentService.ListOverduePending(c.Request.Context(), time.Now().UTC().Add(-time.Duration(age)*time.Second), limit+1, offset)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": publicServiceError(http.StatusInternalServerError)})
+		return
+	}
+	more := len(items) > limit
+	if more {
+		items = items[:limit]
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"payments": items, "limit": limit, "offset": offset, "has_more": more, "escalation_age_seconds": age, "reconciliation_enabled": s.cfg.GetBool(c.Request.Context(), "payment_reconcile_enabled")}})
 }
 
 // handleAdminResolvePayment applies an admin's decision to a paid-after-expiry

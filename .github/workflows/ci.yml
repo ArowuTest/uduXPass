@@ -238,6 +238,22 @@ jobs:
           E2E_EVENT_SLUG: davido-timeless-lagos-e2e-test
         run: npm run e2e:ci
 
+      - name: Seed isolated finance investigation fixture
+        working-directory: backend
+        env:
+          E2E_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/uduxpass_e2e?sslmode=disable
+          E2E_BASE: http://127.0.0.1:8080
+          E2E_SMS_CAPTURE: ${{ runner.temp }}/uduxpass-frontend-sms.jsonl
+        run: go test -tags=e2e ./e2e -run '^TestBuyerPaymentRecoveryOwnership$' -count=1 -v -timeout=60s
+
+      - name: Browser E2E finance investigation gate
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8080
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+          NEXT_TELEMETRY_DISABLED: "1"
+          UDUXPASS_E2E_CREATE_TEST_DATA: "YES"
+        run: npx playwright test --config=playwright.finance.config.ts --reporter=line
+
       - name: Scan backend runtime log for private keys
         if: always()
         working-directory: backend

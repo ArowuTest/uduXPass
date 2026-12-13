@@ -186,14 +186,8 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	}
 
 	// Check under the order lock as defense in depth, even on a legacy schema.
-	prior, err := tx.Payments().GetByOrder(tx.Context(), order.ID)
-	if err != nil {
+	if err := requireNoUnresolvedPayment(tx.Context(), tx.Payments(), order.ID); err != nil {
 		return nil, err
-	}
-	for _, existing := range prior {
-		if existing.Status == entities.PaymentStatusPending || existing.ResolutionRequired {
-			return nil, translatePaymentCreateError(entities.ErrPaymentAlreadyInProgress)
-		}
 	}
 
 	// Re-read event configuration after eligibility I/O. If the offer changed,
@@ -1012,6 +1006,21 @@ func (s *PaymentService) handlePaystackWebhook(ctx context.Context, req *Webhook
 	}, nil
 }
 
+// requireNoUnresolvedPayment is shared by online initiation and manual
+// settlement. Call only while holding the authoritative order row lock.
+func requireNoUnresolvedPayment(ctx context.Context, repo repositories.PaymentRepository, orderID uuid.UUID) error {
+	prior, err := repo.GetByOrder(ctx, orderID)
+	if err != nil {
+		return err
+	}
+	for _, existing := range prior {
+		if existing.Status == entities.PaymentStatusPending || existing.ResolutionRequired {
+			return translatePaymentCreateError(entities.ErrPaymentAlreadyInProgress)
+		}
+	}
+	return nil
+}
+
 // translatePaymentCreateError maps the DB unique-constraint idempotency guard
 // (entities.ErrPaymentAlreadyInProgress) to a clean, user-facing business error.
 // Returns nil for any other error, signaling the caller should treat it as
@@ -1126,6 +1135,10 @@ func (s *PaymentService) ConfirmPaymentManually(ctx context.Context, req *Confir
 		return nil, entities.NewValidationError("status", "order is expired and cannot be confirmed")
 	}
 	if err := validateManualPaymentConfirmation(req, order); err != nil {
+		return nil, err
+	}
+	// A manual transfer confirmation cannot bypass unresolved provider custody.
+	if err := requireNoUnresolvedPayment(tx.Context(), tx.Payments(), order.ID); err != nil {
 		return nil, err
 	}
 
