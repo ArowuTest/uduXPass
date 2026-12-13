@@ -55,49 +55,94 @@ func newRedisStore(rdb *redis.Client) *redisStore {
 func (s *redisStore) qKey(event string) string   { return "wr:" + event + ":q" }
 func (s *redisStore) admKey(event string) string { return "wr:" + event + ":adm" }
 
-func (s *redisStore) Join(ctx context.Context, event, id string, joinUnixNano int64) (Snapshot, error) {
-	qk := s.qKey(event)
-	// ZADD NX: only set the score the first time, so re-joining keeps the original spot.
-	if err := s.rdb.ZAddNX(ctx, qk, redis.Z{Score: float64(joinUnixNano), Member: id}).Err(); err != nil {
+const maxTickAdmissionRate int64 = 1_000_000
+
+// Preserve existing standalone Redis keys. All queue mutations and reads are
+// atomic, and unused admission capacity is never carried into a future tick.
+var joinQueueScript = redis.NewScript(`
+local q,a=KEYS[1],KEYS[2]
+local before=redis.call('ZCARD',q)
+local admitted=math.max(0,math.min(before,tonumber(redis.call('GET',a) or '0')))
+-- Redis serializes joins. Assign a score after the current tail, preserving
+-- legacy timestamp scores and avoiding ties from client clocks.
+if not redis.call('ZSCORE',q,ARGV[1]) then
+  local tail=redis.call('ZRANGE',q,-1,-1,'WITHSCORES')
+  local score=0
+  if #tail>0 then
+    local last=tonumber(tail[2])
+    score=last+math.max(1,math.abs(last)*0.000000000000001)
+  end
+  redis.call('ZADD',q,'NX',score,ARGV[1])
+end
+redis.call('SET',a,admitted,'PX',ARGV[2])
+redis.call('PEXPIRE',q,ARGV[2])
+return {redis.call('ZRANK',q,ARGV[1]),redis.call('ZCARD',q),admitted}
+`)
+
+var snapshotQueueScript = redis.NewScript(`
+local total=redis.call('ZCARD',KEYS[1])
+local admitted=math.max(0,math.min(total,tonumber(redis.call('GET',KEYS[2]) or '0')))
+return {redis.call('ZRANK',KEYS[1],ARGV[1]) or -1,total,admitted}
+`)
+
+var advanceQueueScript = redis.NewScript(`
+local q,a,tick=KEYS[1],KEYS[2],KEYS[3]
+local total=redis.call('ZCARD',q)
+if total==0 then redis.call('DEL',a); return 0 end
+local ttl=redis.call('PTTL',q)
+if ttl<=0 then return redis.error_reply('waiting room queue has no valid expiry') end
+local now=tonumber(redis.call('TIME')[1])
+local last=tonumber(redis.call('GET',tick) or '-1')
+local admitted=math.max(0,math.min(total,tonumber(redis.call('GET',a) or '0')))
+if now>last then
+  admitted=math.min(total,admitted+tonumber(ARGV[1]))
+  redis.call('SET',tick,now,'PX',ttl)
+end
+redis.call('SET',a,admitted,'PX',ttl)
+return admitted
+`)
+
+func decodeSnapshot(raw interface{}) (Snapshot, error) {
+	parts, ok := raw.([]interface{})
+	if !ok || len(parts) != 3 {
+		return Snapshot{}, fmt.Errorf("unexpected waiting-room snapshot")
+	}
+	rank, rOK := parts[0].(int64)
+	total, tOK := parts[1].(int64)
+	admitted, aOK := parts[2].(int64)
+	if !rOK || !tOK || !aOK || total < 0 || admitted < 0 || admitted > total || rank < -1 || rank >= total {
+		return Snapshot{}, fmt.Errorf("invalid waiting-room snapshot")
+	}
+	return Snapshot{Rank: rank, Total: total, Admitted: admitted}, nil
+}
+
+func (s *redisStore) Join(ctx context.Context, event, id string, _ int64) (Snapshot, error) {
+	raw, err := joinQueueScript.Run(ctx, s.rdb, []string{s.qKey(event), s.admKey(event)}, id, s.ttl.Milliseconds()).Result()
+	if err != nil {
 		return Snapshot{}, err
 	}
-	s.rdb.Expire(ctx, qk, s.ttl)
-	s.rdb.Expire(ctx, s.admKey(event), s.ttl)
-	return s.Snapshot(ctx, event, id)
+	return decodeSnapshot(raw)
 }
 
 func (s *redisStore) Snapshot(ctx context.Context, event, id string) (Snapshot, error) {
-	qk := s.qKey(event)
-	snap := Snapshot{Rank: -1}
-	if total, err := s.rdb.ZCard(ctx, qk).Result(); err == nil {
-		snap.Total = total
-	}
-	if adm, err := s.rdb.Get(ctx, s.admKey(event)).Int64(); err == nil {
-		snap.Admitted = adm
-	}
-	rank, err := s.rdb.ZRank(ctx, qk, id).Result()
-	if err == redis.Nil {
-		return snap, nil // not in queue
-	}
+	raw, err := snapshotQueueScript.Run(ctx, s.rdb, []string{s.qKey(event), s.admKey(event)}, id).Result()
 	if err != nil {
-		return snap, err
+		return Snapshot{}, err
 	}
-	snap.Rank = rank
-	return snap, nil
+	return decodeSnapshot(raw)
 }
 
 func (s *redisStore) Advance(ctx context.Context, event string, rate int64) error {
-	// One advance per second across the fleet: whichever instance wins the SETNX lock
-	// for the current second performs the increment.
-	lock := fmt.Sprintf("wr:%s:tick:%d", event, time.Now().Unix())
-	ok, err := s.rdb.SetNX(ctx, lock, 1, 2*time.Second).Result()
-	if err != nil || !ok {
-		return err
+	if rate < 0 || rate > maxTickAdmissionRate {
+		return fmt.Errorf("waiting-room admission rate outside safety bound")
 	}
-	return s.rdb.IncrBy(ctx, s.admKey(event), rate).Err()
+	if rate == 0 {
+		return nil
+	}
+	return advanceQueueScript.Run(ctx, s.rdb, []string{s.qKey(event), s.admKey(event), "wr:" + event + ":last-tick"}, rate).Err()
 }
 
-// ── In-memory backend (single instance / dev) ───────────────────────────────────
+// In-memory backend (single instance / development).
 
 type memEvent struct {
 	order    []string       // FIFO member ids
@@ -128,6 +173,7 @@ func (s *memoryStore) Join(ctx context.Context, event, id string, _ int64) (Snap
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.ev(event)
+	e.admitted = max(0, min(e.admitted, int64(len(e.order))))
 	if _, ok := e.index[id]; !ok {
 		e.index[id] = len(e.order)
 		e.order = append(e.order, id)
@@ -150,14 +196,27 @@ func (s *memoryStore) snapLocked(e *memEvent, id string) Snapshot {
 }
 
 func (s *memoryStore) Advance(ctx context.Context, event string, rate int64) error {
+	return s.advanceAt(ctx, event, rate, time.Now().Unix())
+}
+
+func (s *memoryStore) advanceAt(ctx context.Context, event string, rate, tick int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if rate < 0 || rate > maxTickAdmissionRate {
+		return fmt.Errorf("waiting-room admission rate outside safety bound")
+	}
+	if rate == 0 {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.ev(event)
-	now := time.Now().Unix()
-	if e.lastTick == now {
-		return nil // already advanced this second
+	e.admitted = max(0, min(e.admitted, int64(len(e.order))))
+	if tick <= e.lastTick {
+		return nil
 	}
-	e.lastTick = now
-	e.admitted += rate
+	e.lastTick = tick
+	e.admitted = min(int64(len(e.order)), e.admitted+rate)
 	return nil
 }

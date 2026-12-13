@@ -338,12 +338,9 @@ func (c *CreationCoordinator) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			worked, err := c.ProcessOnce(ctx)
+			_, err := c.ProcessOnce(ctx)
 			if err != nil {
 				log.Printf("[event-creation] worker: %v", err)
-			}
-			if worked {
-				continue
 			}
 		}
 	}

@@ -298,28 +298,56 @@ func TestPhoneOTPSignup(t *testing.T) {
 	}
 }
 
-// buyerToken registers + logs in a fresh buyer, returning the token.
+// buyerToken obtains a verified buyer through the same OTP flow as customers.
 func buyerToken(t *testing.T) string {
-	email := fmt.Sprintf("ord-%d@e2e.test", time.Now().UnixNano())
-	req(t, "POST", "/v1/auth/register", "", map[string]string{"firstName": "Ord", "lastName": "Buyer", "email": email, "password": "E2eTest!2345"})
-	_, b := req(t, "POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "E2eTest!2345"})
+	t.Helper()
+	raw := fmt.Sprintf("080%08d", time.Now().UnixNano()%100000000)
+	st, b := req(t, "POST", "/v1/auth/phone/initiate", "", map[string]string{"phone": raw})
+	if st != 200 {
+		t.Fatalf("buyer OTP initiation = %d", st)
+	}
+	code := otpFromCapture(t, "234"+raw[1:])
+	st, b = req(t, "POST", "/v1/auth/phone/verify", "", map[string]string{"phone": raw, "otp": code})
 	tok, _ := dataMap(b)["access_token"].(string)
-	if tok == "" {
-		t.Fatalf("buyerToken: login failed (%v)", b)
+	if st != 200 || tok == "" {
+		t.Fatalf("verified buyer login = %d", st)
 	}
 	return tok
+}
+
+func TestUnverifiedBuyerCannotReserve(t *testing.T) {
+	email := fmt.Sprintf("unverified-%d@e2e.test", time.Now().UnixNano())
+	st, _ := req(t, "POST", "/v1/auth/register", "", map[string]string{"firstName": "Unverified", "lastName": "Buyer", "email": email, "password": "E2eTest!2345"})
+	if st != 200 && st != 201 {
+		t.Fatalf("register unverified buyer = %d", st)
+	}
+	st, b := req(t, "POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "E2eTest!2345"})
+	tok, _ := dataMap(b)["access_token"].(string)
+	if st != 200 || tok == "" {
+		t.Fatalf("login unverified buyer = %d", st)
+	}
+	st, b = req(t, "POST", "/v1/orders", tok, map[string]any{
+		"event_id":    demoEventID,
+		"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 1, "beneficiaries": []map[string]any{{"self": true}}}},
+	})
+	raw, _ := json.Marshal(b)
+	if st != 400 || !strings.Contains(string(raw), "recipient identity is not verified") {
+		t.Fatalf("unverified reservation = %d (%v)", st, b)
+	}
 }
 
 // TestOrderAppliesBookingFee proves the admin-configured booking fee flows into orders.
 func TestOrderAppliesBookingFee(t *testing.T) {
 	admin := adminLogin(t)
 	// Set a known fee.
-	req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"booking_fee_percentage": "2.5"})
+	if st, _ := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"booking_fee_percentage": "2.5"}); st != 200 {
+		t.Fatalf("set booking fee = %d", st)
+	}
 
 	buyer := buyerToken(t)
 	st, b := req(t, "POST", "/v1/orders", buyer, map[string]any{
 		"event_id":    demoEventID,
-		"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 1}},
+		"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 1, "beneficiaries": []map[string]any{{"self": true}}}},
 	})
 	if st != 200 && st != 201 {
 		t.Fatalf("create order = %d (%v)", st, b)

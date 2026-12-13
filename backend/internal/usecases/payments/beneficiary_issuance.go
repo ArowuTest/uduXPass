@@ -88,7 +88,7 @@ func beneficiaryTicketPlan(
 			return nil, entities.NewBusinessRuleError("beneficiary_not_eligible",
 				"a declared recipient is inactive or no longer verifiable", nil)
 		}
-		if !user.IsActive || !(user.EmailVerified || user.PhoneVerified) {
+		if !user.IsActive || (!user.EmailVerified && !user.PhoneVerified) {
 			return nil, entities.NewBusinessRuleError("beneficiary_not_eligible",
 				"a declared recipient has not completed identity verification", nil)
 		}

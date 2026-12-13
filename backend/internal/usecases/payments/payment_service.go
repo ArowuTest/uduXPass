@@ -429,11 +429,11 @@ func (s *PaymentService) VerifyPayment(ctx context.Context, req *VerifyPaymentRe
 		return nil, entities.NewNotFoundError("payment", "payment not found")
 	}
 
-	// Get order
-	order, err := s.orderRepo.GetByID(ctx, payment.OrderID)
-	if err != nil {
+	// Check order existence before provider I/O; reload authoritative state afterward.
+	if _, err := s.orderRepo.GetByID(ctx, payment.OrderID); err != nil {
 		return nil, entities.NewNotFoundError("order", "order not found")
 	}
+	var order *entities.Order
 
 	// Verify with provider
 	var verified bool

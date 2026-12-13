@@ -70,6 +70,18 @@ jobs:
           PAYSTACK_SECRET_KEY: test_sk
           PAYSTACK_PUBLIC_KEY: test_pk
 
+      - name: Real Redis waiting-room regression
+        run: |
+          set -eu
+          if ! command -v redis-server >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y redis-server
+          fi
+          d="$(mktemp -d)"
+          redis-server --port 0 --unixsocket "$d/redis.sock" --unixsocketperm 700 --save "" --appendonly no --daemonize yes --pidfile "$d/redis.pid" --logfile "$d/redis.log"
+          trap 'redis-cli -s "$d/redis.sock" shutdown nosave >/dev/null 2>&1 || true' EXIT
+          UDUXPASS_TEST_REDIS_SOCKET="$d/redis.sock" go test -race ./internal/usecases/waitingroom -run TestRedisQueueLive -count=1 -v
+
       - name: Build complete command package
         # Building ./cmd (not cmd/main.go) proves companion files such as the
         # production configuration guard are linked into the binary.
@@ -82,7 +94,7 @@ jobs:
 
   frontend:
     name: Frontend (Next.js)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     services:
       postgres:

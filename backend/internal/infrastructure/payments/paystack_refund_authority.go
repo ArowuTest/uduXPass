@@ -90,7 +90,7 @@ func (p *PaystackProvider) CreateRefundWithReference(
 	ctx context.Context, transactionRef, refundRef string, amountMinor int64, currency string,
 ) (*RefundProviderEvidence, error) {
 	if p == nil || strings.TrimSpace(p.secretKey) == "" || p.client == nil {
-		return nil, errors.New("Paystack refund provider is unavailable")
+		return nil, errors.New("paystack refund provider is unavailable")
 	}
 	if strings.TrimSpace(transactionRef) == "" || !refundReferencePattern.MatchString(refundRef) ||
 		amountMinor <= 0 || len(currency) != 3 {
@@ -119,7 +119,7 @@ func (p *PaystackProvider) CreateRefundWithReference(
 		return p.FetchRefundByReference(ctx, refundRef)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Paystack refund initiation returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("paystack refund initiation returned HTTP %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -130,7 +130,7 @@ func (p *PaystackProvider) CreateRefundWithReference(
 		Data   paystackRefundWire `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil || !envelope.Status {
-		return nil, errors.New("Paystack did not confirm refund initiation")
+		return nil, errors.New("paystack did not confirm refund initiation")
 	}
 	e, err := envelope.Data.validated(refundRef)
 	if err != nil {
