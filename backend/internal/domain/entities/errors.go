@@ -49,6 +49,7 @@ func (e *ConflictError) Error() string {
 var (
 	// General errors
 	ErrConflictError = errors.New("resource conflict")
+	ErrOrderIDExists = errors.New("order id already exists")
 	ErrNotFoundError = errors.New("resource not found")
 
 	// User errors

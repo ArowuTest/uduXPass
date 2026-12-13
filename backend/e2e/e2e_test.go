@@ -48,7 +48,7 @@ func base() string {
 }
 
 // req is a tiny JSON HTTP helper. Returns status + decoded body map.
-func req(t *testing.T, method, path, token string, body any) (int, map[string]any) {
+func req(t *testing.T, method, path, token string, body any, headers ...map[string]string) (int, map[string]any) {
 	t.Helper()
 	var rdr *bytes.Reader
 	if body != nil {
@@ -62,6 +62,11 @@ func req(t *testing.T, method, path, token string, body any) (int, map[string]an
 		t.Fatalf("build request %s %s: %v", method, path, err)
 	}
 	r.Header.Set("Content-Type", "application/json")
+	for _, h := range headers {
+		for k, v := range h {
+			r.Header.Set(k, v)
+		}
+	}
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -623,5 +628,86 @@ func TestScannerLogoutRevokesBearer(t *testing.T) {
 		if err := db.QueryRow("SELECT count(*) FROM refresh_sessions WHERE principal_type='scanner' AND principal_id=$1 AND revoked_at IS NULL", id).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("race left live refresh rows: %d %v", count, err)
 		}
+	}
+}
+
+func TestReservationRecoveryAndQueueGate(t *testing.T) {
+	buyer := buyerToken(t)
+	admin := adminLogin(t)
+	if st, _ := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"booking_fee_percentage": "2.5"}); st != 200 {
+		t.Fatalf("set fee %d", st)
+	}
+	key := fmt.Sprintf("reservation-e2e-%d", time.Now().UnixNano())
+	headers := map[string]string{"Idempotency-Key": key}
+	body := map[string]any{"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 1, "beneficiaries": []map[string]any{{"self": true}}}}}
+	// Concurrent identical submissions must converge on one order/hold.
+	var wg sync.WaitGroup
+	type result struct {
+		status int
+		id     string
+	}
+	results := make(chan result, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, b := req(t, "POST", "/v1/orders", buyer, body, headers)
+			id, _ := dataMap(b)["order_id"].(string)
+			results <- result{st, id}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	id := ""
+	for r := range results {
+		if r.status != 201 || r.id == "" {
+			t.Fatalf("reservation response %v", r)
+		}
+		if id != "" && id != r.id {
+			t.Fatal("duplicate reservation")
+		}
+		id = r.id
+	}
+	db, err := sql.Open("postgres", auditDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err = db.QueryRow("SELECT count(*) FROM inventory_holds WHERE order_id=$1", id).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("hold count %d: %v", n, err)
+	}
+	if _, err = db.Exec("UPDATE orders SET meta_info=meta_info-'reservation_request_fingerprint' WHERE id=$1", id); err == nil {
+		t.Fatal("reservation fingerprint was mutable")
+	}
+	changed := map[string]any{"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 2, "beneficiaries": []map[string]any{{"self": true}, {"self": true}}}}}
+	if st, _ := req(t, "POST", "/v1/orders", buyer, changed, headers); st != 409 {
+		t.Fatalf("changed request = %d", st)
+	}
+	// Enable queue after the original order: a replay must not need new admission,
+	// but a new key must not bypass the gate by omitting event_id.
+	if st, b := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"waiting_room_enabled": "true", "waiting_room_event_ids": demoEventID}); st != 200 {
+		t.Fatalf("enable queue = %d %v", st, b)
+	}
+	defer func() {
+		req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"waiting_room_enabled": "false", "waiting_room_event_ids": ""})
+	}()
+	if st, b := req(t, "POST", "/v1/orders", buyer, body, headers); st != 201 || dataMap(b)["order_id"] != id {
+		t.Fatalf("replay after gate = %d %v", st, b)
+	}
+	st, replay := req(t, "POST", "/v1/orders", buyer, body, headers)
+	if st != 201 {
+		t.Fatalf("replay %d", st)
+	}
+	snapshot, _ := dataMap(replay)["order"].(map[string]any)
+	if snapshot["booking_fee"] != regularPrice*0.025 || dataMap(replay)["total_amount"] != regularPrice*1.025 {
+		t.Fatalf("replay fee/total mismatch %v", snapshot)
+	}
+	if st, b := req(t, "POST", "/v1/orders", buyer, body, map[string]string{"Idempotency-Key": key + "-new"}); st != 403 || b["code"] != "QUEUE_REQUIRED" {
+		t.Fatalf("omitted event gate = %d %v", st, b)
+	}
+	other := buyerToken(t)
+	if st, b := req(t, "POST", "/v1/orders", other, body, headers); st != 403 || b["code"] != "QUEUE_REQUIRED" {
+		t.Fatalf("cross-account replay = %d %v", st, b)
 	}
 }

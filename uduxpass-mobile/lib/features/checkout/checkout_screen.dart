@@ -21,7 +21,8 @@ import '../cart.dart';
 /// during payment initiation, so the client is usability defence, not the only
 /// enforcement boundary.
 class CheckoutScreen extends ConsumerStatefulWidget {
-  const CheckoutScreen({super.key, this.resumeOrderId});
+  const CheckoutScreen({super.key, this.resumeOrderId, this.recover = false});
+  final bool recover;
   final String? resumeOrderId;
 
   @override
@@ -201,16 +202,16 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       // Validate all declarations before issuing a network request.
       for (final line in lines) { line.toJson(); }
       final api = ref.read(apiProvider);
-      final order = await api.createOrder(event.id, lines);
+      final order = await api.createOrder(event.id, lines, userId: auth.user!.id);
       if (!mounted) return;
       setState(() => _order = order);
       _startCountdown(order);
     } on ApiException catch (e) {
       if (!mounted) return;
-      if (e.statusCode == null || e.statusCode! >= 500) {
+      if (e.code == "RESERVATION_RECOVERY_REQUIRED" || e.statusCode == null || e.statusCode! >= 500 || (e.statusCode == 409 && e.message != "Insufficient inventory")) {
         setState(() {
           _reservationUncertain = true;
-          _error = 'We could not confirm whether your reservation was created. Check My Tickets > Orders before making another reservation.';
+          _error = 'Recover the original reservation before creating another. No new reservation key will be generated.';
         });
         return;
       }
@@ -223,9 +224,32 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       if (mounted) {
         setState(() {
           _reservationUncertain = true;
-          _error = 'We could not confirm your reservation. Check My Tickets > Orders before making another reservation.';
+          _error = 'We could not confirm your reservation. Recover the original request before making another.';
         });
       }
+    } finally {
+      if (mounted) setState(() => _creating = false);
+    }
+  }
+
+  Future<void> _recoverReservation() async {
+    final user = ref.read(authProvider).user;
+    if (user == null || _creating) return;
+    setState(() { _creating = true; _error = null; });
+    try {
+      final api = ref.read(apiProvider);
+      final order = await api.recoverReservation(user.id);
+      if (!mounted || ref.read(authProvider).user?.id != user.id) return;
+      if (order.status != 'pending') {
+        setState(() => _error = 'Original order recovered. See My Tickets > Orders.');
+        return;
+      }
+      context.pushReplacement(Uri(path: '/checkout',
+          queryParameters: {'resumeOrderId': order.id}).toString());
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Recovery is unavailable. Your original request is retained.');
     } finally {
       if (mounted) setState(() => _creating = false);
     }
@@ -375,6 +399,20 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     if (auth.initializing) {
       return Scaffold(appBar: AppBar(title: const Text('Checkout')), body: const Spinner());
     }
+    if (_order == null && (widget.recover || _reservationUncertain)) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Recover reservation')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          const Text('Retry the exact original reservation request. If it already succeeded, the existing order will be returned. No new reservation key is generated.'),
+          if (_error != null) Text(_error!, style: TextStyle(color: c.error)),
+          const SizedBox(height: 16),
+          BrandButton(label: 'Recover original reservation', loading: _creating,
+              onPressed: _creating ? null : _recoverReservation),
+          TextButton(onPressed: _creating ? null : () => context.go('/tickets'),
+              child: const Text('View my orders')),
+        ]),
+      );
+    }
     if (_order == null && widget.resumeOrderId == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Choose attendees')),
@@ -402,11 +440,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             ),
             if (_error != null) Text(_error!, style: TextStyle(color: c.error)),
             const SizedBox(height: 12),
-            if (_reservationUncertain)
-              BrandButton(label: 'Check my orders',
-                onPressed: () => context.go('/tickets'))
-            else
-              BrandButton(label: 'Reserve tickets', loading: _creating,
+            BrandButton(label: 'Reserve tickets', loading: _creating,
                 onPressed: _creating || !_attendeesConfirmed ? null : _createOrder),
           ],
         ]),

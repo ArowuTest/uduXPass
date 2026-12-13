@@ -372,6 +372,9 @@ jobs:
           SEED_DEMO_DATA: "true"
           UDUXPASS_E2E_SEED: "YES"
           ENABLE_SCHEMA_REPAIR: "false"
+          SMS_PROVIDER: capture
+          SMS_CAPTURE_FILE: ${{ runner.temp }}/uduxpass-e2e-sms.jsonl
+          EMAIL_DELIVERY_DISABLED: "true"
         run: |
           go run ./cmd > /tmp/e2e-backend.log 2>&1 &
           for i in $(seq 1 90); do
@@ -384,6 +387,8 @@ jobs:
         env:
           E2E_BASE: http://localhost:8080
           E2E_LOG: /tmp/e2e-backend.log
+          E2E_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/uduxpass_e2e?sslmode=disable
+          E2E_SMS_CAPTURE: ${{ runner.temp }}/uduxpass-e2e-sms.jsonl
         run: go test -tags e2e -v ./e2e/...
 
       - name: Scan backend runtime log for private keys
@@ -396,7 +401,7 @@ jobs:
 
       - name: Remove test signing key
         if: always()
-        run: rm -f "$TICKET_JWT_PRIVATE_KEY_FILE"
+        run: rm -f "$TICKET_JWT_PRIVATE_KEY_FILE" "${{ runner.temp }}/uduxpass-e2e-sms.jsonl"
 
   pg17-integrity:
     name: PostgreSQL 17 financial and admission integrity

@@ -3,6 +3,7 @@ package orders
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -60,11 +61,12 @@ func (s *OrderService) holdDuration(ctx context.Context) time.Duration {
 
 // CreateOrderRequest represents a create order request
 type CreateOrderRequest struct {
-	UserID       uuid.UUID             `json:"-"`
-	EventID      uuid.UUID             `json:"event_id,omitempty"`                            // Optional: derived from first ticket tier if not provided
-	OrderLines   []CreateOrderLineItem `json:"order_lines,omitempty" validate:"max=100,dive"` // Standard field name
-	Items        []CreateOrderLineItem `json:"items,omitempty" validate:"max=100,dive"`       // Alias for order_lines (frontend compatibility)
-	CustomerInfo *CustomerInfo         `json:"customer_info,omitempty" validate:"omitempty"`
+	UserID         uuid.UUID             `json:"-"`
+	IdempotencyKey string                `json:"-"`
+	EventID        uuid.UUID             `json:"event_id,omitempty"`                            // Optional: derived from first ticket tier if not provided
+	OrderLines     []CreateOrderLineItem `json:"order_lines,omitempty" validate:"max=100,dive"` // Standard field name
+	Items          []CreateOrderLineItem `json:"items,omitempty" validate:"max=100,dive"`       // Alias for order_lines (frontend compatibility)
+	CustomerInfo   *CustomerInfo         `json:"customer_info,omitempty" validate:"omitempty"`
 }
 
 // GetOrderLines returns the effective order lines, preferring order_lines over items
@@ -135,6 +137,14 @@ type UpdateOrderRequest struct {
 
 // CreateOrder creates a new order with inventory holds
 func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest) (*CreateOrderResponse, error) {
+	return s.CreateOrderWithAdmission(ctx, req, nil)
+}
+
+// AdmissionCheck is invoked only for new reservations, after the actual event
+// has been resolved. Replays return an existing owned order without a new hold.
+type AdmissionCheck func(context.Context, uuid.UUID, uuid.UUID) error
+
+func (s *OrderService) CreateOrderWithAdmission(ctx context.Context, req *CreateOrderRequest, admit AdmissionCheck) (*CreateOrderResponse, error) {
 	if req == nil || req.UserID == uuid.Nil {
 		return nil, entities.NewValidationError("user_id", "authenticated user is required")
 	}
@@ -144,6 +154,25 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	lines, err := normalizeOrderLines(req.GetOrderLines())
 	if err != nil {
 		return nil, err
+	}
+
+	// Authenticate the actor before reading any existing reservation.
+	user, err := s.userRepo.GetByID(ctx, req.UserID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get user: %w", err)
+	}
+	if user == nil || !user.IsActive {
+		return nil, entities.ErrAccountDeactivated
+	}
+	orderID, fingerprint, err := reservationIdentity(req, lines)
+	if err != nil {
+		return nil, err
+	}
+	if orderID != uuid.Nil {
+		prior, err := s.recoverReservation(ctx, req.UserID, orderID, fingerprint)
+		if err != nil || prior != nil {
+			return prior, err
+		}
 	}
 
 	// Enforce the admin-configured global cap on tickets per order.
@@ -159,24 +188,27 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		return nil, entities.NewValidationError("quantity", fmt.Sprintf("a single order may contain at most %d ticket(s)", maxPerOrder))
 	}
 
-	// Validate user exists
-	user, err := s.userRepo.GetByID(ctx, req.UserID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get user: %w", err)
-	}
-
 	// If EventID not provided, derive it from the first ticket tier
-	if req.EventID == uuid.Nil {
+	eventID := req.EventID
+	if eventID == uuid.Nil {
 		firstTierID := lines[0].TicketTierID
 		tier, err := s.ticketTierRepo.GetByID(ctx, firstTierID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get ticket tier: %w", err)
 		}
-		req.EventID = tier.EventID
+		if tier == nil {
+			return nil, entities.ErrTicketTierNotFound
+		}
+		eventID = tier.EventID
 	}
 
+	if admit != nil {
+		if err := admit(ctx, eventID, req.UserID); err != nil {
+			return nil, err
+		}
+	}
 	// Validate event exists and is active
-	event, err := s.eventRepo.GetByID(ctx, req.EventID)
+	event, err := s.eventRepo.GetByID(ctx, eventID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get event: %w", err)
 	}
@@ -213,12 +245,16 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		customerEmail = *user.Email
 	}
 
-	order := entities.NewOrder(req.EventID.String(), customerEmail)
+	order := entities.NewOrder(eventID.String(), customerEmail)
 	// New Orders declare exact attendee ownership in immutable OrderLine
 	// allocations; historical Orders without this contract remain readable.
 	order.MetaInfo = entities.JSONB{
 		"beneficiary_contract_version":  1,
 		"beneficiary_input_fingerprint": beneficiaryInputFingerprint(lines),
+	}
+	if orderID != uuid.Nil {
+		order.ID = orderID
+		order.MetaInfo["reservation_request_fingerprint"] = fingerprint
 	}
 	// Set the user ID on the order so ownership checks work
 	order.UserID = &req.UserID
@@ -270,6 +306,19 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 
 	// Save order
 	if err := tx.Orders().Create(tx.Context(), order); err != nil {
+		if orderID != uuid.Nil && errors.Is(err, entities.ErrOrderIDExists) {
+			// PostgreSQL waited for the competing insert to commit. Roll back this
+			// failed transaction before loading the winner on a separate connection.
+			_ = tx.Rollback()
+			prior, readErr := s.recoverReservation(ctx, req.UserID, orderID, fingerprint)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if prior != nil {
+				return prior, nil
+			}
+			return nil, entities.NewConflictError("reservation", "reservation key is no longer available", nil)
+		}
 		return nil, fmt.Errorf("failed to create order: %w", err)
 	}
 
@@ -280,7 +329,7 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	// line item — a multi-tier cart previously meant a serialized round-trip per
 	// line inside this transaction, which matters most exactly when checkout is
 	// under the most concurrent load (a popular on-sale moment).
-	eventTiers, err := tx.TicketTiers().GetByEvent(tx.Context(), req.EventID)
+	eventTiers, err := tx.TicketTiers().GetByEvent(tx.Context(), eventID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get ticket tiers: %w", err)
 	}

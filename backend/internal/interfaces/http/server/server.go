@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -477,7 +476,7 @@ func (s *Server) setupMiddleware() {
 			c.Writer.Header().Add("Vary", "Access-Control-Request-Method")
 			c.Writer.Header().Add("Vary", "Access-Control-Request-Headers")
 			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token, X-CSRF-Token")
+			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token, X-CSRF-Token, X-Queue-Token, Idempotency-Key")
 			c.Writer.Header().Set("Access-Control-Max-Age", "43200") // 12 hours
 			if c.Request.Header.Get("Access-Control-Request-Private-Network") == "true" {
 				c.Writer.Header().Set("Access-Control-Allow-Private-Network", "true")
@@ -2091,36 +2090,12 @@ func (s *Server) getUserID(c *gin.Context) (uuid.UUID, bool) {
 }
 
 func (s *Server) handleCreateOrder(c *gin.Context) {
-	// Waiting-room admission gate. Read the request once through the shared
-	// bounded reader, validate the peek JSON, then restore it for strict decoding.
-	body, err := handlers.ReadBoundedBody(c, handlers.DefaultJSONBodyLimit)
-	if err != nil {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "order request is too large or unreadable"})
-		return
-	}
-	c.Request.Body = io.NopCloser(strings.NewReader(string(body)))
-	var peek struct {
-		EventID string `json:"event_id"`
-	}
-	if len(body) > 0 {
-		if err := handlers.DecodeSingleJSONBytes(body, &peek, false); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid order request"})
-			return
+	s.orderHandler.CreateOrderWithAdmission(c, func(ctx context.Context, eventID, userID uuid.UUID) error {
+		if s.waitingRoom.Enabled(ctx, eventID.String()) && !s.waitingRoom.ValidateToken(c.GetHeader("X-Queue-Token"), eventID.String(), userID.String()) {
+			return entities.NewBusinessRuleError("QUEUE_REQUIRED", "This event is in high demand. Please join the waiting room to continue.", nil)
 		}
-	}
-	if peek.EventID != "" && s.waitingRoom.Enabled(c.Request.Context(), peek.EventID) {
-		uidVal, _ := c.Get("user_id")
-		uid, _ := uidVal.(string)
-		if !s.waitingRoom.ValidateToken(c.GetHeader("X-Queue-Token"), peek.EventID, uid) {
-			c.JSON(http.StatusForbidden, gin.H{
-				"success": false,
-				"code":    "QUEUE_REQUIRED",
-				"message": "This event is in high demand. Please join the waiting room to continue.",
-			})
-			return
-		}
-	}
-	s.orderHandler.CreateOrder(c)
+		return nil
+	})
 }
 
 // handleQueueJoin places the authenticated user in an event's waiting room.
