@@ -123,11 +123,7 @@ func (s *Server) handleScannerLogoutAll(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "scanner session security unavailable"})
 		return
 	}
-	if err := s.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalScanner, scannerID); err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "could not revoke scanner sessions"})
-		return
-	}
-	if err := s.scannerHandler.RevokeOfflineAuthority(c.Request.Context(), scannerID); err != nil {
+	if err := s.scannerHandler.RevokeScannerSessions(c.Request.Context(), scannerID); err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "could not revoke offline scanner authority"})
 		return
 	}

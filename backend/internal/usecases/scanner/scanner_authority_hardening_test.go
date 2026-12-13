@@ -91,6 +91,21 @@ func (r *scannerAuthorityScannerRepo) LockAuthority(_ context.Context, scannerID
 	}
 	return r.account, nil
 }
+func (r *scannerAuthorityScannerRepo) RevokeScannerSessions(ctx context.Context, id uuid.UUID) error {
+	if r.sessionErr != nil {
+		return r.sessionErr
+	}
+	if r.endErr != nil {
+		return r.endErr
+	}
+	if r.session != nil && r.session.IsActive {
+		if err := r.EndSession(ctx, r.session.ID); err != nil {
+			return err
+		}
+	}
+	r.account.OfflineAuthorityEpoch++
+	return nil
+}
 func (r *scannerAuthorityScannerRepo) EndSession(_ context.Context, id uuid.UUID) error {
 	if r.endErr != nil {
 		return r.endErr
@@ -207,7 +222,7 @@ func scannerAuthorityFixture(t *testing.T) (*ScannerAuthService, *scannerAuthori
 
 func scannerAuthorityFixtureWithSigner(t *testing.T, signer *ticketjwt.Signer) (*ScannerAuthService, *scannerAuthorityManager, string) {
 	t.Helper()
-	account := &entities.ScannerUser{ID: uuid.New(), Role: entities.ScannerRoleOperator, Status: entities.ScannerStatusActive, Permissions: []string{"scan_tickets", "manual_entry"}}
+	account := &entities.ScannerUser{ID: uuid.New(), OfflineAuthorityEpoch: 1, Role: entities.ScannerRoleOperator, Status: entities.ScannerStatusActive, Permissions: []string{"scan_tickets", "manual_entry"}}
 	session := &entities.ScannerSession{ID: uuid.New(), ScannerID: account.ID, EventID: uuid.New(), StartTime: time.Now().Add(-time.Minute), IsActive: true}
 	expiresAt := session.StartTime.Add(5 * time.Minute)
 	session.OfflineAuthorityExpiresAt = &expiresAt
@@ -522,6 +537,14 @@ type scannerAuthorityTokenIssuer struct {
 	role      string
 }
 
+func (i *scannerAuthorityTokenIssuer) GenerateScannerTokenPair(_ uuid.UUID, role string, epoch int64) (string, string, error) {
+	if epoch < 1 {
+		return "", "", errors.New("invalid epoch")
+	}
+	i.generated += 2
+	i.role = role
+	return "access", "refresh", nil
+}
 func (i *scannerAuthorityTokenIssuer) GenerateAccessToken(_ uuid.UUID, role string) (string, error) {
 	i.generated++
 	i.role = role
@@ -533,7 +556,7 @@ func (i *scannerAuthorityTokenIssuer) GenerateRefreshToken(_ uuid.UUID, role str
 	return "refresh", nil
 }
 func (i *scannerAuthorityTokenIssuer) ValidateRefreshToken(string) (*pkgjwt.Claims, error) {
-	return &pkgjwt.Claims{UserID: i.identity.String(), Role: string(entities.ScannerRoleSupervisor)}, nil
+	return &pkgjwt.Claims{UserID: i.identity.String(), ScannerEpoch: 1, Role: string(entities.ScannerRoleSupervisor)}, nil
 }
 
 func TestScannerAuthorityServiceLoginAndRefreshDenyInvalidCurrentAuthorityBeforeTokenIssue(t *testing.T) {
@@ -652,5 +675,21 @@ func TestScannerRejectedValidationFailsClosedWhenAuditCannotPersist(t *testing.T
 	}
 	if m.tickets.redeemed != 0 || m.scanners.stats != 0 || len(m.scanners.validations) != 0 {
 		t.Fatalf("audit failure mutated gate state: redeemed=%d stats=%d audits=%d", m.tickets.redeemed, m.scanners.stats, len(m.scanners.validations))
+	}
+}
+
+// The token epoch must be checked again after the middleware and preflight,
+// under the same lock as the ticket write.
+func TestScannerBearerEpochChangesBeforeAdmissionCommit(t *testing.T) {
+	s, m, code := scannerAuthorityFixture(t)
+	ctx := repositories.WithScannerBearer(context.Background(), m.scanners.account.ID, 1)
+	m.tickets.beforeGet = func() { m.scanners.account.OfflineAuthorityEpoch++ }
+	resp, err := s.ValidateTicket(ctx, m.scanners.account.ID, m.scanners.session.ID, m.scanners.session.EventID, code, nil)
+	scannerAuthorityRequireDeniedWithoutRedemption(t, m, resp, err)
+	if !errors.Is(err, ErrScannerAuthorityDenied) {
+		t.Fatalf("expected authority denial, got %v", err)
+	}
+	if m.scanners.stats != 0 || len(m.scanners.validations) != 0 {
+		t.Fatal("stale bearer wrote admission evidence")
 	}
 }

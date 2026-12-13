@@ -58,11 +58,8 @@ func (h *ScannerHandler) SetDeviceAuthorityService(service *scanner.DeviceAuthor
 	h.deviceAuthority = service
 }
 
-func (h *ScannerHandler) RevokeOfflineAuthority(ctx context.Context, scannerID uuid.UUID) error {
-	if h.offlineAuthority == nil {
-		return scanner.ErrOfflineAuthorityUnavailable
-	}
-	return h.offlineAuthority.Revoke(ctx, scannerID)
+func (h *ScannerHandler) RevokeScannerSessions(ctx context.Context, scannerID uuid.UUID) error {
+	return h.scannerService.Logout(ctx, scannerID)
 }
 
 func scannerDeviceProofFromHeaders(c *gin.Context) scanner.ScannerDeviceProof {
@@ -136,7 +133,7 @@ func (h *ScannerHandler) Login(c *gin.Context) {
 		return
 	}
 
-	if err := h.refreshSessions.Issue(c.Request.Context(), sessions.PrincipalScanner, response.Scanner.ID, response.RefreshToken, clientIP, userAgent); err != nil {
+	if err := h.refreshSessions.Issue(c.Request.Context(), sessions.PrincipalScanner, response.Scanner.ID, response.RefreshToken, clientIP, userAgent, response.Scanner.OfflineAuthorityEpoch); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Could not create session"})
 		return
 	}
@@ -168,7 +165,7 @@ func (h *ScannerHandler) RefreshToken(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, response)
 		return
 	}
-	if err := h.refreshSessions.Rotate(c.Request.Context(), sessions.PrincipalScanner, response.Scanner.ID, refreshToken, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent")); err != nil {
+	if err := h.refreshSessions.Rotate(c.Request.Context(), sessions.PrincipalScanner, response.Scanner.ID, refreshToken, response.RefreshToken, c.ClientIP(), c.GetHeader("User-Agent"), response.Scanner.OfflineAuthorityEpoch); err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"success": false, "message": "Invalid or reused refresh token"})
 		return
 	}
@@ -187,15 +184,7 @@ func (h *ScannerHandler) Logout(c *gin.Context) {
 	}
 
 	parsedScannerID := scannerID.(uuid.UUID)
-	if err := h.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalScanner, parsedScannerID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Session revocation failed"})
-		return
-	}
-	if err := h.RevokeOfflineAuthority(c.Request.Context(), parsedScannerID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Offline Scanner revocation failed"})
-		return
-	}
-	err := h.scannerService.Logout(c.Request.Context(), parsedScannerID)
+	err := h.RevokeScannerSessions(c.Request.Context(), parsedScannerID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
@@ -293,7 +282,7 @@ func (h *ScannerHandler) StartSession(c *gin.Context) {
 		// Business rule violations (not assigned, already active, etc.) return 403
 		// rather than 500 to give the client actionable feedback.
 		errMsg := err.Error()
-		if strings.Contains(errMsg, "not assigned") || strings.Contains(errMsg, "already active") {
+		if errors.Is(err, repositories.ErrScannerAuthorityDenied) || strings.Contains(errMsg, "not assigned") || strings.Contains(errMsg, "already active") {
 			c.JSON(http.StatusForbidden, gin.H{
 				"success": false,
 				"message": errMsg,

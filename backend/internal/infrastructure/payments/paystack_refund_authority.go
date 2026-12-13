@@ -168,7 +168,7 @@ func (p *PaystackProvider) FetchRefundByReference(
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Paystack refund fetch returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("paystack refund fetch returned HTTP %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {

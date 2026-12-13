@@ -18,6 +18,7 @@ package e2e
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -366,6 +367,27 @@ func TestOrderAppliesBookingFee(t *testing.T) {
 	if total < regularPrice+wantFee-1 {
 		t.Fatalf("total = %.2f, want ~%.2f", total, regularPrice+wantFee)
 	}
+
+	// Invalid optional cancellation JSON must never release inventory.
+	orderID, _ := order["id"].(string)
+	if orderID == "" {
+		t.Fatal("order ID missing")
+	}
+	if st, _ := req(t, "POST", "/v1/admin/orders/"+orderID+"/cancel", admin, map[string]any{"unexpected": true}); st != 400 {
+		t.Fatalf("malformed cancellation = %d", st)
+	}
+	db, err := sql.Open("postgres", auditDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var state string
+	if err = db.QueryRow("SELECT status FROM orders WHERE id=$1", orderID).Scan(&state); err != nil || state != "pending" {
+		t.Fatalf("invalid cancellation changed order: %s %v", state, err)
+	}
+	if st, _ := req(t, "POST", "/v1/admin/orders/"+orderID+"/cancel", admin, nil); st != 200 {
+		t.Fatalf("valid empty cancellation = %d", st)
+	}
 }
 
 // TestCompAllocation proves free-ticket allocation: admin allocates to an MSISDN,
@@ -429,5 +451,177 @@ func TestScannerLogin(t *testing.T) {
 	st, _ = req(t, "GET", "/v1/scanner/profile", tok, nil)
 	if st != 200 {
 		t.Fatalf("scanner profile = %d, want 200 (audience/role check)", st)
+	}
+}
+
+func TestScannerLogoutRevokesBearer(t *testing.T) {
+	login := func() (string, string) {
+		st, b := req(t, "POST", "/v1/scanner/auth/login", "", map[string]string{"username": scannerUser, "password": scannerPass})
+		tok, _ := b["access_token"].(string)
+		refresh, _ := b["refresh_token"].(string)
+		if st != 200 || tok == "" || refresh == "" {
+			t.Fatalf("scanner login = %d", st)
+		}
+		return tok, refresh
+	}
+	refreshStatus := func(token string) int {
+		r, err := http.NewRequest("POST", base()+"/v1/scanner/auth/refresh", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Refresh-Token", token)
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+	// Provision through the real admin route, then sign in after the assignment epoch changes.
+	initial, _ := login()
+	st, b := req(t, "GET", "/v1/scanner/profile", initial, nil)
+	id, _ := dataMap(b)["id"].(string)
+	if st != 200 || id == "" {
+		t.Fatalf("scanner profile = %d", st)
+	}
+	admin := adminLogin(t)
+	if st, _ = req(t, "POST", "/v1/admin/scanner-users/"+id+"/events", admin, map[string]string{"event_id": demoEventID}); st != 200 {
+		t.Fatalf("assign scanner = %d", st)
+	}
+	if st, _ = req(t, "GET", "/v1/scanner/profile", initial, nil); st != 401 {
+		t.Fatalf("assignment epoch did not fence old bearer: %d", st)
+	}
+	db, err := sql.Open("postgres", auditDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, path := range []string{"/v1/scanner/logout", "/v1/scanner/logout-all"} {
+		t.Run(path, func(t *testing.T) {
+			old, oldRefresh := login()
+			other, otherRefresh := login()
+			if st, _ := req(t, "POST", "/v1/scanner/session/start", old, map[string]string{"event_id": demoEventID}); st != 201 {
+				t.Fatalf("start session = %d", st)
+			}
+			if st, _ := req(t, "POST", path, old, nil); st != 200 {
+				t.Fatalf("logout = %d", st)
+			}
+			var active, refreshes int
+			if err := db.QueryRow("SELECT count(*) FROM scanner_sessions WHERE scanner_id=$1 AND is_active AND end_time IS NULL", id).Scan(&active); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueryRow("SELECT count(*) FROM refresh_sessions WHERE principal_type='scanner' AND principal_id=$1 AND revoked_at IS NULL", id).Scan(&refreshes); err != nil {
+				t.Fatal(err)
+			}
+			if active != 0 || refreshes != 0 {
+				t.Fatalf("logout left active=%d refresh=%d", active, refreshes)
+			}
+			for _, tok := range []string{old, other} {
+				if st, _ := req(t, "GET", "/v1/scanner/profile", tok, nil); st != 401 {
+					t.Errorf("revoked bearer profile = %d, want 401", st)
+				}
+				if st, _ := req(t, "POST", "/v1/scanner/session/start", tok, map[string]string{"event_id": demoEventID}); st != 401 {
+					t.Errorf("revoked bearer session start = %d, want 401", st)
+				}
+			}
+			for _, tok := range []string{oldRefresh, otherRefresh} {
+				if st := refreshStatus(tok); st != 401 {
+					t.Errorf("revoked refresh = %d", st)
+				}
+			}
+			fresh, freshRefresh := login()
+			if fresh == old {
+				t.Fatal("fresh login reused bearer")
+			}
+			if st, _ := req(t, "GET", "/v1/scanner/profile", fresh, nil); st != 200 {
+				t.Fatalf("fresh bearer profile = %d", st)
+			}
+			if st := refreshStatus(freshRefresh); st != 200 {
+				t.Fatalf("fresh refresh = %d", st)
+			}
+			if st, _ := req(t, "POST", "/v1/scanner/session/start", fresh, map[string]string{"event_id": demoEventID}); st != 201 {
+				t.Fatalf("fresh session = %d", st)
+			}
+			// Issue a real complimentary ticket through the application for each case.
+			raw := fmt.Sprintf("082%08d", time.Now().UnixNano()%100000000)
+			if st, _ := req(t, "POST", "/v1/admin/events/"+demoEventID+"/comp-tickets", admin, map[string]any{"ticket_tier_id": regularTier, "phone_numbers": []string{raw}, "note": "scanner epoch e2e"}); st != 200 {
+				t.Fatalf("comp issue = %d", st)
+			}
+			var ticketID, code string
+			if err := db.QueryRow("SELECT t.id,t.qr_code_data FROM tickets t JOIN order_lines ol ON ol.id=t.order_line_id JOIN ticket_tiers tt ON tt.id=ol.ticket_tier_id WHERE tt.event_id=$1 AND t.status='active' ORDER BY t.created_at DESC LIMIT 1", demoEventID).Scan(&ticketID, &code); err != nil {
+				t.Fatal(err)
+			}
+			payload := map[string]string{"event_id": demoEventID, "ticket_code": code}
+			if st, _ := req(t, "POST", "/v1/scanner/validate", old, payload); st != 401 {
+				t.Errorf("revoked bearer admission = %d", st)
+			}
+			var state string
+			if err := db.QueryRow("SELECT status FROM tickets WHERE id=$1", ticketID).Scan(&state); err != nil || state != "active" {
+				t.Fatalf("revoked bearer mutated ticket: %s %v", state, err)
+			}
+			st, b := req(t, "POST", "/v1/scanner/validate", fresh, payload)
+			if st != 200 || b["valid"] != true {
+				t.Fatalf("fresh bearer admission = %d valid=%v", st, b["valid"])
+			}
+			if err := db.QueryRow("SELECT status FROM tickets WHERE id=$1", ticketID).Scan(&state); err != nil || state != "redeemed" {
+				t.Fatalf("fresh admission not durable: %s %v", state, err)
+			}
+			if st, _ := req(t, "GET", "/v1/scanner/profile", old, nil); st != 401 {
+				t.Errorf("old bearer revived after login = %d", st)
+			}
+		})
+	}
+
+	// A refresh that wins before logout must still be revoked; one that loses
+	// must not mint a new live refresh row. Exercise separate HTTP connections.
+	for i := 0; i < 6; i++ {
+		old, refresh := login()
+		type outcome struct {
+			status          int
+			access, refresh string
+			err             error
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			r, e := http.NewRequest("POST", base()+"/v1/scanner/auth/refresh", strings.NewReader("{}"))
+			if e != nil {
+				done <- outcome{err: e}
+				return
+			}
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("X-Refresh-Token", refresh)
+			resp, e := http.DefaultClient.Do(r)
+			if e != nil {
+				done <- outcome{err: e}
+				return
+			}
+			defer resp.Body.Close()
+			var b map[string]any
+			e = json.NewDecoder(resp.Body).Decode(&b)
+			a, _ := b["access_token"].(string)
+			r2, _ := b["refresh_token"].(string)
+			done <- outcome{status: resp.StatusCode, access: a, refresh: r2, err: e}
+		}()
+		st, _ := req(t, "POST", "/v1/scanner/logout", old, nil)
+		result := <-done
+		if st != 200 || result.err != nil || (result.status != 200 && result.status != 401) {
+			t.Fatalf("refresh/logout race %d: logout=%d refresh=%d err=%v", i, st, result.status, result.err)
+		}
+		if result.status == 200 {
+			if result.access == "" || result.refresh == "" {
+				t.Fatal("successful rotation missing tokens")
+			}
+			if st, _ := req(t, "GET", "/v1/scanner/profile", result.access, nil); st != 401 {
+				t.Fatalf("race minted live access: %d", st)
+			}
+			if st := refreshStatus(result.refresh); st != 401 {
+				t.Fatalf("race minted live refresh: %d", st)
+			}
+		}
+		var count int
+		if err := db.QueryRow("SELECT count(*) FROM refresh_sessions WHERE principal_type='scanner' AND principal_id=$1 AND revoked_at IS NULL", id).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("race left live refresh rows: %d %v", count, err)
+		}
 	}
 }

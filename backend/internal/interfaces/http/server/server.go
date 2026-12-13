@@ -1209,6 +1209,11 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		if claims.ScannerEpoch < 1 || claims.ScannerEpoch != account.OfflineAuthorityEpoch {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Scanner session revoked; sign in again"})
+			return
+		}
+		c.Request = c.Request.WithContext(repositories.WithScannerBearer(c.Request.Context(), scannerID, claims.ScannerEpoch))
 		c.Set("scanner_id", scannerID)
 		c.Set("scanner_role", string(account.Role))
 		c.Set("scanner_permissions", permissions)
@@ -2654,8 +2659,9 @@ func (s *Server) handleAdminCancelOrder(c *gin.Context) {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	if c.Request.ContentLength != 0 {
-		_ = handlers.BindStrictJSON(c, &body) // reason is optional
+	if err := handlers.BindOptionalStrictJSON(c, &body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid cancellation request"})
+		return
 	}
 	if err := s.orderService.CancelOrder(c.Request.Context(), orderID, strings.TrimSpace(body.Reason)); err != nil {
 		statusCode := http.StatusInternalServerError

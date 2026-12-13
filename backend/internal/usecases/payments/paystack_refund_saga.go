@@ -105,7 +105,7 @@ func (s *PaymentService) RequestPaystackRefundForOrder(
 // customer's transaction.
 func (s *PaymentService) checkRefundSource(op *entities.RefundOperation) (int64, error) {
 	if !s.paystackProvider.RefundAuthorityConfigured() {
-		return 0, errors.New("Paystack provider is not configured")
+		return 0, errors.New("paystack provider is not configured")
 	}
 	status, err := s.paystackProvider.VerifyPayment(op.PaymentReference)
 	if err != nil {
@@ -156,7 +156,7 @@ func (s *PaymentService) DrivePaystackRefund(ctx context.Context, paymentID uuid
 		return nil
 	}
 	if !s.paystackProvider.RefundAuthorityConfigured() {
-		return errors.New("Paystack provider is not configured")
+		return errors.New("paystack provider is not configured")
 	}
 	var ev *providerpayments.RefundProviderEvidence
 	if op.Status == entities.RefundOperationRequested {
