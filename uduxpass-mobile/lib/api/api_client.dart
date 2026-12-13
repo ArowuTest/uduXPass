@@ -184,8 +184,7 @@ class ApiClient {
         queryParameters: query,
         data: body,
         options: Options(method: method, headers: headers,
-            extra: {if (expectedSessionGeneration != null)
-              'reservationSessionGeneration': expectedSessionGeneration}),
+            extra: {'reservationSessionGeneration': ?expectedSessionGeneration}),
       );
     } on DioException catch (e) {
       throw ApiException(
@@ -412,7 +411,7 @@ class ApiClient {
         body: body,
         headers: {
           'Idempotency-Key': key,
-          if (queueToken != null) 'X-Queue-Token': queueToken,
+          'X-Queue-Token': ?queueToken,
         },
         expectedSessionGeneration: generation);
     final order = Order.fromJson(d['order'] is Map<String, dynamic>

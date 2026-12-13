@@ -171,6 +171,9 @@ jobs:
           ENV: test
           UDUXPASS_E2E_SEED: "YES"
           ENABLE_SCHEMA_REPAIR: "false"
+          SMS_PROVIDER: capture
+          SMS_CAPTURE_FILE: ${{ runner.temp }}/uduxpass-frontend-sms.jsonl
+          EMAIL_DELIVERY_DISABLED: "true"
           HOST: 0.0.0.0
           PORT: "8080"
           JWT_SECRET: test-secret-do-not-use
@@ -231,6 +234,7 @@ jobs:
           NEXT_PUBLIC_APP_URL: http://localhost:3000
           NEXT_TELEMETRY_DISABLED: "1"
           UDUXPASS_E2E_CREATE_TEST_DATA: "YES"
+          E2E_SMS_CAPTURE: ${{ runner.temp }}/uduxpass-frontend-sms.jsonl
           E2E_EVENT_SLUG: davido-timeless-lagos-e2e-test
         run: npm run e2e:ci
 
@@ -246,7 +250,7 @@ jobs:
 
       - name: Remove test signing key
         if: always()
-        run: rm -f "$TICKET_JWT_PRIVATE_KEY_FILE"
+        run: rm -f "$TICKET_JWT_PRIVATE_KEY_FILE" "${{ runner.temp }}/uduxpass-frontend-sms.jsonl"
 
   scanner:
     name: Scanner PWA (Vite)

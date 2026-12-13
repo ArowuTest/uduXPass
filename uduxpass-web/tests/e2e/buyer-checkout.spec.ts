@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { randomInt } from "node:crypto";
 
 const eventSlug = process.env.E2E_EVENT_SLUG ?? "davido-timeless-lagos-e2e-test";
-const password = "E2eTest!2345";
 const naira = "\u20A6";
 
 test.describe("buyer checkout browser gate", () => {
@@ -20,35 +21,47 @@ test.describe("buyer checkout browser gate", () => {
       "Set UDUXPASS_E2E_CREATE_TEST_DATA=YES to allow browser E2E to create a test buyer and order hold."
     );
 
-    const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const email = `buyer-e2e-${runId}@uduxpass.test`;
-    const requestFailures: string[] = [];
-    page.on("requestfailed", (request) => {
-      if (request.url().includes("/auth/register")) {
-        requestFailures.push(request.failure()?.errorText ?? "unknown request failure");
-      }
-    });
-
-    await page.goto("/auth/register");
-    await page.getByLabel("First Name", { exact: true }).fill("Browser");
-    await page.getByLabel("Last Name", { exact: true }).fill("Gate");
-    await page.getByLabel("Email Address", { exact: true }).fill(email);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByLabel("Confirm Password", { exact: true }).fill(password);
-    const registerResponsePromise = page
-      .waitForResponse((response) => response.url().includes("/auth/register"), { timeout: 30_000 })
-      .catch(() => null);
-    await page.getByRole("button", { name: "Create Account" }).click();
-    const registerResponse = await registerResponsePromise;
-    if (registerResponse && !registerResponse.ok()) {
-      throw new Error(`Registration API failed with ${registerResponse.status()}: ${await registerResponse.text()}`);
+    // Exercise real phone verification using the test-only, permission-restricted
+    // SMS capture transport. Never use a real SMS provider or bypass verification.
+    const capturePath = process.env.E2E_SMS_CAPTURE;
+    if (!capturePath) throw new Error("E2E_SMS_CAPTURE is required for the verified buyer gate");
+    const origin = new URL(process.env.E2E_BASE_URL ?? "http://localhost:3000");
+    const apiOrigin = new URL(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080");
+    if (![origin, apiOrigin].every(url => ["localhost", "127.0.0.1"].includes(url.hostname))) {
+      throw new Error("Verified buyer fixture requires isolated loopback services");
     }
-    await expect(page)
-      .toHaveURL(/\/dashboard/, { timeout: 30_000 })
-      .catch(async (error) => {
-        const pageText = await page.locator("body").innerText();
-        throw new Error(`${error.message}\nRegister request failures: ${requestFailures.join(", ") || "none"}\nRegister page text:\n${pageText}`);
-      });
+    const phone = "080" + randomInt(100000000).toString().padStart(8, "0");
+    const normalizedPhone = "234" + phone.slice(1);
+    const startedAt = Date.now();
+    await page.goto("/auth/verify-otp");
+    await page.getByLabel("Phone Number").fill(phone);
+    const sendResponse = page.waitForResponse(response =>
+      response.url().includes("/auth/phone/initiate") && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Send OTP", exact: true }).click();
+    expect((await sendResponse).ok()).toBeTruthy();
+    await expect(page.getByRole("heading", { name: "Enter your code" })).toBeVisible();
+
+    let otp = "";
+    await expect.poll(async () => {
+      const raw = await readFile(capturePath, "utf8").catch(() => "");
+      for (const line of raw.trim().split("\n").reverse()) {
+        try {
+          const record = JSON.parse(line);
+          if (record.phone !== normalizedPhone || Date.parse(record.captured_at) < startedAt) continue;
+          const match = /verification code is (\d{6})/.exec(record.message);
+          if (match) { otp = match[1]; return true; }
+        } catch { /* Ignore incomplete capture records while the sender appends. */ }
+      }
+      return false;
+    }, { timeout: 15_000, message: "Test OTP was not captured" }).toBe(true);
+    const digits = page.locator('input[inputmode="numeric"][maxlength="1"]');
+    await expect(digits).toHaveCount(6);
+    for (let i = 0; i < 6; i++) await digits.nth(i).fill(otp[i]);
+    const verifyResponse = page.waitForResponse(response =>
+      response.url().includes("/auth/phone/verify") && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Verify & Sign In" }).click();
+    expect((await verifyResponse).ok()).toBeTruthy();
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 });
 
     await page.goto(`/events/${eventSlug}`);
     await expect(page.getByRole("heading", { name: /uduXPass E2E Lifecycle|Afro Beats|Davido Timeless/i })).toBeVisible();
@@ -99,7 +112,8 @@ test.describe("buyer checkout browser gate", () => {
         throw new Error(`${error.message}\nCheckout page text:\n${pageText}`);
       });
     const orderResponse = await orderResponsePromise;
-    if (orderResponse && !orderResponse.ok()) {
+    if (!orderResponse) throw new Error("Reservation request was not observed");
+    if (!orderResponse.ok()) {
       throw new Error(`Order API failed with ${orderResponse.status()}: ${await orderResponse.text()}`);
     }
     await expect(page.getByTestId("pay-now-button")).toBeVisible({ timeout: 30_000 });
