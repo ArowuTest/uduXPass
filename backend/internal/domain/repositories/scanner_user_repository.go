@@ -13,6 +13,30 @@ import (
 // database outage. Callers must fail closed for both without hiding DB failures.
 var ErrScannerAuthorityDenied = errors.New("scanner authority denied")
 
+type scannerBearerContextKey struct{}
+type scannerBearerAuthority struct {
+	id    uuid.UUID
+	epoch int64
+}
+
+// WithScannerBearer binds the authenticated issuance epoch to downstream transactions.
+func WithScannerBearer(ctx context.Context, id uuid.UUID, epoch int64) context.Context {
+	return context.WithValue(ctx, scannerBearerContextKey{}, scannerBearerAuthority{id, epoch})
+}
+func CheckScannerBearer(ctx context.Context, account *entities.ScannerUser) error {
+	if bearer, ok := ctx.Value(scannerBearerContextKey{}).(scannerBearerAuthority); ok {
+		if account == nil || bearer.id != account.ID || bearer.epoch < 1 || bearer.epoch != account.OfflineAuthorityEpoch {
+			return ErrScannerAuthorityDenied
+		}
+	}
+	return nil
+}
+
+// ScannerLogoutRepository atomically revokes refresh, online and offline authority.
+type ScannerLogoutRepository interface {
+	RevokeScannerSessions(context.Context, uuid.UUID) error
+}
+
 // ScannerAuthorityRepository is implemented by the scanner repository only for
 // transaction-bound checks. Locks remain held through the caller's writes and
 // commit. A nil event checks only the account; a nil session skips the session

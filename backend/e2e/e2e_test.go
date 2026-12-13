@@ -18,6 +18,7 @@ package e2e
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -47,7 +48,7 @@ func base() string {
 }
 
 // req is a tiny JSON HTTP helper. Returns status + decoded body map.
-func req(t *testing.T, method, path, token string, body any) (int, map[string]any) {
+func req(t *testing.T, method, path, token string, body any, headers ...map[string]string) (int, map[string]any) {
 	t.Helper()
 	var rdr *bytes.Reader
 	if body != nil {
@@ -61,6 +62,11 @@ func req(t *testing.T, method, path, token string, body any) (int, map[string]an
 		t.Fatalf("build request %s %s: %v", method, path, err)
 	}
 	r.Header.Set("Content-Type", "application/json")
+	for _, h := range headers {
+		for k, v := range h {
+			r.Header.Set(k, v)
+		}
+	}
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -298,28 +304,56 @@ func TestPhoneOTPSignup(t *testing.T) {
 	}
 }
 
-// buyerToken registers + logs in a fresh buyer, returning the token.
+// buyerToken obtains a verified buyer through the same OTP flow as customers.
 func buyerToken(t *testing.T) string {
-	email := fmt.Sprintf("ord-%d@e2e.test", time.Now().UnixNano())
-	req(t, "POST", "/v1/auth/register", "", map[string]string{"firstName": "Ord", "lastName": "Buyer", "email": email, "password": "E2eTest!2345"})
-	_, b := req(t, "POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "E2eTest!2345"})
+	t.Helper()
+	raw := fmt.Sprintf("080%08d", time.Now().UnixNano()%100000000)
+	st, b := req(t, "POST", "/v1/auth/phone/initiate", "", map[string]string{"phone": raw})
+	if st != 200 {
+		t.Fatalf("buyer OTP initiation = %d", st)
+	}
+	code := otpFromCapture(t, "234"+raw[1:])
+	st, b = req(t, "POST", "/v1/auth/phone/verify", "", map[string]string{"phone": raw, "otp": code})
 	tok, _ := dataMap(b)["access_token"].(string)
-	if tok == "" {
-		t.Fatalf("buyerToken: login failed (%v)", b)
+	if st != 200 || tok == "" {
+		t.Fatalf("verified buyer login = %d", st)
 	}
 	return tok
+}
+
+func TestUnverifiedBuyerCannotReserve(t *testing.T) {
+	email := fmt.Sprintf("unverified-%d@e2e.test", time.Now().UnixNano())
+	st, _ := req(t, "POST", "/v1/auth/register", "", map[string]string{"firstName": "Unverified", "lastName": "Buyer", "email": email, "password": "E2eTest!2345"})
+	if st != 200 && st != 201 {
+		t.Fatalf("register unverified buyer = %d", st)
+	}
+	st, b := req(t, "POST", "/v1/auth/login", "", map[string]string{"email": email, "password": "E2eTest!2345"})
+	tok, _ := dataMap(b)["access_token"].(string)
+	if st != 200 || tok == "" {
+		t.Fatalf("login unverified buyer = %d", st)
+	}
+	st, b = req(t, "POST", "/v1/orders", tok, map[string]any{
+		"event_id":    demoEventID,
+		"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 1, "beneficiaries": []map[string]any{{"self": true}}}},
+	})
+	raw, _ := json.Marshal(b)
+	if st != 400 || !strings.Contains(string(raw), "recipient identity is not verified") {
+		t.Fatalf("unverified reservation = %d (%v)", st, b)
+	}
 }
 
 // TestOrderAppliesBookingFee proves the admin-configured booking fee flows into orders.
 func TestOrderAppliesBookingFee(t *testing.T) {
 	admin := adminLogin(t)
 	// Set a known fee.
-	req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"booking_fee_percentage": "2.5"})
+	if st, _ := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"booking_fee_percentage": "2.5"}); st != 200 {
+		t.Fatalf("set booking fee = %d", st)
+	}
 
 	buyer := buyerToken(t)
 	st, b := req(t, "POST", "/v1/orders", buyer, map[string]any{
 		"event_id":    demoEventID,
-		"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 1}},
+		"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 1, "beneficiaries": []map[string]any{{"self": true}}}},
 	})
 	if st != 200 && st != 201 {
 		t.Fatalf("create order = %d (%v)", st, b)
@@ -337,6 +371,27 @@ func TestOrderAppliesBookingFee(t *testing.T) {
 	}
 	if total < regularPrice+wantFee-1 {
 		t.Fatalf("total = %.2f, want ~%.2f", total, regularPrice+wantFee)
+	}
+
+	// Invalid optional cancellation JSON must never release inventory.
+	orderID, _ := order["id"].(string)
+	if orderID == "" {
+		t.Fatal("order ID missing")
+	}
+	if st, _ := req(t, "POST", "/v1/admin/orders/"+orderID+"/cancel", admin, map[string]any{"unexpected": true}); st != 400 {
+		t.Fatalf("malformed cancellation = %d", st)
+	}
+	db, err := sql.Open("postgres", auditDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var state string
+	if err = db.QueryRow("SELECT status FROM orders WHERE id=$1", orderID).Scan(&state); err != nil || state != "pending" {
+		t.Fatalf("invalid cancellation changed order: %s %v", state, err)
+	}
+	if st, _ := req(t, "POST", "/v1/admin/orders/"+orderID+"/cancel", admin, nil); st != 200 {
+		t.Fatalf("valid empty cancellation = %d", st)
 	}
 }
 
@@ -401,5 +456,312 @@ func TestScannerLogin(t *testing.T) {
 	st, _ = req(t, "GET", "/v1/scanner/profile", tok, nil)
 	if st != 200 {
 		t.Fatalf("scanner profile = %d, want 200 (audience/role check)", st)
+	}
+}
+
+func TestScannerLogoutRevokesBearer(t *testing.T) {
+	login := func() (string, string) {
+		st, b := req(t, "POST", "/v1/scanner/auth/login", "", map[string]string{"username": scannerUser, "password": scannerPass})
+		tok, _ := b["access_token"].(string)
+		refresh, _ := b["refresh_token"].(string)
+		if st != 200 || tok == "" || refresh == "" {
+			t.Fatalf("scanner login = %d", st)
+		}
+		return tok, refresh
+	}
+	refreshStatus := func(token string) int {
+		r, err := http.NewRequest("POST", base()+"/v1/scanner/auth/refresh", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Refresh-Token", token)
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+	// Provision through the real admin route, then sign in after the assignment epoch changes.
+	initial, _ := login()
+	st, b := req(t, "GET", "/v1/scanner/profile", initial, nil)
+	id, _ := dataMap(b)["id"].(string)
+	if st != 200 || id == "" {
+		t.Fatalf("scanner profile = %d", st)
+	}
+	admin := adminLogin(t)
+	if st, _ = req(t, "POST", "/v1/admin/scanner-users/"+id+"/events", admin, map[string]string{"event_id": demoEventID}); st != 200 {
+		t.Fatalf("assign scanner = %d", st)
+	}
+	if st, _ = req(t, "GET", "/v1/scanner/profile", initial, nil); st != 401 {
+		t.Fatalf("assignment epoch did not fence old bearer: %d", st)
+	}
+	db, err := sql.Open("postgres", auditDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, path := range []string{"/v1/scanner/logout", "/v1/scanner/logout-all"} {
+		t.Run(path, func(t *testing.T) {
+			old, oldRefresh := login()
+			other, otherRefresh := login()
+			if st, _ := req(t, "POST", "/v1/scanner/session/start", old, map[string]string{"event_id": demoEventID}); st != 201 {
+				t.Fatalf("start session = %d", st)
+			}
+			if st, _ := req(t, "POST", path, old, nil); st != 200 {
+				t.Fatalf("logout = %d", st)
+			}
+			var active, refreshes int
+			if err := db.QueryRow("SELECT count(*) FROM scanner_sessions WHERE scanner_id=$1 AND is_active AND end_time IS NULL", id).Scan(&active); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueryRow("SELECT count(*) FROM refresh_sessions WHERE principal_type='scanner' AND principal_id=$1 AND revoked_at IS NULL", id).Scan(&refreshes); err != nil {
+				t.Fatal(err)
+			}
+			if active != 0 || refreshes != 0 {
+				t.Fatalf("logout left active=%d refresh=%d", active, refreshes)
+			}
+			for _, tok := range []string{old, other} {
+				if st, _ := req(t, "GET", "/v1/scanner/profile", tok, nil); st != 401 {
+					t.Errorf("revoked bearer profile = %d, want 401", st)
+				}
+				if st, _ := req(t, "POST", "/v1/scanner/session/start", tok, map[string]string{"event_id": demoEventID}); st != 401 {
+					t.Errorf("revoked bearer session start = %d, want 401", st)
+				}
+			}
+			for _, tok := range []string{oldRefresh, otherRefresh} {
+				if st := refreshStatus(tok); st != 401 {
+					t.Errorf("revoked refresh = %d", st)
+				}
+			}
+			fresh, freshRefresh := login()
+			if fresh == old {
+				t.Fatal("fresh login reused bearer")
+			}
+			if st, _ := req(t, "GET", "/v1/scanner/profile", fresh, nil); st != 200 {
+				t.Fatalf("fresh bearer profile = %d", st)
+			}
+			if st := refreshStatus(freshRefresh); st != 200 {
+				t.Fatalf("fresh refresh = %d", st)
+			}
+			if st, _ := req(t, "POST", "/v1/scanner/session/start", fresh, map[string]string{"event_id": demoEventID}); st != 201 {
+				t.Fatalf("fresh session = %d", st)
+			}
+			// Issue a real complimentary ticket through the application for each case.
+			raw := fmt.Sprintf("082%08d", time.Now().UnixNano()%100000000)
+			if st, _ := req(t, "POST", "/v1/admin/events/"+demoEventID+"/comp-tickets", admin, map[string]any{"ticket_tier_id": regularTier, "phone_numbers": []string{raw}, "note": "scanner epoch e2e"}); st != 200 {
+				t.Fatalf("comp issue = %d", st)
+			}
+			var ticketID, code string
+			if err := db.QueryRow("SELECT t.id,t.qr_code_data FROM tickets t JOIN order_lines ol ON ol.id=t.order_line_id JOIN ticket_tiers tt ON tt.id=ol.ticket_tier_id WHERE tt.event_id=$1 AND t.status='active' ORDER BY t.created_at DESC LIMIT 1", demoEventID).Scan(&ticketID, &code); err != nil {
+				t.Fatal(err)
+			}
+			payload := map[string]string{"event_id": demoEventID, "ticket_code": code}
+			if st, _ := req(t, "POST", "/v1/scanner/validate", old, payload); st != 401 {
+				t.Errorf("revoked bearer admission = %d", st)
+			}
+			var state string
+			if err := db.QueryRow("SELECT status FROM tickets WHERE id=$1", ticketID).Scan(&state); err != nil || state != "active" {
+				t.Fatalf("revoked bearer mutated ticket: %s %v", state, err)
+			}
+			st, b := req(t, "POST", "/v1/scanner/validate", fresh, payload)
+			if st != 200 || b["valid"] != true {
+				t.Fatalf("fresh bearer admission = %d valid=%v", st, b["valid"])
+			}
+			if err := db.QueryRow("SELECT status FROM tickets WHERE id=$1", ticketID).Scan(&state); err != nil || state != "redeemed" {
+				t.Fatalf("fresh admission not durable: %s %v", state, err)
+			}
+			if st, _ := req(t, "GET", "/v1/scanner/profile", old, nil); st != 401 {
+				t.Errorf("old bearer revived after login = %d", st)
+			}
+		})
+	}
+
+	// A refresh that wins before logout must still be revoked; one that loses
+	// must not mint a new live refresh row. Exercise separate HTTP connections.
+	for i := 0; i < 6; i++ {
+		old, refresh := login()
+		type outcome struct {
+			status          int
+			access, refresh string
+			err             error
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			r, e := http.NewRequest("POST", base()+"/v1/scanner/auth/refresh", strings.NewReader("{}"))
+			if e != nil {
+				done <- outcome{err: e}
+				return
+			}
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("X-Refresh-Token", refresh)
+			resp, e := http.DefaultClient.Do(r)
+			if e != nil {
+				done <- outcome{err: e}
+				return
+			}
+			defer resp.Body.Close()
+			var b map[string]any
+			e = json.NewDecoder(resp.Body).Decode(&b)
+			a, _ := b["access_token"].(string)
+			r2, _ := b["refresh_token"].(string)
+			done <- outcome{status: resp.StatusCode, access: a, refresh: r2, err: e}
+		}()
+		st, _ := req(t, "POST", "/v1/scanner/logout", old, nil)
+		result := <-done
+		if st != 200 || result.err != nil || (result.status != 200 && result.status != 401) {
+			t.Fatalf("refresh/logout race %d: logout=%d refresh=%d err=%v", i, st, result.status, result.err)
+		}
+		if result.status == 200 {
+			if result.access == "" || result.refresh == "" {
+				t.Fatal("successful rotation missing tokens")
+			}
+			if st, _ := req(t, "GET", "/v1/scanner/profile", result.access, nil); st != 401 {
+				t.Fatalf("race minted live access: %d", st)
+			}
+			if st := refreshStatus(result.refresh); st != 401 {
+				t.Fatalf("race minted live refresh: %d", st)
+			}
+		}
+		var count int
+		if err := db.QueryRow("SELECT count(*) FROM refresh_sessions WHERE principal_type='scanner' AND principal_id=$1 AND revoked_at IS NULL", id).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("race left live refresh rows: %d %v", count, err)
+		}
+	}
+}
+
+func TestBuyerPaymentRecoveryOwnership(t *testing.T) {
+	buyer := buyerToken(t)
+	st, body := req(t, "POST", "/v1/orders", buyer, map[string]any{
+		"event_id":    demoEventID,
+		"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 1, "beneficiaries": []map[string]any{{"self": true}}}},
+	})
+	if st != 201 {
+		t.Fatalf("reserve = %d", st)
+	}
+	id, _ := dataMap(body)["order_id"].(string)
+	db, err := sql.Open("postgres", auditDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Test-only fixture: model a provider acknowledgement lost after durable
+	// payment creation. No external payment request is made.
+	var paymentID string
+	err = db.QueryRow(`INSERT INTO payments(id,order_id,provider,provider_transaction_id,amount,currency,status,provider_response)
+ SELECT gen_random_uuid(),id,'paystack',gen_random_uuid()::text,total_amount,currency,'pending',
+ '{"reconciliation_overdue":true,"access_code":"private-test-marker"}'::jsonb FROM orders WHERE id=$1 RETURNING id`, id).Scan(&paymentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		st, b := req(t, "GET", "/v1/orders/"+id, buyer, nil)
+		if st != 200 {
+			t.Fatalf("owned recovery = %d", st)
+		}
+		rows, ok := dataMap(b)["payment_recovery"].([]any)
+		if !ok || len(rows) != 1 {
+			t.Fatalf("missing recovery projection: %v", dataMap(b)["payment_recovery"])
+		}
+		row, ok := rows[0].(map[string]any)
+		if !ok || row["payment_id"] != paymentID || row["status"] != "pending" || row["overdue"] != true || row["resolution_required"] != false {
+			t.Fatalf("wrong recovery projection: %v", row)
+		}
+		encoded, _ := json.Marshal(b)
+		if bytes.Contains(encoded, []byte("private-test-marker")) {
+			t.Fatal("provider private evidence leaked")
+		}
+	}
+	check()
+	other := buyerToken(t)
+	if st, _ := req(t, "GET", "/v1/orders/"+id, other, nil); st != 403 {
+		t.Fatalf("foreign recovery = %d", st)
+	}
+	if st, _ := req(t, "POST", "/v1/orders/"+id+"/cancel", buyer, nil); st != 200 {
+		t.Fatalf("cancel test hold = %d", st)
+	}
+	check()
+}
+
+func TestReservationRecoveryAndQueueGate(t *testing.T) {
+	buyer := buyerToken(t)
+	admin := adminLogin(t)
+	if st, _ := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"booking_fee_percentage": "2.5"}); st != 200 {
+		t.Fatalf("set fee %d", st)
+	}
+	key := fmt.Sprintf("reservation-e2e-%d", time.Now().UnixNano())
+	headers := map[string]string{"Idempotency-Key": key}
+	body := map[string]any{"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 1, "beneficiaries": []map[string]any{{"self": true}}}}}
+	// Concurrent identical submissions must converge on one order/hold.
+	var wg sync.WaitGroup
+	type result struct {
+		status int
+		id     string
+	}
+	results := make(chan result, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, b := req(t, "POST", "/v1/orders", buyer, body, headers)
+			id, _ := dataMap(b)["order_id"].(string)
+			results <- result{st, id}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	id := ""
+	for r := range results {
+		if r.status != 201 || r.id == "" {
+			t.Fatalf("reservation response %v", r)
+		}
+		if id != "" && id != r.id {
+			t.Fatal("duplicate reservation")
+		}
+		id = r.id
+	}
+	db, err := sql.Open("postgres", auditDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err = db.QueryRow("SELECT count(*) FROM inventory_holds WHERE order_id=$1", id).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("hold count %d: %v", n, err)
+	}
+	if _, err = db.Exec("UPDATE orders SET meta_info=meta_info-'reservation_request_fingerprint' WHERE id=$1", id); err == nil {
+		t.Fatal("reservation fingerprint was mutable")
+	}
+	changed := map[string]any{"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 2, "beneficiaries": []map[string]any{{"self": true}, {"self": true}}}}}
+	if st, _ := req(t, "POST", "/v1/orders", buyer, changed, headers); st != 409 {
+		t.Fatalf("changed request = %d", st)
+	}
+	// Enable queue after the original order: a replay must not need new admission,
+	// but a new key must not bypass the gate by omitting event_id.
+	if st, b := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"waiting_room_enabled": "true", "waiting_room_event_ids": demoEventID}); st != 200 {
+		t.Fatalf("enable queue = %d %v", st, b)
+	}
+	defer func() {
+		req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"waiting_room_enabled": "false", "waiting_room_event_ids": ""})
+	}()
+	if st, b := req(t, "POST", "/v1/orders", buyer, body, headers); st != 201 || dataMap(b)["order_id"] != id {
+		t.Fatalf("replay after gate = %d %v", st, b)
+	}
+	st, replay := req(t, "POST", "/v1/orders", buyer, body, headers)
+	if st != 201 {
+		t.Fatalf("replay %d", st)
+	}
+	snapshot, _ := dataMap(replay)["order"].(map[string]any)
+	if snapshot["booking_fee"] != regularPrice*0.025 || dataMap(replay)["total_amount"] != regularPrice*1.025 {
+		t.Fatalf("replay fee/total mismatch %v", snapshot)
+	}
+	if st, b := req(t, "POST", "/v1/orders", buyer, body, map[string]string{"Idempotency-Key": key + "-new"}); st != 403 || b["code"] != "QUEUE_REQUIRED" {
+		t.Fatalf("omitted event gate = %d %v", st, b)
+	}
+	other := buyerToken(t)
+	if st, b := req(t, "POST", "/v1/orders", other, body, headers); st != 403 || b["code"] != "QUEUE_REQUIRED" {
+		t.Fatalf("cross-account replay = %d %v", st, b)
 	}
 }

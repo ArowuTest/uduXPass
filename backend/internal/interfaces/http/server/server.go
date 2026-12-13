@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -477,7 +476,7 @@ func (s *Server) setupMiddleware() {
 			c.Writer.Header().Add("Vary", "Access-Control-Request-Method")
 			c.Writer.Header().Add("Vary", "Access-Control-Request-Headers")
 			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token, X-CSRF-Token")
+			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token, X-CSRF-Token, X-Queue-Token, Idempotency-Key")
 			c.Writer.Header().Set("Access-Control-Max-Age", "43200") // 12 hours
 			if c.Request.Header.Get("Access-Control-Request-Private-Network") == "true" {
 				c.Writer.Header().Set("Access-Control-Allow-Private-Network", "true")
@@ -1209,6 +1208,11 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		if claims.ScannerEpoch < 1 || claims.ScannerEpoch != account.OfflineAuthorityEpoch {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Scanner session revoked; sign in again"})
+			return
+		}
+		c.Request = c.Request.WithContext(repositories.WithScannerBearer(c.Request.Context(), scannerID, claims.ScannerEpoch))
 		c.Set("scanner_id", scannerID)
 		c.Set("scanner_role", string(account.Role))
 		c.Set("scanner_permissions", permissions)
@@ -2086,36 +2090,12 @@ func (s *Server) getUserID(c *gin.Context) (uuid.UUID, bool) {
 }
 
 func (s *Server) handleCreateOrder(c *gin.Context) {
-	// Waiting-room admission gate. Read the request once through the shared
-	// bounded reader, validate the peek JSON, then restore it for strict decoding.
-	body, err := handlers.ReadBoundedBody(c, handlers.DefaultJSONBodyLimit)
-	if err != nil {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "order request is too large or unreadable"})
-		return
-	}
-	c.Request.Body = io.NopCloser(strings.NewReader(string(body)))
-	var peek struct {
-		EventID string `json:"event_id"`
-	}
-	if len(body) > 0 {
-		if err := handlers.DecodeSingleJSONBytes(body, &peek, false); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid order request"})
-			return
+	s.orderHandler.CreateOrderWithAdmission(c, func(ctx context.Context, eventID, userID uuid.UUID) error {
+		if s.waitingRoom.Enabled(ctx, eventID.String()) && !s.waitingRoom.ValidateToken(c.GetHeader("X-Queue-Token"), eventID.String(), userID.String()) {
+			return entities.NewBusinessRuleError("QUEUE_REQUIRED", "This event is in high demand. Please join the waiting room to continue.", nil)
 		}
-	}
-	if peek.EventID != "" && s.waitingRoom.Enabled(c.Request.Context(), peek.EventID) {
-		uidVal, _ := c.Get("user_id")
-		uid, _ := uidVal.(string)
-		if !s.waitingRoom.ValidateToken(c.GetHeader("X-Queue-Token"), peek.EventID, uid) {
-			c.JSON(http.StatusForbidden, gin.H{
-				"success": false,
-				"code":    "QUEUE_REQUIRED",
-				"message": "This event is in high demand. Please join the waiting room to continue.",
-			})
-			return
-		}
-	}
-	s.orderHandler.CreateOrder(c)
+		return nil
+	})
 }
 
 // handleQueueJoin places the authenticated user in an event's waiting room.
@@ -2200,30 +2180,10 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "callback_url must use the configured frontend origin"})
 		return
 	}
-	// Populate CustomerInfo from the (owner-verified) order when not provided.
-	if req.CustomerInfo.Email == "" {
-		srvEmail := ""
-		if order.CustomerEmail != nil {
-			srvEmail = *order.CustomerEmail
-		}
-		srvPhone := ""
-		if order.CustomerPhone != nil {
-			srvPhone = *order.CustomerPhone
-		}
-		srvFirst := ""
-		if order.CustomerFirstName != nil {
-			srvFirst = *order.CustomerFirstName
-		}
-		srvLast := ""
-		if order.CustomerLastName != nil {
-			srvLast = *order.CustomerLastName
-		}
-		req.CustomerInfo = paymentservice.PaymentCustomerInfo{
-			Email:     srvEmail,
-			Phone:     srvPhone,
-			FirstName: srvFirst,
-			LastName:  srvLast,
-		}
+	// Preserve the explicitly chosen MoMo wallet number. Buyer identity is
+	// resolved from the current verified account in the service.
+	if req.PaymentMethod == entities.PaymentMethodMoMo && strings.TrimSpace(req.CustomerInfo.Phone) == "" && order.CustomerPhone != nil {
+		req.CustomerInfo.Phone = *order.CustomerPhone
 	}
 	if err := handlers.ValidatePaymentCustomerFields(req.CustomerInfo.Email, req.CustomerInfo.Phone, req.CustomerInfo.FirstName, req.CustomerInfo.LastName); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid customer information"})
@@ -2255,6 +2215,7 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 	if err != nil {
 		statusCode := http.StatusInternalServerError
 		message := ""
+		code := ""
 		if isNotFoundError(err) {
 			statusCode = http.StatusNotFound
 		} else if isValidationError(err) {
@@ -2269,11 +2230,15 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 			// regardless of cause isn't actionable for a buyer.
 			statusCode = http.StatusConflict
 			message = businessErr.Message
+			code = businessErr.Rule
+			if code == "payment_provider_unavailable" {
+				statusCode = http.StatusServiceUnavailable
+			}
 		}
 		if message == "" {
 			message = publicServiceError(statusCode)
 		}
-		c.JSON(statusCode, gin.H{"error": message})
+		c.JSON(statusCode, gin.H{"error": message, "code": code})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
@@ -2654,8 +2619,9 @@ func (s *Server) handleAdminCancelOrder(c *gin.Context) {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	if c.Request.ContentLength != 0 {
-		_ = handlers.BindStrictJSON(c, &body) // reason is optional
+	if err := handlers.BindOptionalStrictJSON(c, &body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid cancellation request"})
+		return
 	}
 	if err := s.orderService.CancelOrder(c.Request.Context(), orderID, strings.TrimSpace(body.Reason)); err != nil {
 		statusCode := http.StatusInternalServerError

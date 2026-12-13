@@ -98,7 +98,10 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
       final api = ref.read(apiProvider);
       final PaymentVerify v = await api.verifyPayment(widget.paymentId);
       if (!mounted) return;
-      if (v.isPaid) {
+      if (v.resolutionRequired) {
+        _poll?.cancel();
+        setState(() => _error = 'Payment requires investigation. Contact support with your order reference. Do not pay again.');
+      } else if (v.isPaid) {
         _poll?.cancel();
         context.pushReplacement('/order-confirmed?orderId=${widget.orderId}');
       } else if (v.isTerminalFailure) {

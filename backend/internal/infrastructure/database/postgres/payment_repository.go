@@ -85,15 +85,7 @@ func (r *paymentRepository) GetByIDForUpdate(ctx context.Context, id uuid.UUID) 
 
 func (r *paymentRepository) getByID(ctx context.Context, id uuid.UUID, forUpdate bool) (*entities.Payment, error) {
 	var payment entities.Payment
-	query := `
-			SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
-				   p.amount, p.currency, p.status,
-				   p.provider_response, p.webhook_received_at,
-				   p.created_at, p.updated_at,
-				   p.reconciled_at, p.reconcile_attempts, p.resolution_required, p.resolution_note,
-				   p.refund_reference, p.refund_amount, p.refunded_at, p.refund_reason, p.refunded_by
-			FROM payments p
-			WHERE p.id = $1`
+	query := fmt.Sprintf(`SELECT %s FROM payments p WHERE p.id = $1`, paymentSelectColumns)
 	if forUpdate {
 		query += ` FOR UPDATE`
 	}
@@ -111,13 +103,7 @@ func (r *paymentRepository) getByID(ctx context.Context, id uuid.UUID, forUpdate
 
 func (r *paymentRepository) GetByReference(ctx context.Context, reference string) (*entities.Payment, error) {
 	var payment entities.Payment
-	query := `
-			SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
-				   p.amount, p.currency, p.status,
-				   p.provider_response, p.webhook_received_at,
-				   p.created_at, p.updated_at
-			FROM payments p
-			WHERE p.provider_transaction_id = $1`
+	query := fmt.Sprintf(`SELECT %s FROM payments p WHERE p.provider_transaction_id = $1`, paymentSelectColumns)
 
 	err := r.db.GetContext(ctx, &payment, query, reference)
 	if err != nil {
@@ -132,13 +118,7 @@ func (r *paymentRepository) GetByReference(ctx context.Context, reference string
 
 func (r *paymentRepository) GetByProviderTransactionID(ctx context.Context, provider entities.PaymentMethod, transactionID string) (*entities.Payment, error) {
 	var payment entities.Payment
-	query := `
-			SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
-				   p.amount, p.currency, p.status,
-				   p.provider_response, p.webhook_received_at,
-				   p.created_at, p.updated_at
-			FROM payments p
-			WHERE p.provider = $1 AND p.provider_transaction_id = $2`
+	query := fmt.Sprintf(`SELECT %s FROM payments p WHERE p.provider = $1 AND p.provider_transaction_id = $2`, paymentSelectColumns)
 
 	err := r.db.GetContext(ctx, &payment, query, provider, transactionID)
 	if err != nil {
@@ -153,14 +133,7 @@ func (r *paymentRepository) GetByProviderTransactionID(ctx context.Context, prov
 
 func (r *paymentRepository) GetByOrder(ctx context.Context, orderID uuid.UUID) ([]*entities.Payment, error) {
 	var payments []*entities.Payment
-	query := `
-			SELECT p.id, p.order_id, p.provider, p.provider_transaction_id,
-				   p.amount, p.currency, p.status,
-				   p.provider_response, p.webhook_received_at,
-				   p.created_at, p.updated_at
-			FROM payments p
-			WHERE p.order_id = $1
-			ORDER BY p.created_at DESC`
+	query := fmt.Sprintf(`SELECT %s FROM payments p WHERE p.order_id = $1 ORDER BY p.created_at DESC, p.id`, paymentSelectColumns)
 
 	err := r.db.SelectContext(ctx, &payments, query, orderID)
 	if err != nil {
@@ -483,7 +456,7 @@ func (r *paymentRepository) MarkTerminalStatusIfPending(ctx context.Context, pay
 		SET status = $2,
 		    provider_response = COALESCE(provider_response, CAST('{}' AS jsonb)) || CAST($3 AS jsonb),
 		    webhook_received_at = clock_timestamp(), updated_at = clock_timestamp()
-		WHERE id = $1 AND status = 'pending'`
+		WHERE id = $1 AND status = 'pending' AND resolution_required = false`
 	result, err := r.db.ExecContext(ctx, query, paymentID, status, string(encoded))
 	if err != nil {
 		return false, fmt.Errorf("failed to mark terminal payment status: %w", err)
@@ -573,9 +546,9 @@ const paymentSelectColumns = `p.id, p.order_id, p.provider, p.provider_transacti
 	p.reconciled_at, p.reconcile_attempts, p.resolution_required, p.resolution_note,
 	p.refund_reference, p.refund_amount, p.refunded_at, p.refund_reason, p.refunded_by`
 
-// ListStalePending returns pending payments created at or before olderThan that
-// are not already parked for admin resolution — the reconciliation worker's work
-// list. Backed by idx_payments_stale_pending (migration 065). Oldest first.
+// ListStalePending schedules unresolved pending payments by last observation
+// (or creation for never-checked rows). The M085 index supports fair scheduling
+// without immediately selecting the same overdue rows on every tick.
 func (r *paymentRepository) ListStalePending(ctx context.Context, olderThan time.Time, limit int) ([]*entities.Payment, error) {
 	if limit < 1 {
 		limit = 1
@@ -587,8 +560,9 @@ func (r *paymentRepository) ListStalePending(ctx context.Context, olderThan time
 	query := fmt.Sprintf(`
 		SELECT %s
 		FROM payments p
-		WHERE p.status = 'pending' AND p.resolution_required = false AND p.created_at <= $1
-		ORDER BY p.created_at ASC
+		WHERE p.status = 'pending' AND p.resolution_required = false
+		  AND COALESCE(p.reconciled_at,p.created_at) <= $1
+		ORDER BY COALESCE(p.reconciled_at,p.created_at), p.id
 		LIMIT $2`, paymentSelectColumns)
 	if err := r.db.SelectContext(ctx, &payments, query, olderThan.UTC(), limit); err != nil {
 		return nil, fmt.Errorf("failed to list stale pending payments: %w", err)

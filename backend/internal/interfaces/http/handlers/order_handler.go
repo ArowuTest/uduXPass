@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/uduxpass/backend/internal/domain/entities"
 	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/usecases/orders"
 	"github.com/uduxpass/backend/internal/usecases/payments"
@@ -35,6 +36,10 @@ func NewOrderHandler(
 // CreateOrder handles order creation and inventory reservation.
 // POST /v1/orders
 func (h *OrderHandler) CreateOrder(c *gin.Context) {
+	h.CreateOrderWithAdmission(c, nil)
+}
+
+func (h *OrderHandler) CreateOrderWithAdmission(c *gin.Context, admit orders.AdmissionCheck) {
 	// Get user ID from context (set by auth middleware)
 	userID, exists := c.Get("user_id")
 	if !exists {
@@ -75,14 +80,18 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 	}
 
 	req.UserID = userUUID
+	req.IdempotencyKey = c.GetHeader("Idempotency-Key")
 
 	// Create order with inventory holds
-	orderResp, err := h.orderService.CreateOrder(c.Request.Context(), &req)
+	orderResp, err := h.orderService.CreateOrderWithAdmission(c.Request.Context(), &req, admit)
 	if err != nil {
+		if rule, ok := err.(*entities.BusinessRuleError); ok && rule.Rule == "QUEUE_REQUIRED" {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "code": rule.Rule, "message": rule.Message})
+			return
+		}
 		handleError(c, err)
 		return
 	}
-
 	// Success: order created. Payment is initiated explicitly through
 	// POST /v1/payments/initiate so the selected provider is respected.
 	c.JSON(http.StatusCreated, gin.H{
@@ -142,6 +151,17 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 		return
 	}
 
+	// Buyer-owned recovery data is required even when inventory has expired.
+	// Do not return a false empty payment state when the database is unavailable.
+	var recovery []payments.PaymentRecovery
+	if order.UserID != nil && *order.UserID == viewerID {
+		recovery, err = h.paymentService.UnresolvedPaymentsForBuyer(c.Request.Context(), orderID, viewerID)
+		if err != nil {
+			handleError(c, err)
+			return
+		}
+	}
+
 	tickets, err := h.ticketRepo.GetByOrder(c.Request.Context(), orderID)
 	if err != nil {
 		tickets = nil
@@ -199,17 +219,18 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"id":             order.ID,
-			"code":           order.Code,
-			"event_name":     eventName,
-			"event_date":     eventDate,
-			"event_venue":    eventVenue,
-			"total_amount":   order.TotalAmount,
-			"tickets":        ticketItems,
-			"payment_method": paymentMethod,
-			"paid_at":        paidAt,
-			"order":          order,
-			"order_lines":    orderLines,
+			"id":               order.ID,
+			"code":             order.Code,
+			"event_name":       eventName,
+			"event_date":       eventDate,
+			"event_venue":      eventVenue,
+			"total_amount":     order.TotalAmount,
+			"tickets":          ticketItems,
+			"payment_method":   paymentMethod,
+			"paid_at":          paidAt,
+			"order":            order,
+			"order_lines":      orderLines,
+			"payment_recovery": recovery,
 		},
 	})
 }

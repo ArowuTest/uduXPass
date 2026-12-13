@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -81,6 +82,10 @@ func (r *orderRepository) Create(ctx context.Context, order *entities.Order) err
 	for attempt := 0; attempt < maxCodeAttempts; attempt++ {
 		result, err := tx.NamedExecContext(ctx, orderQuery+" ON CONFLICT (code) DO NOTHING", order)
 		if err != nil {
+			var pgErr *pq.Error
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.Constraint == "orders_pkey" {
+				return entities.ErrOrderIDExists
+			}
 			return fmt.Errorf("failed to create order: %w", err)
 		}
 		affected, err := result.RowsAffected()
@@ -143,7 +148,7 @@ func (r *orderRepository) getByID(ctx context.Context, id uuid.UUID, forUpdate b
 	orderQuery := `
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
-			   o.customer_first_name, o.customer_last_name, o.payment_method,
+			   o.customer_first_name, o.customer_last_name, o.booking_fee, o.payment_method,
 			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   o.is_active
 		FROM orders o
@@ -189,7 +194,7 @@ func (r *orderRepository) GetByCode(ctx context.Context, code string) (*entities
 	orderQuery := `
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
-			   o.customer_first_name, o.customer_last_name, o.payment_method,
+			   o.customer_first_name, o.customer_last_name, o.booking_fee, o.payment_method,
 			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   o.is_active
 		FROM orders o
@@ -223,7 +228,7 @@ func (r *orderRepository) GetBySecret(ctx context.Context, secret string) (*enti
 	orderQuery := `
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
-			   o.customer_first_name, o.customer_last_name, o.payment_method,
+			   o.customer_first_name, o.customer_last_name, o.booking_fee, o.payment_method,
 			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   e.name as event_title, e.event_date as event_event_date,
 			   e.venue_name, e.venue_city
@@ -260,6 +265,7 @@ func (r *orderRepository) Update(ctx context.Context, order *entities.Order) err
 		UPDATE orders SET
 			status = :status,
 			total_amount = :total_amount,
+			booking_fee = :booking_fee,
 			currency = :currency,
 			customer_email = :customer_email,
 			customer_phone = :customer_phone,
@@ -422,7 +428,7 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 	query := fmt.Sprintf(`
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
-			   o.customer_first_name, o.customer_last_name, o.payment_method,
+			   o.customer_first_name, o.customer_last_name, o.booking_fee, o.payment_method,
 			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   e.name as event_title, e.event_date as event_event_date,
 			   e.venue_name, e.venue_city
@@ -528,7 +534,7 @@ func (r *orderRepository) GetExpired(ctx context.Context, filter repositories.Or
 	query := fmt.Sprintf(`
 		SELECT o.id, o.user_id, o.event_id, o.code, o.secret, o.status,
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
-			   o.customer_first_name, o.customer_last_name, o.payment_method,
+			   o.customer_first_name, o.customer_last_name, o.booking_fee, o.payment_method,
 			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   e.name as event_title, e.event_date as event_event_date,
 			   e.venue_name, e.venue_city

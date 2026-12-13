@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/uduxpass/backend/internal/domain/entities"
@@ -135,12 +139,18 @@ func (p *PaystackProvider) ProcessWebhook(payload []byte) (*PaymentResponse, err
 	return p.VerifyPayment(reference)
 }
 
+// ErrPaystackInitiationUncertain means the POST may have been accepted.
+var ErrPaystackInitiationUncertain = errors.New("paystack initiation outcome uncertain")
+
 // InitializeTransaction initializes a transaction with Paystack
 func (p *PaystackProvider) InitializeTransaction(ctx context.Context, request PaystackPaymentRequest) (*PaymentResponse, error) {
-	url := fmt.Sprintf("%s/transaction/initialize", p.baseURL)
+	if !p.RefundAuthorityConfigured() {
+		return nil, errors.New("paystack provider is not configured")
+	}
+	endpoint := fmt.Sprintf("%s/transaction/initialize", p.baseURL)
 
 	// Convert amount to kobo (Paystack uses kobo for NGN)
-	amountInKobo := int64(request.Amount * 100)
+	amountInKobo := int64(math.Round(request.Amount * 100))
 
 	payload := map[string]interface{}{
 		"email":        request.Email,
@@ -156,7 +166,7 @@ func (p *PaystackProvider) InitializeTransaction(ctx context.Context, request Pa
 		return nil, fmt.Errorf("failed to marshal payload: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonPayload))
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewBuffer(jsonPayload))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -166,31 +176,39 @@ func (p *PaystackProvider) InitializeTransaction(ctx context.Context, request Pa
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to make request: %w", err)
+		return nil, fmt.Errorf("%w: transport failure: %v", ErrPaystackInitiationUncertain, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
+		return nil, fmt.Errorf("%w: response read failed", ErrPaystackInitiationUncertain)
 	}
 
 	var paystackResp PaystackResponse
 	if err := json.Unmarshal(body, &paystackResp); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal response: %w", err)
+		return nil, fmt.Errorf("%w: invalid response", ErrPaystackInitiationUncertain)
 	}
 
-	if !paystackResp.Status {
-		return nil, fmt.Errorf("paystack error: %s", paystackResp.Message)
+	if !paystackResp.Status || resp.StatusCode != http.StatusOK {
+		// A definitive validation/auth rejection is distinct from a lost ACK.
+		if !paystackResp.Status && (resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 422) {
+			return nil, fmt.Errorf("paystack rejected initiation (HTTP %d)", resp.StatusCode)
+		}
+		return nil, fmt.Errorf("%w: HTTP %d", ErrPaystackInitiationUncertain, resp.StatusCode)
 	}
 
 	// Extract authorization URL from response
 	authURL, _ := paystackResp.Data["authorization_url"].(string)
 	accessCode, _ := paystackResp.Data["access_code"].(string)
-
+	ref, _ := paystackResp.Data["reference"].(string)
+	parsed, parseErr := url.Parse(authURL)
+	if ref != request.Reference || strings.TrimSpace(accessCode) == "" || parseErr != nil || parsed.Scheme != "https" || parsed.Hostname() != "checkout.paystack.com" || parsed.User != nil {
+		return nil, fmt.Errorf("%w: invalid reference or checkout URL", ErrPaystackInitiationUncertain)
+	}
 	return &PaymentResponse{
 		ID:            accessCode,
-		Reference:     request.Reference,
+		Reference:     ref,
 		Status:        "pending",
 		Amount:        request.Amount,
 		Currency:      request.Currency,

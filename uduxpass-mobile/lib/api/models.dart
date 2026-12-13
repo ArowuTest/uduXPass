@@ -226,12 +226,36 @@ class AuthSession {
       );
 }
 
+/// An explicit attendee declaration, never inferred from ticket quantity.
+class TicketBeneficiary {
+  const TicketBeneficiary.self() : email = null;
+  const TicketBeneficiary.other(String value) : email = value;
+  final String? email;
+
+  Map<String, dynamic> toJson() {
+    final value = email?.trim();
+    if (email == null) return {'self': true};
+    if (value == null || value.length > 254 ||
+        !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value)) {
+      throw ArgumentError('Enter a valid verified attendee email.');
+    }
+    return {'email': value.toLowerCase()};
+  }
+}
+
 class OrderLine {
-  const OrderLine({required this.tierId, required this.quantity});
+  const OrderLine({required this.tierId, required this.quantity,
+    required this.beneficiaries});
   final String tierId;
   final int quantity;
-  Map<String, dynamic> toJson() =>
-      {'ticket_tier_id': tierId, 'quantity': quantity};
+  final List<TicketBeneficiary> beneficiaries;
+  Map<String, dynamic> toJson() {
+    if (quantity < 1 || beneficiaries.length != quantity) {
+      throw ArgumentError('Choose one attendee for every ticket.');
+    }
+    return {'ticket_tier_id': tierId, 'quantity': quantity,
+      'beneficiaries': beneficiaries.map((b) => b.toJson()).toList()};
+  }
 }
 
 class Order {
@@ -249,8 +273,10 @@ class Order {
     this.paymentMethod,
     this.paidAt,
     this.ticketCount,
+    this.paymentRecovery = const [],
   });
 
+  final List<PaymentRecovery> paymentRecovery;
   final String id;
   final String code;
   final String status;
@@ -301,8 +327,27 @@ class Order {
       paymentMethod: (j['payment_method'] ?? core['payment_method']) as String?,
       paidAt: _date(j['paid_at'] ?? core['paid_at']),
       ticketCount: ticketCount,
+      paymentRecovery: (j['payment_recovery'] as List<dynamic>? ?? const [])
+          .map((p) => PaymentRecovery.fromJson(p as Map<String, dynamic>))
+          .toList(),
     );
   }
+}
+
+class PaymentRecovery {
+  const PaymentRecovery({required this.id, required this.status,
+    required this.resolutionRequired, required this.overdue});
+  final String id;
+  final String status;
+  final bool resolutionRequired;
+  final bool overdue;
+
+  factory PaymentRecovery.fromJson(Map<String, dynamic> j) => PaymentRecovery(
+    id: _str(j['payment_id']),
+    status: _str(j['status']),
+    resolutionRequired: j['resolution_required'] == true,
+    overdue: j['overdue'] == true,
+  );
 }
 
 class QueueStatus {
@@ -364,7 +409,9 @@ class PaymentVerify {
     required this.orderStatus,
     this.orderId,
     this.ticketsGenerated = false,
+    this.resolutionRequired = false,
   });
+  final bool resolutionRequired;
   final String status;
   final String orderStatus;
   final String? orderId;
@@ -372,13 +419,14 @@ class PaymentVerify {
 
   bool get isPaid =>
       status == 'completed' || orderStatus == 'paid' || orderStatus == 'confirmed';
-  bool get isTerminalFailure => status == 'failed' || status == 'cancelled';
+  bool get isTerminalFailure => !resolutionRequired && (status == 'failed' || status == 'cancelled');
 
   factory PaymentVerify.fromJson(Map<String, dynamic> j) => PaymentVerify(
         status: _str(j['status']),
         orderStatus: _str(j['order_status'] ?? j['orderStatus']),
         orderId: (j['order_id'] ?? j['orderId']) as String?,
         ticketsGenerated: j['tickets_generated'] == true,
+        resolutionRequired: j['resolution_required'] == true,
       );
 }
 

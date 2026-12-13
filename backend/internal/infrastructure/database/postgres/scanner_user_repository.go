@@ -163,7 +163,33 @@ func (r *scannerUserRepository) lockScannerAccount(ctx context.Context, scannerI
 		return nil, fmt.Errorf("bound scanner authority lock wait: %w", err)
 	}
 	row := r.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT %s FROM scanner_users WHERE id = $1 FOR UPDATE`, scannerUserSelectCols), scannerID)
-	return scanScannerUser(row)
+	account, err := scanScannerUser(row)
+	if err != nil {
+		return nil, err
+	}
+	if err = repositories.CheckScannerBearer(ctx, account); err != nil {
+		return nil, err
+	}
+	return account, nil
+}
+
+// RevokeScannerSessions uses the same parent lock as admission and session creation.
+func (r *scannerUserRepository) RevokeScannerSessions(ctx context.Context, scannerID uuid.UUID) error {
+	return r.scannerTransaction(ctx, func(ctx context.Context, tx *scannerUserRepository) error {
+		if _, err := tx.lockScannerAccount(ctx, scannerID); err != nil {
+			return err
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE scanner_users SET offline_authority_epoch=offline_authority_epoch+1 WHERE id=$1`, scannerID); err != nil {
+			return fmt.Errorf("revoke scanner epoch: %w", err)
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE scanner_sessions SET end_time=NOW(),is_active=false WHERE scanner_id=$1 AND end_time IS NULL`, scannerID); err != nil {
+			return fmt.Errorf("end scanner sessions: %w", err)
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,NOW()) WHERE principal_type='scanner' AND principal_id=$1 AND revoked_at IS NULL`, scannerID); err != nil {
+			return fmt.Errorf("revoke scanner refresh sessions: %w", err)
+		}
+		return nil
+	})
 }
 
 // LockAuthority holds the scanner parent row first, then assignment and session
