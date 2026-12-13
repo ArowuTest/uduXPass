@@ -33,6 +33,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   Event? _event;
   String? _error;
   bool _initiating = false;
+  bool _creating = false;
+  bool _attendeesConfirmed = false;
+  bool _allMine = true;
+  final Map<String, TextEditingController> _attendeeEmails = {};
+  final Set<String> _otherAttendees = {};
   String _method = 'paystack';
   final _momoPhoneCtrl = TextEditingController();
 
@@ -51,8 +56,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       _event = cartEvent;
       _selectAvailableMethod(cartEvent);
     }
-    Future.microtask(
-        widget.resumeOrderId != null ? _resumeOrder : _createOrder);
+    // A new reservation must follow an explicit attendee declaration.
+    if (widget.resumeOrderId != null) Future.microtask(_resumeOrder);
   }
 
   void _selectAvailableMethod(Event event) {
@@ -117,6 +122,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     _tick?.cancel();
     _eligibilityDebounce?.cancel();
     _momoPhoneCtrl.dispose();
+    for (final controller in _attendeeEmails.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -144,6 +152,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   }
 
   Future<void> _createOrder() async {
+    if (_creating || _order != null || !_attendeesConfirmed) return;
+    final auth = ref.read(authProvider);
+    if (auth.user == null ||
+        !(auth.user!.emailVerified || auth.user!.phoneVerified)) {
+      setState(() => _error = 'Verify your account before reserving tickets.');
+      return;
+    }
     final cart = ref.read(cartProvider);
     if (cart.isEmpty) {
       if (mounted) context.go('/');
@@ -160,15 +175,23 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       return;
     }
 
+    setState(() { _creating = true; _error = null; });
     try {
+      final lines = [
+        for (final l in cart.lines)
+          OrderLine(tierId: l.tier.id, quantity: l.quantity,
+            beneficiaries: [
+              for (var i = 0; i < l.quantity; i++)
+                if (!_allMine && _otherAttendees.contains('${l.tier.id}:$i'))
+                  TicketBeneficiary.other(_attendeeEmails['${l.tier.id}:$i']?.text ?? '')
+                else
+                  const TicketBeneficiary.self(),
+            ]),
+      ];
+      // Validate all declarations before issuing a network request.
+      for (final line in lines) { line.toJson(); }
       final api = ref.read(apiProvider);
-      final order = await api.createOrder(
-        event.id,
-        [
-          for (final l in cart.lines)
-            OrderLine(tierId: l.tier.id, quantity: l.quantity)
-        ],
-      );
+      final order = await api.createOrder(event.id, lines);
       if (!mounted) return;
       setState(() => _order = order);
       _startCountdown(order);
@@ -177,10 +200,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       setState(() => _error = e.code == 'QUEUE_REQUIRED'
           ? 'This event is using a waiting room — please join the queue on the event page first.'
           : e.message);
+    } on ArgumentError catch (_) {
+      if (mounted) setState(() => _error = 'Enter a valid verified email for each other attendee.');
     } catch (_) {
       if (mounted) {
         setState(() => _error = 'Unable to create your order. Please retry.');
       }
+    } finally {
+      if (mounted) setState(() => _creating = false);
     }
   }
 
@@ -197,12 +224,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       final left = expires.difference(DateTime.now());
       if (!mounted) return;
       setState(() => _remaining = left.isNegative ? Duration.zero : left);
-      if (left.isNegative) _tick?.cancel();
+      if (left <= Duration.zero) _tick?.cancel();
     });
   }
 
   bool get _expired =>
-      _order?.expiresAt != null && _remaining == Duration.zero && _tick != null && !_tick!.isActive;
+      _order?.expiresAt != null && !_order!.expiresAt!.isAfter(DateTime.now());
 
   // The MoMo discount only applies to the MoMo payment path (the backend applies
   // it only there). Gate on _method so selecting "Card (Paystack)" after entering
@@ -217,7 +244,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   Future<void> _pay() async {
     final order = _order;
     final event = _event;
-    if (order == null || _initiating) return;
+    if (order == null || _initiating || _expired) return;
+    if (_method == 'paystack' && ref.read(authProvider).user?.emailVerified != true) {
+      setState(() => _error = 'Add and verify your email in Profile before paying by card, or choose MTN MoMo if available.');
+      return;
+    }
     if (!_methodAllowed(event, _method)) {
       setState(() => _error =
           'That payment method is not enabled for this event.');
@@ -260,6 +291,30 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     }
   }
 
+  Widget _attendeeField(CartLine line, int index) {
+    final key = '${line.tier.id}:$index';
+    final other = _otherAttendees.contains(key);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SwitchListTile(
+        title: Text('${line.tier.name} - ticket ${index + 1}'),
+        subtitle: Text(other ? 'Another verified attendee' : 'My account'),
+        value: other,
+        onChanged: _creating ? null : (value) => setState(() {
+          if (value) { _otherAttendees.add(key); } else { _otherAttendees.remove(key); }
+          _attendeesConfirmed = false;
+        }),
+      ),
+      if (other) TextField(
+        key: ValueKey(key),
+        controller: _attendeeEmails.putIfAbsent(key, TextEditingController.new),
+        enabled: !_creating,
+        keyboardType: TextInputType.emailAddress,
+        decoration: const InputDecoration(labelText: 'Verified attendee email'),
+        onChanged: (_) => setState(() => _attendeesConfirmed = false),
+      ),
+    ]);
+  }
+
   String _fmt(Duration d) =>
       '${d.inMinutes.remainder(60).toString().padLeft(2, '0')}:${d.inSeconds.remainder(60).toString().padLeft(2, '0')}';
 
@@ -294,6 +349,43 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             ),
           ),
         ),
+      );
+    }
+
+    if (auth.initializing) {
+      return Scaffold(appBar: AppBar(title: const Text('Checkout')), body: const Spinner());
+    }
+    if (_order == null && widget.resumeOrderId == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Choose attendees')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          Text(event?.name ?? 'Your tickets', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 12),
+          const Text('Every ticket must belong to a verified uduXPass account. Choose who will attend before reserving.'),
+          if (cart.isEmpty) const Text('Your cart is empty. Return to the event to choose tickets.'),
+          if (!cart.isEmpty) ...[
+            SwitchListTile(
+              title: Text('All ${cart.totalTickets} ticket(s) belong to my account'),
+              value: _allMine,
+              onChanged: _creating ? null : (value) => setState(() {
+                _allMine = value; _attendeesConfirmed = false;
+              }),
+            ),
+            if (!_allMine)
+              for (final line in cart.lines)
+                for (var i = 0; i < line.quantity; i++)
+                  _attendeeField(line, i),
+            CheckboxListTile(
+              title: const Text('I confirm these are the intended ticket recipients.'),
+              value: _attendeesConfirmed,
+              onChanged: _creating ? null : (value) => setState(() => _attendeesConfirmed = value == true),
+            ),
+            if (_error != null) Text(_error!, style: TextStyle(color: c.error)),
+            const SizedBox(height: 12),
+            BrandButton(label: 'Reserve tickets', loading: _creating,
+              onPressed: _creating || !_attendeesConfirmed ? null : _createOrder),
+          ],
+        ]),
       );
     }
 
@@ -458,7 +550,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                         title: 'Card (Paystack)',
                         subtitle: 'Visa, Mastercard, Verve — secure checkout',
                         selected: _method == 'paystack',
-                        onTap: () => setState(() => _method = 'paystack'),
+                        onTap: () { if (!_initiating) setState(() => _method = 'paystack'); },
                       ),
                     if (paystackEnabled && momoEnabled)
                       const SizedBox(height: 8),
@@ -468,8 +560,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                         title: 'MTN MoMo',
                         subtitle: 'Approve the prompt on your phone',
                         selected: _method == 'momo',
-                        onTap: () => setState(() => _method = 'momo'),
+                        onTap: () { if (!_initiating) setState(() => _method = 'momo'); },
                       ),
+                    if (_method == 'paystack' && auth.user?.emailVerified != true) ...[
+                      const SizedBox(height: 8),
+                      const Text('Card payment requires a verified email. Add or verify your email in Profile, then return to this order.'),
+                      TextButton(onPressed: () => context.push('/profile'), child: const Text('Open Profile')),
+                    ],
                     if (_method == 'momo' && momoEnabled) ...[
                       const SizedBox(height: 10),
                       TextField(

@@ -85,8 +85,9 @@ func NewMoMoProvider(cfg MoMoConfig) *MoMoProvider {
 }
 
 func (m *MoMoProvider) configured() bool {
-	return m.apiUser != "" && m.apiKey != "" && m.subscriptionKey != ""
+	return m != nil && m.client != nil && strings.TrimSpace(m.apiUser) != "" && strings.TrimSpace(m.apiKey) != "" && strings.TrimSpace(m.subscriptionKey) != ""
 }
+func (m *MoMoProvider) Configured() bool { return m.configured() }
 
 // getToken exchanges the API user/key for a bearer token via
 // POST /collection/token/, caching it until shortly before expiry.

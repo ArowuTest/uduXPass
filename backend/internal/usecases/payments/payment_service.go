@@ -40,10 +40,6 @@ type PaymentService struct {
 	qrGenerator       *qrcode.Generator
 	emailService      services.EmailService
 	ticketSigner      *ticketjwt.Signer
-	// redisClient is optional. When non-nil it provides a fast SET NX idempotency
-	// guard before the DB-level unique partial index on payments(order_id).
-	// When nil (Redis not configured) the DB constraint is the sole guard.
-	redisClient *redisclient.Client
 }
 
 // NewPaymentService creates a new payment service
@@ -60,7 +56,7 @@ func NewPaymentService(
 	unitOfWork repositories.UnitOfWork,
 	emailService services.EmailService,
 	ticketSigner *ticketjwt.Signer,
-	redisClient *redisclient.Client,
+	_ *redisclient.Client,
 ) *PaymentService {
 	return &PaymentService{
 		paymentRepo:       paymentRepo,
@@ -76,7 +72,6 @@ func NewPaymentService(
 		qrGenerator:       qrcode.NewGenerator(),
 		emailService:      emailService,
 		ticketSigner:      ticketSigner,
-		redisClient:       redisClient,
 	}
 }
 
@@ -104,32 +99,12 @@ type InitiatePaymentResponse struct {
 
 // InitiatePayment initiates payment for an order
 func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePaymentRequest) (*InitiatePaymentResponse, error) {
-	// Redis idempotency guard (first line of defence).
-	// Acquires a SET NX lock keyed on the order ID with a 30-second TTL.
-	// This prevents a double-click or network retry from creating two pending
-	// payment rows before the DB unique partial index can reject the second INSERT.
-	// The lock is released on failure so the user can retry after a genuine error.
-	// When Redis is unavailable (nil client) we fall through to the DB-level guard.
-	var redisLockKey string
-	if s.redisClient != nil {
-		redisLockKey = fmt.Sprintf("payment:initiate:lock:%s", req.OrderID)
-		acquired, lockErr := s.redisClient.SetNX(ctx, redisLockKey, "1", 30*time.Second)
-		if lockErr != nil {
-			// Redis error — log and continue; DB unique index is the fallback.
-			log.Printf("warn: redis idempotency lock failed order=%s err=%v", req.OrderID, lockErr)
-			redisLockKey = "" // don't attempt Del on failure
-		} else if !acquired {
-			return nil, entities.NewBusinessRuleError(
-				"payment_in_progress",
-				"a payment is already being initiated for this order, please wait a moment and try again",
-				nil,
-			)
-		}
-	}
-
+	// The order row lock and database pending-payment uniqueness are the
+	// authoritative initiation guard. No expiring Redis lock can strand a
+	// corrected validation request or delete another worker's lock.
 	// Get order
 	order, err := s.orderRepo.GetByID(ctx, req.OrderID)
-	if err != nil {
+	if err != nil || order == nil {
 		return nil, entities.NewNotFoundError("order", "order not found")
 	}
 
@@ -138,9 +113,10 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 		return nil, entities.NewBusinessRuleError("payment_not_allowed", "order cannot be paid (expired or already paid)", nil)
 	}
 
-	// ISSUE-014 fix: Email verification gate — SRS FR-2.3.2 requires verified email
-	// before Paystack checkout proceeds. MoMo flow uses phone-based OTP so is exempt.
-	// UserID is resolved from the order if not supplied in the request.
+	// Only the authenticated buyer may pay this order.
+	if req.UserID == uuid.Nil || order.UserID == nil || *order.UserID != req.UserID {
+		return nil, entities.NewNotFoundError("order", "order not found")
+	}
 	eventID, err := uuid.Parse(order.EventID)
 	if err != nil {
 		return nil, entities.NewValidationError("event_id", "order has invalid event id")
@@ -156,18 +132,56 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 		return nil, entities.NewBusinessRuleError("payment_method_disabled", "mobile money payments are not enabled for this event", nil)
 	}
 
-	// NOTE: the previous email-verification gate before Paystack was removed. It blocked
-	// phone-OTP customers (a primary onboarding path) from paying by card — they have no
-	// email to verify — which broke the purchase flow. Paystack collects and validates the
-	// payer's email on its own checkout page, so the gate added no value and only caused
-	// failed payment initiations for phone users.
-
+	// Reject unavailable payment rails before persisting a pending payment.
+	switch req.PaymentMethod {
+	case entities.PaymentMethodPaystack:
+		if !s.paystackProvider.RefundAuthorityConfigured() {
+			return nil, entities.NewBusinessRuleError("payment_provider_unavailable", "Card payments are temporarily unavailable. Please try again later.", nil)
+		}
+	case entities.PaymentMethodMoMo:
+		if !s.momoProvider.Configured() {
+			return nil, entities.NewBusinessRuleError("payment_provider_unavailable", "Mobile money payments are temporarily unavailable. Please try again later.", nil)
+		}
+	default:
+		return nil, entities.NewValidationError("payment_method", "unsupported payment method")
+	}
 	// Start transaction
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Re-read under the order lock so a concurrent cancellation cannot be overwritten.
+	order, err = tx.Orders().GetByIDForUpdate(tx.Context(), req.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	if order == nil || order.UserID == nil || *order.UserID != req.UserID {
+		return nil, entities.NewNotFoundError("order", "order not found")
+	}
+	if !order.CanBePaid() {
+		return nil, entities.NewBusinessRuleError("payment_not_allowed", "order cannot be paid (expired or already paid)", nil)
+	}
+	buyer, err := tx.Users().GetByIDForShare(tx.Context(), req.UserID)
+	if err != nil {
+		return nil, err
+	}
+	customer, err := authoritativePaymentCustomer(buyer, req.PaymentMethod, req.CustomerInfo.Phone)
+	if err != nil {
+		return nil, err
+	}
+
+	// Check under the order lock as defense in depth, even on a legacy schema.
+	prior, err := tx.Payments().GetByOrder(tx.Context(), order.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, existing := range prior {
+		if existing.Status == entities.PaymentStatusPending {
+			return nil, translatePaymentCreateError(entities.ErrPaymentAlreadyInProgress)
+		}
+	}
 
 	// Create payment entity and persist a deterministic provider reference
 	// before making any external call. Both Paystack's reference and MTN MoMo's
@@ -184,14 +198,6 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	// Create payment record
 	if err := tx.Payments().Create(tx.Context(), payment); err != nil {
 		if translated := translatePaymentCreateError(err); translated != nil {
-			// The DB unique constraint caught a concurrent double-initiate that
-			// raced past the Redis guard above (or Redis wasn't configured) —
-			// same clean response as that guard, not a generic 500.
-			if s.redisClient != nil && redisLockKey != "" {
-				if delErr := s.redisClient.Del(ctx, redisLockKey); delErr != nil {
-					log.Printf("warn: failed to release redis lock key=%s err=%v", redisLockKey, delErr)
-				}
-			}
 			return nil, translated
 		}
 		return nil, fmt.Errorf("failed to create payment: %w", err)
@@ -212,32 +218,22 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	var response *InitiatePaymentResponse
 	switch req.PaymentMethod {
 	case entities.PaymentMethodMoMo:
-		response, err = s.initiateMoMoPayment(ctx, payment, order, event, req.CustomerInfo)
+		response, err = s.initiateMoMoPayment(ctx, payment, order, event, customer)
 	case entities.PaymentMethodPaystack:
-		response, err = s.initiatePaystackPayment(ctx, payment, order, req.CustomerInfo, req.CallbackURL)
+		response, err = s.initiatePaystackPayment(ctx, payment, order, customer, req.CallbackURL)
 	default:
 		return nil, entities.NewValidationError("payment_method", "unsupported payment method")
 	}
 
 	if err != nil {
-		// Release the Redis idempotency lock so the user can retry.
-		if s.redisClient != nil && redisLockKey != "" {
-			if delErr := s.redisClient.Del(ctx, redisLockKey); delErr != nil {
-				log.Printf("warn: failed to release redis lock key=%s err=%v", redisLockKey, delErr)
-			}
-		}
-		if errors.Is(err, errProviderAcceptedStateNotPersisted) {
+		if errors.Is(err, errProviderAcceptedStateNotPersisted) || errors.Is(err, payments.ErrPaystackInitiationUncertain) {
 			// The provider may already be presenting a charge/request to the buyer.
 			// Keep the deterministic pending row intact; marking it failed would let
 			// a retry create another payment and risk a duplicate charge.
 			log.Printf("CRITICAL: provider accepted initiation but response persistence failed payment=%s reference=%s err=%v",
 				payment.ID, payment.ID, err)
-		} else if markErr := payment.MarkFailed(); markErr != nil {
-			log.Printf("warn: mark payment failed id=%s status=%s err=%v",
-				payment.ID, payment.Status, markErr)
-		} else if updateErr := s.paymentRepo.Update(ctx, payment); updateErr != nil {
-			log.Printf("warn: persist failed payment id=%s err=%v",
-				payment.ID, updateErr)
+		} else if _, updateErr := s.paymentRepo.MarkTerminalStatusIfPending(ctx, payment.ID, entities.PaymentStatusFailed, map[string]interface{}{"initiation_rejected": true}); updateErr != nil {
+			log.Printf("warn: persist failed payment id=%s err=%v", payment.ID, updateErr)
 		}
 		return nil, fmt.Errorf("failed to initiate payment: %w", err)
 	}
@@ -340,23 +336,8 @@ func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entit
 
 // initiatePaystackPayment initiates Paystack payment
 func (s *PaymentService) initiatePaystackPayment(ctx context.Context, payment *entities.Payment, order *entities.Order, customerInfo PaymentCustomerInfo, callbackURL string) (*InitiatePaymentResponse, error) {
-	// Paystack requires a valid email. Phone-OTP customers may not have one, so fall
-	// back to a deterministic placeholder derived from their phone (or the order code).
-	// The ticket is delivered in-app regardless; this only satisfies Paystack's API.
-	payerEmail := strings.TrimSpace(customerInfo.Email)
-	if payerEmail == "" {
-		digits := strings.Map(func(r rune) rune {
-			if r >= '0' && r <= '9' {
-				return r
-			}
-			return -1
-		}, customerInfo.Phone)
-		if digits != "" {
-			payerEmail = digits + "@momo.uduxpass.com"
-		} else {
-			payerEmail = "order-" + strings.ToLower(order.Code) + "@guest.uduxpass.com"
-		}
-	}
+	// Use only the current verified buyer email resolved before persistence.
+	payerEmail := customerInfo.Email
 
 	// Convert to infrastructure type
 	paystackReq := payments.PaystackPaymentRequest{
@@ -388,7 +369,7 @@ func (s *PaymentService) initiatePaystackPayment(ctx context.Context, payment *e
 		"access_code":       paystackResp.TransactionID,
 	})
 
-	if err := s.paymentRepo.Update(ctx, payment); err != nil {
+	if _, err := s.paymentRepo.UpdateProviderEvidenceIfPending(ctx, payment.ID, payment.ProviderResponse); err != nil {
 		return nil, fmt.Errorf("%w: paystack payment %s: %v", errProviderAcceptedStateNotPersisted, payment.ID, err)
 	}
 

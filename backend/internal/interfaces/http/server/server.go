@@ -2205,30 +2205,10 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "callback_url must use the configured frontend origin"})
 		return
 	}
-	// Populate CustomerInfo from the (owner-verified) order when not provided.
-	if req.CustomerInfo.Email == "" {
-		srvEmail := ""
-		if order.CustomerEmail != nil {
-			srvEmail = *order.CustomerEmail
-		}
-		srvPhone := ""
-		if order.CustomerPhone != nil {
-			srvPhone = *order.CustomerPhone
-		}
-		srvFirst := ""
-		if order.CustomerFirstName != nil {
-			srvFirst = *order.CustomerFirstName
-		}
-		srvLast := ""
-		if order.CustomerLastName != nil {
-			srvLast = *order.CustomerLastName
-		}
-		req.CustomerInfo = paymentservice.PaymentCustomerInfo{
-			Email:     srvEmail,
-			Phone:     srvPhone,
-			FirstName: srvFirst,
-			LastName:  srvLast,
-		}
+	// Preserve the explicitly chosen MoMo wallet number. Buyer identity is
+	// resolved from the current verified account in the service.
+	if req.PaymentMethod == entities.PaymentMethodMoMo && strings.TrimSpace(req.CustomerInfo.Phone) == "" && order.CustomerPhone != nil {
+		req.CustomerInfo.Phone = *order.CustomerPhone
 	}
 	if err := handlers.ValidatePaymentCustomerFields(req.CustomerInfo.Email, req.CustomerInfo.Phone, req.CustomerInfo.FirstName, req.CustomerInfo.LastName); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid customer information"})
@@ -2260,6 +2240,7 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 	if err != nil {
 		statusCode := http.StatusInternalServerError
 		message := ""
+		code := ""
 		if isNotFoundError(err) {
 			statusCode = http.StatusNotFound
 		} else if isValidationError(err) {
@@ -2274,11 +2255,15 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 			// regardless of cause isn't actionable for a buyer.
 			statusCode = http.StatusConflict
 			message = businessErr.Message
+			code = businessErr.Rule
+			if code == "payment_provider_unavailable" {
+				statusCode = http.StatusServiceUnavailable
+			}
 		}
 		if message == "" {
 			message = publicServiceError(statusCode)
 		}
-		c.JSON(statusCode, gin.H{"error": message})
+		c.JSON(statusCode, gin.H{"error": message, "code": code})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})

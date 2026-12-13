@@ -88,6 +88,7 @@ function CheckoutPageInner() {
   const [authReady, setAuthReady] = useState(false);
   const [eventReady, setEventReady] = useState(false);
   const [error, setError] = useState("");
+  const [payerEmailRequired, setPayerEmailRequired] = useState(false);
   const [eventData, setEventData] = useState<any>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [orderTotal, setOrderTotal] = useState<number | null>(null);
@@ -321,6 +322,7 @@ function CheckoutPageInner() {
     }
 
     setError("");
+    setPayerEmailRequired(false);
     setPaying(true);
     setProcessing(true);
     try {
@@ -341,6 +343,7 @@ function CheckoutPageInner() {
         setTimeout(() => router.push(ROUTES.orderConfirmation(orderId)), 8000);
       }
     } catch (err: any) {
+      setPayerEmailRequired(err?.response?.data?.code === "payer_email_verification_required");
       setError(err?.response?.data?.error ?? err?.response?.data?.message ?? "Payment could not be started. Please try again.");
       setProcessing(false);
     } finally {
@@ -548,6 +551,9 @@ function CheckoutPageInner() {
             )}
 
             {error && <ErrorMessage message={error} />}
+            {payerEmailRequired && (
+              <a href="/dashboard" className="block text-sm underline mt-2">Open your dashboard and select Profile to verify your email</a>
+            )}
 
             {!orderId && error ? (
               <div className="flex gap-2 mt-1">

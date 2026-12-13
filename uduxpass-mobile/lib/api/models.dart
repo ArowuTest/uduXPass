@@ -226,12 +226,36 @@ class AuthSession {
       );
 }
 
+/// An explicit attendee declaration, never inferred from ticket quantity.
+class TicketBeneficiary {
+  const TicketBeneficiary.self() : email = null;
+  const TicketBeneficiary.other(String value) : email = value;
+  final String? email;
+
+  Map<String, dynamic> toJson() {
+    final value = email?.trim();
+    if (email == null) return {'self': true};
+    if (value == null || value.length > 254 ||
+        !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value)) {
+      throw ArgumentError('Enter a valid verified attendee email.');
+    }
+    return {'email': value.toLowerCase()};
+  }
+}
+
 class OrderLine {
-  const OrderLine({required this.tierId, required this.quantity});
+  const OrderLine({required this.tierId, required this.quantity,
+    required this.beneficiaries});
   final String tierId;
   final int quantity;
-  Map<String, dynamic> toJson() =>
-      {'ticket_tier_id': tierId, 'quantity': quantity};
+  final List<TicketBeneficiary> beneficiaries;
+  Map<String, dynamic> toJson() {
+    if (quantity < 1 || beneficiaries.length != quantity) {
+      throw ArgumentError('Choose one attendee for every ticket.');
+    }
+    return {'ticket_tier_id': tierId, 'quantity': quantity,
+      'beneficiaries': beneficiaries.map((b) => b.toJson()).toList()};
+  }
 }
 
 class Order {
