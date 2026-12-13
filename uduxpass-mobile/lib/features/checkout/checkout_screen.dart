@@ -34,6 +34,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   String? _error;
   bool _initiating = false;
   bool _creating = false;
+  bool _reservationUncertain = false;
+  int _eligibilityGeneration = 0;
   bool _attendeesConfirmed = false;
   bool _allMine = true;
   final Map<String, TextEditingController> _attendeeEmails = {};
@@ -130,7 +132,11 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
   void _onMomoPhoneChanged(String value) {
     _eligibilityDebounce?.cancel();
-    setState(() => _momoDiscountPercent = 0);
+    final generation = ++_eligibilityGeneration;
+    setState(() {
+      _momoDiscountPercent = 0;
+      _checkingMomoEligibility = false;
+    });
     final event = _event ?? ref.read(cartProvider).event;
     if (event == null || !event.enableMomo || !event.momoDiscountEnabled) return;
     final digits = value.replaceAll(RegExp(r'\D'), '');
@@ -141,18 +147,22 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         final api = ref.read(apiProvider);
         final (eligible, percent) =
             await api.checkMomoEligibility(event.id, value.trim());
-        if (!mounted) return;
+        if (!mounted || generation != _eligibilityGeneration) return;
         setState(() => _momoDiscountPercent = eligible ? percent : 0);
       } catch (_) {
-        if (mounted) setState(() => _momoDiscountPercent = 0);
+        if (mounted && generation == _eligibilityGeneration) {
+          setState(() => _momoDiscountPercent = 0);
+        }
       } finally {
-        if (mounted) setState(() => _checkingMomoEligibility = false);
+        if (mounted && generation == _eligibilityGeneration) {
+          setState(() => _checkingMomoEligibility = false);
+        }
       }
     });
   }
 
   Future<void> _createOrder() async {
-    if (_creating || _order != null || !_attendeesConfirmed) return;
+    if (_creating || _reservationUncertain || _order != null || !_attendeesConfirmed) return;
     final auth = ref.read(authProvider);
     if (auth.user == null ||
         !(auth.user!.emailVerified || auth.user!.phoneVerified)) {
@@ -197,6 +207,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       _startCountdown(order);
     } on ApiException catch (e) {
       if (!mounted) return;
+      if (e.statusCode == null || e.statusCode! >= 500) {
+        setState(() {
+          _reservationUncertain = true;
+          _error = 'We could not confirm whether your reservation was created. Check My Tickets > Orders before making another reservation.';
+        });
+        return;
+      }
       setState(() => _error = e.code == 'QUEUE_REQUIRED'
           ? 'This event is using a waiting room — please join the queue on the event page first.'
           : e.message);
@@ -204,7 +221,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       if (mounted) setState(() => _error = 'Enter a valid verified email for each other attendee.');
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Unable to create your order. Please retry.');
+        setState(() {
+          _reservationUncertain = true;
+          _error = 'We could not confirm your reservation. Check My Tickets > Orders before making another reservation.';
+        });
       }
     } finally {
       if (mounted) setState(() => _creating = false);
@@ -382,8 +402,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             ),
             if (_error != null) Text(_error!, style: TextStyle(color: c.error)),
             const SizedBox(height: 12),
-            BrandButton(label: 'Reserve tickets', loading: _creating,
-              onPressed: _creating || !_attendeesConfirmed ? null : _createOrder),
+            if (_reservationUncertain)
+              BrandButton(label: 'Check my orders',
+                onPressed: () => context.go('/tickets'))
+            else
+              BrandButton(label: 'Reserve tickets', loading: _creating,
+                onPressed: _creating || !_attendeesConfirmed ? null : _createOrder),
           ],
         ]),
       );

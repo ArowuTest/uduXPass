@@ -177,7 +177,7 @@ func (s *PaymentService) DrivePaystackRefund(ctx context.Context, paymentID uuid
 		ev, err = s.paystackProvider.CreateRefundWithReference(ctx, op.PaymentReference,
 			op.ProviderReference, op.AmountMinor, op.Currency)
 		if err != nil {
-			return fmt.Errorf("Paystack refund initiation unknown; reconcile by stable reference: %w", err)
+			return fmt.Errorf("paystack refund initiation unknown; reconcile by stable reference: %w", err)
 		}
 		if err := refundEvidenceMatches(op, ev); err != nil {
 			return err

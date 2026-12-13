@@ -145,6 +145,19 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	default:
 		return nil, entities.NewValidationError("payment_method", "unsupported payment method")
 	}
+	// Eligibility is advisory until the exact amount is persisted. Do not
+	// hold database locks across provider I/O, and never silently charge the
+	// undiscounted amount when the eligibility service is unavailable.
+	momoEligible := false
+	if req.PaymentMethod == entities.PaymentMethodMoMo && event.MoMoDiscountEnabled && event.MoMoDiscountPercent > 0 {
+		if strings.TrimSpace(req.CustomerInfo.Phone) == "" {
+			return nil, entities.NewValidationError("phone", "Enter a valid MoMo phone number.")
+		}
+		momoEligible, err = s.momoProvider.CheckAccountHolderActive(ctx, strings.TrimSpace(req.CustomerInfo.Phone))
+		if err != nil {
+			return nil, entities.NewBusinessRuleError("momo_eligibility_unavailable", "Unable to confirm your MoMo discount. Please retry.", nil)
+		}
+	}
 	// Start transaction
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {
@@ -183,11 +196,27 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 		}
 	}
 
+	// Re-read event configuration after eligibility I/O. If the offer changed,
+	// require a fresh quote instead of applying an obsolete discount.
+	currentEvent, err := tx.Events().GetByID(tx.Context(), eventID)
+	if err != nil {
+		return nil, err
+	}
+	if currentEvent == nil || (req.PaymentMethod == entities.PaymentMethodMoMo && (!currentEvent.EnableMomo || currentEvent.MoMoDiscountEnabled != event.MoMoDiscountEnabled || currentEvent.MoMoDiscountPercent != event.MoMoDiscountPercent)) || (req.PaymentMethod == entities.PaymentMethodPaystack && !currentEvent.EnablePaystack) {
+		return nil, entities.NewBusinessRuleError("payment_offer_changed", "Payment options changed. Refresh checkout and try again.", nil)
+	}
+	amount := order.TotalAmount
+	if req.PaymentMethod == entities.PaymentMethodMoMo && momoEligible {
+		if event.MoMoDiscountPercent < 0 || event.MoMoDiscountPercent >= 100 {
+			return nil, entities.NewBusinessRuleError("payment_offer_invalid", "Payment discount is invalid. Please contact support.", nil)
+		}
+		amount = math.Round(amount*(100-event.MoMoDiscountPercent)) / 100
+	}
 	// Create payment entity and persist a deterministic provider reference
 	// before making any external call. Both Paystack's reference and MTN MoMo's
 	// X-Reference-Id use this UUID, allowing webhooks and verification to recover
 	// a provider-accepted request even if the later response update fails.
-	payment := entities.NewPayment(order.ID, req.PaymentMethod, order.TotalAmount, order.Currency)
+	payment := entities.NewPayment(order.ID, req.PaymentMethod, amount, order.Currency)
 	payment.SetProviderTransactionID(payment.ID.String())
 
 	// Validate payment
@@ -218,7 +247,7 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	var response *InitiatePaymentResponse
 	switch req.PaymentMethod {
 	case entities.PaymentMethodMoMo:
-		response, err = s.initiateMoMoPayment(ctx, payment, order, event, customer)
+		response, err = s.initiateMoMoPayment(ctx, payment, order, customer)
 	case entities.PaymentMethodPaystack:
 		response, err = s.initiatePaystackPayment(ctx, payment, order, customer, req.CallbackURL)
 	default:
@@ -226,7 +255,7 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 	}
 
 	if err != nil {
-		if errors.Is(err, errProviderAcceptedStateNotPersisted) || errors.Is(err, payments.ErrPaystackInitiationUncertain) {
+		if errors.Is(err, errProviderAcceptedStateNotPersisted) || errors.Is(err, payments.ErrPaystackInitiationUncertain) || errors.Is(err, payments.ErrMoMoInitiationUncertain) {
 			// The provider may already be presenting a charge/request to the buyer.
 			// Keep the deterministic pending row intact; marking it failed would let
 			// a retry create another payment and risk a duplicate charge.
@@ -269,26 +298,8 @@ func (s *PaymentService) CheckMomoEligibility(ctx context.Context, eventID uuid.
 	return true, event.MoMoDiscountPercent, nil
 }
 
-// initiateMoMoPayment initiates MoMo payment. If the event has a MoMo
-// discount configured, the buyer's MSISDN eligibility is re-checked here
-// (never trusting a client-supplied "eligible" flag from a prior call to
-// CheckMomoEligibility) and, if eligible, the discount is applied to
-// payment.Amount — not order.TotalAmount. Payment rows are per-attempt, so a
-// buyer who abandons MoMo and retries with Paystack gets a fresh, undiscounted
-// Payment row; no reset/cleanup logic is needed.
-func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entities.Payment, order *entities.Order, event *entities.Event, customerInfo PaymentCustomerInfo) (*InitiatePaymentResponse, error) {
-	if event.MoMoDiscountEnabled && event.MoMoDiscountPercent > 0 {
-		eligible, err := s.momoProvider.CheckAccountHolderActive(ctx, customerInfo.Phone)
-		if err != nil {
-			// Don't block the payment over a failed eligibility re-check — the
-			// buyer just doesn't get the discount this time.
-			log.Printf("warn: momo eligibility re-check failed order=%s err=%v", order.ID, err)
-		} else if eligible {
-			discount := payment.Amount * event.MoMoDiscountPercent / 100
-			payment.Amount -= discount
-		}
-	}
-
+// initiateMoMoPayment sends the exact amount and reference already committed.
+func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entities.Payment, order *entities.Order, customerInfo PaymentCustomerInfo) (*InitiatePaymentResponse, error) {
 	// Convert to infrastructure type
 	momoReq := payments.MoMoPaymentRequest{
 		Amount:       payment.Amount,
@@ -315,7 +326,7 @@ func (s *PaymentService) initiateMoMoPayment(ctx context.Context, payment *entit
 		"message":        momoResp.Message,
 	})
 
-	if err := s.paymentRepo.Update(ctx, payment); err != nil {
+	if _, err := s.paymentRepo.UpdateProviderEvidenceIfPending(ctx, payment.ID, payment.ProviderResponse); err != nil {
 		return nil, fmt.Errorf("%w: momo payment %s: %v", errProviderAcceptedStateNotPersisted, payment.ID, err)
 	}
 

@@ -199,4 +199,121 @@ func TestPaymentInitiationAuthorityPG17(t *testing.T) {
 			t.Fatal("uncertain payment retry duplicated provider initiation")
 		}
 	}
+
+	// MoMo discount and lost acknowledgement: inspect the committed row from
+	// another connection at the instant the simulated provider receives the POST.
+	if _, err = db.ExecContext(ctx, "UPDATE events SET momo_discount_enabled=true,momo_discount_percent=12.5 WHERE id=$1", event.ID); err != nil {
+		t.Fatal(err)
+	}
+	req.OrderID = reserve()
+	req.PaymentMethod = entities.PaymentMethodMoMo
+	req.CustomerInfo.Phone = "2348098765432"
+	var momoPosts int
+	momoMode := 0
+	var durableAmount, sentAmount float64
+	var sentPhone, sentRef string
+	http.DefaultTransport = payerTestTransport(func(r *http.Request) (*http.Response, error) {
+		response := func(code int, body string) *http.Response {
+			return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
+		}
+		switch {
+		case r.URL.Path == "/collection/token/":
+			return response(200, `{"access_token":"test-only","expires_in":3600}`), nil
+		case strings.Contains(r.URL.Path, "/accountholder/"):
+			if momoMode == 1 {
+				return response(503, ""), nil
+			}
+			return response(200, `{"result":true}`), nil
+		case r.URL.Path == "/collection/v1_0/requesttopay" && r.Method == "POST":
+			momoPosts++
+			var p struct {
+				Amount     string
+				Payer      struct{ PartyID string }
+				ExternalID string
+			}
+			if e := json.NewDecoder(r.Body).Decode(&p); e != nil {
+				return nil, e
+			}
+			if _, e := fmt.Sscan(p.Amount, &sentAmount); e != nil {
+				return nil, e
+			}
+			sentPhone = p.Payer.PartyID
+			sentRef = r.Header.Get("X-Reference-Id")
+			if e := db.QueryRowContext(ctx, "SELECT amount FROM payments WHERE order_id=$1", req.OrderID).Scan(&durableAmount); e != nil {
+				return nil, e
+			}
+			if momoMode == 2 {
+				return response(503, ""), nil
+			}
+			if momoMode == 3 {
+				return response(202, ""), nil
+			}
+			return nil, io.ErrUnexpectedEOF
+		case r.Method == "GET" && r.URL.Path == "/collection/v1_0/requesttopay/"+sentRef:
+			return response(200, fmt.Sprintf(`{"status":"SUCCESSFUL","amount":"%.2f","currency":"NGN","externalId":"%s"}`, sentAmount, sentRef)), nil
+		default:
+			return nil, fmt.Errorf("unexpected MoMo request: %s", r.URL.Path)
+		}
+	})
+	momo := infra.NewMoMoProvider(infra.MoMoConfig{APIUser: "test", APIKey: "test", SubscriptionKey: "test"})
+	ms := NewPaymentService(m.Payments(), m.Orders(), m.OrderLines(), m.Tickets(), m.InventoryHolds(), m.Events(), m.Users(), momo, *infra.NewPaystackProvider("test"), m.UnitOfWork(), nil, nil, nil)
+	_, err = ms.InitiatePayment(ctx, req)
+	if err == nil {
+		t.Fatal("lost ACK should report uncertainty")
+	}
+	var state string
+	var storedRef string
+	if err = db.QueryRowContext(ctx, "SELECT status,provider_transaction_id FROM payments WHERE order_id=$1", req.OrderID).Scan(&state, &storedRef); err != nil {
+		t.Fatal(err)
+	}
+	if state != "pending" || durableAmount != 2187.50 || durableAmount != sentAmount || sentPhone != req.CustomerInfo.Phone || storedRef != sentRef {
+		t.Fatalf("MoMo initiation custody mismatch state=%s durable=%v sent=%v phoneMatches=%v refMatches=%v", state, durableAmount, sentAmount, sentPhone == req.CustomerInfo.Phone, storedRef == sentRef)
+	}
+	_, err = ms.InitiatePayment(ctx, req)
+	rule(err, "payment_in_progress")
+	if momoPosts != 1 || count(req.OrderID) != 1 {
+		t.Fatal("MoMo retry duplicated initiation")
+	}
+	paymentID, err := uuid.Parse(storedRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := m.Payments().GetByID(ctx, paymentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, _, err := ms.verifyMoMoPayment(ctx, stored)
+	if err != nil || !verified {
+		t.Fatalf("lost ACK cannot be verified against durable discount: %v", err)
+	}
+	// Eligibility outage must not create a payment or silently charge full price.
+	momoMode = 1
+	req.OrderID = reserve()
+	_, err = ms.InitiatePayment(ctx, req)
+	rule(err, "momo_eligibility_unavailable")
+	if count(req.OrderID) != 0 || momoPosts != 1 {
+		t.Fatal("eligibility outage mutated payment")
+	}
+	// Gateway failure is also ambiguous; the same order cannot initiate again.
+	momoMode = 2
+	req.OrderID = reserve()
+	_, err = ms.InitiatePayment(ctx, req)
+	if !errors.Is(err, infra.ErrMoMoInitiationUncertain) {
+		t.Fatalf("gateway failure not uncertain: %v", err)
+	}
+	if err = db.QueryRowContext(ctx, "SELECT status FROM payments WHERE order_id=$1", req.OrderID).Scan(&state); err != nil || state != "pending" {
+		t.Fatalf("gateway failure state %s %v", state, err)
+	}
+	_, err = ms.InitiatePayment(ctx, req)
+	rule(err, "payment_in_progress")
+	if momoPosts != 2 || count(req.OrderID) != 1 {
+		t.Fatal("gateway failure retry duplicated payment")
+	}
+	// Normal ACK preserves the exact committed amount and selected wallet.
+	momoMode = 3
+	req.OrderID = reserve()
+	init, err := ms.InitiatePayment(ctx, req)
+	if err != nil || init.Amount != 2187.50 || durableAmount != 2187.50 || sentAmount != 2187.50 || momoPosts != 3 {
+		t.Fatalf("normal MoMo ACK mismatch: %v", err)
+	}
 }

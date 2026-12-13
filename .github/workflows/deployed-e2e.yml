@@ -64,7 +64,7 @@ jobs:
         run: npm ci
 
       - name: Install browser
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       # Render keeps the previous healthy revision serving while a new revision is
       # still deploying. A plain /health probe can therefore be green against stale
