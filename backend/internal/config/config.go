@@ -32,15 +32,16 @@ const (
 
 // Setting describes one configurable value.
 type Setting struct {
-	Key     string   `json:"key"`
-	Kind    Kind     `json:"kind"`
-	Default string   `json:"default"`
-	Group   string   `json:"group"`
-	Label   string   `json:"label"`
-	Help    string   `json:"help"`
-	Min     *float64 `json:"min,omitempty"`
-	Max     *float64 `json:"max,omitempty"`
-	Secret  bool     `json:"secret,omitempty"` // never returned in plaintext to the UI
+	Key        string   `json:"key"`
+	Kind       Kind     `json:"kind"`
+	Default    string   `json:"default"`
+	Group      string   `json:"group"`
+	Label      string   `json:"label"`
+	Help       string   `json:"help"`
+	Min        *float64 `json:"min,omitempty"`
+	Max        *float64 `json:"max,omitempty"`
+	AllowEmpty bool     `json:"allow_empty,omitempty"`
+	Secret     bool     `json:"secret,omitempty"` // never returned in plaintext to the UI
 }
 
 func f(v float64) *float64 { return &v }
@@ -84,7 +85,7 @@ var Registry = []Setting{
 
 	// ── Waiting room (high-demand on-sales) ────────────────────────────
 	{Key: "waiting_room_enabled", Kind: KindBool, Default: "false", Group: "Waiting Room", Label: "Waiting room enabled", Help: "Master switch. When on, purchases for the listed events are gated by a fair admission queue."},
-	{Key: "waiting_room_event_ids", Kind: KindString, Default: "", Group: "Waiting Room", Label: "High-demand event IDs", Help: "Comma-separated event IDs the waiting room applies to. Empty = none. Other events are never gated."},
+	{Key: "waiting_room_event_ids", Kind: KindString, AllowEmpty: true, Default: "", Group: "Waiting Room", Label: "High-demand event IDs", Help: "Comma-separated event IDs the waiting room applies to. Empty = none. Other events are never gated."},
 	{Key: "waiting_room_admission_rate_per_sec", Kind: KindInt, Default: "50", Group: "Waiting Room", Label: "Admission rate (per second)", Help: "How many queued buyers to admit each second. Set to the load-tested capacity of the backend.", Min: f(1), Max: f(10000)},
 	{Key: "waiting_room_token_ttl_minutes", Kind: KindDuration, Default: "10", Group: "Waiting Room", Label: "Entry token TTL (minutes)", Help: "How long an admitted buyer has to complete checkout before their queue pass expires.", Min: f(1), Max: f(120)},
 
@@ -253,7 +254,7 @@ func Validate(key, value string) error {
 	value = strings.TrimSpace(value)
 	switch s.Kind {
 	case KindString:
-		if value == "" {
+		if value == "" && !s.AllowEmpty {
 			return &ValidationError{Key: key, Msg: "must not be empty"}
 		}
 	case KindBool:

@@ -241,6 +241,7 @@ jobs:
       - name: Seed isolated finance investigation fixture
         working-directory: backend
         env:
+          E2E_KEEP_FINANCE_FIXTURE: "YES"
           E2E_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/uduxpass_e2e?sslmode=disable
           E2E_BASE: http://127.0.0.1:8080
           E2E_SMS_CAPTURE: ${{ runner.temp }}/uduxpass-frontend-sms.jsonl

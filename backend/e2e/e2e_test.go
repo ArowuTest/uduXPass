@@ -195,22 +195,45 @@ func adminLogin(t *testing.T) string {
 	return tok
 }
 
+// restoreSettings snapshots only the effective values the test will change.
+// Register before the first write so failed assertions cannot leave a gate active.
+func restoreSettings(t *testing.T, admin string, keys ...string) {
+	t.Helper()
+	st, body := req(t, "GET", "/v1/admin/settings", admin, nil)
+	if st != 200 {
+		t.Fatalf("snapshot settings = %d", st)
+	}
+	values, _ := dataMap(body)["values"].(map[string]any)
+	original := make(map[string]string, len(keys))
+	for _, key := range keys {
+		value, ok := values[key].(string)
+		if !ok {
+			t.Fatalf("missing setting %s", key)
+		}
+		original[key] = value
+	}
+	t.Cleanup(func() {
+		st, body := req(t, "PUT", "/v1/admin/settings", admin, original)
+		if st != 200 {
+			t.Errorf("restore settings %v = %d", keys, st)
+			return
+		}
+		restored, _ := dataMap(body)["values"].(map[string]any)
+		for key, want := range original {
+			if restored[key] != want {
+				t.Errorf("setting %s was not restored", key)
+			}
+		}
+	})
+}
+
 // TestConfigTakesEffect proves admin-managed config: change booking fee, read it back.
 func TestConfigTakesEffect(t *testing.T) {
 	tok := adminLogin(t)
-
-	st, b := req(t, "GET", "/v1/admin/settings", tok, nil)
-	if st != 200 {
-		t.Fatalf("GET settings = %d (%v)", st, b)
-	}
-	values, _ := dataMap(b)["values"].(map[string]any)
-	if values == nil {
-		t.Fatalf("settings has no values (%v)", b)
-	}
-	orig, _ := values["booking_fee_percentage"].(string)
+	restoreSettings(t, tok, "booking_fee_percentage")
 
 	// Change it.
-	st, _ = req(t, "PUT", "/v1/admin/settings", tok, map[string]string{"booking_fee_percentage": "4.0"})
+	st, _ := req(t, "PUT", "/v1/admin/settings", tok, map[string]string{"booking_fee_percentage": "4.0"})
 	if st != 200 {
 		t.Fatalf("PUT settings = %d", st)
 	}
@@ -226,12 +249,6 @@ func TestConfigTakesEffect(t *testing.T) {
 	if st != 400 {
 		t.Fatalf("PUT invalid booking fee = %d, want 400", st)
 	}
-
-	// Restore.
-	if orig == "" {
-		orig = "2.5"
-	}
-	req(t, "PUT", "/v1/admin/settings", tok, map[string]string{"booking_fee_percentage": orig})
 }
 
 // TestEmailSignupAndLogin proves email auth.
@@ -345,6 +362,7 @@ func TestUnverifiedBuyerCannotReserve(t *testing.T) {
 // TestOrderAppliesBookingFee proves the admin-configured booking fee flows into orders.
 func TestOrderAppliesBookingFee(t *testing.T) {
 	admin := adminLogin(t)
+	restoreSettings(t, admin, "booking_fee_percentage")
 	// Set a known fee.
 	if st, _ := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"booking_fee_percentage": "2.5"}); st != 200 {
 		t.Fatalf("set booking fee = %d", st)
@@ -633,6 +651,11 @@ func TestScannerLogoutRevokesBearer(t *testing.T) {
 
 func TestBuyerPaymentRecoveryOwnership(t *testing.T) {
 	admin := adminLogin(t)
+	// Only the dedicated disposable browser job retains the synthetic payment.
+	keepFixture := os.Getenv("E2E_KEEP_FINANCE_FIXTURE") == "YES"
+	if !keepFixture {
+		restoreSettings(t, admin, "payment_reconcile_enabled")
+	}
 	// This fixture has no provider transaction. Disable the worker so it
 	// cannot contact an external provider for a deliberately synthetic row.
 	if st, _ := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"payment_reconcile_enabled": "false"}); st != 200 {
@@ -651,7 +674,7 @@ func TestBuyerPaymentRecoveryOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	// Test-only fixture: model a provider acknowledgement lost after durable
 	// payment creation. No external payment request is made.
 	var paymentID string
@@ -660,6 +683,19 @@ func TestBuyerPaymentRecoveryOwnership(t *testing.T) {
  '{"reconciliation_overdue":true,"access_code":"private-test-marker"}'::jsonb,now()-interval '2 days' FROM orders WHERE id=$1 RETURNING id`, id).Scan(&paymentID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !keepFixture {
+		// Cleanup runs in reverse registration order, before the worker resumes.
+		t.Cleanup(func() {
+			result, err := db.Exec("DELETE FROM payments WHERE id=$1 AND order_id=$2 AND status='pending' AND provider_response->>'access_code'='private-test-marker'", paymentID, id)
+			if err != nil {
+				t.Errorf("remove synthetic payment: %v", err)
+				return
+			}
+			if count, err := result.RowsAffected(); err != nil || count != 1 {
+				t.Errorf("synthetic payment cleanup count = %d, err = %v", count, err)
+			}
+		})
 	}
 	check := func() {
 		t.Helper()
@@ -758,6 +794,7 @@ func TestBuyerPaymentRecoveryOwnership(t *testing.T) {
 func TestReservationRecoveryAndQueueGate(t *testing.T) {
 	buyer := buyerToken(t)
 	admin := adminLogin(t)
+	restoreSettings(t, admin, "booking_fee_percentage", "waiting_room_enabled", "waiting_room_event_ids")
 	if st, _ := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"booking_fee_percentage": "2.5"}); st != 200 {
 		t.Fatalf("set fee %d", st)
 	}
@@ -813,9 +850,6 @@ func TestReservationRecoveryAndQueueGate(t *testing.T) {
 	if st, b := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"waiting_room_enabled": "true", "waiting_room_event_ids": demoEventID}); st != 200 {
 		t.Fatalf("enable queue = %d %v", st, b)
 	}
-	defer func() {
-		req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"waiting_room_enabled": "false", "waiting_room_event_ids": ""})
-	}()
 	if st, b := req(t, "POST", "/v1/orders", buyer, body, headers); st != 201 || dataMap(b)["order_id"] != id {
 		t.Fatalf("replay after gate = %d %v", st, b)
 	}
@@ -833,5 +867,8 @@ func TestReservationRecoveryAndQueueGate(t *testing.T) {
 	other := buyerToken(t)
 	if st, b := req(t, "POST", "/v1/orders", other, body, headers); st != 403 || b["code"] != "QUEUE_REQUIRED" {
 		t.Fatalf("cross-account replay = %d %v", st, b)
+	}
+	if st, _ := req(t, "POST", "/v1/orders/"+id+"/cancel", buyer, nil); st != 200 {
+		t.Fatalf("cancel queue test hold = %d", st)
 	}
 }
