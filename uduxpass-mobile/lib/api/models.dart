@@ -418,8 +418,13 @@ class PaymentVerify {
   final bool ticketsGenerated;
 
   bool get isPaid =>
-      status == 'completed' || orderStatus == 'paid' || orderStatus == 'confirmed';
-  bool get isTerminalFailure => !resolutionRequired && (status == 'failed' || status == 'cancelled');
+      !resolutionRequired &&
+      status == 'completed' &&
+      (orderStatus == 'paid' || orderStatus == 'confirmed');
+  bool get isTerminalFailure =>
+      !resolutionRequired &&
+      orderStatus == 'pending' &&
+      (status == 'failed' || status == 'cancelled');
 
   factory PaymentVerify.fromJson(Map<String, dynamic> j) => PaymentVerify(
         status: _str(j['status']),
