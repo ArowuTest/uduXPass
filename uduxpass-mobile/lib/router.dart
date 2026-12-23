@@ -64,7 +64,8 @@ GoRouter buildRouter() {
       GoRoute(
         path: '/checkout',
         builder: (_, s) => CheckoutScreen(
-            resumeOrderId: s.uri.queryParameters['resumeOrderId']),
+            resumeOrderId: s.uri.queryParameters['resumeOrderId'],
+            recover: s.uri.queryParameters['recover'] == '1'),
       ),
       GoRoute(
         path: '/pay',

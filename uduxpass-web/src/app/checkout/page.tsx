@@ -19,7 +19,12 @@ import {
   orderMatchesCheckout,
   parseResumableOrder,
   readPendingCheckout,
-  writePendingCheckout,
+  buyerTokenActor,
+  reservationStorageKey,
+  readReservationAttempt,
+  writeReservationAttempt,
+  clearReservationAttempt,
+  reservationMatches,
   type CheckoutItem,
   type ResumableOrderSnapshot,
 } from "@/lib/pendingCheckout";
@@ -88,6 +93,7 @@ function CheckoutPageInner() {
   const [authReady, setAuthReady] = useState(false);
   const [eventReady, setEventReady] = useState(false);
   const [error, setError] = useState("");
+  const [payerEmailRequired, setPayerEmailRequired] = useState(false);
   const [eventData, setEventData] = useState<any>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [orderTotal, setOrderTotal] = useState<number | null>(null);
@@ -96,6 +102,8 @@ function CheckoutPageInner() {
   const [momoDiscountPercent, setMomoDiscountPercent] = useState<number>(0);
   const [checkingMomoEligibility, setCheckingMomoEligibility] = useState(false);
   const creatingRef = useRef(false);
+  const [reserving, setReserving] = useState(false);
+  const [closedAttempt, setClosedAttempt] = useState<{ actor: string; key: string; orderId: string } | null>(null);
   const { remaining, formatted, expired } = useCountdown(orderExpiresAt);
 
   useEffect(() => {
@@ -194,83 +202,89 @@ function CheckoutPageInner() {
     setOrderExpiresAt(order.expiresAt);
   }, []);
 
-  const createFreshOrder = useCallback(async () => {
-    if (!recipientsReady) throw new Error("ATTENDEES_REQUIRED");
-    const expectedFingerprint = await checkoutBeneficiaryFingerprint(beneficiaryLines);
-    const res = await ordersApi.create({ event_id: eventId, items: beneficiaryLines });
-    const snapshot = parseResumableOrder(res.data?.data);
-    if (!snapshot || !orderMatchesCheckout(snapshot, eventId, items, Date.now(), expectedFingerprint)) {
-      // The server may already have created a hold. Never blindly retry and
-      // create another one when its response cannot be safely interpreted.
-      throw new Error("RESERVATION_RESPONSE_INVALID");
-    }
-
-    hydrateOrder(snapshot);
-    writePendingCheckout(window.localStorage, {
-      orderId: snapshot.id,
-      eventId,
-      fingerprint,
-      expiresAt: snapshot.expiresAt,
-    });
-  }, [eventId, fingerprint, hydrateOrder, items, beneficiaryLines, recipientsReady]);
-
   const reserveOrResumeTickets = useCallback(async () => {
     if (!eventId || items.length === 0 || !recipientsReady || creatingRef.current) return;
+    const actor = buyerTokenActor(useAuthStore.getState().accessToken);
+    if (!actor) { setError("Sign in again to recover your reservation."); return; }
     creatingRef.current = true;
+    setReserving(true);
     setError("");
-
+    setClosedAttempt(null);
     try {
       const expectedFingerprint = await checkoutBeneficiaryFingerprint(beneficiaryLines);
-      const pending = readPendingCheckout(window.localStorage, eventId, items);
-      if (pending) {
-        try {
-          const res = await ordersApi.get(pending.orderId);
-          const snapshot = parseResumableOrder(res.data?.data);
-          if (!snapshot) {
-            setError("We found an existing reservation but couldn't verify it safely. Please retry; no new hold was created.");
-            creatingRef.current = false;
-            return;
+      const storage = window.localStorage;
+      // Serialize custody across tabs, not just across clicks in this component.
+      // Without this browser primitive, do not create an unprotected hold.
+      if (!navigator.locks) throw new Error("RESERVATION_LOCK_UNAVAILABLE");
+      await navigator.locks.request(reservationStorageKey(actor, fingerprint), async () => {
+        if (buyerTokenActor(useAuthStore.getState().accessToken) !== actor) throw new Error("RESERVATION_ACCOUNT_CHANGED");
+        let attempt = readReservationAttempt(storage, actor, fingerprint);
+        if (!attempt) {
+          // Compatibility with holds created by older web releases.
+          const legacy = readPendingCheckout(storage, eventId, items);
+          if (legacy) {
+            let snapshot: ResumableOrderSnapshot | null = null;
+            try {
+              const res = await ordersApi.get(legacy.orderId, actor);
+              snapshot = parseResumableOrder(res.data?.data);
+              if (!snapshot) throw new Error("RESERVATION_RESPONSE_INVALID");
+            } catch (err: any) {
+              if (err?.response?.status !== 403 && err?.response?.status !== 404) throw err;
+              clearPendingCheckout(storage, eventId, items);
+            }
+            if (snapshot) {
+              if (!reservationMatches(snapshot, eventId, items, expectedFingerprint)) throw new Error("RESERVATION_ATTENDEES_CHANGED");
+              attempt = { version: 1, key: crypto.randomUUID(), beneficiaryFingerprint: expectedFingerprint, orderId: snapshot.id };
+              writeReservationAttempt(storage, actor, fingerprint, attempt);
+              clearPendingCheckout(storage, eventId, items);
+            }
           }
-          if (orderMatchesCheckout(snapshot, eventId, items, Date.now(), expectedFingerprint)) {
-            hydrateOrder(snapshot);
-            writePendingCheckout(window.localStorage, {
-              orderId: snapshot.id,
-              eventId,
-              fingerprint,
-              expiresAt: snapshot.expiresAt,
-            });
-            return;
+        }
+        const fresh = !attempt;
+        if (!attempt) {
+          attempt = { version: 1, key: crypto.randomUUID(), beneficiaryFingerprint: expectedFingerprint };
+          // Persist BEFORE the first POST. If storage fails, no POST is sent.
+          writeReservationAttempt(storage, actor, fingerprint, attempt);
+        }
+        if (!attempt.orderId && attempt.beneficiaryFingerprint !== expectedFingerprint) throw new Error("RESERVATION_ATTENDEES_CHANGED");
+        let snapshot: ResumableOrderSnapshot | null;
+        if (attempt.orderId) {
+          const res = await ordersApi.get(attempt.orderId, actor);
+          snapshot = parseResumableOrder(res.data?.data);
+          if (snapshot?.id !== attempt.orderId) throw new Error("RESERVATION_RESPONSE_INVALID");
+        } else {
+          try {
+            const res = await ordersApi.create({ event_id: eventId, items: beneficiaryLines }, { key: attempt.key, actor });
+            snapshot = parseResumableOrder(res.data?.data);
+          } catch (err: any) {
+            // Only a first, definitively rejected validation request can release
+            // custody. A retry after ambiguity never discards the original key.
+            if (fresh && [400, 422].includes(err?.response?.status)) {
+              clearReservationAttempt(storage, actor, fingerprint, attempt.key);
+            }
+            throw err;
           }
-
-          if (orderMatchesCheckout(snapshot, eventId, items) &&
-              snapshot.beneficiaryFingerprint !== expectedFingerprint) {
-            setError("An active reservation for these tickets belongs to a different set of attendees. Cancel or complete that reservation before creating another.");
-            creatingRef.current = false;
-            return;
-          }
-          clearPendingCheckout(window.localStorage, eventId, items);
-          if (snapshot.status === "paid" || snapshot.status === "confirmed") {
+        }
+        if (!snapshot || !reservationMatches(snapshot, eventId, items, attempt.beneficiaryFingerprint)) throw new Error("RESERVATION_RESPONSE_INVALID");
+        if (buyerTokenActor(useAuthStore.getState().accessToken) !== actor) throw new Error("RESERVATION_ACCOUNT_CHANGED");
+        writeReservationAttempt(storage, actor, fingerprint, { ...attempt, orderId: snapshot.id });
+        if (["paid", "confirmed", "refunded", "expired", "cancelled"].includes(snapshot.status)) {
+          const detail = await ordersApi.get(snapshot.id, actor);
+          if (!Array.isArray(detail.data?.data?.payment_recovery)) throw new Error("RESERVATION_RESPONSE_INVALID");
+          if (detail.data.data.payment_recovery.length > 0) {
             router.replace(ROUTES.orderConfirmation(snapshot.id));
             return;
           }
-          await createFreshOrder();
-          return;
-        } catch (resumeError: any) {
-          const status = resumeError?.response?.status;
-          if (status === 403 || status === 404 || status === 410) {
-            // Stale browser state from another signed-in user or a deleted/expired
-            // order is safe to discard before creating a new reservation.
-            clearPendingCheckout(window.localStorage, eventId, items);
-            await createFreshOrder();
-            return;
-          }
-          setError("We couldn't verify your existing reservation. Please retry; no additional hold was created.");
-          creatingRef.current = false;
+          setClosedAttempt({ actor, key: attempt.key, orderId: snapshot.id });
+          setError("Your previous reservation has ended. View that order or explicitly start a new reservation.");
           return;
         }
-      }
-
-      await createFreshOrder();
+        if (attempt.beneficiaryFingerprint !== expectedFingerprint) throw new Error("RESERVATION_ATTENDEES_CHANGED");
+        if (!orderMatchesCheckout(snapshot, eventId, items, Date.now(), expectedFingerprint)) {
+          throw new Error("RESERVATION_NOT_PAYABLE");
+        }
+        hydrateOrder(snapshot);
+      });
     } catch (err: any) {
       const response = err?.response;
       if (response?.status === 403 && response?.data?.code === "QUEUE_REQUIRED") {
@@ -278,14 +292,36 @@ function CheckoutPageInner() {
         router.push(`/queue/${eventId}?redirect=${encodeURIComponent(back)}`);
         return;
       }
-      if (err?.message === "RESERVATION_RESPONSE_INVALID") {
-        setError("Your reservation may have been created, but its details could not be verified. Open My Orders before trying again so inventory is not held twice.");
-        return;
-      }
-      setError(response?.data?.error ?? response?.data?.message ?? "We couldn't reserve your tickets. Please try again.");
+      const messages: Record<string, string> = {
+        RESERVATION_RESPONSE_INVALID: "We couldn't verify your reservation response. Verify again to recover the original request.",
+        RESERVATION_ATTENDEES_CHANGED: "An earlier reservation has different attendees. Restore the original attendees or check My Orders before trying again.",
+        RESERVATION_CUSTODY_INVALID: "Your saved reservation cannot be verified. Check My Orders before making another booking.",
+        RESERVATION_ACCOUNT_CHANGED: "Your account changed. Sign in again to recover your reservation.",
+        RESERVATION_LOCK_UNAVAILABLE: "This browser cannot safely reserve tickets. Use a current browser.",
+        RESERVATION_NOT_PAYABLE: "Your previous reservation is not currently payable. Check My Orders or verify again.",
+      };
+      setError(messages[err?.message] ?? response?.data?.error ?? response?.data?.message ??
+        "We couldn't verify your reservation. Verify again to recover the original request.");
+    } finally {
       creatingRef.current = false;
+      setReserving(false);
     }
-  }, [createFreshOrder, eventId, fingerprint, hydrateOrder, items, router, recipientsReady, beneficiaryLines]);
+  }, [eventId, fingerprint, hydrateOrder, items, router, recipientsReady, beneficiaryLines]);
+
+  const startNewReservation = async () => {
+    if (!closedAttempt || creatingRef.current) return;
+    const { actor, key } = closedAttempt;
+    if (buyerTokenActor(useAuthStore.getState().accessToken) !== actor) return;
+    try {
+      await navigator.locks.request(reservationStorageKey(actor, fingerprint), () => {
+        clearReservationAttempt(window.localStorage, actor, fingerprint, key);
+      });
+      setClosedAttempt(null);
+      await reserveOrResumeTickets();
+    } catch {
+      setError("We couldn't safely start a new reservation. Please verify again.");
+    }
+  };
 
   useEffect(() => {
     if (!authReady || !eventReady || orderId || !recipientsReady) return;
@@ -294,7 +330,7 @@ function CheckoutPageInner() {
 
   useEffect(() => {
     if (expired && !processing) {
-      clearPendingCheckout(window.localStorage, eventId, items);
+      // Retain custody until the server confirms a terminal order state.
       toast.error("Your ticket hold has expired. Please start over.");
       router.push(eventId ? ROUTES.eventDetail(eventData?.slug ?? eventId) : ROUTES.EVENTS);
     }
@@ -321,9 +357,18 @@ function CheckoutPageInner() {
     }
 
     setError("");
+    setPayerEmailRequired(false);
     setPaying(true);
     setProcessing(true);
     try {
+      const actor = buyerTokenActor(useAuthStore.getState().accessToken);
+      if (!actor) throw new Error("Sign in again to continue.");
+      const detail = await ordersApi.get(orderId, actor);
+      if (!Array.isArray(detail.data?.data?.payment_recovery)) throw new Error("Unable to verify existing payment state.");
+      if (detail.data.data.payment_recovery.length > 0) {
+        router.replace(ROUTES.orderConfirmation(orderId));
+        return;
+      }
       const res = await paymentsApi.initiate({
         order_id: orderId,
         method,
@@ -341,6 +386,13 @@ function CheckoutPageInner() {
         setTimeout(() => router.push(ROUTES.orderConfirmation(orderId)), 8000);
       }
     } catch (err: any) {
+      if (err?.response?.data?.code === "payment_in_progress" || !err?.response || err.response.status >= 500) {
+        // The provider may have received the request even when the browser did
+        // not receive its response. Recover the same order, not a new charge.
+        router.replace(ROUTES.orderConfirmation(orderId));
+        return;
+      }
+      setPayerEmailRequired(err?.response?.data?.code === "payer_email_verification_required");
       setError(err?.response?.data?.error ?? err?.response?.data?.message ?? "Payment could not be started. Please try again.");
       setProcessing(false);
     } finally {
@@ -548,6 +600,12 @@ function CheckoutPageInner() {
             )}
 
             {error && <ErrorMessage message={error} />}
+            {closedAttempt && (
+              <a href={ROUTES.orderConfirmation(closedAttempt.orderId)} className="block text-sm underline mt-2">View previous order</a>
+            )}
+            {payerEmailRequired && (
+              <a href="/dashboard" className="block text-sm underline mt-2">Open your dashboard and select Profile to verify your email</a>
+            )}
 
             {!orderId && error ? (
               <div className="flex gap-2 mt-1">
@@ -555,8 +613,8 @@ function CheckoutPageInner() {
                   Back to event
                 </Button>
                 {eventReady && (
-                  <Button variant="primary" className="flex-1" onClick={() => { creatingRef.current = false; void reserveOrResumeTickets(); }}>
-                    Verify again
+                  <Button variant="primary" className="flex-1" disabled={reserving} onClick={() => { void (closedAttempt ? startNewReservation() : reserveOrResumeTickets()); }}>
+                    {closedAttempt ? "Start new reservation" : "Verify again"}
                   </Button>
                 )}
               </div>

@@ -22,7 +22,7 @@ import (
 //   - SUCCESS + order already expired → parks for admin resolution (never mints
 //     automatically, to avoid overselling — an admin chooses re-grant or refund)
 //   - FAILED at provider             → marks the payment failed
-//   - still PENDING past max age      → marks the payment failed (abandoned)
+//   - still PENDING past max age      → retains custody and flags overdue verification
 //
 // Safe to run on multiple instances: completion is FOR UPDATE + idempotent, and
 // provider verification is read-only.
@@ -169,7 +169,7 @@ func (s *PaymentService) reconcilePayment(ctx context.Context, payment *entities
 				log.Printf("[reconcile] record terminal provider error payment=%s: %v", payment.ID, rerr)
 			}
 		} else {
-			s.bumpReconcileAttempt(ctx, payment.ID)
+			s.recordPendingRecheck(ctx, payment.ID, map[string]interface{}{"recheck_transport_error": true}, maxAge)
 		}
 		return
 	}
@@ -207,15 +207,10 @@ func (s *PaymentService) reconcilePayment(ctx context.Context, payment *entities
 			log.Printf("[reconcile] mark terminal provider status payment=%s: %v", payment.ID, ferr)
 		}
 	default:
-		if time.Since(payment.CreatedAt) > maxAge {
-			// Local abandonment means no automatic issuance; the terminal
-			// recheck window may still discover delayed provider settlement.
-			if _, ferr := s.paymentRepo.MarkTerminalStatusIfPending(ctx, payment.ID, entities.PaymentStatusFailed, resp); ferr != nil {
-				log.Printf("[reconcile] mark aged payment payment=%s: %v", payment.ID, ferr)
-			}
-		} else {
-			s.bumpReconcileAttempt(ctx, payment.ID)
-		}
+		// A local clock, provider outage, missing reference, or amount mismatch
+		// is not proof of rejection. Keep the one-pending-payment fence until
+		// authoritative provider evidence permits a terminal transition.
+		s.recordPendingRecheck(ctx, payment.ID, resp, maxAge)
 	}
 }
 
@@ -231,8 +226,10 @@ func (s *PaymentService) verifyPaymentStatus(ctx context.Context, payment *entit
 	}
 }
 
-// bumpReconcileAttempt records a reconciliation pass that left the payment pending.
-func (s *PaymentService) bumpReconcileAttempt(ctx context.Context, paymentID uuid.UUID) {
+// recordPendingRecheck persists observation and scheduling state under the
+// current payment lock. The age threshold is an operational escalation, not
+// financial finality. It never sets resolution_required (captured funds only).
+func (s *PaymentService) recordPendingRecheck(ctx context.Context, paymentID uuid.UUID, evidence map[string]interface{}, maxAge time.Duration) {
 	tx, err := s.unitOfWork.Begin(ctx)
 	if err != nil {
 		return
@@ -243,14 +240,27 @@ func (s *PaymentService) bumpReconcileAttempt(ctx context.Context, paymentID uui
 	if err != nil {
 		return
 	}
-	if p.Status != entities.PaymentStatusPending {
+	if p.Status != entities.PaymentStatusPending || p.ResolutionRequired {
 		return
+	}
+	p.UpdateProviderResponse(evidence)
+	overdue := time.Since(p.CreatedAt) > maxAge
+	alreadyOverdue, _ := p.ProviderResponse["reconciliation_overdue"].(bool)
+	if overdue {
+		p.ProviderResponse["reconciliation_overdue"] = true
 	}
 	p.RecordReconcileAttempt()
 	if err := tx.Payments().Update(tx.Context(), p); err != nil {
+		log.Printf("[reconcile] record pending observation payment=%s: %v", paymentID, err)
 		return
 	}
-	_ = tx.Commit()
+	if err := tx.Commit(); err != nil {
+		log.Printf("[reconcile] commit pending observation payment=%s: %v", paymentID, err)
+		return
+	}
+	if overdue && !alreadyOverdue {
+		log.Printf("CRITICAL: unresolved provider payment exceeded verification age payment=%s order=%s; pending custody retained", paymentID, p.OrderID)
+	}
 }
 
 // providerReportedStatus extracts the normalized provider status from a verify

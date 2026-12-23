@@ -25,6 +25,13 @@ func TestAdminActionPolicySeparatesReadAndWritePermissions(t *testing.T) {
 			disallowed: entities.PermissionCustomerView,
 		},
 		{
+			name:       "overdue payment queue is restricted to finance permissions",
+			method:     http.MethodGet,
+			path:       "/v1/admin/payments/overdue",
+			allowed:    entities.PermissionOrderView,
+			disallowed: entities.PermissionScannerView,
+		},
+		{
 			name:       "order viewer cannot modify orders",
 			method:     http.MethodPut,
 			path:       "/v1/admin/orders/:id",

@@ -76,6 +76,7 @@ type ScannerEventAssignment struct {
 
 // ScannerSession represents an active scanning session
 type ScannerSession struct {
+	Location                  *string    `json:"location,omitempty" db:"location"`
 	ID                        uuid.UUID  `json:"id" db:"id"`
 	ScannerID                 uuid.UUID  `json:"scanner_id" db:"scanner_id"`
 	EventID                   uuid.UUID  `json:"event_id" db:"event_id"`
@@ -305,7 +306,9 @@ type TicketValidationResponse struct {
 
 // ScannerSessionStartRequest represents a request to start a scanning session
 type ScannerSessionStartRequest struct {
-	EventID uuid.UUID `json:"event_id" binding:"required"`
+	Location string    `json:"location,omitempty" binding:"omitempty,max=120,excludesall=\x00\r\n"`
+	Notes    string    `json:"notes,omitempty" binding:"omitempty,max=500,excludes=\x00"`
+	EventID  uuid.UUID `json:"event_id" binding:"required"`
 }
 
 // ScannerSessionResponse represents a scanner session response

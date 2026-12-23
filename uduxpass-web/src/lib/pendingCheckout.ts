@@ -208,3 +208,59 @@ export function orderMatchesCheckout(
     order.expiresAt > now &&
     checkoutFingerprint(order.eventId, order.lines) === checkoutFingerprint(eventId, items);
 }
+
+// Browser custody for a reservation request whose response may be lost.
+// No bearer tokens or attendee email addresses are stored here.
+export interface ReservationAttempt {
+  version: 1;
+  key: string;
+  beneficiaryFingerprint: string;
+  orderId?: string;
+}
+
+export function reservationStorageKey(actor: string, cart: string): string {
+  return "uduxpass:reservation:v1:" + encodeURIComponent(actor) + ":" + encodeURIComponent(cart);
+}
+
+export function readReservationAttempt(storage: Storage, actor: string, cart: string): ReservationAttempt | null {
+  const raw = storage.getItem(reservationStorageKey(actor, cart));
+  if (raw === null) return null;
+  // Corrupt custody is not equivalent to no previous request.
+  let value: Partial<ReservationAttempt> | null;
+  try { value = JSON.parse(raw); } catch { throw new Error("RESERVATION_CUSTODY_INVALID"); }
+  if (!value || value.version !== 1 || typeof value.key !== "string" ||
+      !/^[A-Za-z0-9_-]{16,128}$/.test(value.key) ||
+      typeof value.beneficiaryFingerprint !== "string" ||
+      !/^[a-f0-9]{64}$/.test(value.beneficiaryFingerprint) ||
+      (value.orderId !== undefined && (typeof value.orderId !== "string" || !value.orderId))) {
+    throw new Error("RESERVATION_CUSTODY_INVALID");
+  }
+  return value as ReservationAttempt;
+}
+
+export function writeReservationAttempt(storage: Storage, actor: string, cart: string, attempt: ReservationAttempt): void {
+  storage.setItem(reservationStorageKey(actor, cart), JSON.stringify(attempt));
+}
+
+export function clearReservationAttempt(storage: Storage, actor: string, cart: string, key: string): void {
+  if (readReservationAttempt(storage, actor, cart)?.key === key) {
+    storage.removeItem(reservationStorageKey(actor, cart));
+  }
+}
+
+// The token claim is used only to prevent a client-side cross-account retry.
+// The backend still authenticates and authorizes every request.
+export function buyerTokenActor(token: string | null): string | null {
+  try {
+    if (!token) return null;
+    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(part));
+    return typeof claims.user_id === "string" && claims.user_id ? claims.user_id : null;
+  } catch { return null; }
+}
+
+export function reservationMatches(order: ResumableOrderSnapshot, eventId: string, items: CheckoutItem[], beneficiary: string): boolean {
+  return order.eventId === eventId &&
+    checkoutFingerprint(order.eventId, order.lines) === checkoutFingerprint(eventId, items) &&
+    order.beneficiaryFingerprint === beneficiary;
+}

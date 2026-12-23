@@ -64,6 +64,10 @@ class TicketsScreen extends ConsumerWidget {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('My Tickets'),
+          actions: [
+            TextButton(onPressed: () => context.push('/checkout?recover=1'),
+                child: const Text('Recover order')),
+          ],
           bottom: TabBar(
             labelColor: c.brand,
             unselectedLabelColor: c.textSecondary,

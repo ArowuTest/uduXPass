@@ -21,7 +21,7 @@ func TestSignedAttendeePDFHasIsolatedSMTPRecipientAndAttachment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	messages := make(chan string, 1)
 	serverErrors := make(chan error, 1)
 	go func() {
@@ -30,7 +30,7 @@ func TestSignedAttendeePDFHasIsolatedSMTPRecipientAndAttachment(t *testing.T) {
 			serverErrors <- err
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 		reader := bufio.NewReader(conn)
 		writer := bufio.NewWriter(conn)

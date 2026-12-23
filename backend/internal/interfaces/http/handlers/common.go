@@ -389,12 +389,23 @@ func BindStringMapJSON(c *gin.Context, destination *map[string]string) error {
 	if destination == nil {
 		return fmt.Errorf("destination is required")
 	}
-	if err := decodeSingleJSON(c, destination, false); err != nil {
+	// A null decoded into a Go string silently becomes "". Only an explicit
+	// empty string may clear an optional setting such as the queue list.
+	var raw map[string]*string
+	if err := decodeSingleJSON(c, &raw, false); err != nil {
 		return err
 	}
-	if *destination == nil {
+	if raw == nil {
 		return fmt.Errorf("settings object is required")
 	}
+	values := make(map[string]string, len(raw))
+	for key, value := range raw {
+		if value == nil {
+			return fmt.Errorf("settings values must be strings")
+		}
+		values[key] = *value
+	}
+	*destination = values
 	return nil
 }
 

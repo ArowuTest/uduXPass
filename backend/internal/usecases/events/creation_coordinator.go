@@ -204,7 +204,7 @@ func (c *CreationCoordinator) ProcessOnce(ctx context.Context) (bool, error) {
 	// while its authorised physical-seat transaction is still executing.
 	// Refuse to claim work rather than permitting concurrent duplicate workers.
 	if lease <= budget {
-		return false, fmt.Errorf("Event creation lease must exceed the execution budget")
+		return false, fmt.Errorf("event creation lease must exceed the execution budget")
 	}
 	attempts := c.setting(ctx, "event_creation_max_attempts", 5, 1, 20)
 	op, err := c.operations.ClaimNext(ctx, lease, attempts)
@@ -338,12 +338,9 @@ func (c *CreationCoordinator) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			worked, err := c.ProcessOnce(ctx)
+			_, err := c.ProcessOnce(ctx)
 			if err != nil {
 				log.Printf("[event-creation] worker: %v", err)
-			}
-			if worked {
-				continue
 			}
 		}
 	}

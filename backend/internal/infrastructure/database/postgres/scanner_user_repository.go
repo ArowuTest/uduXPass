@@ -163,7 +163,33 @@ func (r *scannerUserRepository) lockScannerAccount(ctx context.Context, scannerI
 		return nil, fmt.Errorf("bound scanner authority lock wait: %w", err)
 	}
 	row := r.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT %s FROM scanner_users WHERE id = $1 FOR UPDATE`, scannerUserSelectCols), scannerID)
-	return scanScannerUser(row)
+	account, err := scanScannerUser(row)
+	if err != nil {
+		return nil, err
+	}
+	if err = repositories.CheckScannerBearer(ctx, account); err != nil {
+		return nil, err
+	}
+	return account, nil
+}
+
+// RevokeScannerSessions uses the same parent lock as admission and session creation.
+func (r *scannerUserRepository) RevokeScannerSessions(ctx context.Context, scannerID uuid.UUID) error {
+	return r.scannerTransaction(ctx, func(ctx context.Context, tx *scannerUserRepository) error {
+		if _, err := tx.lockScannerAccount(ctx, scannerID); err != nil {
+			return err
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE scanner_users SET offline_authority_epoch=offline_authority_epoch+1 WHERE id=$1`, scannerID); err != nil {
+			return fmt.Errorf("revoke scanner epoch: %w", err)
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE scanner_sessions SET end_time=NOW(),is_active=false WHERE scanner_id=$1 AND end_time IS NULL`, scannerID); err != nil {
+			return fmt.Errorf("end scanner sessions: %w", err)
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,NOW()) WHERE principal_type='scanner' AND principal_id=$1 AND revoked_at IS NULL`, scannerID); err != nil {
+			return fmt.Errorf("revoke scanner refresh sessions: %w", err)
+		}
+		return nil
+	})
 }
 
 // LockAuthority holds the scanner parent row first, then assignment and session
@@ -842,8 +868,8 @@ func (r *scannerUserRepository) CreateSession(ctx context.Context, session *enti
 		session.StartTime = now
 
 		query := `
-			INSERT INTO scanner_sessions (id, scanner_id, event_id, start_time, scans_count, valid_scans, invalid_scans, total_revenue, is_active, offline_authority_expires_at)
-			VALUES (:id, :scanner_id, :event_id, :start_time, :scans_count, :valid_scans, :invalid_scans, :total_revenue, :is_active, :offline_authority_expires_at)`
+			INSERT INTO scanner_sessions (id, scanner_id, event_id, start_time, scans_count, valid_scans, invalid_scans, total_revenue, is_active, offline_authority_expires_at, location, notes)
+			VALUES (:id, :scanner_id, :event_id, :start_time, :scans_count, :valid_scans, :invalid_scans, :total_revenue, :is_active, :offline_authority_expires_at, :location, :notes)`
 
 		_, err := txRepo.db.NamedExecContext(ctx, query, session)
 		if err != nil {
@@ -858,7 +884,7 @@ func (r *scannerUserRepository) GetActiveSession(ctx context.Context, scannerID 
 	query := `
 		SELECT ss.id, ss.scanner_id, ss.event_id, COALESCE(e.name, '') as event_name,
 			   ss.start_time, ss.end_time, ss.scans_count, ss.offline_authority_expires_at,
-			   ss.valid_scans, ss.invalid_scans, ss.total_revenue, ss.is_active, ss.notes
+			   ss.valid_scans, ss.invalid_scans, ss.total_revenue, ss.is_active, ss.location, ss.notes
 		FROM scanner_sessions ss
 		LEFT JOIN events e ON ss.event_id = e.id
 		WHERE ss.scanner_id = $1 AND ss.end_time IS NULL AND ss.is_active = true

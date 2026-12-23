@@ -120,16 +120,6 @@ func NewOfflineAuthorityService(repos repositories.RepositoryManager, verifier *
 	return service, nil
 }
 
-func newOfflineAuthorityServiceForTests(repos repositories.RepositoryManager, verifier *ticketjwt.Verifier, seed []byte, ttl time.Duration) (*OfflineAuthorityService, error) {
-	if repos == nil || verifier == nil || len(seed) != ed25519.SeedSize || ttl < 30*time.Second || ttl > offlineMaxLease {
-		return nil, ErrOfflineAuthorityUnavailable
-	}
-	return &OfflineAuthorityService{
-		repos: repos, ticketVerifier: verifier,
-		signingKey: ed25519.NewKeyFromSeed(seed), leaseTTL: ttl,
-	}, nil
-}
-
 func (s *OfflineAuthorityService) signingAvailable() bool {
 	return s != nil && len(s.signingKey) == ed25519.PrivateKeySize
 }

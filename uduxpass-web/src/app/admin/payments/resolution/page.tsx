@@ -24,9 +24,90 @@ interface ParkedPayment {
 }
 
 const fmt = (n: number, cur = "NGN") =>
-  new Intl.NumberFormat("en-NG", { style: "currency", currency: cur || "NGN", minimumFractionDigits: 0 }).format(n || 0);
+  new Intl.NumberFormat("en-NG", { style: "currency", currency: cur || "NGN", minimumFractionDigits: 2 }).format(n || 0);
 const fmtDate = (s?: string) => (s ? new Date(s).toLocaleString("en-NG", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16 };
+
+interface OverduePayment {
+  id: string;
+  order_id: string;
+  provider: string;
+  provider_reference?: string;
+  amount: number;
+  currency: string;
+  created_at: string;
+  reconciled_at?: string;
+  reconcile_attempts: number;
+}
+
+function OverdueInvestigationQueue() {
+  const [items, setItems] = useState<OverduePayment[]>([]);
+  const [offset, setOffset] = useState(0);
+  const [more, setMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const [age, setAge] = useState<number | null>(null);
+  const [workerEnabled, setWorkerEnabled] = useState<boolean | null>(null);
+  const pageSize = 50;
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    void (async () => {
+      try {
+        const response = await adminFetch(`/api/v1/admin/payments/overdue?limit=${pageSize}&offset=${offset}`);
+        if (!response.ok) throw new Error("Unable to load investigation queue");
+        const payload = (await response.json()).data;
+        if (!Array.isArray(payload?.payments) || typeof payload.has_more !== "boolean") throw new Error("Invalid investigation response");
+        if (!cancelled) {
+          setItems(payload.payments);
+          setMore(payload.has_more);
+          setAge(payload.escalation_age_seconds);
+          setWorkerEnabled(payload.reconciliation_enabled === true);
+        }
+      } catch {
+        if (!cancelled) { setItems([]); setMore(false); setError("Unable to load investigation queue. Retry before relying on this view."); }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [offset, refresh]);
+
+  return (
+    <section style={card} className="p-5 space-y-4" aria-labelledby="overdue-heading">
+      <div className="flex flex-wrap justify-between items-start gap-3">
+        <div>
+          <h2 id="overdue-heading" className="text-lg font-bold text-slate-100">Unconfirmed provider payments</h2>
+          <p className="text-sm text-slate-400 mt-1">Investigation only. These payments have no confirmed outcome. Do not refund, re-grant or request another payment based on age alone.</p>
+          {age !== null && <p className="text-xs text-slate-400 mt-1">Escalation threshold: {Math.round(age / 60)} minutes. {workerEnabled ? "Automatic reconciliation is enabled." : "Automatic reconciliation is disabled or unavailable. Escalate to operations."}</p>}
+        </div>
+        <button disabled={loading} onClick={() => setRefresh(n => n + 1)} className="text-sm border border-slate-600 rounded-lg px-3 py-2 text-slate-200 disabled:opacity-50">Refresh queue</button>
+      </div>
+      {loading ? <p className="text-sm text-slate-400">Loading investigation queue...</p> :
+       error ? <p role="alert" className="text-sm text-red-300">{error}</p> :
+       items.length === 0 ? <p className="text-sm text-slate-400">No overdue payments on this page.</p> :
+       <div className="overflow-x-auto">
+         <table className="w-full text-sm text-left text-slate-300">
+           <thead><tr className="border-b border-slate-700">{["Payment / order","Provider reference","Amount","Created","Last checked / attempts"].map(h => <th key={h} className="p-2 font-medium">{h}</th>)}</tr></thead>
+           <tbody>{items.map(p => <tr key={p.id} className="border-b border-slate-800">
+             <td className="p-2 break-all"><span className="block font-mono text-xs">{p.id}</span><span className="block text-xs text-slate-400">Order {p.order_id}</span></td>
+             <td className="p-2 break-all"><span className="uppercase">{p.provider}</span><span className="block font-mono text-xs">{p.provider_reference || "Not recorded"}</span></td>
+             <td className="p-2 whitespace-nowrap">{fmt(p.amount,p.currency)}</td>
+             <td className="p-2">{fmtDate(p.created_at)}</td>
+             <td className="p-2">{p.reconciled_at ? fmtDate(p.reconciled_at) : "Not checked"}<span className="block text-xs">{p.reconcile_attempts} attempts</span></td>
+           </tr>)}</tbody>
+         </table>
+       </div>}
+      <div className="flex items-center justify-between text-sm text-slate-400">
+        <button disabled={loading || offset === 0} onClick={() => setOffset(n => Math.max(0,n-pageSize))} className="px-3 py-2 border border-slate-600 rounded-lg disabled:opacity-40">Previous</button>
+        <span>Page {offset / pageSize + 1}</span>
+        <button disabled={loading || !more} onClick={() => setOffset(n => n+pageSize)} className="px-3 py-2 border border-slate-600 rounded-lg disabled:opacity-40">Next</button>
+      </div>
+    </section>
+  );
+}
 
 export default function AdminPaymentResolutionPage() {
   const [items, setItems] = useState<ParkedPayment[]>([]);
@@ -120,7 +201,9 @@ export default function AdminPaymentResolutionPage() {
         <div className="px-4 py-3 rounded-xl text-sm" style={{ background: "rgba(239,68,68,0.12)", color: "#f87171" }}>{error}</div>
       )}
 
+      <OverdueInvestigationQueue />
       <div style={card} className="p-5">
+        <h2 className="text-lg font-bold text-slate-100 mb-3">Confirmed captured-funds exceptions</h2>
         {loading ? (
           <p className="text-sm text-center py-10" style={{ color: "#64748b" }}>Loading…</p>
         ) : items.length === 0 ? (

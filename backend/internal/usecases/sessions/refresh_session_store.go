@@ -99,11 +99,46 @@ func TokenHash(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *Store) Issue(ctx context.Context, principalType string, principalID uuid.UUID, rawToken, ipAddress, userAgent string) error {
+// Scanner issuance and rotation serialize with logout on the scanner parent row.
+func lockScannerEpoch(ctx context.Context, tx *sql.Tx, id uuid.UUID, epoch []int64) error {
+	if len(epoch) != 1 || epoch[0] < 1 {
+		return ErrInvalidRefreshSession
+	}
+	var current int64
+	err := tx.QueryRowContext(ctx, `SELECT offline_authority_epoch FROM scanner_users WHERE id=$1 FOR UPDATE`, id).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrInvalidRefreshSession
+	}
+	if err != nil {
+		return fmt.Errorf("lock scanner refresh authority: %w", err)
+	}
+	if current != epoch[0] {
+		return ErrInvalidRefreshSession
+	}
+	return nil
+}
+
+func (s *Store) Issue(ctx context.Context, principalType string, principalID uuid.UUID, rawToken, ipAddress, userAgent string, scannerEpoch ...int64) error {
 	if s == nil || s.db == nil || !validPrincipalType(principalType) || rawToken == "" || principalID == uuid.Nil {
 		return ErrInvalidRefreshSession
 	}
-	_, err := s.db.ExecContext(ctx, `
+	var exec interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	} = s.db
+	var tx *sql.Tx
+	if principalType == PrincipalScanner {
+		var err error
+		tx, err = s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err = lockScannerEpoch(ctx, tx, principalID, scannerEpoch); err != nil {
+			return err
+		}
+		exec = tx
+	}
+	_, err := exec.ExecContext(ctx, `
         INSERT INTO refresh_sessions
             (id, family_id, principal_type, principal_id, token_hash, expires_at, ip_address, user_agent)
         VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,'')::inet,NULLIF($8,''))`,
@@ -112,10 +147,13 @@ func (s *Store) Issue(ctx context.Context, principalType string, principalID uui
 	if err != nil {
 		return fmt.Errorf("issue refresh session: %w", err)
 	}
+	if tx != nil {
+		return tx.Commit()
+	}
 	return nil
 }
 
-func (s *Store) Rotate(ctx context.Context, principalType string, principalID uuid.UUID, oldRawToken, newRawToken, ipAddress, userAgent string) error {
+func (s *Store) Rotate(ctx context.Context, principalType string, principalID uuid.UUID, oldRawToken, newRawToken, ipAddress, userAgent string, scannerEpoch ...int64) error {
 	if s == nil || s.db == nil || !validPrincipalType(principalType) || oldRawToken == "" || newRawToken == "" || principalID == uuid.Nil {
 		return ErrInvalidRefreshSession
 	}
@@ -125,6 +163,11 @@ func (s *Store) Rotate(ctx context.Context, principalType string, principalID uu
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if principalType == PrincipalScanner {
+		if err = lockScannerEpoch(ctx, tx, principalID, scannerEpoch); err != nil {
+			return err
+		}
+	}
 	var familyID uuid.UUID
 	var storedType string
 	var storedID uuid.UUID

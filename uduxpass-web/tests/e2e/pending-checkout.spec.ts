@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 import {
@@ -8,6 +9,12 @@ import {
   parseResumableOrder,
   readPendingCheckout,
   writePendingCheckout,
+  buyerTokenActor,
+  readReservationAttempt,
+  writeReservationAttempt,
+  clearReservationAttempt,
+  reservationStorageKey,
+  reservationMatches,
 } from "../../src/lib/pendingCheckout";
 
 class MemoryStorage implements Storage {
@@ -127,5 +134,41 @@ test.describe("verified attendee reservation fingerprint", () => {
     expect(orderMatchesCheckout(snapshot!,"event-1",allocations,now,expected)).toBe(true);
     expect(orderMatchesCheckout(snapshot!,"event-1",allocations,now,
       await checkoutBeneficiaryFingerprint(other))).toBe(false);
+  });
+});
+
+test.describe("durable web reservation custody", () => {
+  const actor = "buyer-a";
+  const cart = "event|ga:1";
+  const attempt = { version: 1 as const, key: randomUUID(), beneficiaryFingerprint: "a".repeat(64) };
+  test("retains the original key before and after an ambiguous response", () => {
+    const storage = new MemoryStorage();
+    writeReservationAttempt(storage, actor, cart, attempt);
+    expect(readReservationAttempt(storage, actor, cart)).toEqual(attempt);
+    expect(readReservationAttempt(storage, "buyer-b", cart)).toBeNull();
+    expect(readReservationAttempt(storage, actor, "other-cart")).toBeNull();
+    writeReservationAttempt(storage, actor, cart, { ...attempt, orderId: "order-1" });
+    expect(readReservationAttempt(storage, actor, cart)).toEqual({ ...attempt, orderId: "order-1" });
+  });
+  test("corruption fails closed and stale clearing cannot delete a replacement key", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(reservationStorageKey(actor, cart), "{broken");
+    expect(() => readReservationAttempt(storage, actor, cart)).toThrow("RESERVATION_CUSTODY_INVALID");
+    expect(storage.getItem(reservationStorageKey(actor, cart))).toBe("{broken");
+    writeReservationAttempt(storage, actor, cart, attempt);
+    clearReservationAttempt(storage, actor, cart, "different-key-123456");
+    expect(readReservationAttempt(storage, actor, cart)).toEqual(attempt);
+    clearReservationAttempt(storage, actor, cart, attempt.key);
+    expect(readReservationAttempt(storage, actor, cart)).toBeNull();
+  });
+  test("checks account and authoritative attendee identity independently of payable state", () => {
+    const token = "header." + Buffer.from(JSON.stringify({user_id: actor})).toString("base64url") + ".signature";
+    expect(buyerTokenActor(token)).toBe(actor);
+    expect(buyerTokenActor("malformed")).toBeNull();
+    const items = [{tier_id:"ga",quantity:1}];
+    const snapshot = {id:"order-1",eventId:"event",status:"paid",expiresAt:1,totalAmount:100,bookingFee:0,lines:items,beneficiaryFingerprint:attempt.beneficiaryFingerprint};
+    expect(reservationMatches(snapshot,"event",items,attempt.beneficiaryFingerprint)).toBe(true);
+    expect(reservationMatches(snapshot,"event",items,"b".repeat(64))).toBe(false);
+    expect(orderMatchesCheckout(snapshot,"event",items)).toBe(false);
   });
 });
