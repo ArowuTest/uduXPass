@@ -267,7 +267,7 @@ export const scannerApi = {
   },
 
   // Sessions
-  // Backend: POST /v1/scanner/session/start with { event_id: uuid }
+  // Backend: POST /v1/scanner/session/start with { event_id: uuid, location?: string, notes?: string }
   createSession: async (data: CreateSessionRequest): Promise<ScanningSession> => {
     const response = await api.post('/v1/scanner/session/start', {
       event_id: data.event_id,

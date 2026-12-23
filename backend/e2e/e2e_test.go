@@ -563,8 +563,26 @@ func TestScannerLogoutRevokesBearer(t *testing.T) {
 			if st := refreshStatus(freshRefresh); st != 200 {
 				t.Fatalf("fresh refresh = %d", st)
 			}
-			if st, _ := req(t, "POST", "/v1/scanner/session/start", fresh, map[string]string{"event_id": demoEventID}); st != 201 {
-				t.Fatalf("fresh session = %d", st)
+			start := map[string]string{"event_id": demoEventID, "location": "  Main Gate  ", "notes": " Operator A "}
+			st, started := req(t, "POST", "/v1/scanner/session/start", fresh, start)
+			if st != 201 || dataMap(started)["location"] != "Main Gate" {
+				t.Fatalf("fresh session with gate = %d", st)
+			}
+			for _, invalid := range []map[string]string{
+				{"event_id": demoEventID, "location": strings.Repeat("x", 121)},
+				{"event_id": demoEventID, "notes": strings.Repeat("x", 501)},
+				{"event_id": demoEventID, "location": "Gate\x00A"},
+				{"event_id": demoEventID, "location": "Gate\nA"},
+				{"event_id": demoEventID, "scanner_id": id},
+			} {
+				if st, _ := req(t, "POST", "/v1/scanner/session/start", fresh, invalid); st != 400 {
+					t.Fatalf("invalid session payload = %d", st)
+				}
+			}
+			st, current := req(t, "GET", "/v1/scanner/session/current", fresh, nil)
+			stored := dataMap(current)
+			if st != 200 || stored["id"] != dataMap(started)["id"] || stored["location"] != "Main Gate" || stored["notes"] != "Operator A" {
+				t.Fatal("invalid request replaced session or metadata did not survive reload")
 			}
 			// Issue a real complimentary ticket through the application for each case.
 			raw := fmt.Sprintf("082%08d", time.Now().UnixNano()%100000000)

@@ -438,9 +438,13 @@ func TestScannerAuthorityServiceSessionEventChangePreservesAuditAndRejectsOldSes
 	m.scanners.validations = []*entities.TicketValidation{prior}
 	newEvent := uuid.New()
 	m.scanners.assignedEventID = newEvent
-	newSession, err := s.StartSession(context.Background(), m.scanners.account.ID, newEvent)
+	request := entities.ScannerSessionStartRequest{EventID: newEvent, Location: "  North Gate  ", Notes: "  Crew  "}
+	newSession, err := s.StartSession(context.Background(), m.scanners.account.ID, request)
 	if err != nil || newSession == nil || newSession.ID == oldSession.ID || newSession.EventID != newEvent {
 		t.Fatalf("event change failed: session=%+v err=%v", newSession, err)
+	}
+	if newSession.Location == nil || *newSession.Location != "North Gate" || newSession.Notes == nil || *newSession.Notes != "Crew" {
+		t.Fatal("session did not preserve normalized operator metadata")
 	}
 	if oldSession.EndTime == nil || oldSession.IsActive || len(m.scanners.validations) != 1 || m.scanners.validations[0] != prior {
 		t.Fatal("event change failed to end old session or rewrote prior audit")
@@ -448,7 +452,7 @@ func TestScannerAuthorityServiceSessionEventChangePreservesAuditAndRejectsOldSes
 	resp, err := s.ValidateTicket(context.Background(), m.scanners.account.ID, oldSession.ID, oldSession.EventID, code, nil)
 	scannerAuthorityRequireDeniedWithoutRedemption(t, m, resp, err)
 	m.scanners.assigned = false
-	if _, err := s.StartSession(context.Background(), m.scanners.account.ID, newEvent); !errors.Is(err, ErrScannerAuthorityDenied) {
+	if _, err := s.StartSession(context.Background(), m.scanners.account.ID, request); !errors.Is(err, ErrScannerAuthorityDenied) {
 		t.Fatalf("revoked assignment started session: %v", err)
 	}
 }

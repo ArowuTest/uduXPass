@@ -868,8 +868,8 @@ func (r *scannerUserRepository) CreateSession(ctx context.Context, session *enti
 		session.StartTime = now
 
 		query := `
-			INSERT INTO scanner_sessions (id, scanner_id, event_id, start_time, scans_count, valid_scans, invalid_scans, total_revenue, is_active, offline_authority_expires_at)
-			VALUES (:id, :scanner_id, :event_id, :start_time, :scans_count, :valid_scans, :invalid_scans, :total_revenue, :is_active, :offline_authority_expires_at)`
+			INSERT INTO scanner_sessions (id, scanner_id, event_id, start_time, scans_count, valid_scans, invalid_scans, total_revenue, is_active, offline_authority_expires_at, location, notes)
+			VALUES (:id, :scanner_id, :event_id, :start_time, :scans_count, :valid_scans, :invalid_scans, :total_revenue, :is_active, :offline_authority_expires_at, :location, :notes)`
 
 		_, err := txRepo.db.NamedExecContext(ctx, query, session)
 		if err != nil {
@@ -884,7 +884,7 @@ func (r *scannerUserRepository) GetActiveSession(ctx context.Context, scannerID 
 	query := `
 		SELECT ss.id, ss.scanner_id, ss.event_id, COALESCE(e.name, '') as event_name,
 			   ss.start_time, ss.end_time, ss.scans_count, ss.offline_authority_expires_at,
-			   ss.valid_scans, ss.invalid_scans, ss.total_revenue, ss.is_active, ss.notes
+			   ss.valid_scans, ss.invalid_scans, ss.total_revenue, ss.is_active, ss.location, ss.notes
 		FROM scanner_sessions ss
 		LEFT JOIN events e ON ss.event_id = e.id
 		WHERE ss.scanner_id = $1 AND ss.end_time IS NULL AND ss.is_active = true

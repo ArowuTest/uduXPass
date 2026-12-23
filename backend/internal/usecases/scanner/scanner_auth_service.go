@@ -307,7 +307,8 @@ func (s *ScannerAuthService) Logout(ctx context.Context, scannerID uuid.UUID) er
 	return nil
 }
 
-func (s *ScannerAuthService) StartSession(ctx context.Context, scannerID, eventID uuid.UUID) (*entities.ScannerSession, error) {
+func (s *ScannerAuthService) StartSession(ctx context.Context, scannerID uuid.UUID, req entities.ScannerSessionStartRequest) (*entities.ScannerSession, error) {
+	eventID := req.EventID
 	ctx, cancel := context.WithTimeout(ctx, scannerAuthorityTimeout)
 	defer cancel()
 	// Configuration can use the pool. Resolve it before acquiring this session's
@@ -341,6 +342,13 @@ func (s *ScannerAuthService) StartSession(ctx context.Context, scannerID, eventI
 		InvalidScans: 0,
 		TotalRevenue: 0,
 		IsActive:     true,
+	}
+	// Gate labels are operator metadata. Only the locked assignment grants access.
+	if location := strings.TrimSpace(req.Location); location != "" {
+		session.Location = &location
+	}
+	if notes := strings.TrimSpace(req.Notes); notes != "" {
+		session.Notes = &notes
 	}
 	if ttl > 0 {
 		expiresAt := session.StartTime.Add(ttl)

@@ -277,7 +277,7 @@ func (h *ScannerHandler) StartSession(c *gin.Context) {
 		return
 	}
 
-	session, err := h.scannerService.StartSession(c.Request.Context(), scannerID.(uuid.UUID), req.EventID)
+	session, err := h.scannerService.StartSession(c.Request.Context(), scannerID.(uuid.UUID), req)
 	if err != nil {
 		// Business rule violations (not assigned, already active, etc.) return 403
 		// rather than 500 to give the client actionable feedback.
@@ -536,7 +536,11 @@ func (h *ScannerHandler) GetCurrentSession(c *gin.Context) {
 	}
 
 	session, err := h.repoManager.ScannerUsers().GetActiveSession(c.Request.Context(), scannerID.(uuid.UUID))
-	if err != nil {
+	if err != nil && !errors.Is(err, entities.ErrNotFoundError) {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to load scanner session"})
+		return
+	}
+	if errors.Is(err, entities.ErrNotFoundError) {
 		// No active session is a valid state - return 200 with null data
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
