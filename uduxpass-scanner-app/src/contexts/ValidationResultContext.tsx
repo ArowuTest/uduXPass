@@ -1,8 +1,10 @@
-import React, { createContext, useContext, useState } from 'react';
+import type { ScanningSession } from '@/lib/api';
+import React, { createContext, useContext, useRef } from 'react';
 
 export interface ValidationResultData {
   success: boolean;
   valid: boolean;
+  offline?: boolean;
   already_validated: boolean;
   message: string;
   serial_number?: string;
@@ -14,59 +16,23 @@ export interface ValidationResultData {
   error?: string;
 }
 
-const SESSION_KEY = 'uduxpass_scan_result';
-
-/** Write result to sessionStorage synchronously — readable by any component on next mount */
-export function writeValidationResult(data: ValidationResultData | null): void {
-  if (data) {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(data));
-  } else {
-    sessionStorage.removeItem(SESSION_KEY);
-  }
-}
-
-/** Read result from sessionStorage synchronously */
-export function readValidationResult(): ValidationResultData | null {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
-    return raw ? (JSON.parse(raw) as ValidationResultData) : null;
-  } catch {
-    return null;
-  }
-}
-
-interface ValidationResultContextType {
+// Scoped to /scan and its two result pages. Leaving that flow, switching
+// accounts or reloading discards both the session and the last visible result.
+// Durable offline receipts are kept separately in IndexedDB.
+interface ScanFlow {
+  session: ScanningSession | null;
   result: ValidationResultData | null;
-  setResult: (result: ValidationResultData | null) => void;
-  clearResult: () => void;
 }
 
-const ValidationResultContext = createContext<ValidationResultContextType>({
-  result: null,
-  setResult: () => {},
-  clearResult: () => {},
-});
+const ValidationResultContext = createContext<React.MutableRefObject<ScanFlow> | null>(null);
 
 export function ValidationResultProvider({ children }: { children: React.ReactNode }) {
-  const [result, setResultState] = useState<ValidationResultData | null>(null);
-
-  const setResult = (data: ValidationResultData | null) => {
-    writeValidationResult(data);
-    setResultState(data);
-  };
-
-  const clearResult = () => {
-    writeValidationResult(null);
-    setResultState(null);
-  };
-
-  return (
-    <ValidationResultContext.Provider value={{ result, setResult, clearResult }}>
-      {children}
-    </ValidationResultContext.Provider>
-  );
+  const flow = useRef<ScanFlow>({ session: null, result: null });
+  return <ValidationResultContext.Provider value={flow}>{children}</ValidationResultContext.Provider>;
 }
 
 export function useValidationResult() {
-  return useContext(ValidationResultContext);
+  const flow = useContext(ValidationResultContext);
+  if (!flow) throw new Error('Scanner flow is unavailable');
+  return flow;
 }

@@ -1,6 +1,6 @@
 /**
  * ValidationSuccess.tsx — uduXPass Scanner PWA
- * Design: Enterprise — Full-screen emerald green ADMITTED state
+ * Design: Enterprise — Provisional offline result or confirmed online admission
  * - Unmistakable VALID state readable from arm's length
  * - Ticket details card with real API data
  * - Auto-redirect to scanner after 5s
@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
-import { readValidationResult, writeValidationResult } from '@/contexts/ValidationResultContext';
+import { useValidationResult } from '@/contexts/ValidationResultContext';
 import { CheckCircle2, Scan, LayoutDashboard, Clock, Hash, User, Tag } from 'lucide-react';
 
 export default function ValidationSuccess() {
@@ -16,15 +16,15 @@ export default function ValidationSuccess() {
   const [countdown, setCountdown] = useState(5);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const redirectedRef = useRef(false);
-  // Read from sessionStorage synchronously on mount — guaranteed to be set before navigation
-  const dataRef = useRef(readValidationResult());
+  const flow = useValidationResult();
+  const [data] = useState(() => flow.current.result);
 
   useEffect(() => {
-    if (!dataRef.current) {
+    if (!data?.valid || !data.success) {
       setLocation('/scan');
       return;
     }
-    if ('vibrate' in navigator) navigator.vibrate([80, 40, 80]);
+    // Scanner already emitted the appropriate feedback for this result.
 
     timerRef.current = setInterval(() => {
       setCountdown((c) => {
@@ -41,20 +41,20 @@ export default function ValidationSuccess() {
     if (countdown === 0 && !redirectedRef.current) {
       redirectedRef.current = true;
       if (timerRef.current) clearInterval(timerRef.current);
-      writeValidationResult(null);
+      flow.current.result = null;
       setLocation('/scan');
     }
   }, [countdown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleScanNext = () => {
     if (timerRef.current) clearInterval(timerRef.current);
-    writeValidationResult(null);
+    flow.current.result = null;
     setLocation('/scan');
   };
 
   const handleDashboard = () => {
     if (timerRef.current) clearInterval(timerRef.current);
-    writeValidationResult(null);
+    flow.current.result = null;
     setLocation('/dashboard');
   };
 
@@ -65,41 +65,45 @@ export default function ValidationSuccess() {
     } catch { return iso; }
   };
 
-  const data = dataRef.current;
+  if (!data?.valid || !data.success) return null;
+  const provisional = data.offline === true;
+  const accent = provisional ? '#FBBF24' : '#10B981';
+  const rgb = provisional ? '245,158,11' : '16,185,129';
+  const StatusIcon = provisional ? Clock : CheckCircle2;
 
   return (
     <div
       className="min-h-screen flex flex-col relative overflow-hidden"
-      style={{ background: 'oklch(0.15 0.10 155)' }}
+      style={{ background: provisional ? '#281C0B' : 'oklch(0.15 0.10 155)' }}
     >
       {/* Radial glow */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
-          background: 'radial-gradient(ellipse 80% 55% at 50% 25%, rgba(16,185,129,0.30) 0%, transparent 70%)',
+          background: `radial-gradient(ellipse 80% 55% at 50% 25%, rgba(${rgb},0.30) 0%, transparent 70%)`,
         }}
       />
 
       <div className="relative flex-1 flex flex-col items-center justify-center px-6 py-10 text-center">
 
-        {/* Big check icon */}
+        {/* Result icon */}
         <div className="relative mb-6">
           <div
             className="absolute inset-0 rounded-full"
             style={{
-              background: 'rgba(16,185,129,0.15)',
+              background: `rgba(${rgb},0.15)`,
               animation: 'pulse 2s ease-in-out infinite',
             }}
           />
           <div
             className="relative w-28 h-28 rounded-full flex items-center justify-center"
             style={{
-              background: 'rgba(16,185,129,0.18)',
-              border: '2.5px solid rgba(16,185,129,0.55)',
-              boxShadow: '0 0 60px rgba(16,185,129,0.35)',
+              background: `rgba(${rgb},0.18)`,
+              border: `2.5px solid rgba(${rgb},0.55)`,
+              boxShadow: `0 0 60px rgba(${rgb},0.35)`,
             }}
           >
-            <CheckCircle2 size={56} style={{ color: '#10B981' }} strokeWidth={1.5} />
+            <StatusIcon size={56} style={{ color: accent }} strokeWidth={1.5} />
           </div>
         </div>
 
@@ -107,23 +111,23 @@ export default function ValidationSuccess() {
         <div
           className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full mb-4"
           style={{
-            background: 'rgba(16,185,129,0.18)',
-            border: '1px solid rgba(16,185,129,0.40)',
+            background: `rgba(${rgb},0.18)`,
+            border: `1px solid rgba(${rgb},0.40)`,
           }}
         >
           <div
             className="w-2 h-2 rounded-full"
-            style={{ background: '#10B981', boxShadow: '0 0 6px rgba(16,185,129,0.8)' }}
+            style={{ background: accent, boxShadow: `0 0 6px rgba(${rgb},0.8)` }}
           />
-          <span style={{ fontSize: '11px', fontWeight: 700, color: '#10B981', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
-            Valid Ticket
+          <span style={{ fontSize: '11px', fontWeight: 700, color: accent, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+            {provisional ? 'Offline scan' : 'Valid Ticket'}
           </span>
         </div>
 
         <h1
           style={{
             fontFamily: 'Space Grotesk, sans-serif',
-            fontSize: '2.75rem',
+            fontSize: provisional ? 'clamp(1.4rem, 8vw, 2.75rem)' : '2.75rem',
             fontWeight: 900,
             color: 'white',
             letterSpacing: '-0.04em',
@@ -131,10 +135,10 @@ export default function ValidationSuccess() {
             marginBottom: '8px',
           }}
         >
-          ADMITTED
+          {provisional ? 'PROVISIONAL' : 'ADMITTED'}
         </h1>
         <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.60)', marginBottom: '28px' }}>
-          {data?.message || 'Ticket validated successfully'}
+          {provisional ? 'Awaiting sync. Another gate may have scanned this ticket. Follow the venue’s offline entry procedure.' : data.message || 'Ticket validated successfully'}
         </p>
 
         {/* Ticket details card */}
@@ -143,15 +147,15 @@ export default function ValidationSuccess() {
             className="w-full max-w-sm rounded-3xl overflow-hidden mb-8"
             style={{
               background: 'rgba(0,0,0,0.22)',
-              border: '1px solid rgba(16,185,129,0.22)',
+              border: `1px solid rgba(${rgb},0.22)`,
               backdropFilter: 'blur(12px)',
             }}
           >
             <div
               className="px-5 py-3 flex items-center gap-2"
-              style={{ borderBottom: '1px solid rgba(16,185,129,0.15)' }}
+              style={{ borderBottom: `1px solid rgba(${rgb},0.15)` }}
             >
-              <div className="w-1.5 h-1.5 rounded-full" style={{ background: '#10B981' }} />
+              <div className="w-1.5 h-1.5 rounded-full" style={{ background: accent }} />
               <span style={{ fontSize: '11px', fontWeight: 700, color: 'rgba(255,255,255,0.45)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
                 Ticket Details
               </span>
@@ -160,7 +164,7 @@ export default function ValidationSuccess() {
             <div className="px-5 py-4 space-y-3">
               {data.serial_number && (
                 <div className="flex items-center gap-3">
-                  <Hash size={14} style={{ color: '#10B981', flexShrink: 0 }} />
+                  <Hash size={14} style={{ color: accent, flexShrink: 0 }} />
                   <div className="text-left">
                     <p style={{ fontSize: '10px', color: 'rgba(255,255,255,0.38)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Serial Number</p>
                     <p style={{ fontFamily: 'monospace', fontSize: '14px', fontWeight: 700, color: 'white' }}>{data.serial_number}</p>
@@ -169,7 +173,7 @@ export default function ValidationSuccess() {
               )}
               {data.holder_name && (
                 <div className="flex items-center gap-3">
-                  <User size={14} style={{ color: '#10B981', flexShrink: 0 }} />
+                  <User size={14} style={{ color: accent, flexShrink: 0 }} />
                   <div className="text-left">
                     <p style={{ fontSize: '10px', color: 'rgba(255,255,255,0.38)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Ticket Holder</p>
                     <p style={{ fontSize: '14px', fontWeight: 600, color: 'white' }}>{data.holder_name}</p>
@@ -178,7 +182,7 @@ export default function ValidationSuccess() {
               )}
               {data.ticket_tier && (
                 <div className="flex items-center gap-3">
-                  <Tag size={14} style={{ color: '#10B981', flexShrink: 0 }} />
+                  <Tag size={14} style={{ color: accent, flexShrink: 0 }} />
                   <div className="text-left">
                     <p style={{ fontSize: '10px', color: 'rgba(255,255,255,0.38)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Ticket Tier</p>
                     <p style={{ fontSize: '14px', fontWeight: 600, color: 'white' }}>{data.ticket_tier}</p>
@@ -187,7 +191,7 @@ export default function ValidationSuccess() {
               )}
               {data.validated_at && (
                 <div className="flex items-center gap-3">
-                  <Clock size={14} style={{ color: '#10B981', flexShrink: 0 }} />
+                  <Clock size={14} style={{ color: accent, flexShrink: 0 }} />
                   <div className="text-left">
                     <p style={{ fontSize: '10px', color: 'rgba(255,255,255,0.38)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Validated At</p>
                     <p style={{ fontSize: '14px', fontWeight: 600, color: 'white' }}>{formatTime(data.validated_at)}</p>
@@ -201,7 +205,7 @@ export default function ValidationSuccess() {
         {/* Countdown */}
         <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.40)', marginBottom: '20px' }}>
           Returning to scanner in{' '}
-          <span style={{ color: '#10B981', fontWeight: 700 }}>{countdown}s</span>
+          <span style={{ color: accent, fontWeight: 700 }}>{countdown}s</span>
         </p>
 
         {/* CTAs */}
@@ -212,11 +216,11 @@ export default function ValidationSuccess() {
             style={{
               height: '52px',
               borderRadius: '16px',
-              background: '#10B981',
+              background: accent,
               color: 'oklch(0.13 0.025 245)',
               fontSize: '15px',
               fontFamily: 'Space Grotesk, sans-serif',
-              boxShadow: '0 4px 20px rgba(16,185,129,0.40)',
+              boxShadow: `0 4px 20px rgba(${rgb},0.40)`,
               border: 'none',
               cursor: 'pointer',
             }}

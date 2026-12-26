@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
-import { Route, Switch, Redirect } from "wouter";
+import { Route, Switch, Redirect, useLocation } from "wouter";
 import { toast } from "sonner";
 import { syncOfflineQueue } from "@/lib/offlineSync";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -35,22 +35,27 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
 }
 
 const DashboardPage = () => <ProtectedRoute component={Dashboard} />;
-const ScannerPage = () => <ProtectedRoute component={Scanner} />;
-const ValidationSuccessPage = () => <ProtectedRoute component={ValidationSuccess} />;
-const ValidationErrorPage = () => <ProtectedRoute component={ValidationError} />;
 const CreateSessionPage = () => <ProtectedRoute component={CreateSession} />;
 const SessionHistoryPage = () => <ProtectedRoute component={SessionHistory} />;
 const OfflineConflictsPage = () => <ProtectedRoute component={OfflineConflicts} />;
 
 function Router() {
+  const [path] = useLocation();
+  const { scanner } = useAuth();
+  if (path === '/scan' || path === '/validation-success' || path === '/validation-error') {
+    const screen = path === '/scan' ? Scanner :
+      path === '/validation-success' ? ValidationSuccess : ValidationError;
+    return (
+      <ValidationResultProvider key={scanner?.id}>
+        <ProtectedRoute component={screen} />
+      </ValidationResultProvider>
+    );
+  }
   return (
     <Switch>
       <Route path="/" component={() => <Redirect to="/dashboard" />} />
       <Route path="/login" component={Login} />
       <Route path="/dashboard" component={DashboardPage} />
-      <Route path="/scan" component={ScannerPage} />
-      <Route path="/validation-success" component={ValidationSuccessPage} />
-      <Route path="/validation-error" component={ValidationErrorPage} />
       <Route path="/create-session" component={CreateSessionPage} />
       <Route path="/history" component={SessionHistoryPage} />
       <Route path="/conflicts" component={OfflineConflictsPage} />
@@ -81,12 +86,10 @@ function App() {
     <ErrorBoundary>
       <ThemeProvider defaultTheme="dark">
         <AuthProvider>
-          <ValidationResultProvider>
-            <TooltipProvider>
-              <Toaster />
-              <Router />
-            </TooltipProvider>
-          </ValidationResultProvider>
+          <TooltipProvider>
+            <Toaster />
+            <Router />
+          </TooltipProvider>
         </AuthProvider>
       </ThemeProvider>
     </ErrorBoundary>

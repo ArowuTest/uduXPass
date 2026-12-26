@@ -1,4 +1,9 @@
 import 'fake-indexeddb/auto';
+import { SignJWT } from 'jose';
+import { validateTicketOffline } from './offlineValidation';
+
+const device = vi.hoisted(() => vi.fn());
+vi.mock('./deviceIdentity', () => ({ getLocalDevice: device }));
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -97,7 +102,7 @@ async function signedFixture(suffix: string) {
   });
 
   const identity: OfflineAuthorityIdentity = { scannerId, sessionId, eventId, deviceId };
-  return { identity, lease, ticketId };
+  return { identity, lease, ticketId, signingKey: ticketKeyPair.privateKey };
 }
 
 describe('offline admission storage authority', () => {
@@ -105,6 +110,26 @@ describe('offline admission storage authority', () => {
   beforeEach(async () => {
     // Each test activates a unique event/lease/ticket. Existing immutable audit
     // history is intentionally left intact; production code has no blanket clear.
+  });
+
+  it('queues only the provisional admission after a repeat and a malformed scan', async () => {
+    const { identity, lease, ticketId, signingKey } = await signedFixture('000000000005');
+    const { scannerId, sessionId, eventId, deviceId } = identity;
+    device.mockResolvedValue({
+      scannerId, deviceId, status: 'ACTIVE', fingerprint: lease.deviceKeyFingerprint,
+    });
+    const code = await new SignJWT({ eid: eventId, tid: ticketId })
+      .setProtectedHeader({ alg: 'RS256' })
+      .setSubject(ticketId)
+      .setIssuer('uduxpass-tickets')
+      .sign(signingKey);
+    const scan = (input: string) => validateTicketOffline(input, eventId, sessionId, scannerId);
+    expect(await scan(code)).toMatchObject({ valid: true, offline: true });
+    expect(await scan(code)).toMatchObject({ valid: false, already_validated: true });
+    expect(await scan('unreadable')).toMatchObject({ valid: false, already_validated: false });
+    const queue = (await getSyncQueue()).filter(item => item.event_id === eventId);
+    expect(queue).toHaveLength(1);
+    expect(queue[0].ticket_code).toBe(code);
   });
 
   it('serializes concurrent duplicate admissions into one provisional queue item', async () => {

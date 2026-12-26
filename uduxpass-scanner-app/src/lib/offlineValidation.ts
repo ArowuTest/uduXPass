@@ -13,7 +13,6 @@ import {
   getOfflineAuthorization,
   commitOfflineAdmission,
   saveOfflineValidation,
-  enqueueSync,
   type ManifestMetadata,
   type OfflineAuthorityIdentity,
   type OfflineValidation,
@@ -64,77 +63,61 @@ function newClientId(): string {
   return `val_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function persistLocalOnly(
+// The batch endpoint redeems tickets. Refusals are local audit events only.
+// Only commitOfflineAdmission can enqueue a provisional admission.
+async function recordRefusal(
   id: string,
   ticketId: string | undefined,
   serial: string | undefined,
   eventId: string,
   sessionId: string,
   validatedAt: number,
-  res: OfflineValidation['result'],
+  res: Exclude<OfflineValidation['result'], 'valid'>,
   message: string,
+  authority?: ManifestMetadata,
 ): Promise<void> {
+  const lease = authority?.lease;
   await saveOfflineValidation({
     id,
     ticket_id: ticketId,
     serial_number: serial,
     event_id: eventId,
     session_id: sessionId,
+    scanner_id: lease?.scannerId,
+    device_id: lease?.deviceId,
+    manifest_session_id: lease?.sessionId,
+    manifest_id: lease?.manifestId,
+    lease_id: lease?.leaseId,
     validated_at: validatedAt,
     result: res,
     message,
-    // No signed authority means this observation cannot enter server
-    // reconciliation as an offline admission.
     synced: true,
   });
 }
 
-async function persistWithAuthority(
-  id: string,
-  ticketId: string | undefined,
-  serial: string | undefined,
-  eventId: string,
-  sessionId: string,
-  validatedAt: number,
-  res: OfflineValidation['result'],
-  message: string,
-  rawCode: string,
-  authority: ManifestMetadata,
-): Promise<void> {
-  const lease = authority.lease;
-  if (!lease) throw new Error('signed offline authority missing');
-
-  await saveOfflineValidation({
-    id,
-    ticket_id: ticketId,
-    serial_number: serial,
-    event_id: eventId,
-    session_id: sessionId,
-    scanner_id: lease.scannerId,
-    device_id: lease.deviceId,
-    manifest_session_id: lease.sessionId,
-    manifest_id: lease.manifestId,
-    lease_id: lease.leaseId,
-    validated_at: validatedAt,
-    result: res,
-    message,
-    synced: false,
-  });
-  await enqueueSync({
-    id,
-    ticket_code: rawCode,
-    event_id: eventId,
-    session_id: sessionId,
-    scanner_id: lease.scannerId,
-    device_id: lease.deviceId,
-    manifest_session_id: lease.sessionId,
-    manifest_id: lease.manifestId,
-    lease_id: lease.leaseId,
-    lease_token: lease.leaseToken,
-    validated_at: validatedAt,
-    retry_count: 0,
-    created_at: Date.now(),
-  });
+// The session is only a routing hint. Check the device, signature, identity,
+// pinned key and lease lifetime both when resuming and for every ticket.
+export async function checkOfflineSession(
+  scannerId: string, sessionId: string, eventId: string, observedAt = Date.now(),
+): Promise<{ identity: OfflineAuthorityIdentity; authority: ManifestMetadata } | { error: string }> {
+  if (!UUID_RE.test(scannerId)) {
+    return { error: 'Offline admission requires the authenticated Scanner identity.' };
+  }
+  const device = await getLocalDevice(scannerId);
+  if (!device?.deviceId || device.status !== 'ACTIVE' || device.scannerId !== scannerId) {
+    return { error: 'This Scanner device is not approved for offline admission.' };
+  }
+  const identity = { scannerId, sessionId, eventId, deviceId: device.deviceId };
+  const gate = await getOfflineAuthorization(identity, observedAt);
+  const authority = gate.manifest;
+  if (!gate.authorized || !authority?.lease) {
+    return { error: 'Offline admission authority is missing, expired, or no longer valid. Reconnect to refresh.' };
+  }
+  if (!device.fingerprint ||
+      authority.lease.deviceKeyFingerprint.toLowerCase() !== device.fingerprint.toLowerCase()) {
+    return { error: 'Offline authority is bound to a different Scanner device key.' };
+  }
+  return { identity, authority };
 }
 
 /**
@@ -153,42 +136,21 @@ export async function validateTicketOffline(
 
   if (SERIAL_RE.test(trimmed)) {
     const message = 'Manual ticket serial entry requires an online connection.';
-    await persistLocalOnly(clientId, undefined, trimmed.toUpperCase(), eventId, sessionId, validatedAt, 'invalid', message);
+    await recordRefusal(clientId, undefined, trimmed.toUpperCase(), eventId, sessionId, validatedAt, 'invalid', message);
     return result(false, false, message, trimmed.toUpperCase());
   }
 
-  if (!UUID_RE.test(scannerId)) {
-    const message = 'Offline admission requires the authenticated Scanner identity.';
-    await persistLocalOnly(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid', message);
-    return result(false, false, message);
+  const checked = await checkOfflineSession(scannerId, sessionId, eventId, validatedAt);
+  if ('error' in checked) {
+    await recordRefusal(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid', checked.error);
+    return result(false, false, checked.error);
   }
-  const localDevice = await getLocalDevice(scannerId);
-  if (!localDevice?.deviceId || localDevice.status !== 'ACTIVE') {
-    const message = 'This Scanner device is not approved for offline admission.';
-    await persistLocalOnly(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid', message);
-    return result(false, false, message);
-  }
-  const identity: OfflineAuthorityIdentity = { scannerId, sessionId, eventId, deviceId: localDevice.deviceId };
-  const gate = await getOfflineAuthorization(identity, validatedAt);
-  const authority = gate.manifest;
-  if (!authority?.lease) {
-    const message = 'Offline admission authority is missing, expired, or no longer valid. Reconnect to refresh.';
-    await persistLocalOnly(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid', message);
-    return result(false, false, message);
-  }
-  if (
-    !localDevice.fingerprint ||
-    authority.lease.deviceKeyFingerprint.toLowerCase() !== localDevice.fingerprint.toLowerCase()
-  ) {
-    const message = 'Offline authority is bound to a different Scanner device key.';
-    await persistLocalOnly(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid', message);
-    return result(false, false, message);
-  }
+  const { identity, authority } = checked;
 
   const key = await getVerificationKey(authority.publicKeyPem);
   if (!key) {
     const message = 'Cannot verify ticket signature offline. Reconnect to refresh Scanner authority.';
-    await persistLocalOnly(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid', message);
+    await recordRefusal(clientId, undefined, undefined, eventId, sessionId, validatedAt, 'invalid', message);
     return result(false, false, message);
   }
 
@@ -207,7 +169,7 @@ export async function validateTicketOffline(
       throw new Error('ticket identity claims are malformed');
     }
     if (eid !== eventId) {
-      await persistWithAuthority(
+      await recordRefusal(
         clientId,
         ticketId,
         serial,
@@ -216,13 +178,12 @@ export async function validateTicketOffline(
         validatedAt,
         'invalid',
         'Ticket is for a different event',
-        trimmed,
         authority,
       );
       return result(false, false, 'This ticket is for a different event.', serial, ticketId);
     }
   } catch {
-    await persistWithAuthority(
+    await recordRefusal(
       clientId,
       undefined,
       undefined,
@@ -231,7 +192,6 @@ export async function validateTicketOffline(
       validatedAt,
       'invalid',
       'Invalid ticket: signature verification failed',
-      trimmed,
       authority,
     );
     return result(false, false, 'Invalid ticket: signature check failed.');
@@ -239,7 +199,7 @@ export async function validateTicketOffline(
 
   const cached = await getCachedTicketById(ticketId);
   if (!cached || cached.event_id !== eventId) {
-    await persistWithAuthority(
+    await recordRefusal(
       clientId,
       ticketId,
       serial,
@@ -248,13 +208,12 @@ export async function validateTicketOffline(
       validatedAt,
       'invalid',
       'Ticket not found in the active signed offline manifest',
-      trimmed,
       authority,
     );
     return result(false, false, 'Ticket not found in signed offline data.', serial, ticketId);
   }
   if (serial && cached.serial_number !== serial.toUpperCase()) {
-    await persistWithAuthority(
+    await recordRefusal(
       clientId,
       ticketId,
       serial,
@@ -263,13 +222,12 @@ export async function validateTicketOffline(
       validatedAt,
       'invalid',
       'Ticket serial does not match the active signed manifest',
-      trimmed,
       authority,
     );
     return result(false, false, 'Ticket identity does not match signed offline data.', serial, ticketId);
   }
   if (cached.status === 'redeemed') {
-    await persistWithAuthority(
+    await recordRefusal(
       clientId,
       ticketId,
       serial,
@@ -278,7 +236,6 @@ export async function validateTicketOffline(
       validatedAt,
       'already_validated',
       'Ticket already redeemed locally',
-      trimmed,
       authority,
     );
     return {
@@ -292,7 +249,7 @@ export async function validateTicketOffline(
     };
   }
   if (cached.status !== 'active') {
-    await persistWithAuthority(
+    await recordRefusal(
       clientId,
       ticketId,
       serial,
@@ -301,7 +258,6 @@ export async function validateTicketOffline(
       validatedAt,
       'invalid',
       `Ticket ${cached.status}`,
-      trimmed,
       authority,
     );
     return result(false, false, `Invalid ticket (${cached.status}).`, serial, ticketId);

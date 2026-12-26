@@ -18,17 +18,44 @@ import { isOnline } from '@/lib/registerServiceWorker';
 import { validateTicketOffline, shouldUseOfflineValidation } from '@/lib/offlineValidation';
 import { syncOfflineQueue, cacheManifestForEvent } from '@/lib/offlineSync';
 import { getOfflineStats } from '@/lib/offlineDB';
-import { feedbackValid, feedbackDuplicate, feedbackInvalid, primeAudio } from '@/lib/feedback';
-import { useValidationResult, writeValidationResult } from '@/contexts/ValidationResultContext';
+import { feedbackProvisional, feedbackValid, feedbackDuplicate, feedbackInvalid, primeAudio } from '@/lib/feedback';
+import { useAuth } from '@/contexts/AuthContext';
+import { loadScanSession } from '@/lib/scanSession';
+import { useValidationResult } from '@/contexts/ValidationResultContext';
+
+// html5-qrcode resolves start() before the browser settles video.play().
+// Removing the video during that gap interrupts playback. Wait for the first
+// frame, with a bounded fallback so a stalled stream cannot block manual use.
+async function releaseCamera(qr: Html5Qrcode, video?: HTMLVideoElement | null) {
+  if (video && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        video.removeEventListener('playing', finish);
+        video.removeEventListener('error', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, 1000);
+      video.addEventListener('playing', finish);
+      video.addEventListener('error', finish);
+    });
+  }
+  try {
+    await qr.stop();
+  } catch {
+    // If startup is still waiting for permission it will release on resolve.
+    const stream = video?.srcObject;
+    if (stream instanceof MediaStream) stream.getTracks().forEach(track => track.stop());
+  }
+}
 
 export default function Scanner() {
   const [, setLocation] = useLocation();
-  const { setResult } = useValidationResult();
+  const flow = useValidationResult();
+  const { scanner } = useAuth();
 
   // Refs to avoid stale closures
-  const setResultRef = useRef(setResult);
   const setLocationRef = useRef(setLocation);
-  useEffect(() => { setResultRef.current = setResult; }, [setResult]);
   useEffect(() => { setLocationRef.current = setLocation; }, [setLocation]);
 
   const [activeSession, setActiveSession] = useState<ScanningSession | null>(null);
@@ -38,6 +65,7 @@ export default function Scanner() {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [offline, setOffline] = useState(!isOnline());
   const [showManual, setShowManual] = useState(false);
+  const manualRef = useRef(false);
   const [manualCode, setManualCode] = useState('');
   const [isSubmittingManual, setIsSubmittingManual] = useState(false);
   const [pendingSync, setPendingSync] = useState(0);
@@ -45,6 +73,7 @@ export default function Scanner() {
   const [torchAvailable, setTorchAvailable] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const html5QrCodeRef = useRef<Html5Qrcode | null>(null);
+  const cameraRelease = useRef(Promise.resolve());
   const scannerDivId = 'qr-reader-canvas';
   const processingRef = useRef(false);
 
@@ -107,45 +136,72 @@ export default function Scanner() {
   }, []);
 
   useEffect(() => {
-    loadActiveSession();
-    return () => { stopScanner(); };
-  }, []);
-
-  const loadActiveSession = async () => {
-    try {
-      const session = await scannerApi.getCurrentSession();
-      if (session) {
+    let disposed = false;
+    flow.current.result = null;
+    const load = async () => {
+      try {
+        const session = scanner && await loadScanSession(scanner.id, flow.current.session);
+        if (disposed) return;
+        if (!session) {
+          toast.error(isOnline() ? 'No active session. Start a session first.' :
+            'Reconnect to verify the scanner session before continuing.');
+          setLocationRef.current('/dashboard');
+          return;
+        }
+        flow.current.session = session;
         activeSessionRef.current = session;
         setActiveSession(session);
-        setTimeout(() => startScanner(), 300);
-      } else {
-        toast.error('No active session. Please start a session first.');
-        setLocation('/dashboard');
+      } catch {
+        if (disposed) return;
+        toast.error('Failed to verify scanner session');
+        setLocationRef.current('/dashboard');
       }
-    } catch {
-      toast.error('Failed to load session');
-      setLocation('/dashboard');
-    }
-  };
+    };
+    void load();
+    return () => {
+      disposed = true;
+      activeSessionRef.current = null;
+    };
+  }, [flow, scanner]);
+
+  // Manual entry owns the input while open. Cancel pending camera startup
+  // and ignore late decoder callbacks when switching modes or leaving /scan.
+  useEffect(() => {
+    manualRef.current = showManual;
+    if (!activeSession || showManual) return;
+    const timer = setTimeout(() => void startScanner(), 300);
+    return () => {
+      clearTimeout(timer);
+      void stopScanner();
+    };
+  }, [activeSession, showManual]);
 
   const startScanner = async () => {
+    if (!activeSessionRef.current || showManual || html5QrCodeRef.current) return;
+    await cameraRelease.current;
+    if (!activeSessionRef.current || manualRef.current || html5QrCodeRef.current) return;
+    const qr = new Html5Qrcode(scannerDivId);
+    html5QrCodeRef.current = qr;
     try {
-      if (html5QrCodeRef.current) {
-        try { await html5QrCodeRef.current.stop(); } catch {}
-        html5QrCodeRef.current = null;
-      }
-      const qr = new Html5Qrcode(scannerDivId);
-      html5QrCodeRef.current = qr;
       await qr.start(
         { facingMode: 'environment' },
         { fps: 10, qrbox: { width: 240, height: 240 } },
-        onScanSuccess,
+        text => {
+          if (html5QrCodeRef.current === qr) void onScanSuccess(text);
+        },
         onScanError
       );
+      if (html5QrCodeRef.current !== qr) {
+        // Permission may have been granted after switching to manual entry.
+        await releaseCamera(qr, document.getElementById(scannerDivId)?.querySelector('video'));
+        return;
+      }
       setIsScanning(true);
       setCameraError(null);
       detectTorch();
     } catch (err: any) {
+      if (html5QrCodeRef.current !== qr) return;
+      html5QrCodeRef.current = null;
       setCameraError(err?.message || 'Failed to access camera');
     }
   };
@@ -170,7 +226,8 @@ export default function Scanner() {
     if (!track) return;
     const next = !torchOn;
     try {
-      await track.applyConstraints({ advanced: [{ torch: next }] } as MediaTrackConstraints);
+      const torch: MediaTrackConstraintSet & { torch: boolean } = { torch: next };
+      await track.applyConstraints({ advanced: [torch] });
       setTorchOn(next);
     } catch {
       toast.error('Torch not available on this device');
@@ -179,10 +236,13 @@ export default function Scanner() {
   };
 
   const stopScanner = async () => {
-    if (html5QrCodeRef.current) {
-      try { await html5QrCodeRef.current.stop(); html5QrCodeRef.current.clear(); } catch {}
-      html5QrCodeRef.current = null;
+    const qr = html5QrCodeRef.current;
+    html5QrCodeRef.current = null;
+    if (qr) {
+      const video = document.getElementById(scannerDivId)?.querySelector('video');
+      cameraRelease.current = releaseCamera(qr, video);
     }
+    await cameraRelease.current;
     setIsScanning(false);
     setTorchOn(false);
     setTorchAvailable(false);
@@ -198,7 +258,6 @@ export default function Scanner() {
       let result: any;
       if (shouldUseOfflineValidation()) {
         result = await validateTicketOffline(decodedText, session.event_id, session.id, session.scanner_id);
-        if (result.offline) toast.info('Offline mode — validation will sync when online');
       } else {
         result = await scannerApi.validateTicket({
           ticket_code: decodedText,
@@ -206,11 +265,13 @@ export default function Scanner() {
         });
       }
 
-      if (result.success && result.valid) {
-        feedbackValid(); // bright beep + buzz
+      if (activeSessionRef.current !== session) return;
+      if (result.success && result.valid && !result.already_validated) {
+        if (result.offline) feedbackProvisional(); else feedbackValid();
         const successData = {
           success: true,
           valid: true,
+          offline: result.offline === true,
           already_validated: result.already_validated || false,
           message: result.message || 'Ticket validated successfully',
           serial_number: result.serial_number,
@@ -219,8 +280,7 @@ export default function Scanner() {
           ticket_tier: result.ticket_type,
           validated_at: result.validation_time,
         };
-        writeValidationResult(successData); // set in sessionStorage synchronously before navigation
-        setResultRef.current(successData);
+        flow.current.result = successData;
         setLocationRef.current('/validation-success');
       } else {
         if (result.already_validated) feedbackDuplicate(); else feedbackInvalid();
@@ -233,11 +293,11 @@ export default function Scanner() {
           ticket_id: result.ticket_id,
           error: result.already_validated ? 'ALREADY_VALIDATED' : 'INVALID',
         };
-        writeValidationResult(errorData); // set in sessionStorage synchronously before navigation
-        setResultRef.current(errorData);
+        flow.current.result = errorData;
         setLocationRef.current('/validation-error');
       }
     } catch (err: any) {
+      if (activeSessionRef.current !== session) return;
       feedbackInvalid();
       const msg = err?.response?.data?.error || err?.message || 'Failed to validate ticket';
       const sysErrorData = {
@@ -247,14 +307,13 @@ export default function Scanner() {
         message: msg,
         error: 'SYSTEM_ERROR',
       };
-      writeValidationResult(sysErrorData); // set in sessionStorage synchronously before navigation
-      setResultRef.current(sysErrorData);
+      flow.current.result = sysErrorData;
       setLocationRef.current('/validation-error');
     } finally {
       processingRef.current = false;
       setIsProcessing(false);
     }
-  }, []); // no deps needed — uses activeSessionRef
+  }, [flow]);
 
   const onScanSuccess = async (decodedText: string) => {
     await stopScanner();
@@ -589,7 +648,7 @@ export default function Scanner() {
               </button>
               <button
                 type="submit"
-                disabled={!manualCode.trim() || isSubmittingManual}
+                disabled={!activeSession || !manualCode.trim() || isSubmittingManual}
                 className="flex-1 h-12 rounded-2xl flex items-center justify-center gap-2 font-semibold"
                 style={{
                   background: manualCode.trim() ? 'linear-gradient(135deg, #F59E0B 0%, #D97706 100%)' : 'oklch(0.22 0.025 245)',

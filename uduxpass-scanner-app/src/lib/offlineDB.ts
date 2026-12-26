@@ -497,10 +497,6 @@ export async function acknowledgeSyncConflict(id: string, operatorNote?: string)
 
 // ── Sync queue ────────────────────────────────────────────────────────────────
 
-export async function enqueueSync(item: SyncQueueItem): Promise<void> {
-  await tx(STORES.SYNC_QUEUE, 'readwrite', (store) => store.put(item));
-}
-
 export async function getSyncQueue(): Promise<SyncQueueItem[]> {
   const items = await tx<SyncQueueItem[]>(STORES.SYNC_QUEUE, 'readonly', (store) => store.getAll());
   return items || [];
@@ -723,7 +719,7 @@ export async function commitOfflineAdmission(
               validated_at: validatedAt,
               result: 'invalid',
               message: 'Ticket is not present in the signed offline manifest.',
-              synced: false,
+              synced: true,
             };
             validations.add(outcome);
             return;
@@ -742,7 +738,7 @@ export async function commitOfflineAdmission(
               validated_at: validatedAt,
               result: 'already_validated',
               message: 'Ticket already redeemed on this device.',
-              synced: false,
+              synced: true,
             };
             validations.add(outcome);
             return;
@@ -761,7 +757,7 @@ export async function commitOfflineAdmission(
               validated_at: validatedAt,
               result: 'invalid',
               message: `Ticket is ${ticket.status}.`,
-              synced: false,
+              synced: true,
             };
             validations.add(outcome);
             return;

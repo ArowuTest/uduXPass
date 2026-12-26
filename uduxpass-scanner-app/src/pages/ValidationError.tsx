@@ -6,31 +6,33 @@
  * - Scan Next / Dashboard CTAs
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocation } from 'wouter';
-import { readValidationResult, writeValidationResult } from '@/contexts/ValidationResultContext';
+import { useValidationResult } from '@/contexts/ValidationResultContext';
 import { XCircle, AlertTriangle, Scan, LayoutDashboard, Hash, AlertCircle } from 'lucide-react';
 
 export default function ValidationError() {
   const [, setLocation] = useLocation();
-  // Read from sessionStorage synchronously on mount
-  const dataRef = useRef(readValidationResult());
+  const flow = useValidationResult();
+  const [data] = useState(() => flow.current.result);
 
-  const data = dataRef.current;
   const isAlreadyValidated = data?.already_validated || data?.error === 'ALREADY_VALIDATED';
   const isSystemError = data?.error === 'SYSTEM_ERROR';
 
   useEffect(() => {
+    if (!data || data.valid) { setLocation('/scan'); return; }
     if ('vibrate' in navigator) navigator.vibrate([200, 100, 200]);
   }, []);
 
+  if (!data || data.valid) return null;
+
   const handleScanNext = () => {
-    writeValidationResult(null);
+    flow.current.result = null;
     setLocation('/scan');
   };
 
   const handleDashboard = () => {
-    writeValidationResult(null);
+    flow.current.result = null;
     setLocation('/dashboard');
   };
 

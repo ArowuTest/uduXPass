@@ -24,6 +24,7 @@ import {
   markValidationReconciled,
   removeFromSyncQueue,
   saveSyncConflict,
+  saveOfflineValidation,
   type SyncQueueItem,
 } from './offlineDB';
 import {
@@ -203,7 +204,24 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
         continue;
       }
 
-      for (const batch of chunks(group, OFFLINE_SYNC_BATCH_SIZE)) {
+      for (const pending of chunks(group, OFFLINE_SYNC_BATCH_SIZE)) {
+        // Older releases also queued local refusals. Never submit these as
+        // redemptions. Keep their audit history, and retain orphaned receipts
+        // for review if we cannot establish the local admission decision.
+        const audits = await Promise.all(pending.map(item => getOfflineValidation(item.id)));
+        const batch: SyncQueueItem[] = [];
+        for (const [index, item] of pending.entries()) {
+          const local = audits[index];
+          if (local?.result === 'valid') {
+            batch.push(item);
+          } else if (local?.result === 'invalid' || local?.result === 'already_validated') {
+            await saveOfflineValidation({ ...local, synced: true });
+            await removeFromSyncQueue(item.id);
+          } else {
+            failed++;
+          }
+        }
+        if (!batch.length) continue;
         const authority = {
           manifest_session_id: first.manifest_session_id,
           manifest_id: first.manifest_id,

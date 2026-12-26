@@ -74,3 +74,10 @@ export function feedbackInvalid(): void {
   beep(220, 280, 'square'); // A3
   vibrate([140, 80, 140]);
 }
+
+/** Offline scan awaiting reconciliation. Distinct from admission and denial. */
+export function feedbackProvisional(): void {
+  beep(440, 160, 'sine');
+  beep(330, 160, 'sine', 220);
+  vibrate([90, 130, 90]);
+}
