@@ -400,12 +400,6 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 	ctx, cancel := context.WithTimeout(ctx, scannerAuthorityTimeout)
 	defer cancel()
 	response := &entities.TicketValidationResponse{ValidationTime: occurredAt}
-	recInvalid := func(result string) error {
-		return s.recordValidationEvent(ctx, uuid.Nil, scannerID, sessionID, result, notes, occurredAt, isOffline, clientValidationID)
-	}
-	recEvent := func(ticketID uuid.UUID, result string) error {
-		return s.recordValidationEvent(ctx, ticketID, scannerID, sessionID, result, notes, occurredAt, isOffline, clientValidationID)
-	}
 
 	account, err := s.CurrentAuthority(ctx, scannerID)
 	if err != nil {
@@ -482,6 +476,20 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 		}
 	}
 
+	recEvent := func(ticketID uuid.UUID, result string) error {
+		var tid *uuid.UUID
+		if ticketID != uuid.Nil {
+			tid = &ticketID
+		}
+		validation := &entities.TicketValidation{
+			ID: uuid.New(), TicketID: tid, ScannerID: scannerID, SessionID: sessionID,
+			ValidationResult: result, ValidationTimestamp: occurredAt, Notes: notes,
+			IsOffline: isOffline, ClientValidationID: clientValidationID,
+		}
+		return s.commitRejectedValidation(ctx, eventID, validation, required)
+	}
+	recInvalid := func(result string) error { return recEvent(uuid.Nil, result) }
+
 	claims, err := s.verifyTicketJWT(ticketCode)
 	if err != nil {
 		if entities.IsSupportedTicketSerial(ticketCode) {
@@ -493,7 +501,6 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 				if auditErr := recInvalid("not_found"); auditErr != nil {
 					return nil, fmt.Errorf("cannot durably audit rejected scan: %w", auditErr)
 				}
-				_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 				return response, nil
 			}
 			claims = &ticketJWTClaims{
@@ -510,7 +517,6 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 			if auditErr := recInvalid("invalid_signature"); auditErr != nil {
 				return nil, fmt.Errorf("cannot durably audit rejected scan: %w", auditErr)
 			}
-			_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 			return response, nil
 		}
 	}
@@ -523,7 +529,6 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 		if auditErr := recInvalid("malformed_claims"); auditErr != nil {
 			return nil, fmt.Errorf("cannot durably audit rejected scan: %w", auditErr)
 		}
-		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	}
 	claimedEventID, err := uuid.Parse(claims.EventID)
@@ -534,7 +539,6 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 		if auditErr := recInvalid("malformed_claims"); auditErr != nil {
 			return nil, fmt.Errorf("cannot durably audit rejected scan: %w", auditErr)
 		}
-		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	}
 	if claimedEventID != eventID {
@@ -544,7 +548,6 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 		if auditErr := recEvent(ticketID, "wrong_event"); auditErr != nil {
 			return nil, fmt.Errorf("cannot durably audit rejected scan: %w", auditErr)
 		}
-		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	}
 
@@ -556,7 +559,6 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 		if auditErr := recInvalid("not_found"); auditErr != nil {
 			return nil, fmt.Errorf("cannot durably audit rejected scan: %w", auditErr)
 		}
-		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	}
 
@@ -584,7 +586,6 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 		if auditErr := recEvent(ticketID, "already_redeemed"); auditErr != nil {
 			return nil, fmt.Errorf("cannot durably audit rejected scan: %w", auditErr)
 		}
-		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	case entities.TicketStatusVoided:
 		response.Success = true
@@ -593,7 +594,6 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 		if auditErr := recEvent(ticketID, "voided"); auditErr != nil {
 			return nil, fmt.Errorf("cannot durably audit rejected scan: %w", auditErr)
 		}
-		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	case entities.TicketStatusActive:
 		// Continue to the transactional commit below.
@@ -604,7 +604,6 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 		if auditErr := recEvent(ticketID, "invalid_status"); auditErr != nil {
 			return nil, fmt.Errorf("cannot durably audit rejected scan: %w", auditErr)
 		}
-		_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 		return response, nil
 	}
 
@@ -625,7 +624,6 @@ func (s *ScannerAuthService) ValidateTicketWithMeta(ctx context.Context, scanner
 			if auditErr := recEvent(ticketID, "already_redeemed"); auditErr != nil {
 				return nil, fmt.Errorf("cannot durably audit rejected scan: %w", auditErr)
 			}
-			_ = s.repoManager.ScannerUsers().UpdateSessionStats(ctx, sessionID, 1, 0, 1, 0)
 			return response, nil
 		}
 		return nil, fmt.Errorf("commit ticket validation for %s: %w", ticketID, err)
@@ -726,28 +724,6 @@ func (s *ScannerAuthService) verifyTicketJWT(tokenString string) (*ticketJWTClai
 		return nil, fmt.Errorf("ticket JWT verifier not configured ÔÇö set TICKET_JWT_PUBLIC_KEY_PEM")
 	}
 	return s.ticketVerifier.Verify(tokenString)
-}
-
-func (s *ScannerAuthService) recordValidationEvent(ctx context.Context, ticketID uuid.UUID, scannerID, sessionID uuid.UUID, result string, notes *string, occurredAt time.Time, isOffline bool, clientValidationID *string) error {
-	var tid *uuid.UUID
-	if ticketID != uuid.Nil {
-		tid = &ticketID
-	}
-	validation := &entities.TicketValidation{
-		ID:                  uuid.New(),
-		TicketID:            tid,
-		ScannerID:           scannerID,
-		SessionID:           sessionID,
-		ValidationResult:    result,
-		ValidationTimestamp: occurredAt,
-		Notes:               notes,
-		IsOffline:           isOffline,
-		ClientValidationID:  clientValidationID,
-	}
-	if err := s.repoManager.ScannerUsers().ValidateTicket(ctx, validation); err != nil {
-		return fmt.Errorf("persist rejected scanner validation audit: %w", err)
-	}
-	return nil
 }
 
 func (s *ScannerAuthService) generateTokens(scanner *entities.ScannerUser) (string, string, int64, error) {

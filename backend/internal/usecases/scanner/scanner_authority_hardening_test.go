@@ -35,6 +35,7 @@ type scannerAuthorityScannerRepo struct {
 	sessionErr      error
 	endErr          error
 	validationErr   error
+	statsErr        error
 }
 
 func (r *scannerAuthorityScannerRepo) GetByID(context.Context, uuid.UUID) (*entities.ScannerUser, error) {
@@ -69,6 +70,9 @@ func (r *scannerAuthorityScannerRepo) GetValidationByClientID(context.Context, s
 	return r.prior, r.priorErr
 }
 func (r *scannerAuthorityScannerRepo) UpdateSessionStats(_ context.Context, _ uuid.UUID, scans, _, _ int, _ float64) error {
+	if r.statsErr != nil {
+		return r.statsErr
+	}
 	r.stats += scans
 	return nil
 }
@@ -695,5 +699,14 @@ func TestScannerBearerEpochChangesBeforeAdmissionCommit(t *testing.T) {
 	}
 	if m.scanners.stats != 0 || len(m.scanners.validations) != 0 {
 		t.Fatal("stale bearer wrote admission evidence")
+	}
+}
+
+func TestScannerRefusalRequiresDurableCounters(t *testing.T) {
+	s, m, _ := scannerAuthorityFixture(t)
+	m.scanners.statsErr = errors.New("counter unavailable")
+	resp, err := scannerAuthorityValidate(s, m, "not-a-signed-ticket")
+	if !errors.Is(err, m.scanners.statsErr) || resp != nil {
+		t.Fatalf("rejected scan lost counter error: %v response=%v", err, resp != nil)
 	}
 }

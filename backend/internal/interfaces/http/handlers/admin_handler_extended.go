@@ -1282,32 +1282,30 @@ func (h *AdminHandlerExtended) CreateScannerUser(c *gin.Context) {
 		return
 	}
 
+	role := req.Role
+	if role == "" {
+		role = entities.ScannerRoleOperator
+	}
+	// Use the same role ceiling as the repository before hashing or persisting.
+	// A non-nil empty slice must survive creation and subsequent profile edits.
+	account := entities.ScannerUser{Role: role}
+	if req.Permissions != nil {
+		account.Permissions = make([]string, len(req.Permissions))
+		for i, permission := range req.Permissions {
+			account.Permissions[i] = string(permission)
+		}
+	}
+	permStrs, err := account.EffectivePermissions()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid permissions for scanner role"})
+		return
+	}
+
 	// Hash password
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), adminManagedAccountBcryptCost)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
 		return
-	}
-
-	// Set default role
-	role := req.Role
-	if role == "" {
-		role = entities.ScannerRoleOperator
-	}
-
-	// Build permissions list
-	var permStrs []string
-	if len(req.Permissions) > 0 {
-		permStrs = make([]string, len(req.Permissions))
-		for i, p := range req.Permissions {
-			permStrs[i] = string(p)
-		}
-	} else {
-		defaults := entities.GetDefaultScannerPermissions(role)
-		permStrs = make([]string, len(defaults))
-		for i, p := range defaults {
-			permStrs[i] = string(p)
-		}
 	}
 
 	// Get admin user ID from context (set by admin auth middleware)

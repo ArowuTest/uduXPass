@@ -949,9 +949,17 @@ func (r *scannerUserRepository) UpdateSessionStats(ctx context.Context, sessionI
 		    total_revenue  = total_revenue  + $5
 		WHERE id = $1`
 
-	_, err := r.db.ExecContext(ctx, query, sessionID, scansCount, validScans, invalidScans, totalRevenue)
+	result, err := r.db.ExecContext(ctx, query, sessionID, scansCount, validScans, invalidScans, totalRevenue)
 	if err != nil {
 		return fmt.Errorf("failed to update session stats: %w", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check scanner session statistics update: %w", err)
+	}
+	if rows != 1 {
+		return entities.ErrNotFoundError
 	}
 
 	return nil
