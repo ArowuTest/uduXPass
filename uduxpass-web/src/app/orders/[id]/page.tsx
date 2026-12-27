@@ -5,7 +5,7 @@ import { useRouter, useSearchParams, useParams } from "next/navigation";
 import Link from "next/link";
 import axios from "axios";
 import { motion } from "framer-motion";
-import { CheckCircle2, Download, Share2, Ticket, ChevronRight, QrCode, Sparkles, Mail } from "lucide-react";
+import { CheckCircle2, Download, Share2, Ticket, ChevronRight, QrCode, Sparkles, Users } from "lucide-react";
 import { Button, Card, Spinner } from "@/components/ui";
 import Navbar from "@/components/layout/Navbar";
 import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
@@ -19,6 +19,8 @@ interface OrderData {
   id: string; code: string; event_name: string; event_date: string;
   event_venue: string; total_amount: number; tickets: TicketItem[];
   payment_method: string; paid_at: string;
+  issuance: { quantity: number; complete: boolean };
+  order_lines: { quantity: number }[];
   status?: string;
   order?: { status?: string };
   payment_recovery?: { payment_id: string; status: string; resolution_required: boolean; overdue: boolean }[];
@@ -97,7 +99,6 @@ function OrderConfirmationInner() {
 
       try {
         let confirmedOrderId = orderId;
-        let verificationStatus = "";
 
         // Paystack can redirect before its webhook is delivered. Verify for a short,
         // bounded period so the buyer normally sees an immediate ticket without
@@ -108,7 +109,7 @@ function OrderConfirmationInner() {
             const verification = verifyRes.data?.data;
             if (verification?.order_id !== orderId) throw new Error("Payment does not match this order");
             confirmedOrderId = orderId;
-            verificationStatus = String(verification?.order_status ?? verification?.status ?? "").toLowerCase();
+            const verificationStatus = String(verification?.order_status ?? verification?.status ?? "").toLowerCase();
             if (verificationStatus === "paid" || verificationStatus === "confirmed" || verificationStatus === "completed") break;
             if (attempt < 5) await wait(2_000);
           }
@@ -135,10 +136,17 @@ function OrderConfirmationInner() {
           setFailure({kind:"pending", message:"An earlier payment requires investigation. Do not pay again. Contact support with your order reference."});
           return;
         }
-        const authoritativeStatus = String(data?.order?.status ?? data?.status ?? verificationStatus).toLowerCase();
+        const authoritativeStatus = String(data?.order?.status ?? data?.status ?? "").toLowerCase();
         const paid = authoritativeStatus === "paid" || authoritativeStatus === "confirmed" || authoritativeStatus === "completed";
 
-        if (!paid || !Array.isArray(data?.tickets) || data.tickets.length === 0) {
+        // The server verifies every order line before filtering the ticket
+        // list to this viewer. An empty personal wallet can be a complete gift.
+        const lines = data?.order_lines;
+        const expected = Array.isArray(lines) && lines.every(line => Number.isSafeInteger(line.quantity) && line.quantity > 0)
+          ? lines.reduce((total, line) => total + line.quantity, 0)
+          : 0;
+        if (!paid || data?.id !== confirmedOrderId || !expected || !Array.isArray(data.tickets) ||
+            data.tickets.length > expected || data.issuance?.complete !== true || data.issuance.quantity !== expected) {
           setFailure({
             kind: "pending",
             message: "Your payment return was received, but ticket confirmation is still processing. Do not pay again. Retry this page shortly or check My Orders.",
@@ -178,7 +186,7 @@ function OrderConfirmationInner() {
     if (!order) return;
     try {
       if (navigator.share) await navigator.share({ title: order.event_name, text: `Order ${order.code}` });
-      else { await navigator.clipboard.writeText(window.location.href); toast.success("Link copied!"); }
+      else { await navigator.clipboard.writeText("Order " + order.code); toast.success("Order reference copied"); }
     } catch { toast.error("Share failed"); }
   };
 
@@ -203,6 +211,9 @@ function OrderConfirmationInner() {
     </div>
   );
 
+  const personal = order.tickets.length;
+  const others = order.issuance.quantity - personal;
+
   return (
     <main className="min-h-screen bg-[var(--color-bg-primary)] pt-16 pb-12 px-4">
       <Navbar />
@@ -215,18 +226,21 @@ function OrderConfirmationInner() {
           >
             <CheckCircle2 className="w-10 h-10 text-[var(--color-primary)]" />
           </motion.div>
-          <h1 className="text-3xl font-black mb-2">You&apos;re In! 🎉</h1>
-          <p className="text-[var(--color-text-muted)]">Tickets confirmed. Check your email for a copy.</p>
+          <h1 className="text-3xl font-black mb-2">{personal ? "You're In!" : "Booking confirmed"}</h1>
+          <p className="text-[var(--color-text-muted)]">
+            {order.issuance.quantity} {order.issuance.quantity === 1 ? "ticket" : "tickets"} issued
+          </p>
         </motion.div>
 
         <motion.div variants={staggerItem}
           className="mb-8 flex items-start gap-3 rounded-2xl border border-[var(--color-accent-500)]/30 bg-[var(--color-accent-500)]/10 p-4 text-sm">
-          <Mail className="w-5 h-5 flex-shrink-0 text-[var(--color-accent-400)] mt-0.5" />
-          <div className="text-[var(--color-text-muted)] leading-relaxed">
-            <span className="font-semibold text-[var(--color-text)]">Your tickets are saved to your Dashboard</span> and a
-            copy has been emailed to you. If you signed up with an email address, please{" "}
-            <Link href={ROUTES.DASHBOARD} className="text-[var(--color-primary)] font-semibold hover:underline">verify your email</Link>{" "}
-            so your tickets always reach your inbox. (Phone accounts are secured via OTP login.)
+          <Users className="w-5 h-5 flex-shrink-0 text-[var(--color-accent-400)] mt-0.5" />
+          <div className="text-[var(--color-text-muted)] leading-relaxed space-y-2">
+            {personal > 0 && <p>Open your {personal === 1 ? "ticket" : "tickets"} below or find them in My Tickets.</p>}
+            {others > 0 && (
+              <p>{others} {others === 1 ? "ticket is" : "tickets are"} assigned to other attendees.
+                {" "}Each attendee can sign in with the account used for their ticket and open My Tickets for their QR code.</p>
+            )}
           </div>
         </motion.div>
 
@@ -244,6 +258,7 @@ function OrderConfirmationInner() {
               <p className="text-xs text-[var(--color-text-muted)] mt-0.5">{order.event_venue}</p>
             </div>
 
+            {personal > 0 && (
             <div className="p-6 space-y-3 border-b border-[var(--color-border)]">
               <div className="flex items-center gap-2 text-sm font-semibold mb-2">
                 <Ticket className="w-4 h-4 text-[var(--color-primary)]" /> Your Tickets ({order.tickets.length})
@@ -261,6 +276,7 @@ function OrderConfirmationInner() {
                 </Link>
               ))}
             </div>
+            )}
 
             <div className="p-6 space-y-2 text-sm">
               <div className="flex justify-between"><span className="text-[var(--color-text-muted)]">Reference</span><span className="font-mono text-[var(--color-primary)] font-semibold">{order.code}</span></div>
@@ -272,7 +288,7 @@ function OrderConfirmationInner() {
 
         <motion.div variants={staggerItem} className="space-y-3 mt-6">
           <Button variant="primary" className="w-full" onClick={() => router.push(ROUTES.DASHBOARD)}>
-            <Ticket className="w-4 h-4 mr-2" /> View My Tickets
+            <Ticket className="w-4 h-4 mr-2" /> {personal ? "View My Tickets" : "Open dashboard"}
           </Button>
           <div className="grid grid-cols-2 gap-3">
             <Button variant="outline" onClick={handleShare}><Share2 className="w-4 h-4 mr-2" />Share</Button>

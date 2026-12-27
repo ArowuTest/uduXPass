@@ -273,6 +273,7 @@ class Order {
     this.paymentMethod,
     this.paidAt,
     this.ticketCount,
+    this.issuedQuantity,
     this.paymentRecovery = const [],
   });
 
@@ -289,7 +290,34 @@ class Order {
   final String? venueLabel;
   final String? paymentMethod;
   final DateTime? paidAt;
+  // ticketCount belongs to this wallet. issuedQuantity covers the entire
+  // purchase and is absent until every order line has been fulfilled.
   final int? ticketCount;
+  final int? issuedQuantity;
+
+  bool get receiptConfirmed =>
+      (status == 'paid' || status == 'confirmed') &&
+      issuedQuantity != null &&
+      !paymentRecovery.any((p) => p.resolutionRequired || p.overdue);
+
+  static int? _issuedQuantity(Map<String, dynamic> json, int? visible) {
+    final summary = json['issuance'];
+    final lines = json['order_lines'];
+    if (summary is! Map || summary['complete'] != true ||
+        lines is! List || lines.isEmpty || visible == null) {
+      return null;
+    }
+    var expected = 0;
+    for (final line in lines) {
+      if (line is! Map) return null;
+      final quantity = line['quantity'];
+      if (quantity is! int || quantity < 1) return null;
+      expected += quantity;
+    }
+    return summary['quantity'] == expected && visible <= expected
+        ? expected
+        : null;
+  }
 
   bool get isCancellable => status == 'pending';
 
@@ -327,6 +355,7 @@ class Order {
       paymentMethod: (j['payment_method'] ?? core['payment_method']) as String?,
       paidAt: _date(j['paid_at'] ?? core['paid_at']),
       ticketCount: ticketCount,
+      issuedQuantity: _issuedQuantity(j, ticketCount),
       paymentRecovery: (j['payment_recovery'] as List<dynamic>? ?? const [])
           .map((p) => PaymentRecovery.fromJson(p as Map<String, dynamic>))
           .toList(),

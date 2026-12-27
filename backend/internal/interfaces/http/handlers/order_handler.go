@@ -164,7 +164,8 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 
 	tickets, err := h.ticketRepo.GetByOrder(c.Request.Context(), orderID)
 	if err != nil {
-		tickets = nil
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Could not verify ticket issuance"})
+		return
 	}
 
 	type ticketItem struct {
@@ -226,6 +227,7 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 			"event_venue":      eventVenue,
 			"total_amount":     order.TotalAmount,
 			"tickets":          ticketItems,
+			"issuance":         orders.SummarizeIssuance(order.ID, orderLines, tickets),
 			"payment_method":   paymentMethod,
 			"paid_at":          paidAt,
 			"order":            order,

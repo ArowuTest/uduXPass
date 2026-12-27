@@ -183,6 +183,16 @@ func TestVerifiedPurchaserBeneficiarySeparationAndRevokedIdentityPG17(t *testing
 	if len(tickets) != 2 {
 		t.Fatalf("expected exactly two signed Tickets, got %d", len(tickets))
 	}
+	_, receiptLines, err := ordersSvc.GetOrderWithLines(ctx, orderResp.Order.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := orders.SummarizeIssuance(orderResp.Order.ID, receiptLines, tickets); !result.Complete || result.Quantity != 2 {
+		t.Fatalf("mixed order did not confirm: %+v", result)
+	}
+	if orders.SummarizeIssuance(orderResp.Order.ID, receiptLines, tickets[:1]).Complete {
+		t.Fatal("partial order confirmed")
+	}
 	byOrdinal := make(map[int]uuid.UUID)
 	for _, ticket := range tickets {
 		if ticket.BeneficiaryUserID == nil || ticket.BeneficiaryOrdinal == nil {
@@ -342,6 +352,10 @@ func TestVerifiedPurchaserBeneficiarySeparationAndRevokedIdentityPG17(t *testing
 	}
 	if _, err := raw.ExecContext(ctx, "UPDATE events SET is_active=false WHERE id=$1", event.ID); err != nil {
 		t.Fatal(err)
+	}
+	history, err := manager.OrderLines().GetByOrderID(ctx, orderResp.Order.ID)
+	if err != nil || len(history) != 1 || history[0].Quantity != 2 {
+		t.Fatalf("historical quantity lost: %v", err)
 	}
 	allForDelivery, err := manager.Tickets().GetByOrderForDelivery(ctx, orderResp.Order.ID)
 	if err != nil || len(allForDelivery) != 2 {

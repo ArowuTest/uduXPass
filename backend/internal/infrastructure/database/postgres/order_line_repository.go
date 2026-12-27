@@ -85,6 +85,10 @@ func (r *orderLineRepository) GetByID(ctx context.Context, id uuid.UUID) (*entit
 }
 
 func (r *orderLineRepository) GetByOrder(ctx context.Context, orderID uuid.UUID) ([]*entities.OrderLine, error) {
+	return r.linesByOrder(ctx, orderID, true)
+}
+
+func (r *orderLineRepository) linesByOrder(ctx context.Context, orderID uuid.UUID, activeOnly bool) ([]*entities.OrderLine, error) {
 	var orderLines []*entities.OrderLine
 	query := `
 		SELECT ol.id, ol.order_id, ol.ticket_tier_id, ol.quantity, 
@@ -94,8 +98,11 @@ func (r *orderLineRepository) GetByOrder(ctx context.Context, orderID uuid.UUID)
 		FROM order_lines ol
 		JOIN ticket_tiers tt ON ol.ticket_tier_id = tt.id
 		JOIN events e ON tt.event_id = e.id
-		WHERE ol.order_id = $1 AND tt.is_active = true AND e.is_active = true
-		ORDER BY ol.created_at ASC`
+		WHERE ol.order_id = $1`
+	if activeOnly {
+		query += " AND tt.is_active = true AND e.is_active = true"
+	}
+	query += " ORDER BY ol.created_at ASC"
 
 	err := r.db.SelectContext(ctx, &orderLines, query, orderID)
 	if err != nil {
@@ -560,9 +567,11 @@ func (r *orderLineRepository) UpdateBatch(ctx context.Context, orderLines []*ent
 	return nil
 }
 
-// GetByOrderID retrieves order lines by order ID (alias for GetByOrder)
+// GetByOrderID retains every purchased line for the order receipt. Dropping
+// a disabled tier here can falsely confirm a partly fulfilled multi-tier order.
+// Wallet and scanner eligibility remain separate from purchase history.
 func (r *orderLineRepository) GetByOrderID(ctx context.Context, orderID uuid.UUID) ([]*entities.OrderLine, error) {
-	return r.GetByOrder(ctx, orderID)
+	return r.linesByOrder(ctx, orderID, false)
 }
 
 // CreateBeneficiaries persists the exact ordinal->user identity under the

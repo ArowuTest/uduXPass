@@ -14,9 +14,7 @@ import '../../widgets/brand_button.dart';
 import '../../widgets/spinner.dart';
 import '../../widgets/status_badge.dart';
 
-/// "You're going!" — post-payment success. Loads the order's tickets so the
-/// buyer sees a real ticket preview (with QR) immediately, not just a text
-/// message.
+/// Confirm issuance separately from the signed-in buyer's wallet.
 class ConfirmationScreen extends ConsumerStatefulWidget {
   const ConfirmationScreen({super.key, required this.orderId});
   final String orderId;
@@ -29,6 +27,8 @@ class ConfirmationScreen extends ConsumerStatefulWidget {
 class _ConfirmationScreenState extends ConsumerState<ConfirmationScreen> {
   List<Ticket> _tickets = const [];
   bool _loading = true;
+  Order? _receipt;
+  int _request = 0;
 
   @override
   void initState() {
@@ -36,15 +36,45 @@ class _ConfirmationScreenState extends ConsumerState<ConfirmationScreen> {
     Future.microtask(_load);
   }
 
+  @override
+  void didUpdateWidget(covariant ConfirmationScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.orderId != widget.orderId) {
+      _request++;
+      _loading = true;
+      _receipt = null;
+      _tickets = const [];
+      Future.microtask(_load);
+    }
+  }
+
   Future<void> _load() async {
+    if (!mounted) return;
+    final request = ++_request;
+    final id = widget.orderId;
+    if (!_loading) setState(() => _loading = true);
     try {
+      if (id.isEmpty) return;
       final api = ref.read(apiProvider);
-      final tickets = await api.orderTickets(widget.orderId);
-      if (mounted) setState(() => _tickets = tickets);
+      final receipt = await api.order(id);
+      if (!mounted || request != _request || receipt.id != id ||
+          !receipt.receiptConfirmed) {
+        return;
+      }
+      final tickets = receipt.ticketCount == 0
+          ? const <Ticket>[]
+          : await api.orderTickets(id);
+      if (!mounted || request != _request ||
+          tickets.length != receipt.ticketCount ||
+          tickets.any((t) => t.status != 'active' && t.status != 'redeemed')) {
+        return;
+      }
+      _receipt = receipt;
+      _tickets = tickets;
     } catch (_) {
-      // Tickets may still be generating; an empty list is handled below.
+      // A failed lookup never establishes payment or issuance.
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && request == _request) setState(() => _loading = false);
     }
   }
 
@@ -60,6 +90,21 @@ class _ConfirmationScreenState extends ConsumerState<ConfirmationScreen> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final ticketCount = _tickets.length;
+    final confirmed = _receipt != null;
+    final others = (_receipt?.issuedQuantity ?? 0) - ticketCount;
+    final active = _tickets.where((ticket) => ticket.status == 'active');
+    final title = _loading
+        ? 'Checking your booking'
+        : confirmed
+            ? 'Booking confirmed'
+            : 'Confirmation unavailable';
+    final message = _loading
+        ? 'Checking payment and ticket issuance.'
+        : !confirmed
+            ? 'Check your orders or contact support before trying again. Do not pay again.'
+            : others > 0
+                ? "$others ${others == 1 ? 'ticket is' : 'tickets are'} assigned to other attendees. Each attendee can sign in and open My Tickets for their QR code."
+                : 'Your tickets are available in My Tickets.';
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
@@ -75,22 +120,18 @@ class _ConfirmationScreenState extends ConsumerState<ConfirmationScreen> {
                   shape: BoxShape.circle,
                   boxShadow: T.shadowBrand,
                 ),
-                child: const Icon(AppIcons.check,
+                child: Icon(confirmed ? AppIcons.check : AppIcons.ticket,
                     color: Colors.white, size: 44),
               ),
               const SizedBox(height: 20),
-              Text("You're going! 🎉",
+              Text(title,
                   style: TextStyle(
                       color: c.textPrimary,
                       fontSize: 26,
                       fontWeight: FontWeight.w800)),
               const SizedBox(height: 6),
               Text(
-                _loading
-                    ? 'Confirming your booking…'
-                    : (ticketCount > 0
-                        ? 'Booking confirmed · Check your email for receipt'
-                        : 'Payment confirmed. Your tickets will appear in My Tickets shortly.'),
+                message,
                 textAlign: TextAlign.center,
                 style: TextStyle(color: c.textSecondary, height: 1.4),
               ),
@@ -100,8 +141,13 @@ class _ConfirmationScreenState extends ConsumerState<ConfirmationScreen> {
                   padding: EdgeInsets.only(top: 12),
                   child: Spinner(size: 24),
                 )
-              else if (ticketCount > 0) ...[
-                _TicketPreviewCard(ticket: _tickets.first),
+              else if (!confirmed) ...[
+                BrandButton(
+                  label: 'Retry confirmation',
+                  onPressed: _load,
+                ),
+              ] else if (active.isNotEmpty) ...[
+                _TicketPreviewCard(ticket: active.first),
                 if (ticketCount > 1) ...[
                   const SizedBox(height: 10),
                   Text('+${ticketCount - 1} more in My Tickets',
@@ -114,7 +160,7 @@ class _ConfirmationScreenState extends ConsumerState<ConfirmationScreen> {
                       child: BrandButton(
                         label: 'Share Ticket',
                         variant: BrandButtonVariant.outline,
-                        onPressed: () => _share(_tickets.first),
+                        onPressed: () => _share(active.first),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -127,7 +173,7 @@ class _ConfirmationScreenState extends ConsumerState<ConfirmationScreen> {
                     ),
                   ],
                 ),
-              ] else ...[
+              ] else if (ticketCount > 0) ...[
                 BrandButton(
                   label: 'View my tickets',
                   icon: AppIcons.ticket,
