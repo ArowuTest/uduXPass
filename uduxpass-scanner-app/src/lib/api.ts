@@ -40,7 +40,9 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry &&
+        originalRequest.url !== '/v1/scanner/auth/login' && sessionStorage.getItem('scanner_token')) {
+      originalRequest._retry = true;
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject });
@@ -49,9 +51,6 @@ api.interceptors.response.use(
           return api(originalRequest);
         });
       }
-
-      originalRequest._retry = true;
-      isRefreshing = true;
 
       const refreshToken = sessionStorage.getItem('scanner_refresh_token');
       if (!refreshToken) {
@@ -63,6 +62,7 @@ api.interceptors.response.use(
         return Promise.reject(error);
       }
 
+      isRefreshing = true;
       try {
         const response = await axios.post(`${API_BASE_URL}/v1/scanner/auth/refresh`, {}, {
           headers: { 'X-Refresh-Token': refreshToken },
@@ -74,7 +74,6 @@ api.interceptors.response.use(
         if (response.data?.refresh_token) {
           sessionStorage.setItem('scanner_refresh_token', response.data.refresh_token);
         }
-        api.defaults.headers.common.Authorization = `Bearer ${newToken}`;
         processQueue(null, newToken);
         originalRequest.headers.Authorization = `Bearer ${newToken}`;
         return api(originalRequest);

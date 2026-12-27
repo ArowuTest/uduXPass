@@ -142,6 +142,7 @@ async function preserveLegacyQueueForReview(raw: SyncQueueItem): Promise<boolean
   if (local?.result === 'valid') {
     await saveSyncConflict({
       id: raw.id,
+      scanner_id: raw.scanner_id,
       ticket_id: local.ticket_id,
       serial_number: local.serial_number,
       event_id: raw.event_id,
@@ -162,7 +163,11 @@ async function preserveLegacyQueueForReview(raw: SyncQueueItem): Promise<boolean
 
 /** Drain the offline validation queue. Safe to call repeatedly. */
 export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
-  if (syncing || !isOnline()) return { synced: 0, failed: 0, conflicts: 0 };
+  // IndexedDB is shared by every operator on a handset. A queue must never
+  // initiate authentication or submit another operator's receipts.
+  const owner = currentScannerId();
+  const signedIn = () => currentScannerId() === owner && !!sessionStorage.getItem('scanner_token');
+  if (!owner || !signedIn() || syncing || !isOnline()) return { synced: 0, failed: 0, conflicts: 0 };
   syncing = true;
   try {
     const queue = await getSyncQueue();
@@ -174,6 +179,11 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
     const signedQueue: SyncQueueItem[] = [];
 
     for (const raw of queue) {
+      if (!signedIn()) break;
+      if (raw.scanner_id !== owner) {
+        failed++;
+        continue;
+      }
       if (queueAuthorityComplete(raw)) {
         signedQueue.push(raw);
         continue;
@@ -191,6 +201,7 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
     }
 
     for (const group of groups.values()) {
+      if (!signedIn()) break;
       const first = group[0];
       const localDevice = await getLocalDevice(first.scanner_id);
       if (
@@ -244,6 +255,10 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
             ),
             first.scanner_id,
           );
+          if (!signedIn()) {
+            failed += batch.length;
+            break;
+          }
           const results = await scannerApi.syncOfflineBatch(authority, payload, headers);
           const byId = new Map(results.map((result) => [result.client_validation_id, result]));
 
@@ -264,6 +279,7 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
             if (local?.result === 'valid' && (!serverResult.valid || serverResult.already_validated)) {
               await saveSyncConflict({
                 id: item.id,
+                scanner_id: item.scanner_id,
                 ticket_id: local.ticket_id,
                 serial_number: local.serial_number,
                 event_id: item.event_id,
@@ -296,6 +312,7 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
     return { synced, failed, conflicts };
   } finally {
     syncing = false;
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('scanner:sync-complete'));
   }
 }
 

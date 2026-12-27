@@ -17,7 +17,7 @@ import { toast } from 'sonner';
 import { isOnline } from '@/lib/registerServiceWorker';
 import { validateTicketOffline, shouldUseOfflineValidation } from '@/lib/offlineValidation';
 import { syncOfflineQueue, cacheManifestForEvent } from '@/lib/offlineSync';
-import { getOfflineStats } from '@/lib/offlineDB';
+import { getPendingOfflineReceiptCount } from '@/lib/offlineDB';
 import { feedbackProvisional, feedbackValid, feedbackDuplicate, feedbackInvalid, primeAudio } from '@/lib/feedback';
 import { useAuth } from '@/contexts/AuthContext';
 import { loadScanSession } from '@/lib/scanSession';
@@ -87,12 +87,16 @@ export default function Scanner() {
 
   // Poll the offline queue depth so staff can see scans waiting to sync.
   const refreshPending = useCallback(async () => {
-    try { setPendingSync((await getOfflineStats()).queueItems); } catch { /* ignore */ }
+    try { setPendingSync(await getPendingOfflineReceiptCount()); } catch { /* ignore */ }
   }, []);
   useEffect(() => {
     refreshPending();
     const t = setInterval(refreshPending, 5000);
-    return () => clearInterval(t);
+    window.addEventListener('scanner:sync-complete', refreshPending);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('scanner:sync-complete', refreshPending);
+    };
   }, [refreshPending]);
 
   // Periodically refresh the offline manifest while online so the cached ticket statuses
@@ -111,23 +115,24 @@ export default function Scanner() {
     setIsSyncing(true);
     try {
       const r = await syncOfflineQueue();
-      if (r.synced > 0) toast.success(`Synced ${r.synced} offline scan${r.synced === 1 ? '' : 's'}`);
-      else if (r.failed > 0) toast.error('Sync failed — will retry automatically');
+      const remaining = await getPendingOfflineReceiptCount();
+      setPendingSync(remaining);
+      if (r.conflicts > 0) toast.warning('Review offline conflicts on the dashboard.');
+      else if (remaining) toast.warning('Scans still pending. Check your connection and review offline scans on the dashboard.');
+      else if (r.synced) toast.success('Offline scans synced');
       else toast.info('Nothing to sync');
-      await refreshPending();
+    } catch {
+      toast.error('Unable to verify offline scans. Keep this device for supervisor review.');
     } finally {
       setIsSyncing(false);
     }
-  }, [isSyncing, refreshPending]);
+  }, [isSyncing]);
 
   useEffect(() => {
     const on = () => {
       setOffline(false);
-      toast.success('Back online — syncing data');
-      // Push any scans captured while offline to the server for reconciliation.
-      syncOfflineQueue().then((r) => {
-        if (r.synced > 0) toast.success(`Synced ${r.synced} offline scan${r.synced === 1 ? '' : 's'}`);
-      }).catch(() => undefined);
+      // The authenticated app listener owns reconnect sync on every page.
+      toast.info('Back online');
     };
     const off = () => { setOffline(true); toast.warning('Offline mode — validations will sync when online'); };
     window.addEventListener('online', on);

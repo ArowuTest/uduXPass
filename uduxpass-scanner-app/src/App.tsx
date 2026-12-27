@@ -65,13 +65,22 @@ function Router() {
   );
 }
 
-function App() {
+function OfflineReconciliation() {
+  const { scanner, isLoading } = useAuth();
   useEffect(() => {
+    if (isLoading || !scanner?.id) return;
     const reconcile = async () => {
-      const summary = await syncOfflineQueue();
+      const summary = await syncOfflineQueue().catch(() => null);
+      if (!summary) {
+        toast.error('Cannot check offline scans. Keep this device for supervisor review.');
+        return;
+      }
+      if (summary.failed > 0 && !summary.conflicts) {
+        toast.warning('Some offline scans still need attention. Review them on the dashboard.');
+      }
       if (summary.conflicts > 0) {
         toast.error(
-          `${summary.conflicts} offline admission conflict${summary.conflicts === 1 ? "" : "s"} require review. Open /conflicts.`,
+          `${summary.conflicts} offline admission conflict${summary.conflicts === 1 ? "" : "s"} need review. Check the dashboard.`,
           { duration: 12000 },
         );
       }
@@ -80,14 +89,18 @@ function App() {
     const onOnline = () => { void reconcile(); };
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
-  }, []);
+  }, [isLoading, scanner?.id]);
+  return null;
+}
 
+function App() {
   return (
     <ErrorBoundary>
       <ThemeProvider defaultTheme="dark">
         <AuthProvider>
           <TooltipProvider>
             <Toaster />
+            <OfflineReconciliation />
             <Router />
           </TooltipProvider>
         </AuthProvider>

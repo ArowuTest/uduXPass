@@ -70,6 +70,7 @@ export interface SyncQueueItem {
 }
 
 export interface SyncConflict {
+  scanner_id?: string;
   id: string;
   ticket_id?: string;
   serial_number?: string;
@@ -486,9 +487,24 @@ export async function getSyncConflicts(includeAcknowledged = false): Promise<Syn
     .sort((a, b) => b.reconciled_at - a.reconciled_at);
 }
 
-export async function acknowledgeSyncConflict(id: string, operatorNote?: string): Promise<void> {
+async function conflictOwner(row: SyncConflict) {
+  // Older records predate the owner field. Only trust an associated local audit.
+  return row.scanner_id ?? (await getOfflineValidation(row.id))?.scanner_id;
+}
+
+export async function getOfflineReview(scannerId: string) {
+  const pending = await getPendingOfflineReceiptCount();
+  const all = await getSyncConflicts();
+  const owners = await Promise.all(all.map(conflictOwner));
+  const conflicts = all.filter((_, index) => !!scannerId && owners[index] === scannerId);
+  return { pending, conflicts, restricted: all.length - conflicts.length };
+}
+
+export async function acknowledgeSyncConflict(id: string, scannerId: string, operatorNote?: string): Promise<void> {
   const existing = await tx<SyncConflict | undefined>(STORES.CONFLICTS, 'readonly', (store) => store.get(id));
-  if (!existing) return;
+  if (!existing || !scannerId || await conflictOwner(existing) !== scannerId) {
+    throw new Error('Conflict is unavailable for this scanner');
+  }
   existing.acknowledged = true;
   existing.acknowledged_at = Date.now();
   existing.operator_note = operatorNote?.trim() || undefined;

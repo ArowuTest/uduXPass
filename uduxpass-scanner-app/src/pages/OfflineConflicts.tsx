@@ -1,50 +1,55 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Check, RefreshCw } from 'lucide-react';
 import { useLocation } from 'wouter';
 import { toast } from 'sonner';
 
-import {
-  acknowledgeSyncConflict,
-  getSyncConflicts,
-  type SyncConflict,
-} from '@/lib/offlineDB';
+import { useAuth } from '@/contexts/AuthContext';
+import { acknowledgeSyncConflict } from '@/lib/offlineDB';
+import { useOfflineReview } from '@/lib/useOfflineReview';
 import { syncOfflineQueue } from '@/lib/offlineSync';
 
 export default function OfflineConflicts() {
   const [, setLocation] = useLocation();
-  const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { scanner } = useAuth();
+  const { review, refresh, error } = useOfflineReview(scanner?.id);
   const [syncing, setSyncing] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setConflicts(await getSyncConflicts());
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const [online, setOnline] = useState(navigator.onLine);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
 
   const reconcileNow = async () => {
     setSyncing(true);
     try {
-      const summary = await syncOfflineQueue();
-      if (summary.failed > 0) toast.error(`${summary.failed} scan(s) still pending reconciliation`);
-      else toast.success('Offline queue reconciled');
-      await load();
+      await syncOfflineQueue();
+      const state = await refresh();
+      if (!state) toast.error('Unable to verify offline scans');
+      else if (state.pending) toast.warning('Scans still pending. Keep this device for supervisor review.');
+      else if (state.conflicts.length || state.restricted) toast.warning('Offline scans need review');
+      else toast.success('No pending scans or open conflicts');
+    } catch {
+      toast.error('Cannot sync offline scans. Keep this device for supervisor review.');
     } finally {
       setSyncing(false);
     }
   };
 
   const acknowledge = async (id: string) => {
-    await acknowledgeSyncConflict(id);
-    setConflicts((current) => current.filter((conflict) => conflict.id !== id));
-    toast.success('Conflict acknowledged');
+    if (!scanner?.id) return;
+    try {
+      await acknowledgeSyncConflict(id, scanner.id);
+      await refresh();
+      toast.success('Conflict acknowledged');
+    } catch {
+      toast.error('Could not acknowledge this conflict.');
+    }
   };
 
   return (
@@ -62,7 +67,7 @@ export default function OfflineConflicts() {
           <button
             type="button"
             onClick={reconcileNow}
-            disabled={syncing || !navigator.onLine}
+            disabled={syncing || !online}
             className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold disabled:opacity-50"
             style={{ background: 'rgba(245,158,11,0.15)', color: '#F59E0B', border: '1px solid rgba(245,158,11,0.3)' }}
           >
@@ -74,25 +79,39 @@ export default function OfflineConflicts() {
           <div className="mb-2 flex items-center gap-2">
             <AlertTriangle size={22} color="#F59E0B" />
             <h1 className="text-2xl font-black" style={{ color: 'oklch(0.97 0.005 240)' }}>
-              Offline admission conflicts
+              Review offline scans
             </h1>
           </div>
           <p className="text-sm" style={{ color: 'oklch(0.60 0.015 240)' }}>
-            These tickets were provisionally admitted while offline but were later rejected or reported as already redeemed by the server. A supervisor should review and acknowledge each incident.
+            Offline admissions are provisional. A supervisor should review each conflict before acknowledging it.
           </p>
         </div>
 
-        {loading ? (
-          <div className="py-16 text-center" style={{ color: 'oklch(0.60 0.015 240)' }}>Loading conflicts…</div>
-        ) : conflicts.length === 0 ? (
-          <div className="rounded-2xl p-8 text-center" style={{ background: 'oklch(0.18 0.025 245)', border: '1px solid oklch(0.26 0.025 245)' }}>
-            <Check className="mx-auto mb-3" size={30} color="#10B981" />
-            <p className="font-bold" style={{ color: 'oklch(0.95 0.005 240)' }}>No unacknowledged conflicts</p>
-            <p className="mt-1 text-sm" style={{ color: 'oklch(0.55 0.015 240)' }}>All provisional admissions currently agree with the server record.</p>
+        {error && <p role="alert" className="text-amber-200">Cannot check offline scans. Keep this device for supervisor review.</p>}
+        {!error && !review && <p role="status" className="text-slate-300">Checking offline scans...</p>}
+        {review && review.pending > 0 && (
+          <div role="status" className="mb-4 rounded-xl border border-amber-400/40 bg-amber-400/10 p-4 text-amber-200">
+            <p className="font-bold">{review.pending} pending on this device</p>
+            <p className="mt-1 text-sm">
+              Server confirmation is outstanding. Reconnect and select Reconcile with the original scanner account.
+              If scans remain pending, keep this device for a supervisor. Do not clear its data.
+            </p>
           </div>
-        ) : (
+        )}
+        {review && review.restricted > 0 && (
+          <p className="mb-4 rounded-xl bg-amber-400/10 p-4 text-sm text-amber-200">
+            {review.restricted} conflict(s) require the original scanner account or supervisor assistance.
+          </p>
+        )}
+        {review && !review.pending && !review.restricted && review.conflicts.length === 0 && (
+          <div className="rounded-2xl bg-slate-800 p-8 text-center text-slate-100">
+            <Check className="mx-auto mb-3 text-emerald-400" size={30} />
+            <p className="font-bold">No pending scans or open conflicts</p>
+          </div>
+        )}
+        {review && review.conflicts.length > 0 && (
           <div className="space-y-3">
-            {conflicts.map((conflict) => (
+            {review.conflicts.map((conflict) => (
               <article
                 key={conflict.id}
                 className="rounded-2xl p-4"
