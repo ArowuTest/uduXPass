@@ -19,6 +19,7 @@ type EventRepository interface {
 	// GetByIDForUpdate loads current Event authority under a PostgreSQL
 	// row lock; only used from the canonical Event UnitOfWork.
 	GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*entities.Event, error)
+	GetByIDForShare(ctx context.Context, id uuid.UUID) (*entities.Event, error)
 
 	// LockEligibleTierForPublication locks the current active tier source.
 	// Approval and publication must not use a stale tier eligibility read.

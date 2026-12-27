@@ -104,6 +104,23 @@ func (r *ticketTierRepository) GetByEvent(ctx context.Context, eventID uuid.UUID
 	return tiers, err
 }
 
+// LockSaleTiers locks only the requested rows, in the same order for every
+// cart. A concurrent price, limit or sale edit must finish before we quote
+// the order or wait for its commit. Capacity is still claimed atomically.
+func (r *ticketTierRepository) LockSaleTiers(ctx context.Context, eventID uuid.UUID, ids []uuid.UUID) ([]*entities.TicketTier, error) {
+	const query = `
+        SELECT id, event_id, name, price, currency, min_per_order, max_per_order,
+               sale_start, sale_end, is_active, seating_type
+          FROM ticket_tiers
+         WHERE event_id = $1 AND id = ANY($2::uuid[]) AND is_active AND is_on_sale
+         ORDER BY id FOR UPDATE`
+	var tiers []*entities.TicketTier
+	if err := r.db.SelectContext(ctx, &tiers, query, eventID, pq.Array(ids)); err != nil {
+		return nil, fmt.Errorf("lock selected ticket tiers: %w", err)
+	}
+	return tiers, nil
+}
+
 // GetActiveByEvent retrieves active ticket tiers for a specific event
 func (r *ticketTierRepository) GetActiveByEvent(ctx context.Context, eventID uuid.UUID) ([]*entities.TicketTier, error) {
 	var tiers []*entities.TicketTier
@@ -117,9 +134,9 @@ func (r *ticketTierRepository) GetActiveByEvent(ctx context.Context, eventID uui
 		FROM ticket_tiers tt
 		JOIN uduxpass_event_capacity_authority vc ON vc.event_id = tt.event_id
 		WHERE tt.event_id = $1
-		AND tt.is_active = true
+		AND tt.is_active = true AND tt.is_on_sale = true
 		AND (tt.sale_start IS NULL OR tt.sale_start <= NOW())
-		AND (tt.sale_end IS NULL OR tt.sale_end >= NOW())
+		AND (tt.sale_end IS NULL OR tt.sale_end > NOW())
 		ORDER BY tt.position ASC, tt.created_at ASC`
 
 	err := r.db.SelectContext(ctx, &tiers, query, eventID)
@@ -275,8 +292,9 @@ func (r *ticketTierRepository) List(ctx context.Context, filter repositories.Tic
 
 	if filter.AvailableOnly {
 		whereConditions = append(whereConditions,
+			"tt.is_on_sale = true",
 			"(tt.sale_start IS NULL OR tt.sale_start <= NOW())",
-			"(tt.sale_end IS NULL OR tt.sale_end >= NOW())",
+			"(tt.sale_end IS NULL OR tt.sale_end > NOW())",
 			tierAvailableSQL+" > 0")
 	}
 
@@ -390,11 +408,11 @@ func (r *ticketTierRepository) GetAvailability(ctx context.Context, eventID uuid
 			tt.sold as sold,
 			tt.held_count as reserved,
 			` + tierAvailableSQL + ` as available,
-			tt.is_active as is_on_sale,
+			(tt.is_active AND tt.is_on_sale AND (tt.sale_start IS NULL OR tt.sale_start <= NOW()) AND (tt.sale_end IS NULL OR tt.sale_end > NOW())) as is_on_sale,
 			CASE 
-				WHEN NOT tt.is_active THEN 'inactive'
+				WHEN NOT tt.is_active OR NOT tt.is_on_sale THEN 'inactive'
 				WHEN tt.sale_start IS NOT NULL AND tt.sale_start > NOW() THEN 'not_started'
-				WHEN tt.sale_end IS NOT NULL AND tt.sale_end < NOW() THEN 'ended'
+				WHEN tt.sale_end IS NOT NULL AND tt.sale_end <= NOW() THEN 'ended'
 				WHEN ` + tierAvailableSQL + ` = 0 THEN 'sold_out'
 				ELSE 'available'
 			END as sale_status

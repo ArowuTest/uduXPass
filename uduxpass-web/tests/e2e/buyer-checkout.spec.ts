@@ -15,6 +15,42 @@ test.describe("buyer checkout browser gate", () => {
     expect(bodyText).toMatch(new RegExp(`${naira}(?!0\\b)\\d[\\d,]*`));
   });
 
+  test("an open cart must confirm the current price and remaining stock before navigating", async ({ page }) => {
+    await page.goto("/events/" + eventSlug);
+    const increase = page.getByRole("button", { name: /Increase (General|Regular)/ }).first();
+    await increase.click();
+    const cta = page.getByTestId("event-checkout-cta");
+    await expect(cta).toBeEnabled();
+    let scenario = "offline";
+    await page.route("**/v1/events/" + eventSlug, async route => {
+      if (scenario === "offline") return route.abort();
+      const response = await route.fetch();
+      const json = await response.json();
+      for (const tier of json.data.tiers) {
+        tier.price += 100;
+        if (scenario === "minimum") {
+          tier.min_purchase = 2;
+          tier.available = 1;
+        }
+      }
+      await route.fulfill({ response, json });
+    });
+    await cta.click();
+    await expect(page.getByText(/could not confirm availability/)).toBeVisible();
+    await expect(cta).toBeEnabled();
+    scenario = "price";
+    await cta.click();
+    await expect(page.getByText(/Prices or availability changed/)).toBeVisible();
+    await expect(cta).toBeDisabled();
+    await increase.click();
+    scenario = "minimum";
+    await cta.click();
+    await expect(page.getByText(/Not enough tickets left/).first()).toBeVisible();
+    await expect(increase).toHaveCount(0);
+    await expect(cta).toBeDisabled();
+    expect(new URL(page.url()).pathname).toBe("/events/" + eventSlug);
+  });
+
   test("event detail supports visible checkout flow through payment method selection", async ({ page }) => {
     test.skip(
       process.env.UDUXPASS_E2E_CREATE_TEST_DATA !== "YES",

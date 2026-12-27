@@ -207,36 +207,6 @@ func (s *OrderService) CreateOrderWithAdmission(ctx context.Context, req *Create
 			return nil, err
 		}
 	}
-	// Validate event exists and is active
-	event, err := s.eventRepo.GetByID(ctx, eventID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get event: %w", err)
-	}
-
-	// BUG-D fix: accept both 'published' and 'on_sale' statuses.
-	// Admin publishes an event first (status → 'published'), then starts sale
-	// (status → 'on_sale'). Accepting only 'published' blocked purchases for
-	// any event that had its sale explicitly started.
-	if event.Status != entities.EventStatusPublished && event.Status != entities.EventStatusOnSale {
-		return nil, entities.ErrEventNotActive
-	}
-
-	// Check if event sales are still open. UTC explicitly, matching every other
-	// time comparison in this flow (e.g. the hold expiry a few lines below) —
-	// time.Time comparisons are zone-agnostic on the absolute instant either way,
-	// but staying consistent avoids confusion if SaleEnd is ever parsed elsewhere
-	// from a naive/local-clock value.
-	if event.SaleEnd != nil && time.Now().UTC().After(*event.SaleEnd) {
-		return nil, entities.ErrEventExpired
-	}
-
-	// Backstop: block checkout once the event itself has ended, independent of
-	// SaleEnd — an event with no SaleEnd configured previously had no guard at all
-	// against buying a ticket for something that already happened.
-	if time.Now().UTC().After(event.EffectiveEndDate()) {
-		return nil, entities.ErrEventExpired
-	}
-
 	// Create order
 	customerEmail := ""
 	if req.CustomerInfo != nil && req.CustomerInfo.Email != "" {
@@ -292,6 +262,16 @@ func (s *OrderService) CreateOrderWithAdmission(ctx context.Context, req *Create
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Check the current event inside the same transaction as the reservation.
+	// Replays returned earlier keep their original order and do not claim stock.
+	event, err := tx.Events().GetByIDForShare(tx.Context(), eventID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get event: %w", err)
+	}
+	if err := event.CheckReservationWindow(time.Now().UTC()); err != nil {
+		return nil, err
+	}
+
 	// Resolve every recipient under the same PostgreSQL UnitOfWork as the
 	// capacity hold, so an email verification or account deactivation cannot
 	// race while the intended attendee identity is first recorded.
@@ -325,11 +305,11 @@ func (s *OrderService) CreateOrderWithAdmission(ctx context.Context, req *Create
 	var orderLines []*entities.OrderLine
 	var totalAmount float64
 
-	// Batch-fetch every tier for this event once, instead of one GetByID call per
-	// line item — a multi-tier cart previously meant a serialized round-trip per
-	// line inside this transaction, which matters most exactly when checkout is
-	// under the most concurrent load (a popular on-sale moment).
-	eventTiers, err := tx.TicketTiers().GetByEvent(tx.Context(), eventID)
+	tierIDs := make([]uuid.UUID, len(lines))
+	for i, line := range lines {
+		tierIDs[i] = line.TicketTierID
+	}
+	eventTiers, err := tx.TicketTiers().LockSaleTiers(tx.Context(), eventID, tierIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get ticket tiers: %w", err)
 	}
@@ -342,7 +322,7 @@ func (s *OrderService) CreateOrderWithAdmission(ctx context.Context, req *Create
 	for _, lineItem := range lines {
 		ticketTier, ok := tiersByID[lineItem.TicketTierID]
 		if !ok {
-			return nil, entities.NewValidationError("ticket_tier_id", "all ticket tiers must belong to the selected event")
+			return nil, entities.NewValidationError("ticket_tier_id", "a selected ticket tier is unavailable for this event")
 		}
 
 		// Enforce the tier sale window and active flag at purchase time. Without
@@ -379,6 +359,15 @@ func (s *OrderService) CreateOrderWithAdmission(ctx context.Context, req *Create
 		// and returns ErrInsufficientTickets if the reservation fails.
 		if err := tx.TicketTiers().AtomicClaimCapacity(tx.Context(), lineItem.TicketTierID, lineItem.Quantity); err != nil {
 			return nil, err // ErrInsufficientTickets or DB error
+		}
+
+		// A competing claim may have held the tier lock until after sales closed.
+		if err := event.CheckReservationWindow(time.Now().UTC()); err != nil {
+			return nil, err
+		}
+
+		if !ticketTier.IsOnSale() {
+			return nil, entities.NewValidationError("ticket_tier_id", "ticket sales closed during reservation")
 		}
 
 		// Create inventory hold record (audit trail — the atomic claim above is the gate)

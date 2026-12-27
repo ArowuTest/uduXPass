@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { motion } from "framer-motion";
 import { Calendar, MapPin, Clock, Minus, Plus, ShoppingCart, AlertCircle, Navigation, ExternalLink, Radio } from "lucide-react";
-import { Button, Card, Spinner } from "@/components/ui";
+import { Button, Card } from "@/components/ui";
 import Navbar from "@/components/layout/Navbar";
-import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
+import { ROUTES, formatCurrency } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { eventsApi } from "@/api";
 
@@ -41,9 +41,11 @@ interface Event {
   country: string;
   starts_at: string;
   ends_at: string;
+  doors_open?: string | null;
   banner_url: string;
   event_image_url?: string;
   status: string;
+  is_on_sale?: boolean;
   tiers: TicketTier[];
   has_livestream?: boolean;
   livestream_url?: string;
@@ -78,28 +80,26 @@ function isDirectVideo(url?: string): boolean {
   return !!url && /\.(mp4|webm|ogg|mov)(\?|#|$)/i.test(url);
 }
 
-// ── Mock ─────────────────────────────────────────────────────────────────────
-// Shown only when the API is unreachable — uses a generic uduXPass placeholder.
-const MOCK_EVENT: Event = {
-  id: "evt_placeholder",
-  slug: "sample-event",
-  name: "Sample Event — uduXPass",
-  description: "This is a placeholder shown when the live API is unavailable. Create a real event via the admin portal and it will appear here automatically.",
-  venue_name: "Event Venue",
-  venue_address: "Victoria Island, Lagos",
-  city: "Lagos",
-  country: "Nigeria",
-  starts_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-  ends_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000 + 4 * 60 * 60 * 1000).toISOString(),
-  banner_url: "",
-  status: "on_sale",
-  tiers: [
-    { id: "tier_1", name: "General Admission",  description: "Standard entry — standing area",                         price: 10000,  available: 800, capacity: 2000, min_purchase: 1, max_purchase: 6, sort_order: 1 },
-    { id: "tier_2", name: "VIP Seated",          description: "Reserved seating with premium view + welcome drink",    price: 25000,  available: 320, capacity: 500,  min_purchase: 1, max_purchase: 4, sort_order: 2 },
-    { id: "tier_3", name: "VVIP Experience",     description: "Front-row seating, backstage access, exclusive merch",  price: 75000,  available: 12,  capacity: 100,  min_purchase: 1, max_purchase: 2, sort_order: 3 },
-    { id: "tier_4", name: "Table Package (×10)", description: "Private table for 10 with dedicated server",            price: 500000, available: 0,   capacity: 20,   min_purchase: 1, max_purchase: 2, sort_order: 4 },
-  ],
-};
+// Use an explicit zone for both server rendering and hydration. The event
+// contract currently has a venue country and timestamps but no IANA zone.
+function eventTime(country: string, value?: string | null) {
+  if (!value || !Number.isFinite(Date.parse(value))) return "To be announced";
+  const nigeria = /^(NG|NGA|Nigeria)$/i.test(country?.trim() ?? "");
+  const date = new Intl.DateTimeFormat("en-GB", {
+    timeZone: nigeria ? "Africa/Lagos" : "UTC",
+    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  }).format(new Date(value));
+  return date + (nigeria ? " WAT" : " UTC");
+}
+
+function limit(tier: TicketTier) {
+  return tier.max_purchase > 0 ? Math.min(tier.max_purchase, tier.available) : tier.available;
+}
+
+function saleOpen(event: Event) {
+  return ["published", "on_sale"].includes(event.status) && event.is_on_sale !== false &&
+    Date.parse(event.ends_at) > Date.now();
+}
 
 // ── FE-011: Tier status badge helper ─────────────────────────────────────────
 /**
@@ -223,34 +223,77 @@ function VenueMap({ event }: { event: Event }) {
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
-export default function EventDetailClient({ slug, initialEvent }: { slug: string; initialEvent: Event | null }) {
+export default function EventDetailClient({ slug, initialEvent }: { slug: string; initialEvent: Event }) {
   const router = useRouter();
-  const [event, setEvent] = useState<Event | null>(initialEvent ?? MOCK_EVENT);
-  const [loading, setLoading] = useState(false);
+  const [event, setEvent] = useState(initialEvent);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [notice, setNotice] = useState("");
+  const [checking, setChecking] = useState(false);
+  const request = useRef(0);
+  const submitting = useRef(false);
+
+  // A selection is a quote. Only the reservation transaction can hold inventory.
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    const id = ++request.current;
+    try {
+      const res = await eventsApi.get(slug);
+      if (signal?.aborted || id !== request.current) return false;
+      const fresh: Event = res.data?.data;
+      if (!fresh || fresh.id !== event.id || !Array.isArray(fresh.tiers)) {
+        throw new Error("Event unavailable");
+      }
+      const changed = event.tiers.some(old => {
+        const qty = quantities[old.id];
+        if (!qty) return false;
+        const next = fresh.tiers.find(t => t.id === old.id);
+        return !next || next.is_on_sale === false || next.price !== old.price ||
+          next.name !== old.name || next.seating_type !== old.seating_type ||
+          qty < (next.min_purchase || 1) || !(qty <= limit(next));
+      });
+      setEvent(fresh);
+      if (!saleOpen(fresh) || changed) {
+        setQuantities({});
+        setNotice(changed ? "Prices or availability changed. Please select your tickets again." : "");
+        return false;
+      }
+      setNotice("");
+      return true;
+    } catch (error) {
+      if (signal?.aborted || id !== request.current) return false;
+      if ((error as { response?: { status?: number } })?.response?.status === 404) {
+        setQuantities({});
+        setEvent(prev => ({ ...prev, is_on_sale: false, tiers: [] }));
+        return false;
+      }
+      setNotice("We could not confirm availability. Please try again.");
+      return false;
+    }
+  }, [event, quantities, slug]);
 
   useEffect(() => {
-    if (initialEvent) return; // already loaded server-side
-    // Start fetch; setLoading wrapped in async to avoid sync setState-in-effect
-    const load = async () => {
-      setLoading(true);
-      try {
-        const res = await eventsApi.get(slug);
-        setEvent(res.data.data ?? MOCK_EVENT);
-      } catch {
-        setEvent(MOCK_EVENT);
-      } finally {
-        setLoading(false);
-      }
+    const controller = new AbortController();
+    const onReturn = () => {
+      if (!submitting.current && document.visibilityState === "visible") void refresh(controller.signal);
     };
-    void load();
-  }, [slug, initialEvent]);
+    window.addEventListener("focus", onReturn);
+    window.addEventListener("online", onReturn);
+    window.addEventListener("pageshow", onReturn);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", onReturn);
+      window.removeEventListener("online", onReturn);
+      window.removeEventListener("pageshow", onReturn);
+    };
+  }, [refresh]);
 
   const setQty = (tierId: string, delta: number, tier: TicketTier) => {
+    request.current++;
+    setNotice("");
     setQuantities(prev => {
       const cur = prev[tierId] ?? 0;
       const min = tier.min_purchase && tier.min_purchase > 0 ? tier.min_purchase : 1;
-      const ceil = Math.min(tier.max_purchase, tier.available);
+      const ceil = limit(tier);
+      if (ceil < min) return prev;
       let next = cur + delta;
       if (next <= 0) {
         next = 0;
@@ -269,48 +312,33 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
   const totalTickets = Object.values(quantities).reduce((a, b) => a + b, 0);
   const totalPrice = event?.tiers.reduce((sum, t) => sum + (quantities[t.id] ?? 0) * t.price, 0) ?? 0;
 
-  const handleCheckout = () => {
-    const cartItems = event!.tiers
+  const handleCheckout = async () => {
+    const cartItems = event.tiers
       .filter(t => (quantities[t.id] ?? 0) > 0)
       .map(t => `${t.id}:${quantities[t.id]}`)
       .join(",");
-    if (!cartItems) return;
-    const checkoutUrl = `${ROUTES.CHECKOUT}?event_id=${event!.id}&items=${cartItems}`;
-    // Checkout owns the authoritative session check. It first uses the in-memory
-// access token and, after a full navigation, silently refreshes through the
-// backend-managed HttpOnly cookie. Only a failed refresh redirects to login,
-// preserving the selected event and ticket quantities in the redirect target.
-router.push(checkoutUrl);
+    if (!cartItems || submitting.current) return;
+    submitting.current = true;
+    setChecking(true);
+    try {
+      if (await refresh()) {
+        // Checkout owns session recovery and any existing reservation.
+        router.push(ROUTES.CHECKOUT + "?event_id=" + event.id + "&items=" + cartItems);
+      }
+    } finally {
+      submitting.current = false;
+      setChecking(false);
+    }
   };
 
-  if (loading) {
-    return (
-      <>
-        <Navbar />
-        <div className="min-h-screen flex items-center justify-center">
-          <Spinner className="w-10 h-10" />
-        </div>
-      </>
-    );
-  }
-
-  if (!event) return null;
-
-  // ends_at is always resolved server-side (falls back to starts_at for
-  // single-day events) — see handleGetEvent's "ends_at" mapping.
-  const hasEnded = !!event.ends_at && new Date(event.ends_at).getTime() < Date.now();
-
-  // Only a published/live event that hasn't ended is purchasable. A draft/paused/
-  // pre-sale event (reachable via a shared slug) must not present a buyable UI —
-  // the backend rejects it at reservation, so gate it here for a clear message.
-  const purchasable = (event.status === "published" || event.status === "on_sale" || event.status === "live") && !hasEnded;
-  const saleClosed = hasEnded || !purchasable;
+  const hasEnded = Date.parse(event.ends_at) <= Date.now();
+  const saleClosed = !saleOpen(event);
   const saleClosedMessage = hasEnded
     ? "This event has ended. Tickets are no longer available."
-    : "Tickets are not on sale for this event yet. Check back soon.";
+    : event.status === "sold_out" ? "This event is sold out." : "Tickets are currently unavailable. Please check back later.";
 
   const availabilityPct = (tier: TicketTier) =>
-    Math.round(((tier.capacity - tier.available) / tier.capacity) * 100);
+    tier.capacity > 0 ? Math.round(((tier.capacity - tier.available) / tier.capacity) * 100) : 0;
 
   return (
     <motion.div
@@ -332,14 +360,14 @@ router.push(checkoutUrl);
         <div className="absolute inset-0 img-overlay" />
         <div className="relative h-full flex flex-col justify-end p-6 sm:p-10 max-w-7xl mx-auto">
           <span className="mb-3 self-start inline-flex items-center gap-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/15 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-brand-300)]">
-            <span className={`w-1.5 h-1.5 rounded-full bg-[var(--color-brand-400)] ${purchasable ? "animate-pulse" : ""}`} />
-            {purchasable ? "On Sale Now" : hasEnded ? "Event Ended" : "Not On Sale"}
+            <span className={`w-1.5 h-1.5 rounded-full bg-[var(--color-brand-400)] ${!saleClosed ? "animate-pulse" : ""}`} />
+            {!saleClosed ? "On Sale Now" : hasEnded ? "Event Ended" : "Not On Sale"}
           </span>
           <h1 className="text-3xl sm:text-5xl font-black leading-tight mb-2 text-white max-w-2xl">
             {event.name}
           </h1>
           <div className="flex flex-wrap items-center gap-4 text-sm text-white/70 mt-2">
-            <span className="flex items-center gap-1.5"><Calendar className="w-4 h-4" />{formatDate(event.starts_at)}</span>
+            <span className="flex items-center gap-1.5"><Calendar className="w-4 h-4" />{eventTime(event.country, event.starts_at)}</span>
             <span className="flex items-center gap-1.5"><MapPin className="w-4 h-4" />{event.venue_name}, {event.city}</span>
           </div>
         </div>
@@ -365,11 +393,11 @@ router.push(checkoutUrl);
                   </div>
                   <div>
                     <div className="text-xs text-[var(--color-text-muted)] mb-0.5">Doors Open</div>
-                    <div className="font-medium flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" />6:00 PM</div>
+                    <div className="font-medium flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" />{eventTime(event.country, event.doors_open)}</div>
                   </div>
                   <div>
                     <div className="text-xs text-[var(--color-text-muted)] mb-0.5">Show Starts</div>
-                    <div className="font-medium flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" />8:00 PM</div>
+                    <div className="font-medium flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" />{eventTime(event.country, event.starts_at)}</div>
                   </div>
                 </div>
               </Card>
@@ -469,9 +497,11 @@ router.push(checkoutUrl);
             <motion.div variants={staggerItem}>
               <h2 className="font-bold text-lg mb-4">Select Tickets</h2>
               <div className="space-y-4">
+                {event.tiers.length === 0 && <p>No tickets are currently available.</p>}
                 {event.tiers.map(tier => {
                   const qty = quantities[tier.id] ?? 0;
-                  const soldOut = tier.available === 0;
+                  const soldOut = tier.available <= 0;
+                  const belowMinimum = !soldOut && limit(tier) < (tier.min_purchase || 1);
                   const pct = availabilityPct(tier);
 
                   return (
@@ -484,7 +514,7 @@ router.push(checkoutUrl);
                           {/* FE-011: name + dynamic availability badge */}
                           <div className="flex items-center gap-2 mb-1 flex-wrap">
                             <h3 className="font-bold">{tier.name}</h3>
-                            <TierStatusBadge tier={tier} />
+                            {!belowMinimum && <TierStatusBadge tier={tier} />}
                           </div>
                           <p className="text-sm text-[var(--color-text-muted)] mb-2">{tier.description}</p>
                           {tier.seating_type === "assigned" && (
@@ -509,13 +539,15 @@ router.push(checkoutUrl);
                           </div>
                         </div>
 
-                        {/* Quantity stepper */}
-                        {!soldOut && (
+                        {belowMinimum && (
+                          <p className="text-sm">Not enough tickets left for the minimum of {tier.min_purchase}.</p>
+                        )}
+                        {!soldOut && !belowMinimum && tier.is_on_sale !== false && (
                           <div className="flex items-center gap-2 mt-1">
                             <button
                               aria-label={`Decrease ${tier.name}`}
                               onClick={() => setQty(tier.id, -1, tier)}
-                              disabled={qty === 0}
+                              disabled={checking || qty === 0}
                               className="w-8 h-8 rounded-lg border border-[var(--color-border)] flex items-center justify-center text-[var(--color-text-muted)] hover:border-[var(--color-primary)]/50 disabled:opacity-30 transition-colors"
                             >
                               <Minus className="w-3 h-3" />
@@ -524,7 +556,7 @@ router.push(checkoutUrl);
                             <button
                               aria-label={`Increase ${tier.name}`}
                               onClick={() => setQty(tier.id, 1, tier)}
-                              disabled={qty >= tier.max_purchase || qty >= tier.available}
+                              disabled={checking || qty >= limit(tier)}
                               className="w-8 h-8 rounded-lg border border-[var(--color-border)] flex items-center justify-center text-[var(--color-text-muted)] hover:border-[var(--color-primary)]/50 disabled:opacity-30 transition-colors"
                             >
                               <Plus className="w-3 h-3" />
@@ -546,10 +578,11 @@ router.push(checkoutUrl);
            * On desktop it's the sticky right sidebar; the venue map (3rd child,
            * col-span-2) wraps to the next row under the ticket content.
            * Hidden entirely once the event has ended — nothing to check out. */}
-          {!hasEnded && (
+          {!saleClosed && (
           <motion.div variants={staggerItem} className="lg:sticky lg:top-24 space-y-4 h-fit">
             <Card glow>
               <h2 className="font-bold mb-4">Order Summary</h2>
+              <p role="status" className="text-sm font-medium text-amber-600 empty:hidden mb-3">{notice}</p>
               {totalTickets === 0 ? (
                 <p className="text-sm text-[var(--color-text-muted)] text-center py-4">
                   Select tickets above to continue
@@ -573,17 +606,17 @@ router.push(checkoutUrl);
                 variant="primary"
                 size="lg"
                 className="w-full text-base font-black shadow-xl"
-                disabled={totalTickets === 0}
+                disabled={checking || totalTickets === 0}
                 onClick={handleCheckout}
                 data-testid="event-checkout-cta"
               >
                 <ShoppingCart className="w-4 h-4 mr-2" />
-                {totalTickets === 0 ? "Select Tickets" : `Continue to Checkout — ${formatCurrency(totalPrice)}`}
+                {checking ? "Checking availability..." : totalTickets === 0 ? "Select Tickets" : `Continue to Checkout — ${formatCurrency(totalPrice)}`}
               </Button>
 
               <div className="mt-4 flex items-start gap-2 text-xs text-[var(--color-text-muted)] bg-[var(--color-surface-2)] rounded-xl p-3">
                 <AlertCircle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-amber-400" />
-                You have 10 minutes to complete payment after checkout.
+                Complete payment before the reservation countdown expires.
               </div>
             </Card>
           </motion.div>

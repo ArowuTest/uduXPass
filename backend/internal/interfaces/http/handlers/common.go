@@ -511,13 +511,15 @@ func handleError(c *gin.Context, err error) {
 			}
 		}
 
-		// Business rule errors that should return 422 not 500
-		if errors.Is(err, entities.ErrEventNotActive) {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{
-				"error":   "Business rule violation",
-				"message": err.Error(),
-			})
-			return
+		// Only expose the known event state, never wrapped database errors.
+		for _, state := range []error{entities.ErrEventNotActive, entities.ErrEventSalePending, entities.ErrEventExpired} {
+			if errors.Is(err, state) {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{
+					"error":   "Tickets are not currently on sale for this event.",
+					"message": state.Error(),
+				})
+				return
+			}
 		}
 
 		c.JSON(http.StatusInternalServerError, gin.H{

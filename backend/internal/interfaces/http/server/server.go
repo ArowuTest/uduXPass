@@ -1252,29 +1252,38 @@ func (s *Server) requireScannerPermission(permission entities.ScannerPermission)
 
 // Handler functions (temporary implementations until proper handlers are connected)
 
-// handleGetEventTiers returns active ticket tiers for a public event.
-// GAP-8: provides the /v1/events/:id/tiers endpoint the frontend API client declares.
-func (s *Server) handleGetEventTiers(c *gin.Context) {
-	ctx := c.Request.Context()
-	eventIDStr := c.Param("id")
-
-	// Accept UUID or slug — mirrors handleGetEvent lookup logic
-	var dbEvent *entities.Event
+// publicEvent resolves both public routes without exposing unpublished or archived records.
+func (s *Server) publicEvent(c *gin.Context) *entities.Event {
+	c.Header("Cache-Control", "no-store")
+	ctx, key := c.Request.Context(), c.Param("id")
+	var event *entities.Event
 	var err error
-	if eventID, parseErr := uuid.Parse(eventIDStr); parseErr == nil {
-		dbEvent, err = s.dbManager.Events().GetByID(ctx, eventID)
+	if id, parseErr := uuid.Parse(key); parseErr == nil {
+		event, err = s.dbManager.Events().GetByID(ctx, id)
 	} else {
-		dbEvent, err = s.dbManager.Events().GetBySlugAny(ctx, eventIDStr)
+		event, err = s.dbManager.Events().GetBySlugAny(ctx, key)
 	}
-	if err != nil {
-		if isNotFoundError(err) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load event"})
-		}
+	if err != nil && !errors.Is(err, entities.ErrEventNotFound) && !isNotFoundError(err) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load event"})
+		return nil
+	}
+	archiveDays := 30
+	if s.cfg != nil {
+		archiveDays = s.cfg.GetInt(ctx, "event_archive_after_days")
+	}
+	if err != nil || !event.VisibleToPublic(time.Now().UTC(), archiveDays) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+		return nil
+	}
+	return event
+}
+
+func (s *Server) handleGetEventTiers(c *gin.Context) {
+	dbEvent := s.publicEvent(c)
+	if dbEvent == nil {
 		return
 	}
-
+	ctx := c.Request.Context()
 	tiers, err := s.dbManager.TicketTiers().GetActiveByEvent(ctx, dbEvent.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load tiers"})
@@ -1296,6 +1305,7 @@ func (s *Server) handleGetEventTiers(c *gin.Context) {
 		SaleEnd     *string `json:"sale_end,omitempty"`
 		IsOnSale    bool    `json:"is_on_sale"`
 	}
+	saleOpen := dbEvent.IsOnSale()
 	out := make([]tierResp, len(tiers))
 	for i, t := range tiers {
 		avail := t.GetAvailableQuantity()
@@ -1321,7 +1331,7 @@ func (s *Server) handleGetEventTiers(c *gin.Context) {
 			MaxPerOrder: t.MaxPurchase,
 			SaleStart:   saleStart,
 			SaleEnd:     saleEnd,
-			IsOnSale:    t.IsOnSale(),
+			IsOnSale:    saleOpen && t.IsOnSale(),
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": out})
@@ -1434,49 +1444,14 @@ func (s *Server) handleGetEvents(c *gin.Context) {
 }
 
 func (s *Server) handleGetEvent(c *gin.Context) {
-	eventIDStr := c.Param("id")
-	ctx := c.Request.Context()
-
-	// BUG-C fix: /:id accepts either a UUID or a slug.
-	// The frontend calls GET /events/:slug — we try UUID parse first, then slug fallback.
-	var dbEvent *entities.Event
-	eventID, parseErr := uuid.Parse(eventIDStr)
-	if parseErr == nil {
-		// UUID path
-		var err error
-		dbEvent, err = s.dbManager.Events().GetByID(ctx, eventID)
-		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
-			return
-		}
-	} else {
-		// Slug path — scan all organizers is impractical; use a dedicated GetBySlugAny helper
-		var err error
-		dbEvent, err = s.dbManager.Events().GetBySlugAny(ctx, eventIDStr)
-		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
-			return
-		}
-	}
-
-	// Archived events (ended long enough ago per the admin-configured window) are
-	// hidden from this public endpoint entirely — same 404 as a bad slug, no new
-	// error shape. Admin's own event-detail fetch is a separate authenticated
-	// endpoint and is untouched, so archived events stay fully visible there.
-	archiveDays := 30
-	if s.cfg != nil {
-		archiveDays = s.cfg.GetInt(ctx, "event_archive_after_days")
-	}
-	if time.Now().UTC().After(dbEvent.EffectiveEndDate().AddDate(0, 0, archiveDays)) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+	dbEvent := s.publicEvent(c)
+	if dbEvent == nil {
 		return
 	}
-
-	// Fetch active ticket tiers for this event
-	tiers, err := s.dbManager.TicketTiers().GetActiveByEvent(ctx, dbEvent.ID)
+	tiers, err := s.dbManager.TicketTiers().GetActiveByEvent(c.Request.Context(), dbEvent.ID)
 	if err != nil {
-		log.Printf("warn: fetch ticket tiers event=%s err=%v", dbEvent.ID, err)
-		tiers = []*entities.TicketTier{}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load tiers"})
+		return
 	}
 
 	// Build availability-enriched tier list for the frontend
@@ -1537,6 +1512,7 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 		"doors_open":            dbEvent.DoorsOpen,
 		"venue_name":            dbEvent.VenueName,
 		"venue_address":         dbEvent.VenueAddress,
+		"is_on_sale":            dbEvent.IsOnSale(),
 		"venue_city":            dbEvent.VenueCity,
 		"city":                  dbEvent.VenueCity, // EventDetailClient uses city
 		"venue_state":           dbEvent.VenueState,

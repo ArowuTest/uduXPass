@@ -77,7 +77,8 @@ var (
 	ErrEventNotActive              = errors.New("event is not active")
 	ErrEventSoldOut                = errors.New("event is sold out")
 	ErrEventCancelled              = errors.New("event is cancelled")
-	ErrEventExpired                = errors.New("event has expired")
+	ErrEventExpired                = errors.New("ticket sales have ended for this event")
+	ErrEventSalePending            = errors.New("ticket sales have not started for this event")
 	ErrEventCapacityExceeded       = errors.New("event venue capacity is below committed or requested inventory")
 	ErrTicketTierCapacityCommitted = errors.New("ticket tier quota is below sold or reserved inventory")
 

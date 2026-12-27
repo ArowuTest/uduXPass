@@ -107,6 +107,9 @@ type TicketTierRepository interface {
 	// GetByEvent retrieves ticket tiers for a specific event
 	GetByEvent(ctx context.Context, eventID uuid.UUID) ([]*entities.TicketTier, error)
 
+	// LockSaleTiers returns the selected, enabled tiers in UUID order for a reservation.
+	LockSaleTiers(ctx context.Context, eventID uuid.UUID, ids []uuid.UUID) ([]*entities.TicketTier, error)
+
 	// GetActiveByEvent retrieves active ticket tiers for a specific event
 	GetActiveByEvent(ctx context.Context, eventID uuid.UUID) ([]*entities.TicketTier, error)
 

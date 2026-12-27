@@ -156,7 +156,7 @@ func (tt *TicketTier) IsOnSale() bool {
 	}
 
 	// Check sale end time
-	if tt.SaleEnd != nil && now.After(*tt.SaleEnd) {
+	if tt.SaleEnd != nil && !now.Before(*tt.SaleEnd) {
 		return false
 	}
 
