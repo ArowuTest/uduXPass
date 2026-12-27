@@ -1073,10 +1073,6 @@ func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		// ISSUE-008 fix: snake_case keys consistent with middleware package
-		c.Set("admin_id", claims.UserID)
-		c.Set("admin_role", claims.Role)
-
 		// Load the admin row every request and re-check account state from the DB
 		// (not just from the token). This is the LIVE admin gate — the audited
 		// middleware.AdminAuthMiddleware.RequireAuth() is not wired to routes, so
@@ -1108,6 +1104,14 @@ func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		// A role transition requires fresh authentication. Never combine an
+		// earlier token role with permissions from the current account.
+		if string(admin.Role) != claims.Role {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Admin session changed. Sign in again."})
+			return
+		}
+		c.Set("admin_id", claims.UserID)
+		c.Set("admin_role", string(admin.Role))
 		// Load permissions for the RBAC middlewares. Only fall back to role
 		// defaults when this row's permissions have NEVER been explicitly written
 		// by the application (legacy/seed rows). A deliberate zero-permission

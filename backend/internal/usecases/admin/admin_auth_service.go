@@ -351,6 +351,14 @@ func (s *AdminAuthService) RefreshToken(ctx context.Context, req *RefreshTokenRe
 		return nil, entities.ErrAccountDeactivated
 	}
 
+	if admin.IsLocked() {
+		return nil, entities.ErrAccountLocked
+	}
+	// Refresh must not silently upgrade or downgrade a staff session.
+	if claims.Role != string(admin.Role) {
+		return nil, errors.New("invalid refresh token")
+	}
+
 	// Generate new tokens
 	accessToken, err := s.jwtService.GenerateAccessToken(admin.ID, string(admin.Role))
 	if err != nil {
