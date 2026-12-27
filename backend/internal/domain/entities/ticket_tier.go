@@ -9,15 +9,17 @@ import (
 
 // TicketTier represents product definitions for tickets
 type TicketTier struct {
-	ID          uuid.UUID       `json:"id" db:"id"`
-	EventID     uuid.UUID       `json:"event_id" db:"event_id"`
-	Name        string          `json:"name" db:"name"`
-	Description *string         `json:"description,omitempty" db:"description"`
-	Price       float64         `json:"price" db:"price"`
-	Currency    string          `json:"currency" db:"currency"`
-	Quota       int             `json:"quota" db:"quota"`
-	Sold        int             `json:"sold" db:"sold"`
-	HeldCount   int             `json:"held_count" db:"held_count"`
+	ID          uuid.UUID `json:"id" db:"id"`
+	EventID     uuid.UUID `json:"event_id" db:"event_id"`
+	Name        string    `json:"name" db:"name"`
+	Description *string   `json:"description,omitempty" db:"description"`
+	Price       float64   `json:"price" db:"price"`
+	Currency    string    `json:"currency" db:"currency"`
+	Quota       int       `json:"quota" db:"quota"`
+	Sold        int       `json:"sold" db:"sold"`
+	HeldCount   int       `json:"held_count" db:"held_count"`
+	// Available is the inventory snapshot from the repository, including the shared venue limit.
+	Available   *int            `json:"available,omitempty" db:"available"`
 	MinPurchase int             `json:"min_per_order" db:"min_per_order"`
 	MaxPurchase int             `json:"max_per_order" db:"max_per_order"`
 	SaleStart   *time.Time      `json:"sale_start,omitempty" db:"sale_start"`
@@ -168,7 +170,11 @@ func (tt *TicketTier) IsValidQuantity(quantity int) bool {
 
 // GetAvailableQuantity returns the number of tickets still available
 func (tt *TicketTier) GetAvailableQuantity() int {
-	return tt.Quota - tt.Sold
+	remaining := tt.Quota - tt.Sold - tt.HeldCount
+	if tt.Available != nil {
+		remaining = min(remaining, *tt.Available)
+	}
+	return max(0, remaining)
 }
 
 // GetQuota returns the total quota

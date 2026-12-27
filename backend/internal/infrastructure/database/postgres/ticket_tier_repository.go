@@ -14,6 +14,12 @@ import (
 	"github.com/uduxpass/backend/internal/domain/repositories"
 )
 
+// Read the tier and venue ledger in the same PostgreSQL snapshot. LEAST
+// ignores a NULL venue limit. A tier can never advertise negative capacity.
+const tierAvailableSQL = `GREATEST(0, LEAST(
+	COALESCE(tt.quota, 999999) - tt.sold - COALESCE(tt.held_count, 0),
+	vc.capacity - vc.committed))`
+
 type ticketTierRepository struct {
 	db interface {
 		ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error)
@@ -68,10 +74,11 @@ func (r *ticketTierRepository) GetByID(ctx context.Context, id uuid.UUID) (*enti
 	var tier entities.TicketTier
 	query := `
 			SELECT tt.id, tt.event_id, tt.name, tt.description, tt.price, tt.currency,
-				   tt.quota, tt.sold, tt.held_count,
+				   tt.quota, tt.sold, tt.held_count, ` + tierAvailableSQL + ` AS available,
 				   tt.min_per_order, tt.max_per_order, tt.sale_start, tt.sale_end,
 			   tt.is_active, tt.seating_type, tt.created_at, tt.updated_at
 		FROM ticket_tiers tt
+		JOIN uduxpass_event_capacity_authority vc ON vc.event_id = tt.event_id
 		WHERE tt.id = $1 AND tt.is_active = true`
 
 	err := r.db.GetContext(ctx, &tier, query, id)
@@ -103,11 +110,12 @@ func (r *ticketTierRepository) GetActiveByEvent(ctx context.Context, eventID uui
 
 	query := `
 		SELECT tt.id, tt.event_id, tt.name, tt.description, tt.price, tt.currency,
-			   tt.quota, tt.sold, tt.held_count,
+			   tt.quota, tt.sold, tt.held_count, ` + tierAvailableSQL + ` AS available,
 			   tt.min_per_order, tt.max_per_order,
 			   tt.sale_start, tt.sale_end, tt.is_active, tt.position, tt.seating_type,
 			   tt.created_at, tt.updated_at
 		FROM ticket_tiers tt
+		JOIN uduxpass_event_capacity_authority vc ON vc.event_id = tt.event_id
 		WHERE tt.event_id = $1
 		AND tt.is_active = true
 		AND (tt.sale_start IS NULL OR tt.sale_start <= NOW())
@@ -265,23 +273,11 @@ func (r *ticketTierRepository) List(ctx context.Context, filter repositories.Tic
 		argIndex++
 	}
 
-	// Add availability filter if requested
 	if filter.AvailableOnly {
-		now := time.Now()
-		whereConditions = append(whereConditions, fmt.Sprintf("tt.is_active = true AND tt.sale_start <= $%d AND tt.sale_end >= $%d", argIndex, argIndex+1))
-		args = append(args, now, now)
-		argIndex += 2
-
-		// Check quota vs sold tickets
-		whereConditions = append(whereConditions, `
-			tt.quota > COALESCE((
-				SELECT SUM(ol.quantity) 
-				FROM order_lines ol 
-				JOIN orders o ON ol.order_id = o.id 
-				WHERE ol.ticket_tier_id = tt.id 
-				AND o.status = 'paid' 
-				AND o.is_active = true
-			), 0)`)
+		whereConditions = append(whereConditions,
+			"(tt.sale_start IS NULL OR tt.sale_start <= NOW())",
+			"(tt.sale_end IS NULL OR tt.sale_end >= NOW())",
+			tierAvailableSQL+" > 0")
 	}
 
 	whereClause := strings.Join(whereConditions, " AND ")
@@ -289,7 +285,8 @@ func (r *ticketTierRepository) List(ctx context.Context, filter repositories.Tic
 	// Count total records
 	countQuery := fmt.Sprintf(`
 		SELECT COUNT(*) 
-		FROM ticket_tiers tt 
+		FROM ticket_tiers tt
+		JOIN uduxpass_event_capacity_authority vc ON vc.event_id = tt.event_id
 		JOIN events e ON tt.event_id = e.id 
 		WHERE %s`, whereClause)
 
@@ -326,9 +323,10 @@ func (r *ticketTierRepository) List(ctx context.Context, filter repositories.Tic
 	offset := (filter.Page - 1) * filter.Limit
 	query := fmt.Sprintf(`
 		SELECT tt.id, tt.event_id, tt.name, tt.description, tt.price, tt.currency,
-			   tt.quota, tt.sold, tt.held_count, tt.min_per_order, tt.max_per_order, tt.sale_start, tt.sale_end,
+			   tt.quota, tt.sold, tt.held_count, `+tierAvailableSQL+` AS available, tt.min_per_order, tt.max_per_order, tt.sale_start, tt.sale_end,
 			   tt.image_url, tt.meta_info, tt.is_active, tt.position, tt.seating_type, tt.created_at, tt.updated_at
 		FROM ticket_tiers tt
+		JOIN uduxpass_event_capacity_authority vc ON vc.event_id = tt.event_id
 		LEFT JOIN events e ON tt.event_id = e.id
 		WHERE %s 
 		ORDER BY %s 
@@ -391,19 +389,17 @@ func (r *ticketTierRepository) GetAvailability(ctx context.Context, eventID uuid
 			tt.quota as quota,
 			tt.sold as sold,
 			tt.held_count as reserved,
-			CASE 
-				WHEN tt.quota IS NULL THEN 999999
-				ELSE tt.quota - tt.sold - tt.held_count
-			END as available,
+			` + tierAvailableSQL + ` as available,
 			tt.is_active as is_on_sale,
 			CASE 
 				WHEN NOT tt.is_active THEN 'inactive'
 				WHEN tt.sale_start IS NOT NULL AND tt.sale_start > NOW() THEN 'not_started'
 				WHEN tt.sale_end IS NOT NULL AND tt.sale_end < NOW() THEN 'ended'
-				WHEN tt.quota IS NOT NULL AND tt.sold >= tt.quota THEN 'sold_out'
+				WHEN ` + tierAvailableSQL + ` = 0 THEN 'sold_out'
 				ELSE 'available'
 			END as sale_status
 		FROM ticket_tiers tt
+		JOIN uduxpass_event_capacity_authority vc ON vc.event_id = tt.event_id
 		WHERE tt.event_id = $1 AND tt.is_active = true
 		ORDER BY tt.position ASC, tt.created_at ASC`
 
@@ -435,11 +431,9 @@ func (r *ticketTierRepository) GetTierStats(ctx context.Context, tierID uuid.UUI
 				AND o.status IN ('confirmed', 'paid') AND o.is_active = true
 			), 0) as revenue,
 			tt.held_count as reserved_count,
-			CASE 
-				WHEN tt.quota IS NULL THEN 999999
-				ELSE tt.quota - tt.sold - tt.held_count
-			END as available_count
+			` + tierAvailableSQL + ` as available_count
 		FROM ticket_tiers tt
+		JOIN uduxpass_event_capacity_authority vc ON vc.event_id = tt.event_id
 		WHERE tt.id = $1 AND tt.is_active = true`
 
 	err := r.db.GetContext(ctx, &stats, query, tierID)
@@ -525,13 +519,10 @@ func (r *ticketTierRepository) GetStats(ctx context.Context, tierID uuid.UUID) (
 func (r *ticketTierRepository) GetAvailableQuantity(ctx context.Context, ticketTierID uuid.UUID) (int, error) {
 	query := `
 		SELECT 
-			CASE
-				WHEN tt.quota IS NULL THEN 999999
-				ELSE tt.quota - tt.sold - tt.held_count
-			END as available_quantity
+			` + tierAvailableSQL + ` as available_quantity
 		FROM ticket_tiers tt
-		WHERE tt.id = $1 AND tt.is_active = true
-		GROUP BY tt.id, tt.quota, tt.sold, tt.held_count`
+		JOIN uduxpass_event_capacity_authority vc ON vc.event_id = tt.event_id
+		WHERE tt.id = $1 AND tt.is_active = true`
 
 	var availableQuantity int
 	err := r.db.GetContext(ctx, &availableQuantity, query, ticketTierID)

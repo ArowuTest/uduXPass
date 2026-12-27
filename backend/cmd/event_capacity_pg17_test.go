@@ -13,7 +13,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
+	"github.com/uduxpass/backend/internal/domain/entities"
+	"github.com/uduxpass/backend/internal/infrastructure/database/postgres"
 )
 
 func TestEventVenueCapacityAuthorityPG17(t *testing.T) {
@@ -67,6 +70,31 @@ func TestEventVenueCapacityAuthorityPG17(t *testing.T) {
 		}
 	}
 
+	repo := postgres.NewTicketTierRepository(sqlx.NewDb(db, "postgres"))
+	assertTiers := func(wantA, wantB int) {
+		t.Helper()
+		want := map[uuid.UUID]int{tierA: wantA, tierB: wantB}
+		for _, load := range []func(context.Context, uuid.UUID) ([]*entities.TicketTier, error){repo.GetActiveByEvent, repo.GetByEvent} {
+			tiers, err := load(ctx, eventID)
+			if err != nil || len(tiers) != 2 {
+				t.Fatalf("load tier availability: %v count=%d", err, len(tiers))
+			}
+			for _, tier := range tiers {
+				if tier.Available == nil || *tier.Available != want[tier.ID] || tier.GetAvailableQuantity() != want[tier.ID] {
+					t.Fatalf("tier %s got %d, want %d", tier.Name, tier.GetAvailableQuantity(), want[tier.ID])
+				}
+			}
+		}
+		rows, err := repo.GetAvailability(ctx, eventID)
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("load availability summary: %v count=%d", err, len(rows))
+		}
+		for _, row := range rows {
+			if row.Available != want[row.TicketTierID] || (row.SaleStatus == "sold_out") != (row.Available == 0) {
+				t.Fatalf("availability for %s: got %d (%s), want %d", row.Name, row.Available, row.SaleStatus, want[row.TicketTierID])
+			}
+		}
+	}
 	assertCommitted := func(want int64) {
 		t.Helper()
 		var got int64
@@ -80,6 +108,7 @@ func TestEventVenueCapacityAuthorityPG17(t *testing.T) {
 		}
 	}
 	assertCommitted(0)
+	assertTiers(2, 2)
 
 	tx1, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -121,23 +150,27 @@ func TestEventVenueCapacityAuthorityPG17(t *testing.T) {
 		t.Fatalf("unexpected cross-tier rejection: %v", raced.err)
 	}
 	assertCommitted(2)
+	assertTiers(0, 0)
 
 	if _, err := db.ExecContext(ctx,
 		"UPDATE ticket_tiers SET held_count=held_count-1 WHERE id=$1", tierA); err != nil {
 		t.Fatal(err)
 	}
 	assertCommitted(1)
+	assertTiers(1, 1)
 	if _, err := db.ExecContext(ctx,
 		"UPDATE ticket_tiers SET held_count=held_count+1 WHERE id=$1", tierB); err != nil {
 		t.Fatal(err)
 	}
 	assertCommitted(2)
+	assertTiers(0, 0)
 
 	if _, err := db.ExecContext(ctx,
 		"UPDATE ticket_tiers SET held_count=held_count-1, sold=sold+1 WHERE id=$1 AND held_count>=1", tierA); err != nil {
 		t.Fatalf("last-seat held-to-sold conversion failed: %v", err)
 	}
 	assertCommitted(2)
+	assertTiers(0, 0)
 
 	if _, err := db.ExecContext(ctx,
 		"UPDATE events SET venue_capacity=1 WHERE id=$1", eventID); err == nil {
@@ -149,6 +182,7 @@ func TestEventVenueCapacityAuthorityPG17(t *testing.T) {
 		}
 	}
 	assertCommitted(2)
+	assertTiers(0, 0)
 
 	if _, err := db.ExecContext(ctx,
 		"UPDATE events SET venue_capacity=3 WHERE id=$1", eventID); err != nil {
@@ -161,6 +195,7 @@ func TestEventVenueCapacityAuthorityPG17(t *testing.T) {
 	}
 	assertCommitted(1)
 
+	assertTiers(1, 2)
 	var capacity int
 	var committed int64
 	if err := db.QueryRowContext(ctx,

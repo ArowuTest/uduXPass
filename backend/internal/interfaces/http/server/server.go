@@ -1298,10 +1298,7 @@ func (s *Server) handleGetEventTiers(c *gin.Context) {
 	}
 	out := make([]tierResp, len(tiers))
 	for i, t := range tiers {
-		avail := t.Quota - t.Sold
-		if avail < 0 {
-			avail = 0
-		}
+		avail := t.GetAvailableQuantity()
 		var saleStart, saleEnd *string
 		if t.SaleStart != nil {
 			formatted := t.SaleStart.Format(time.RFC3339)
@@ -1501,10 +1498,7 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 	}
 	tierList := make([]tierResponse, len(tiers))
 	for i, t := range tiers {
-		available := t.Quota - t.Sold
-		if available < 0 {
-			available = 0
-		}
+		available := t.GetAvailableQuantity()
 		seatingType := t.SeatingType
 		if seatingType == "" {
 			seatingType = entities.SeatingTypeGeneralAdmission

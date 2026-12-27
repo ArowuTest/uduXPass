@@ -255,18 +255,18 @@ func (e *Event) EffectiveEndDate() time.Time {
 
 // GetAvailableTickets returns the total number of available tickets
 func (e *Event) GetAvailableTickets() int {
-	total := 0
+	total, committed := 0, 0
 	for _, tier := range e.TicketTiers {
+		// Disabled tiers can still have valid tickets or outstanding holds.
+		committed += tier.Sold + tier.HeldCount
 		if tier.IsActive {
-			// Availability is net of both paid sales and temporary
-			// checkout holds; an active pending Order is not sellable twice.
-			left := tier.Quota - tier.Sold - tier.HeldCount
-			if left > 0 {
-				total += left
-			}
+			total += tier.GetAvailableQuantity()
 		}
 	}
-	return total
+	if e.VenueCapacity != nil {
+		total = min(total, *e.VenueCapacity-committed)
+	}
+	return max(0, total)
 }
 
 // GetTotalCapacity returns the total capacity of all ticket tiers

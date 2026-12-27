@@ -7,6 +7,12 @@ import { toast } from "sonner";
 import { compAllocationSchema } from "@/lib/validation/forms";
 import { firstValidationError } from "@/lib/validation/auth";
 
+interface AllocationTier {
+  id: string;
+  name: string;
+  available?: number;
+}
+
 interface AllocResult {
   total: number;
   issued: number;
@@ -25,7 +31,8 @@ export default function CompTicketsPage() {
   const [eventResults, setEventResults] = useState<any[]>([]);
   const [eventOpen, setEventOpen] = useState(false);
   const [eventLoading, setEventLoading] = useState(false);
-  const [tiers, setTiers] = useState<any[]>([]);
+  const [tiers, setTiers] = useState<AllocationTier[]>([]);
+  const [refresh, setRefresh] = useState(0);
   const [tierId, setTierId] = useState("");
   const [numbersText, setNumbersText] = useState("");
   const [note, setNote] = useState("");
@@ -54,41 +61,30 @@ export default function CompTicketsPage() {
   }, [eventQuery]);
 
   useEffect(() => {
-    if (!eventId) {
-      setTiers([]);
-      setTierId("");
-      return;
-    }
-    adminApi
-      .getEventTiers(eventId)
+    if (!eventId) return;
+    let active = true;
+    adminApi.getEventTiers(eventId)
       .then((res) => {
+        if (!active) return;
         const d = res.data?.data;
-        const list = Array.isArray(d) ? d : d?.tiers ?? d?.items ?? [];
+        const list: AllocationTier[] = Array.isArray(d) ? d : d?.tiers ?? d?.items ?? [];
         setTiers(list);
-        setTierId(list[0]?.id ?? "");
+        setTierId(previous => list.some(t => t.id === previous) ? previous : list[0]?.id ?? "");
       })
-      .catch(() => toast.error("Failed to load ticket tiers"));
-  }, [eventId]);
+      .catch(() => {
+        if (active) toast.error("Could not load ticket tiers. Select the event again to retry.");
+      });
+    return () => { active = false; };
+  }, [eventId, refresh]);
 
-  // Accept newline-, comma-, space-, or semicolon-separated numbers.
-  const parseNumbers = (raw: string): string[] =>
-    Array.from(
-      new Set(
-        raw
-          .split(/[\s,;]+/)
-          .map((s) => s.trim())
-          .filter(Boolean),
-      ),
-    );
-
-  const numbers = parseNumbers(numbersText);
+  // Count local and +234 versions of the same recipient only once.
+  const numbers = Array.from(new Set(numbersText.split(/[\s,;]+/).filter(Boolean).map(value => {
+    const digits = value.replace(/\D/g, "");
+    return digits.startsWith("0") ? "234" + digits.slice(1) : digits;
+  })));
 
   const handleSubmit = async () => {
-    const normalizedNumbers = numbers.map(value => {
-      const digits = value.replace(/\D/g, "");
-      return digits.startsWith("0") ? `234${digits.slice(1)}` : digits;
-    });
-    const parsed = compAllocationSchema.safeParse({ eventId, tierId, phoneNumbers: normalizedNumbers, note });
+    const parsed = compAllocationSchema.safeParse({ eventId, tierId, phoneNumbers: numbers, note });
     const validationError = firstValidationError(parsed);
     if (validationError) { toast.error(validationError); return; }
     setLoading(true);
@@ -101,10 +97,20 @@ export default function CompTicketsPage() {
       });
       const data: AllocResult = res.data?.data ?? res.data;
       setResult(data);
-      toast.success(`Issued ${data.issued} of ${data.total} free tickets`);
+      if (data.issued > 0 && data.issued === data.total && !data.failed && !data.skipped) {
+        toast.success(`Issued ${data.issued} of ${data.total} free tickets`);
+      } else if (data.issued > 0) {
+        toast.warning(`Issued ${data.issued} of ${data.total} free tickets. Review the remaining recipients.`);
+      } else if (data.failed > 0) {
+        toast.error("No tickets issued. Check the results for each recipient.");
+      } else {
+        toast.info("No new tickets issued. Check the skipped recipients.");
+      }
     } catch (err: any) {
       toast.error(err?.response?.data?.error ?? "Allocation failed");
     } finally {
+      setTiers([]);
+      setRefresh(value => value + 1);
       setLoading(false);
     }
   };
@@ -114,9 +120,7 @@ export default function CompTicketsPage() {
       <div>
         <h1 className="text-2xl font-black">Free Ticket Allocation</h1>
         <p className="text-sm text-[var(--color-text-muted)] mt-1">
-          Issue complimentary tickets to a list of mobile numbers (e.g. a partner
-          like MTN sponsoring free entry). Recipients log in with their number and an
-          OTP to see the ticket on their dashboard.
+          Enter mobile numbers to issue complimentary tickets. Recipients sign in with their number and a one-time code to view their ticket.
         </p>
       </div>
 
@@ -125,6 +129,7 @@ export default function CompTicketsPage() {
           <label className="block text-sm font-medium mb-1.5">Event</label>
           <div className="relative">
             <input
+              disabled={loading}
               value={eventOpen ? eventQuery : eventLabel}
               onChange={(e) => { setEventQuery(e.target.value); setEventOpen(true); }}
               onFocus={() => { setEventOpen(true); setEventQuery(""); }}
@@ -145,6 +150,10 @@ export default function CompTicketsPage() {
                       key={ev.id}
                       type="button"
                       onClick={() => {
+                        setTiers([]);
+                        setTierId("");
+                        setResult(null);
+                        setRefresh(value => value + 1);
                         setEventId(String(ev.id));
                         setEventLabel(ev.name ?? ev.title ?? "Event");
                         setEventOpen(false);
@@ -167,14 +176,14 @@ export default function CompTicketsPage() {
           <label className="block text-sm font-medium mb-1.5">Ticket Tier</label>
           <select
             value={tierId}
-            onChange={(e) => setTierId(e.target.value)}
-            disabled={!eventId || tiers.length === 0}
+            onChange={(e) => { setTierId(e.target.value); setResult(null); }}
+            disabled={loading || !eventId || tiers.length === 0}
             className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2.5 text-sm disabled:opacity-50"
           >
             {tiers.length === 0 && <option value="">No tiers</option>}
             {tiers.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.name} {t.quota != null ? `(${(t.quota ?? 0) - (t.sold ?? 0)} left)` : ""}
+                {t.name} {typeof t.available === "number" ? `(${t.available} left)` : ""}
               </option>
             ))}
           </select>
@@ -188,6 +197,7 @@ export default function CompTicketsPage() {
             </span>
           </label>
           <textarea
+            disabled={loading}
             value={numbersText}
             onChange={(e) => setNumbersText(e.target.value)}
             rows={8}
@@ -202,16 +212,17 @@ export default function CompTicketsPage() {
         <div>
           <label className="block text-sm font-medium mb-1.5">Note (optional)</label>
           <input
+            disabled={loading}
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="e.g. MTN subscriber promo"
+            placeholder="e.g. Guest list"
             className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2.5 text-sm"
           />
         </div>
 
         <button
           onClick={handleSubmit}
-          disabled={loading || !eventId || !tierId || numbers.length === 0}
+          disabled={loading || !eventId || !tiers.some(t => t.id === tierId) || numbers.length === 0}
           className="w-full rounded-xl bg-[var(--color-primary)] text-[var(--color-primary-fg)] font-bold py-3 text-sm disabled:opacity-50"
         >
           {loading ? "Allocating…" : `Allocate ${numbers.length} free ticket(s)`}
@@ -220,7 +231,7 @@ export default function CompTicketsPage() {
 
       {result && (
         <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-1)] p-5">
-          <div className="flex gap-4 text-sm font-medium mb-3">
+          <div role="status" className="flex flex-wrap gap-4 text-sm font-medium mb-3">
             <span>Total: {result.total}</span>
             <span className="text-green-500">Issued: {result.issued}</span>
             <span className="text-amber-500">Skipped: {result.skipped}</span>
