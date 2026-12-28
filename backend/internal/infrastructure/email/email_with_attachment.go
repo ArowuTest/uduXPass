@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"mime/multipart"
+	"mime/quotedprintable"
 	"net/smtp"
 	"net/textproto"
 	"strings"
@@ -60,7 +61,11 @@ func (s *SMTPEmailService) sendEmailWithAttachments(to, subject, htmlBody string
 	if err != nil {
 		return fmt.Errorf("failed to create HTML part: %w", err)
 	}
-	_, err = htmlPart.Write([]byte(htmlBody))
+	encoder := quotedprintable.NewWriter(htmlPart)
+	_, err = encoder.Write([]byte(htmlBody))
+	if err == nil {
+		err = encoder.Close()
+	}
 	if err != nil {
 		return fmt.Errorf("failed to write HTML body: %w", err)
 	}

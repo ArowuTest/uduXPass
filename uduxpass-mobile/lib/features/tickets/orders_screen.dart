@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 
 import '../../api/api_client.dart';
+import '../../api/event_time.dart';
 import '../../api/models.dart';
 import '../../auth/auth_controller.dart';
 import '../../theme/app_theme.dart';
@@ -184,7 +184,7 @@ class _OrderRowState extends ConsumerState<_OrderRow> {
           Text(
             [
               o.code,
-              if (o.eventDate != null) DateFormat('d MMM yyyy').format(o.eventDate!),
+              if (o.eventDate != null) eventTime(o.eventDate!, o.venueCountry),
               if (o.ticketCount != null) '${o.ticketCount} ticket(s)',
             ].join(' • '),
             style: TextStyle(color: c.textSecondary, fontSize: 12.5),

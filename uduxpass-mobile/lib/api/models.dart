@@ -269,6 +269,8 @@ class Order {
     this.eventId,
     this.eventName,
     this.eventDate,
+    this.doorsOpen,
+    this.venueCountry,
     this.venueLabel,
     this.paymentMethod,
     this.paidAt,
@@ -287,6 +289,8 @@ class Order {
   final String? eventId;
   final String? eventName;
   final DateTime? eventDate;
+  final DateTime? doorsOpen;
+  final String? venueCountry;
   final String? venueLabel;
   final String? paymentMethod;
   final DateTime? paidAt;
@@ -350,6 +354,8 @@ class Order {
       expiresAt: _date(core['expires_at']),
       eventId: (core['event_id'] ?? core['eventId']) as String?,
       eventName: (j['event_name'] ?? core['event_title']) as String?,
+      doorsOpen: _date(j['doors_open'] ?? core['doors_open']),
+      venueCountry: (j['venue_country'] ?? core['venue_country']) as String?,
       eventDate: _date(j['event_date'] ?? core['event_event_date']),
       venueLabel: venue,
       paymentMethod: (j['payment_method'] ?? core['payment_method']) as String?,
@@ -473,6 +479,8 @@ class Ticket {
     this.eventName,
     this.tierName,
     this.eventDate,
+    this.doorsOpen,
+    this.venueCountry,
     this.venueName,
     this.seatLabel,
     this.price,
@@ -486,6 +494,8 @@ class Ticket {
   final String? eventName;
   final String? tierName;
   final DateTime? eventDate;
+  final DateTime? doorsOpen;
+  final String? venueCountry;
   final String? venueName;
   final String? seatLabel;
   final double? price;
@@ -517,6 +527,8 @@ class Ticket {
       qrCodeData: (j['qr_code_data'] ?? j['qr_code']) as String?,
       eventName: (j['event_name'] ?? event?['name']) as String?,
       tierName: (j['tier_name'] ?? j['ticket_tier_name'] ?? tier?['name']) as String?,
+      doorsOpen: _date(j['doors_open'] ?? event?['doors_open']),
+      venueCountry: (j['venue_country'] ?? event?['venue_country']) as String?,
       eventDate: _date(j['event_date'] ?? event?['event_date']),
       venueName: venue,
       seatLabel: (j['seat_label'] ?? j['seat']) as String?,

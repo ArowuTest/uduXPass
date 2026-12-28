@@ -2,9 +2,16 @@ package email
 
 import (
 	"bufio"
+	"bytes"
+	"compress/zlib"
 	"context"
+	"encoding/base64"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net"
+	"net/mail"
 	"strconv"
 	"strings"
 	"testing"
@@ -93,7 +100,9 @@ func TestSignedAttendeePDFHasIsolatedSMTPRecipientAndAttachment(t *testing.T) {
 
 	guest := entities.NewGoogleUser("verified-guest@example.test", "Verified", "Guest")
 	event := entities.NewEvent(uuid.New(), "Recipient Lab Event", "recipient-lab-event",
-		time.Now().UTC().Add(48*time.Hour), "Testing Arena", "1 Venue Way", "Lagos", "Nigeria")
+		time.Date(2030, 6, 1, 23, 30, 0, 0, time.UTC), "Testing Arena", "1 Venue Way", "Lagos", "Nigeria")
+	doors := event.EventDate.Add(-2 * time.Hour)
+	event.DoorsOpen = &doors
 	line := entities.NewOrderLine(uuid.New(), uuid.New(), 1, 1200)
 	line.TicketTierName = "Standard"
 	serial := entities.GenerateTicketSerial(event.ID, uuid.New())
@@ -113,6 +122,57 @@ func TestSignedAttendeePDFHasIsolatedSMTPRecipientAndAttachment(t *testing.T) {
 	}
 	select {
 	case content := <-messages:
+		message, err := mail.ReadMessage(strings.NewReader(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, params, err := mime.ParseMediaType(message.Header.Get("Content-Type"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := multipart.NewReader(message.Body, params["boundary"])
+		body, err := parts.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		htmlBody, err := io.ReadAll(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded := string(htmlBody)
+		attachment, err := parts.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pdf, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, attachment))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Count(pdf, []byte("/Type /Page\n")) != 1 {
+			t.Error("expected a single page ticket")
+		}
+		var streams bytes.Buffer
+		for _, chunk := range bytes.Split(pdf, []byte("stream\n"))[1:] {
+			reader, err := zlib.NewReader(bytes.NewReader(chunk))
+			if err != nil {
+				continue
+			}
+			_, err = io.Copy(&streams, reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = reader.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, want := range []string{"2 Jun 2030, 00:30 WAT", "1 Jun 2030, 22:30 WAT", "Doors open"} {
+			if !strings.Contains(streams.String(), want) {
+				t.Errorf("ticket PDF missing %s", want)
+			}
+		}
+		if !strings.Contains(decoded, "2 Jun 2030, 00:30 WAT") || !strings.Contains(decoded, "1 Jun 2030, 22:30 WAT") {
+			t.Error("attendee email missing local start or doors time")
+		}
 		if !strings.Contains(content, "To: "+*guest.Email) ||
 			!strings.Contains(content, "Subject: Your uduXPass admission tickets for Recipient Lab Event") ||
 			!strings.Contains(content, "Content-Type: application/pdf") ||

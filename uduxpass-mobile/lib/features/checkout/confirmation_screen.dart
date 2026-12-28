@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../theme/icons.dart';
 
+import '../../api/event_time.dart';
 import '../../api/models.dart';
 import '../../auth/auth_controller.dart';
 import '../../theme/app_theme.dart';
@@ -90,7 +90,8 @@ class _ConfirmationScreenState extends ConsumerState<ConfirmationScreen> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final ticketCount = _tickets.length;
-    final confirmed = _receipt != null;
+    final receipt = _receipt;
+    final confirmed = receipt != null;
     final others = (_receipt?.issuedQuantity ?? 0) - ticketCount;
     final active = _tickets.where((ticket) => ticket.status == 'active');
     final title = _loading
@@ -135,6 +136,10 @@ class _ConfirmationScreenState extends ConsumerState<ConfirmationScreen> {
                 textAlign: TextAlign.center,
                 style: TextStyle(color: c.textSecondary, height: 1.4),
               ),
+              if (receipt != null && (active.isEmpty || active.first.eventDate == null) && receipt.eventDate != null)
+                Text(eventTime(receipt.eventDate!, receipt.venueCountry)),
+              if (receipt != null && receipt.doorsOpen != null)
+                Text('Doors open ${eventTime(receipt.doorsOpen!, receipt.venueCountry)}'),
               const SizedBox(height: 24),
               if (_loading)
                 const Padding(
@@ -236,7 +241,7 @@ class _TicketPreviewCard extends StatelessWidget {
                 [
                   ticket.tierName,
                   if (ticket.eventDate != null)
-                    DateFormat('d MMM yyyy • h:mm a').format(ticket.eventDate!),
+                    eventTime(ticket.eventDate!, ticket.venueCountry),
                 ].whereType<String>().join(' • '),
                 style: TextStyle(color: c.textSecondary, fontSize: 12.5),
               ),

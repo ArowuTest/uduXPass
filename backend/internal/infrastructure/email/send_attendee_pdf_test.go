@@ -40,3 +40,9 @@ func TestRecipientTicketPDFRejectsCrossAttendeeAndFinancialIdentifiers(t *testin
 		t.Fatal("no longer verified recipient obtained email admission token")
 	}
 }
+
+func TestOmitUnavailableDoors(t *testing.T) {
+	if doorsLine(&entities.Event{}) != "" {
+		t.Error("missing doors must be omitted")
+	}
+}

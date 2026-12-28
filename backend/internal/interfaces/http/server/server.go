@@ -1955,19 +1955,21 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 
 	// Build the response shape expected by the frontend TicketDetail interface
 	type ticketResponse struct {
-		ID           string  `json:"id"`
-		SerialNumber string  `json:"serial_number"`
-		QRToken      string  `json:"qr_token"`     // alias for scanner PWA
-		QRCodeData   string  `json:"qr_code_data"` // canonical field name used by user portal
-		Status       string  `json:"status"`
-		TierName     string  `json:"tier_name"`
-		Price        float64 `json:"price"`
-		EventName    string  `json:"event_name"`
-		EventDate    string  `json:"event_date"`
-		EventVenue   string  `json:"event_venue"`
-		SeatLabel    *string `json:"seat_label,omitempty"`
-		HolderName   string  `json:"holder_name,omitempty"`
-		RedeemedAt   *string `json:"redeemed_at,omitempty"`
+		ID           string     `json:"id"`
+		SerialNumber string     `json:"serial_number"`
+		QRToken      string     `json:"qr_token"`     // alias for scanner PWA
+		QRCodeData   string     `json:"qr_code_data"` // canonical field name used by user portal
+		Status       string     `json:"status"`
+		TierName     string     `json:"tier_name"`
+		Price        float64    `json:"price"`
+		EventName    string     `json:"event_name"`
+		EventDate    string     `json:"event_date"`
+		EventVenue   string     `json:"event_venue"`
+		DoorsOpen    *time.Time `json:"doors_open,omitempty"`
+		VenueCountry *string    `json:"venue_country,omitempty"`
+		SeatLabel    *string    `json:"seat_label,omitempty"`
+		HolderName   string     `json:"holder_name,omitempty"`
+		RedeemedAt   *string    `json:"redeemed_at,omitempty"`
 	}
 	holderName := ""
 	if ticket.CustomerFirstName != nil {
@@ -2017,6 +2019,7 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 		}(),
 		EventDate:  eventDate,
 		EventVenue: venue,
+		DoorsOpen:  ticket.DoorsOpen, VenueCountry: ticket.VenueCountry,
 		HolderName: holderName,
 		RedeemedAt: redeemedAt,
 	}

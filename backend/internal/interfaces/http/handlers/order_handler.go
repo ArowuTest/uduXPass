@@ -220,11 +220,12 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"id":               order.ID,
-			"code":             order.Code,
-			"event_name":       eventName,
-			"event_date":       eventDate,
-			"event_venue":      eventVenue,
+			"id":          order.ID,
+			"code":        order.Code,
+			"event_name":  eventName,
+			"event_date":  eventDate,
+			"event_venue": eventVenue,
+			"doors_open":  order.DoorsOpen, "venue_country": order.VenueCountry,
 			"total_amount":     order.TotalAmount,
 			"tickets":          ticketItems,
 			"issuance":         orders.SummarizeIssuance(order.ID, orderLines, tickets),

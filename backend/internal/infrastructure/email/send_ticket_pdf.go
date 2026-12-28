@@ -3,9 +3,11 @@ package email
 import (
 	"context"
 	"fmt"
+	"html"
 	"time"
 
 	"github.com/uduxpass/backend/internal/domain/entities"
+	"github.com/uduxpass/backend/internal/infrastructure/eventtime"
 	"github.com/uduxpass/backend/internal/infrastructure/pdf"
 )
 
@@ -71,11 +73,12 @@ func (s *SMTPEmailService) SendTicketPDFEmail(
 		}
 
 		ticketData := pdf.TicketData{
-			TicketID:      ticket.ID.String(),
-			QRCode:        qrContent,
-			SerialNumber:  ticket.SerialNumber,
-			EventName:     event.Name,
-			EventDate:     event.EventDate,
+			TicketID:     ticket.ID.String(),
+			QRCode:       qrContent,
+			SerialNumber: ticket.SerialNumber,
+			EventName:    event.Name,
+			EventDate:    event.EventDate,
+			DoorsOpen:    event.DoorsOpen, VenueCountry: event.VenueCountry,
 			VenueName:     event.VenueName,
 			VenueAddress:  event.VenueAddress,
 			TierName:      tierName,
@@ -121,7 +124,7 @@ func (s *SMTPEmailService) SendTicketPDFEmail(
 		"OrderCode":    order.Code,
 		"CustomerName": customerName,
 		"EventName":    event.Name,
-		"EventDate":    event.EventDate.Format("Monday, January 2, 2006 at 3:04 PM"),
+		"EventDate":    eventtime.Format(event.EventDate, event.VenueCountry),
 		"VenueName":    event.VenueName,
 		"VenueAddress": event.VenueAddress,
 		"TicketCount":  len(tickets),
@@ -129,6 +132,9 @@ func (s *SMTPEmailService) SendTicketPDFEmail(
 		"Year":         time.Now().Year(),
 	}
 
+	if event.DoorsOpen != nil && !event.DoorsOpen.IsZero() {
+		data["DoorsOpen"] = eventtime.Format(*event.DoorsOpen, event.VenueCountry)
+	}
 	body, err := s.renderTemplate("ticket_pdf_email.html", data)
 	if err != nil {
 		body = s.getTicketPDFEmailTemplate(data)
@@ -139,6 +145,10 @@ func (s *SMTPEmailService) SendTicketPDFEmail(
 
 // getTicketPDFEmailTemplate returns a default HTML template for ticket PDF emails
 func (s *SMTPEmailService) getTicketPDFEmailTemplate(data map[string]interface{}) string {
+	doors := ""
+	if value, ok := data["DoorsOpen"].(string); ok && value != "" {
+		doors = "<br>Doors open " + html.EscapeString(value)
+	}
 	return fmt.Sprintf(`
 <!DOCTYPE html>
 <html>
@@ -165,7 +175,7 @@ func (s *SMTPEmailService) getTicketPDFEmailTemplate(data map[string]interface{}
         <div class="ticket-info">
             <h3>Event Details</h3>
             <div class="info-row"><span class="label">Event:</span> %s</div>
-            <div class="info-row"><span class="label">Date:</span> %s</div>
+            <div class="info-row"><span class="label">Event starts</span> %s%s</div>
             <div class="info-row"><span class="label">Venue:</span> %s, %s</div>
             <div class="info-row"><span class="label">Tickets:</span> %d</div>
             <div class="info-row"><span class="label">Total:</span> ₦%.2f</div>
@@ -178,13 +188,13 @@ func (s *SMTPEmailService) getTicketPDFEmailTemplate(data map[string]interface{}
     </div>
 </body>
 </html>`,
-		data["OrderCode"],
-		data["CustomerName"],
-		data["EventName"],
-		data["EventName"],
-		data["EventDate"],
-		data["VenueName"],
-		data["VenueAddress"],
+		html.EscapeString(fmt.Sprint(data["OrderCode"])),
+		html.EscapeString(fmt.Sprint(data["CustomerName"])),
+		html.EscapeString(fmt.Sprint(data["EventName"])),
+		html.EscapeString(fmt.Sprint(data["EventName"])),
+		data["EventDate"], doors,
+		html.EscapeString(fmt.Sprint(data["VenueName"])),
+		html.EscapeString(fmt.Sprint(data["VenueAddress"])),
 		data["TicketCount"],
 		data["Total"],
 		data["Year"],

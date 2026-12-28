@@ -1,5 +1,6 @@
 "use client";
 
+import { eventTime } from "@/lib/eventTime";
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams, useParams } from "next/navigation";
 import Link from "next/link";
@@ -8,7 +9,7 @@ import { motion } from "framer-motion";
 import { CheckCircle2, Download, Share2, Ticket, ChevronRight, QrCode, Sparkles, Users } from "lucide-react";
 import { Button, Card, Spinner } from "@/components/ui";
 import Navbar from "@/components/layout/Navbar";
-import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
+import { ROUTES, formatCurrency } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { authApi, ordersApi, paymentsApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
@@ -16,7 +17,7 @@ import { toast } from "sonner";
 
 interface TicketItem { id: string; serial_number: string; tier_name: string; seat_label?: string; price: number; }
 interface OrderData {
-  id: string; code: string; event_name: string; event_date: string;
+  id: string; code: string; event_name: string; event_date: string; doors_open?: string | null; venue_country?: string | null;
   event_venue: string; total_amount: number; tickets: TicketItem[];
   payment_method: string; paid_at: string;
   issuance: { quantity: number; complete: boolean };
@@ -254,7 +255,8 @@ function OrderConfirmationInner() {
                 )}
               </div>
               <h2 className="text-xl font-black mb-1">{order.event_name}</h2>
-              <p className="text-sm text-[var(--color-text-muted)]">{formatDate(order.event_date)}</p>
+              <p className="text-sm text-[var(--color-text-muted)]">{eventTime(order.venue_country, order.event_date)}</p>
+              {order.doors_open && <p className="text-sm text-[var(--color-text-muted)]">Doors open {eventTime(order.venue_country, order.doors_open)}</p>}
               <p className="text-xs text-[var(--color-text-muted)] mt-0.5">{order.event_venue}</p>
             </div>
 

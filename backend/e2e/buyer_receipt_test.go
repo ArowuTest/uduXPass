@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPrivateReceipt(t *testing.T) {
@@ -32,6 +33,31 @@ func TestPrivateReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	var oldDoors sql.NullTime
+	var oldCountry sql.NullString
+	if err = db.QueryRow("SELECT doors_open,venue_country FROM events WHERE id=$1", demoEventID).Scan(&oldDoors, &oldCountry); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := db.Exec("UPDATE events SET doors_open=$2,venue_country=$3 WHERE id=$1", demoEventID, oldDoors, oldCountry); err != nil {
+			t.Error(err)
+		}
+	}()
+	var doors time.Time
+	if err = db.QueryRow("UPDATE events SET doors_open=event_date-interval '2 hours',venue_country='Nigeria' WHERE id=$1 RETURNING doors_open", demoEventID).Scan(&doors); err != nil {
+		t.Fatal(err)
+	}
+	checkSchedule := func(data map[string]any) {
+		t.Helper()
+		value, _ := data["doors_open"].(string)
+		parsed, err := time.Parse(time.RFC3339, value)
+		if data["event_date"] == nil || data["event_date"] == "" || data["event_name"] == "" {
+			t.Error("missing event identity or start time")
+		}
+		if err != nil || !parsed.Equal(doors) || data["venue_country"] != "Nigeria" {
+			t.Error("missing or incorrect ticket schedule")
+		}
+	}
 	var guest string
 	if err = db.QueryRow("UPDATE users SET email_verified=true WHERE email=$1 RETURNING id", email).Scan(&guest); err != nil || guest == "" {
 		t.Fatal(err)
@@ -75,6 +101,7 @@ func TestPrivateReceipt(t *testing.T) {
 			t.Fatalf("receipt status %d", st)
 		}
 		summary, _ := dataMap(b)["issuance"].(map[string]any)
+		checkSchedule(dataMap(b))
 		wallet, ok := dataMap(b)["tickets"].([]any)
 		if summary["complete"] != true || summary["quantity"] != float64(len(people)) || !ok || len(wallet) != personal {
 			t.Fatalf("unexpected counts: %v, %d", summary, len(wallet))
@@ -96,6 +123,7 @@ func TestPrivateReceipt(t *testing.T) {
 			t.Fatal("payer can retrieve guest ticket")
 		}
 		st, b = req(t, "GET", ticketPath, guestToken, nil)
+		checkSchedule(dataMap(b))
 		qr, _ := dataMap(b)["qr_code_data"].(string)
 		if st != 200 || qr == "" || dataMap(b)["serial_number"] != serial {
 			t.Fatal("guest could not open personal ticket")

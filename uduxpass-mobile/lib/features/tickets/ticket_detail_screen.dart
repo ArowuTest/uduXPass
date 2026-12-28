@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../theme/icons.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../api/event_time.dart';
 import '../../api/models.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
@@ -189,9 +189,11 @@ class _TicketBody extends StatelessWidget {
                 if (ticket.seatLabel != null)
                   _row(context, AppIcons.armchair, 'Seat', ticket.seatLabel!),
                 if (ticket.eventDate != null)
-                  _row(context, AppIcons.calendarDays, 'Date',
-                      DateFormat('EEE, d MMM yyyy • h:mm a')
-                          .format(ticket.eventDate!)),
+                  _row(context, AppIcons.calendarDays, 'Event starts',
+                      eventTime(ticket.eventDate!, ticket.venueCountry)),
+                if (ticket.doorsOpen != null)
+                  _row(context, AppIcons.calendarDays, 'Doors open',
+                      eventTime(ticket.doorsOpen!, ticket.venueCountry)),
                 if (ticket.venueName != null)
                   _row(context, AppIcons.mapPin, 'Venue', ticket.venueName!),
                 if (ticket.holderName != null)

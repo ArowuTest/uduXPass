@@ -150,11 +150,16 @@ func (r *orderRepository) getByID(ctx context.Context, id uuid.UUID, forUpdate b
 			   o.total_amount, o.currency, o.customer_email, o.customer_phone,
 			   o.customer_first_name, o.customer_last_name, o.booking_fee, o.payment_method,
 			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
-			   o.is_active
-		FROM orders o
-		WHERE o.id = $1 AND o.is_active = true`
+			   o.is_active`
+	// Keep the transactional lock path scoped to the order. Read-only receipts
+	// need the event even when all tickets belong to other attendees.
 	if forUpdate {
-		orderQuery += ` FOR UPDATE`
+		orderQuery += ` FROM orders o WHERE o.id = $1 AND o.is_active = true FOR UPDATE`
+	} else {
+		orderQuery += `, e.name AS event_title, e.event_date AS event_event_date,
+                  e.doors_open, e.venue_country, e.venue_name, e.venue_city
+            FROM orders o JOIN events e ON e.id = o.event_id
+            WHERE o.id = $1 AND o.is_active = true`
 	}
 
 	err := r.db.GetContext(ctx, &order, orderQuery, id)
@@ -231,7 +236,7 @@ func (r *orderRepository) GetBySecret(ctx context.Context, secret string) (*enti
 			   o.customer_first_name, o.customer_last_name, o.booking_fee, o.payment_method,
 			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   e.name as event_title, e.event_date as event_event_date,
-			   e.venue_name, e.venue_city
+			   e.venue_name, e.venue_city, e.doors_open, e.venue_country
 		FROM orders o
 		JOIN events e ON o.event_id = e.id
 		WHERE o.secret = $1 AND o.is_active = true`
@@ -431,7 +436,7 @@ func (r *orderRepository) List(ctx context.Context, filter repositories.OrderFil
 			   o.customer_first_name, o.customer_last_name, o.booking_fee, o.payment_method,
 			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   e.name as event_title, e.event_date as event_event_date,
-			   e.venue_name, e.venue_city
+			   e.venue_name, e.venue_city, e.doors_open, e.venue_country
 		FROM orders o
 		JOIN events e ON o.event_id = e.id
 		WHERE %s 
@@ -537,7 +542,7 @@ func (r *orderRepository) GetExpired(ctx context.Context, filter repositories.Or
 			   o.customer_first_name, o.customer_last_name, o.booking_fee, o.payment_method,
 			   o.payment_reference, o.paid_at, o.confirmed_at, o.meta_info, o.expires_at, o.created_at, o.updated_at,
 			   e.name as event_title, e.event_date as event_event_date,
-			   e.venue_name, e.venue_city
+			   e.venue_name, e.venue_city, e.doors_open, e.venue_country
 		FROM orders o
 		JOIN events e ON o.event_id = e.id
 		WHERE %s 

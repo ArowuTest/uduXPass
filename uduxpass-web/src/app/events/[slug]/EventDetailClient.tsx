@@ -1,5 +1,6 @@
 "use client";
 
+import { eventTime } from "@/lib/eventTime";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -78,18 +79,6 @@ function videoEmbedUrl(url?: string): string | null {
 /** True for a direct video file that can play in a <video> element. */
 function isDirectVideo(url?: string): boolean {
   return !!url && /\.(mp4|webm|ogg|mov)(\?|#|$)/i.test(url);
-}
-
-// Use an explicit zone for both server rendering and hydration. The event
-// contract currently has a venue country and timestamps but no IANA zone.
-function eventTime(country: string, value?: string | null) {
-  if (!value || !Number.isFinite(Date.parse(value))) return "To be announced";
-  const nigeria = /^(NG|NGA|Nigeria)$/i.test(country?.trim() ?? "");
-  const date = new Intl.DateTimeFormat("en-GB", {
-    timeZone: nigeria ? "Africa/Lagos" : "UTC",
-    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
-  }).format(new Date(value));
-  return date + (nigeria ? " WAT" : " UTC");
 }
 
 function limit(tier: TicketTier) {
@@ -391,10 +380,10 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
                     <div className="text-xs text-[var(--color-text-muted)] mb-0.5">City</div>
                     <div className="font-medium">{event.city}, {event.country}</div>
                   </div>
-                  <div>
+                  {event.doors_open && <div>
                     <div className="text-xs text-[var(--color-text-muted)] mb-0.5">Doors Open</div>
                     <div className="font-medium flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" />{eventTime(event.country, event.doors_open)}</div>
-                  </div>
+                  </div>}
                   <div>
                     <div className="text-xs text-[var(--color-text-muted)] mb-0.5">Show Starts</div>
                     <div className="font-medium flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" />{eventTime(event.country, event.starts_at)}</div>

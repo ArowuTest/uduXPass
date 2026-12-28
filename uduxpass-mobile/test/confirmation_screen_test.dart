@@ -19,6 +19,9 @@ class _ReceiptApi extends Fake implements ApiClient {
     if (fails) throw Exception('offline');
     return Order.fromJson({
       'order': {'id': id, 'status': pending ? 'pending' : 'paid'},
+      'venue_country': 'NG',
+      'event_date': '2030-06-01T23:30:00Z',
+      'doors_open': '2030-06-01T21:30:00Z',
       'issuance': {'quantity': 2, 'complete': complete},
       'order_lines': [
         {'quantity': 2},
@@ -70,6 +73,8 @@ void main() {
     await _openReceipt(tester, api);
     expect(find.text('Booking confirmed'), findsOneWidget);
     expect(find.textContaining('assigned to other attendees'), findsOneWidget);
+    expect(find.text('2 Jun 2030, 00:30 WAT'), findsOneWidget);
+    expect(find.text('Doors open 1 Jun 2030, 22:30 WAT'), findsOneWidget);
     expect(find.text('Share Ticket'), findsNothing);
     expect(api.walletCalls, 0);
   });
@@ -78,6 +83,8 @@ void main() {
     await _openReceipt(tester, api);
     expect(find.text('MY-1'), findsOneWidget);
     expect(find.textContaining('assigned to other attendees'), findsOneWidget);
+    expect(find.text('2 Jun 2030, 00:30 WAT'), findsOneWidget);
+    expect(find.text('Doors open 1 Jun 2030, 22:30 WAT'), findsOneWidget);
     expect(api.walletCalls, 1);
   });
   testWidgets('a failed lookup can retry without a new payment', (
