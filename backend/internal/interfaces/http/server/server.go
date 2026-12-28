@@ -335,6 +335,9 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// for multi-instance correctness; in-memory otherwise. Entry tokens are signed with the
 	// JWT secret so they validate across instances.
 	waitingRoomSvc := waitingroom.New(redisClient, cfg, waitingRoomJWTSecret)
+	if err := waitingRoomSvc.RequireReplicas(os.Getenv("WAITING_ROOM_REQUIRED_REPLICAS")); err != nil {
+		panic(err)
+	}
 	waitingRoomSvc.StartWorker(context.Background())
 
 	// Payment reconciliation worker: re-verifies payments stuck in `pending`
@@ -2086,7 +2089,8 @@ func (s *Server) handleQueueJoin(c *gin.Context) {
 	}
 	st, err := s.waitingRoom.Join(c.Request.Context(), eventID.String(), uid.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "waiting room unavailable"})
+		c.Header("Retry-After", "1")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "waiting room unavailable"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": st})
@@ -2105,7 +2109,8 @@ func (s *Server) handleQueueStatus(c *gin.Context) {
 	}
 	st, err := s.waitingRoom.Status(c.Request.Context(), eventID.String(), uid.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "waiting room unavailable"})
+		c.Header("Retry-After", "1")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "waiting room unavailable"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": st})

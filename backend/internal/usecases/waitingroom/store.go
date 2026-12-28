@@ -44,8 +44,9 @@ type Store interface {
 // ── Redis backend ───────────────────────────────────────────────────────────────
 
 type redisStore struct {
-	rdb *redis.Client
-	ttl time.Duration // how long idle queue keys live before cleanup
+	requiredReplicas int
+	rdb              *redis.Client
+	ttl              time.Duration // how long idle queue keys live before cleanup
 }
 
 func newRedisStore(rdb *redis.Client) *redisStore {
@@ -80,6 +81,10 @@ return {redis.call('ZRANK',q,ARGV[1]),redis.call('ZCARD',q),admitted}
 `)
 
 var snapshotQueueScript = redis.NewScript(`
+-- A poll can issue an admission token. Write a short-lived marker after
+-- prior mutations so WAIT covers them even on a fresh pooled connection.
+-- Never extend queue lifetime or change the buyer's rank on a poll.
+if KEYS[3] then redis.call('SET',KEYS[3],'1','PX',5000) end
 local total=redis.call('ZCARD',KEYS[1])
 local admitted=math.max(0,math.min(total,tonumber(redis.call('GET',KEYS[2]) or '0')))
 return {redis.call('ZRANK',KEYS[1],ARGV[1]) or -1,total,admitted}
@@ -117,7 +122,7 @@ func decodeSnapshot(raw interface{}) (Snapshot, error) {
 }
 
 func (s *redisStore) Join(ctx context.Context, event, id string, _ int64) (Snapshot, error) {
-	raw, err := joinQueueScript.Run(ctx, s.rdb, []string{s.qKey(event), s.admKey(event)}, id, s.ttl.Milliseconds()).Result()
+	raw, err := s.run(ctx, joinQueueScript, []string{s.qKey(event), s.admKey(event)}, id, s.ttl.Milliseconds())
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -125,7 +130,11 @@ func (s *redisStore) Join(ctx context.Context, event, id string, _ int64) (Snaps
 }
 
 func (s *redisStore) Snapshot(ctx context.Context, event, id string) (Snapshot, error) {
-	raw, err := snapshotQueueScript.Run(ctx, s.rdb, []string{s.qKey(event), s.admKey(event)}, id).Result()
+	keys := []string{s.qKey(event), s.admKey(event)}
+	if s.requiredReplicas > 0 {
+		keys = append(keys, "wr:"+event+":sync")
+	}
+	raw, err := s.run(ctx, snapshotQueueScript, keys, id)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -139,7 +148,8 @@ func (s *redisStore) Advance(ctx context.Context, event string, rate int64) erro
 	if rate == 0 {
 		return nil
 	}
-	return advanceQueueScript.Run(ctx, s.rdb, []string{s.qKey(event), s.admKey(event), "wr:" + event + ":last-tick"}, rate).Err()
+	_, err := s.run(ctx, advanceQueueScript, []string{s.qKey(event), s.admKey(event), "wr:" + event + ":last-tick"}, rate)
+	return err
 }
 
 // In-memory backend (single instance / development).
