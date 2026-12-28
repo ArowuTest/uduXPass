@@ -172,3 +172,60 @@ test.describe("durable web reservation custody", () => {
     expect(orderMatchesCheckout(snapshot,"event",items)).toBe(false);
   });
 });
+
+for (const livePrice of [1000, 1500, 750]) {
+  test("preserves the held breakdown at catalogue price " + livePrice, async ({ page }) => {
+    const event = randomUUID(), tier = randomUUID(), id = randomUUID();
+    const fingerprint = await checkoutBeneficiaryFingerprint([
+      { tier_id: tier, quantity: 1, beneficiaries: [{ self: true }] },
+    ]);
+    let unit = 1000;
+    let paymentCalls = 0;
+    const token = Buffer.from(JSON.stringify({ user_id: "fixture", exp: 2000000000 })).toString("base64url");
+    await page.route("**/v1/**", route => {
+      const path = new URL(route.request().url()).pathname;
+      const order = {
+        id, status: "pending", event_id: event, currency: "NGN", total_amount: unit + 50.25,
+        booking_fee: 50.25, expires_at: new Date(Date.now() + 600000).toISOString(),
+        meta_info: { beneficiary_input_fingerprint: fingerprint },
+      };
+      const lines = [{ ticket_tier_id: tier, quantity: 1, unit_price: unit }];
+      if (path.includes("/payments/")) paymentCalls++;
+      const data = path.includes("auth/refresh") ? { access_token: "fixture." + token + ".fixture" }
+        : path.includes("/events/") ? { id: event, name: "Fixture", currency: "NGN", enable_paystack: true,
+          tiers: [{ id: tier, price: livePrice, name: "Standard" }] }
+        : path.includes("/orders") ? { order, order_lines: lines, payment_recovery: [] }
+        : {};
+      return route.fulfill({ json: { success: true, data } });
+    });
+    await page.goto("/checkout?event_id=" + event + "&items=" + tier + ":1");
+    const pay = page.getByRole("button", { name: /Pay .*1,050\.25/ });
+    await expect(pay).toBeEnabled();
+    await expect(page.getByText("Subtotal", { exact: true }).locator("..")).toContainText("1,000");
+    await expect(page.getByText("Booking fee", { exact: true }).locator("..")).toContainText("50.25");
+    await page.reload();
+    await expect(pay).toBeEnabled();
+    unit = 1200;
+    await pay.click();
+    await expect(page.getByText(/reservation price changed/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Pay .*1,250\.25/ })).toBeEnabled();
+    expect(paymentCalls).toBe(0);
+    await page.getByRole("button", { name: /Pay .*1,250\.25/ }).click();
+    await expect.poll(() => paymentCalls).toBe(1);
+  });
+}
+
+test("rejects incomplete or inconsistent price evidence without inventing a booking fee", () => {
+  const held = {
+    id: "held", event_id: "show", status: "pending", expires_at: Date.now() + 600000,
+    currency: "NGN", total_amount: 1000, booking_fee: 0,
+    order_lines: [{ ticket_tier_id: "standard", quantity: 2, unit_price: 500 }],
+  };
+  expect(parseResumableOrder(held)?.price?.subtotal).toBe(1000);
+  for (const invalid of [
+    { booking_fee: undefined }, { total_amount: 1050 }, { currency: "" },
+    { order_lines: [{ ticket_tier_id: "standard", quantity: 2 }] },
+  ]) {
+    expect(parseResumableOrder({ ...held, ...invalid })?.price).toBeNull();
+  }
+});

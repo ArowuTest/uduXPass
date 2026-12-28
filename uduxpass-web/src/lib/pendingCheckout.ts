@@ -128,12 +128,57 @@ export function clearPendingCheckout(
 }
 
 interface ServerOrderLine {
+  unit_price?: unknown;
   ticket_tier_id?: string;
   tier_id?: string;
   quantity?: number;
 }
 
+export interface ReservedPrice {
+  currency: string;
+  total: number;
+  fee: number;
+  subtotal: number;
+  tierTotals: Map<string, number>;
+}
+
+function minorUnits(value: unknown): number | null {
+  if (typeof value !== "number" && !(typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value))) return null;
+  const amount = Number(value);
+  const minor = Math.round((amount + Number.EPSILON) * 100);
+  return amount >= 0 && Number.isSafeInteger(minor) ? minor : null;
+}
+
+// A hold can outlive a catalogue change. Never reconstruct its fee from live prices.
+function reservedPrice(raw: ServerOrderLine[], currency: unknown, total: unknown, fee: unknown): ReservedPrice | null {
+  const totalMinor = minorUnits(total);
+  const feeMinor = minorUnits(fee);
+  if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency) ||
+      totalMinor === null || feeMinor === null || !raw.length) return null;
+  const tierTotals = new Map<string, number>();
+  let subtotal = 0;
+  for (const line of raw) {
+    const tier = line.ticket_tier_id ?? line.tier_id;
+    const unit = minorUnits(line.unit_price);
+    const count = Number(line.quantity);
+    if (!tier || unit === null || !Number.isSafeInteger(count) || count <= 0) return null;
+    const amount = unit * count;
+    subtotal += amount;
+    if (!Number.isSafeInteger(subtotal)) return null;
+    tierTotals.set(tier, (tierTotals.get(tier) ?? 0) + amount);
+  }
+  if (subtotal + feeMinor !== totalMinor) return null;
+  return { currency, total: totalMinor / 100, fee: feeMinor / 100, subtotal: subtotal / 100, tierTotals };
+}
+
+export function sameReservedPrice(a: ReservedPrice, b: ReservedPrice): boolean {
+  return a.currency === b.currency && a.total === b.total && a.fee === b.fee &&
+    a.tierTotals.size === b.tierTotals.size &&
+    [...a.tierTotals].every(([tier, amount]) => b.tierTotals.get(tier) === amount);
+}
+
 export interface ResumableOrderSnapshot {
+  price?: ReservedPrice | null;
   beneficiaryFingerprint?: string | null;
   id: string;
   status: string;
@@ -191,7 +236,8 @@ export function parseResumableOrder(payload: unknown): ResumableOrderSnapshot | 
   const beneficiaryFingerprint = typeof metadata?.beneficiary_input_fingerprint === "string"
     ? metadata.beneficiary_input_fingerprint
     : null;
-  return { id, status, eventId, expiresAt, totalAmount, bookingFee, lines, beneficiaryFingerprint };
+  const price = reservedPrice(rawLines, nested.currency ?? top.currency, totalRaw, feeRaw);
+  return { id, status, eventId, expiresAt, totalAmount, bookingFee, lines, beneficiaryFingerprint, price };
 }
 
 export function orderMatchesCheckout(

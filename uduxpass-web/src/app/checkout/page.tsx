@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { Clock, Smartphone, CreditCard } from "lucide-react";
 import { Button, Card, ErrorMessage, Spinner } from "@/components/ui";
-import { ROUTES, formatCurrency } from "@/lib/utils";
+import { ROUTES } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { authApi, eventsApi, ordersApi, paymentsApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
@@ -27,10 +27,18 @@ import {
   reservationMatches,
   type CheckoutItem,
   type ResumableOrderSnapshot,
+  type ReservedPrice,
+  sameReservedPrice,
 } from "@/lib/pendingCheckout";
 import { toast } from "sonner";
 
 type PaymentMethod = "card" | "momo";
+
+function formatCurrency(amount: number, currency = "NGN") {
+  return new Intl.NumberFormat("en-NG", {
+    style: "currency", currency, minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2,
+  }).format(amount);
+}
 
 function useCountdown(expiresAt: number | null) {
   const calcRemaining = () => (expiresAt ? Math.max(0, Math.floor((expiresAt - Date.now()) / 1000)) : 0);
@@ -96,8 +104,7 @@ function CheckoutPageInner() {
   const [payerEmailRequired, setPayerEmailRequired] = useState(false);
   const [eventData, setEventData] = useState<any>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
-  const [orderTotal, setOrderTotal] = useState<number | null>(null);
-  const [orderFee, setOrderFee] = useState<number>(0);
+  const [heldPrice, setHeldPrice] = useState<ReservedPrice | null>(null);
   const [orderExpiresAt, setOrderExpiresAt] = useState<number | null>(null);
   const [momoDiscountPercent, setMomoDiscountPercent] = useState<number>(0);
   const [checkingMomoEligibility, setCheckingMomoEligibility] = useState(false);
@@ -196,9 +203,9 @@ function CheckoutPageInner() {
   }, 0), [eventData, items]);
 
   const hydrateOrder = useCallback((order: ResumableOrderSnapshot) => {
+    if (!order.price) throw new Error("RESERVATION_PRICE_INVALID");
     setOrderId(order.id);
-    setOrderTotal(order.totalAmount);
-    setOrderFee(order.bookingFee);
+    setHeldPrice(order.price);
     setOrderExpiresAt(order.expiresAt);
   }, []);
 
@@ -293,6 +300,7 @@ function CheckoutPageInner() {
         return;
       }
       const messages: Record<string, string> = {
+        RESERVATION_PRICE_INVALID: "We could not verify your reserved prices and fee. Retry to check the same order.",
         RESERVATION_RESPONSE_INVALID: "We couldn't verify your reservation response. Verify again to recover the original request.",
         RESERVATION_ATTENDEES_CHANGED: "An earlier reservation has different attendees. Restore the original attendees or check My Orders before trying again.",
         RESERVATION_CUSTODY_INVALID: "Your saved reservation cannot be verified. Check My Orders before making another booking.",
@@ -369,6 +377,21 @@ function CheckoutPageInner() {
         router.replace(ROUTES.orderConfirmation(orderId));
         return;
       }
+      const latest = parseResumableOrder(detail.data.data);
+      const expected = await checkoutBeneficiaryFingerprint(beneficiaryLines);
+      if (!heldPrice || !latest?.price || latest.id !== orderId ||
+          !orderMatchesCheckout(latest, eventId, items, Date.now(), expected) ||
+          buyerTokenActor(useAuthStore.getState().accessToken) !== actor) {
+        setProcessing(false);
+        setError("This reservation could not be verified. Reload checkout before paying.");
+        return;
+      }
+      if (!sameReservedPrice(heldPrice, latest.price)) {
+        hydrateOrder(latest);
+        setProcessing(false);
+        setError("Your reservation price changed. Review the updated breakdown before paying.");
+        return;
+      }
       const res = await paymentsApi.initiate({
         order_id: orderId,
         method,
@@ -400,8 +423,10 @@ function CheckoutPageInner() {
     }
   };
 
-  const preDiscountAmountDue = orderTotal ?? totalAmount;
-  const computedFee = orderFee > 0 ? orderFee : Math.max(0, preDiscountAmountDue - totalAmount);
+  const currency = heldPrice?.currency ?? eventData?.currency;
+  const subtotal = heldPrice?.subtotal ?? totalAmount;
+  const preDiscountAmountDue = heldPrice?.total ?? totalAmount;
+  const computedFee = heldPrice?.fee ?? 0;
   const momoDiscountAmount = momoDiscountPercent > 0 ? preDiscountAmountDue * (momoDiscountPercent / 100) : 0;
   const amountDue = preDiscountAmountDue - momoDiscountAmount;
 
@@ -531,29 +556,32 @@ function CheckoutPageInner() {
             <div className="space-y-2.5 mb-5">
               {items.map((item) => {
                 const tier = eventData?.tiers?.find((candidate: any) => candidate.id === item.tier_id);
+                const lineAmount = heldPrice
+                  ? (heldPrice.tierTotals.get(item.tier_id) ?? 0) / 100
+                  : Number(tier?.price ?? 0) * item.quantity;
                 return (
                   <div key={item.tier_id} className="flex justify-between text-sm">
                     <span className="text-[var(--color-text-muted)]">{tier?.name ?? "Ticket"} ×{item.quantity}</span>
-                    <span className="font-medium">{formatCurrency(Number(tier?.price ?? 0) * item.quantity, eventData?.currency)}</span>
+                    <span className="font-medium">{formatCurrency(lineAmount, currency)}</span>
                   </div>
                 );
               })}
               <div className="flex justify-between text-sm text-[var(--color-text-muted)]">
-                <span>Subtotal</span><span>{formatCurrency(totalAmount, eventData?.currency)}</span>
+                <span>Subtotal</span><span>{formatCurrency(subtotal, currency)}</span>
               </div>
               {computedFee > 0 && (
                 <div className="flex justify-between text-sm text-[var(--color-text-muted)]">
-                  <span>Booking fee</span><span>{formatCurrency(computedFee, eventData?.currency)}</span>
+                  <span>Booking fee</span><span>{formatCurrency(computedFee, currency)}</span>
                 </div>
               )}
               {momoDiscountAmount > 0 && (
                 <div className="flex justify-between text-sm text-emerald-600 font-medium">
-                  <span>MoMo discount ({momoDiscountPercent}%)</span><span>−{formatCurrency(momoDiscountAmount, eventData?.currency)}</span>
+                  <span>MoMo discount ({momoDiscountPercent}%)</span><span>−{formatCurrency(momoDiscountAmount, currency)}</span>
                 </div>
               )}
               <div className="border-t border-[var(--color-border)] pt-3 flex justify-between items-center">
                 <span className="font-black">Total</span>
-                <span className="font-black text-[var(--color-primary)] text-lg">{formatCurrency(amountDue, eventData?.currency)}</span>
+                <span className="font-black text-[var(--color-primary)] text-lg">{formatCurrency(amountDue, currency)}</span>
               </div>
             </div>
 
@@ -623,7 +651,7 @@ function CheckoutPageInner() {
                 loading={paying || (!orderId && recipientsReady)}
                 disabled={!orderId || paying || !eventReady}
                 data-testid="pay-now-button" onClick={handlePay}>
-                {orderId ? `Pay ${formatCurrency(amountDue, eventData?.currency)}` :
+                {orderId ? `Pay ${formatCurrency(amountDue, currency)}` :
                   recipientsReady ? "Reserving tickets…" : "Confirm attendees before reservation"}
               </Button>
             )}
