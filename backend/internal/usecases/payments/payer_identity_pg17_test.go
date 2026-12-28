@@ -333,7 +333,22 @@ func TestPaymentInitiationAuthorityPG17(t *testing.T) {
 	})
 	momo := infra.NewMoMoProvider(infra.MoMoConfig{APIUser: "test", APIKey: "test", SubscriptionKey: "test"})
 	ms := NewPaymentService(m.Payments(), m.Orders(), m.OrderLines(), m.Tickets(), m.InventoryHolds(), m.Events(), m.Users(), momo, *infra.NewPaystackProvider("test"), m.UnitOfWork(), nil, nil, nil)
+	for _, quote := range []PaymentExpectation{
+		{Currency: "NGN", AmountMinor: 250000},
+		{Currency: "NGN", AmountMinor: 218749},
+		{Currency: "USD", AmountMinor: 218750},
+		{},
+	} {
+		req.ExpectedPayment = &quote
+		_, err = ms.InitiatePayment(ctx, req)
+		rule(err, "payment_offer_changed")
+		if momoPosts != 0 || count(req.OrderID) != 0 {
+			t.Fatal("changed offer created a payment or sent a wallet prompt")
+		}
+	}
+	req.ExpectedPayment = &PaymentExpectation{Currency: "NGN", AmountMinor: 218750}
 	_, err = ms.InitiatePayment(ctx, req)
+	req.ExpectedPayment = nil
 	if err == nil {
 		t.Fatal("lost ACK should report uncertainty")
 	}

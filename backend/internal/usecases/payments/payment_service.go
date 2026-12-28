@@ -75,13 +75,20 @@ func NewPaymentService(
 	}
 }
 
+// PaymentExpectation is a buyer precondition, never a source of charge amounts.
+type PaymentExpectation struct {
+	Currency    string `json:"currency"`
+	AmountMinor int64  `json:"amount_minor"`
+}
+
 // InitiatePaymentRequest represents the request to initiate payment
 type InitiatePaymentRequest struct {
-	OrderID       uuid.UUID              `json:"order_id" validate:"required"`
-	UserID        uuid.UUID              `json:"-"` // set from authenticated context
-	PaymentMethod entities.PaymentMethod `json:"payment_method" validate:"required,oneof=paystack momo"`
-	CustomerInfo  PaymentCustomerInfo    `json:"customer_info" validate:"required"`
-	CallbackURL   string                 `json:"callback_url,omitempty" validate:"omitempty,max=2048"`
+	ExpectedPayment *PaymentExpectation    `json:"expected_payment,omitempty"`
+	OrderID         uuid.UUID              `json:"order_id" validate:"required"`
+	UserID          uuid.UUID              `json:"-"` // set from authenticated context
+	PaymentMethod   entities.PaymentMethod `json:"payment_method" validate:"required,oneof=paystack momo"`
+	CustomerInfo    PaymentCustomerInfo    `json:"customer_info" validate:"required"`
+	CallbackURL     string                 `json:"callback_url,omitempty" validate:"omitempty,max=2048"`
 }
 
 // InitiatePaymentResponse represents the response from payment initiation
@@ -205,6 +212,10 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, req *InitiatePayme
 			return nil, entities.NewBusinessRuleError("payment_offer_invalid", "Payment discount is invalid. Please contact support.", nil)
 		}
 		amount = math.Round(amount*(100-event.MoMoDiscountPercent)) / 100
+	}
+	if expected := req.ExpectedPayment; expected != nil &&
+		(expected.Currency != order.Currency || expected.AmountMinor <= 0 || expected.AmountMinor != int64(math.Round(amount*100))) {
+		return nil, entities.NewBusinessRuleError("payment_offer_changed", "Payment total changed. Review the latest total before paying.", nil)
 	}
 	// Create payment entity and persist a deterministic provider reference
 	// before making any external call. Both Paystack's reference and MTN MoMo's

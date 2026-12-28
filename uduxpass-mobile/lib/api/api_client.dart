@@ -15,6 +15,7 @@ class ApiException implements Exception {
   final String message;
   final String? code;
   final int? statusCode;
+  bool get priceChanged => statusCode == 409 && code == 'PRICE_CHANGED';
   @override
   String toString() => message;
 }
@@ -351,7 +352,7 @@ class ApiClient {
   String _reservationStorageKey(String userId) => 'uduxpass_reservation_v1_$userId';
 
   Future<Order> createOrder(String eventId, List<OrderLine> lines,
-      {required String userId}) async {
+      {required String userId, required Map<String, int> unitPricesMinor}) async {
     if (_reservationBusy) throw ApiException('A reservation is already being checked.');
     _reservationBusy = true;
     final generation = _sessionGeneration;
@@ -365,6 +366,10 @@ class ApiClient {
       final key = List.generate(32, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
       final body = <String, dynamic>{
         'event_id': eventId,
+        'expected_prices': {
+          'currency': AppConfig.currencyCode,
+          'unit_prices_minor': Map<String, int>.of(unitPricesMinor),
+        },
         'order_lines': lines.map((l) => l.toJson()).toList(),
       };
       if (generation != _sessionGeneration) throw ApiException('Your session changed.');
@@ -375,7 +380,7 @@ class ApiClient {
         // A first attempt with a definitive validation/admission rejection
         // did not reserve inventory. Keep ambiguous outcomes for recovery.
         if (generation == _sessionGeneration &&
-            ([400, 403, 422].contains(e.statusCode) ||
+            (e.priceChanged || [400, 403, 422].contains(e.statusCode) ||
              (e.statusCode == 409 && e.message == "Insufficient inventory"))) {
           await _storage.delete(key: storageKey);
         }
@@ -430,11 +435,13 @@ class ApiClient {
 
   Future<PaymentInit> initiatePayment({
     required String orderId,
+    required int amountMinor,
     required String method, // 'paystack' | 'momo'
     String? phone,
   }) async {
     final d = await _request('POST', '/v1/payments/initiate', body: {
       'order_id': orderId,
+      'expected_payment': {'currency': AppConfig.currencyCode, 'amount_minor': amountMinor},
       'payment_method': method,
       if (phone != null && phone.isNotEmpty)
         'customer_info': {'phone': phone},

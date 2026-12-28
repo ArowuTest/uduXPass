@@ -181,7 +181,7 @@ for (const livePrice of [1000, 1500, 750]) {
       { tier_id: tier, quantity: 1, beneficiaries: [{ self: true }] },
     ]);
     let unit = 1000;
-    let paymentCalls = 0;
+    const paymentCalls: unknown[] = [];
     const token = Buffer.from(JSON.stringify({ user_id: "fixture", exp: 2000000000 })).toString("base64url");
     await page.route("**/v1/**", route => {
       const path = new URL(route.request().url()).pathname;
@@ -191,9 +191,15 @@ for (const livePrice of [1000, 1500, 750]) {
         meta_info: { beneficiary_input_fingerprint: fingerprint },
       };
       const lines = [{ ticket_tier_id: tier, quantity: 1, unit_price: unit }];
-      if (path.includes("/payments/")) paymentCalls++;
+      if (path.endsWith("/payments/momo/eligibility")) {
+        return route.fulfill({ json: { data: { eligible: true, discount_percent: 12.5 } } });
+      }
+      if (path.endsWith("/payments/initiate")) {
+        paymentCalls.push(route.request().postDataJSON().expected_payment);
+        return route.fulfill({ status: 409, json: { code: "payment_offer_changed", error: "Review the new offer" } });
+      }
       const data = path.includes("auth/refresh") ? { access_token: "fixture." + token + ".fixture" }
-        : path.includes("/events/") ? { id: event, name: "Fixture", currency: "NGN", enable_paystack: true,
+        : path.includes("/events/") ? { id: event, name: "Fixture", currency: "NGN", enable_paystack: true, enable_momo: true, momo_discount_enabled: true,
           tiers: [{ id: tier, price: livePrice, name: "Standard" }] }
         : path.includes("/orders") ? { order, order_lines: lines, payment_recovery: [] }
         : {};
@@ -210,9 +216,14 @@ for (const livePrice of [1000, 1500, 750]) {
     await pay.click();
     await expect(page.getByText(/reservation price changed/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /Pay .*1,250\.25/ })).toBeEnabled();
-    expect(paymentCalls).toBe(0);
+    expect(paymentCalls).toHaveLength(0);
     await page.getByRole("button", { name: /Pay .*1,250\.25/ }).click();
-    await expect.poll(() => paymentCalls).toBe(1);
+    await expect(page.getByText("Review the new offer")).toBeVisible();
+    expect(paymentCalls).toEqual([{ currency: "NGN", amount_minor: 125025 }]);
+    await page.getByRole("button", { name: /MTN MoMo/ }).click();
+    await page.locator('input[type="tel"]').fill("2348098765432");
+    await page.getByRole("button", { name: /Pay .*1,093\.97/ }).click();
+    await expect.poll(() => paymentCalls[1]).toEqual({ currency: "NGN", amount_minor: 109397 });
   });
 }
 

@@ -106,6 +106,7 @@ function CheckoutPageInner() {
   const [heldPrice, setHeldPrice] = useState<ReservedPrice | null>(null);
   const [orderExpiresAt, setOrderExpiresAt] = useState<number | null>(null);
   const [momoDiscountPercent, setMomoDiscountPercent] = useState<number>(0);
+  const [offerRevision, setOfferRevision] = useState(0);
   const [checkingMomoEligibility, setCheckingMomoEligibility] = useState(false);
   const creatingRef = useRef(false);
   const [reserving, setReserving] = useState(false);
@@ -186,15 +187,16 @@ function CheckoutPageInner() {
     if (method !== "momo" || !eventData?.momo_discount_enabled || eventData?.enable_momo !== true) return;
     const digits = phone.replace(/\D/g, "");
     if (digits.length < 10) return;
+    let active = true;
     setCheckingMomoEligibility(true);
     const timer = setTimeout(() => {
       paymentsApi.checkMomoEligibility(eventId, phone.trim())
-        .then((res) => setMomoDiscountPercent(res.data.data?.eligible ? (res.data.data.discount_percent ?? 0) : 0))
-        .catch(() => setMomoDiscountPercent(0))
-        .finally(() => setCheckingMomoEligibility(false));
+        .then((res) => active && setMomoDiscountPercent(res.data.data?.eligible ? (res.data.data.discount_percent ?? 0) : 0))
+        .catch(() => active && setMomoDiscountPercent(0))
+        .finally(() => { if (active) setCheckingMomoEligibility(false); });
     }, 500);
-    return () => { clearTimeout(timer); setCheckingMomoEligibility(false); };
-  }, [method, phone, eventId, eventData?.momo_discount_enabled, eventData?.enable_momo]);
+    return () => { active = false; clearTimeout(timer); setCheckingMomoEligibility(false); };
+  }, [offerRevision, method, phone, eventId, eventData?.momo_discount_enabled, eventData?.enable_momo]);
 
   const totalAmount = useMemo(() => items.reduce((sum, item) => {
     const tier = eventData?.tiers?.find((candidate: any) => candidate.id === item.tier_id);
@@ -368,6 +370,7 @@ function CheckoutPageInner() {
   const noMethods = eventData && !paystackEnabled && !momoEnabled;
 
   const handlePay = async () => {
+    if (checkingMomoEligibility || paying) return;
     if (!orderId) return;
     if (method === "card" && !paystackEnabled) {
       setError("Card payment is not enabled for this event.");
@@ -412,6 +415,7 @@ function CheckoutPageInner() {
       }
       const res = await paymentsApi.initiate({
         order_id: orderId,
+        expected_payment: { currency: heldPrice.currency, amount_minor: amountMinor },
         method,
         phone: method === "momo" ? phone.trim() : undefined,
         callback_url: `${window.location.origin}${ROUTES.orderConfirmation(orderId)}`,
@@ -433,6 +437,9 @@ function CheckoutPageInner() {
         router.replace(ROUTES.orderConfirmation(orderId));
         return;
       }
+      if (err?.response?.data?.code === "payment_offer_changed") {
+        setOfferRevision(value => value + 1);
+      }
       setPayerEmailRequired(err?.response?.data?.code === "payer_email_verification_required");
       setError(err?.response?.data?.error ?? err?.response?.data?.message ?? "Payment could not be started. Please try again.");
       setProcessing(false);
@@ -445,8 +452,11 @@ function CheckoutPageInner() {
   const subtotal = heldPrice?.subtotal ?? totalAmount;
   const preDiscountAmountDue = heldPrice?.total ?? totalAmount;
   const computedFee = heldPrice?.fee ?? 0;
-  const momoDiscountAmount = momoDiscountPercent > 0 ? preDiscountAmountDue * (momoDiscountPercent / 100) : 0;
-  const amountDue = preDiscountAmountDue - momoDiscountAmount;
+  // Match the service's single rounding step on the final payable amount.
+  const discount = method === "momo" ? momoDiscountPercent : 0;
+  const amountMinor = Math.round(preDiscountAmountDue * (100 - discount));
+  const amountDue = amountMinor / 100;
+  const momoDiscountAmount = (Math.round(preDiscountAmountDue * 100) - amountMinor) / 100;
 
   if (processing) {
     return (
@@ -614,13 +624,13 @@ function CheckoutPageInner() {
               <div className="mb-4">
                 <p className="text-sm font-medium mb-2">Pay with</p>
                 <div className="grid grid-cols-2 gap-2">
-                  <button type="button" onClick={() => setMethod("card")}
+                  <button type="button" disabled={paying} onClick={() => setMethod("card")}
                     className={`flex items-center justify-center gap-2 py-2.5 rounded-xl border text-sm font-semibold transition-all ${
                       method === "card" ? "border-[var(--color-primary)] bg-[var(--color-primary)]/10 text-[var(--color-primary)]"
                                         : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-border-strong)]"}`}>
                     <CreditCard className="w-4 h-4" /> Card / Bank
                   </button>
-                  <button type="button" onClick={() => setMethod("momo")}
+                  <button type="button" disabled={paying} onClick={() => setMethod("momo")}
                     className={`flex items-center justify-center gap-2 py-2.5 rounded-xl border text-sm font-semibold transition-all ${
                       method === "momo" ? "border-[var(--color-primary)] bg-[var(--color-primary)]/10 text-[var(--color-primary)]"
                                         : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-border-strong)]"}`}>
@@ -633,7 +643,7 @@ function CheckoutPageInner() {
             {!noMethods && method === "momo" && momoEnabled && (
               <div className="mb-4">
                 <label className="block text-sm font-medium mb-1.5">MTN MoMo number</label>
-                <input type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="e.g. +233 24 000 0000"
+                <input type="tel" disabled={paying} value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="e.g. +233 24 000 0000"
                   autoComplete="tel" maxLength={24}
                   className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2.5 text-sm focus:border-[var(--color-primary)] focus:outline-none" />
                 {checkingMomoEligibility && (
@@ -673,7 +683,7 @@ function CheckoutPageInner() {
             ) : !noMethods && (
               <Button variant="primary" className="w-full mt-1"
                 loading={paying || (!orderId && recipientsReady)}
-                disabled={!orderId || paying || !eventReady}
+                disabled={!orderId || paying || checkingMomoEligibility || !eventReady}
                 data-testid="pay-now-button" onClick={handlePay}>
                 {orderId ? `Pay ${formatCurrency(amountDue, currency)}` :
                   recipientsReady ? "Reserving tickets…" : "Confirm attendees before reservation"}

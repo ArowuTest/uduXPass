@@ -215,9 +215,10 @@ export const eventsApi = {
 
 /* ── Orders endpoints ───────────────────────────────────────────────────── */
 export const paymentsApi = {
-  initiate: (data: { order_id: string; method: "card" | "momo"; phone?: string; callback_url?: string }) =>
+  initiate: (data: { order_id: string; expected_payment: { currency: string; amount_minor: number }; method: "card" | "momo"; phone?: string; callback_url?: string }) =>
     api.post("/payments/initiate", {
       order_id:       data.order_id,
+      expected_payment: data.expected_payment,
       payment_method: data.method === "card" ? "paystack" : "momo",
       customer_info:  data.phone ? { phone: data.phone } : {},
       callback_url:   data.callback_url,
