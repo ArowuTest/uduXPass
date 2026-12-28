@@ -189,15 +189,12 @@ func (s *AdminAuthService) Login(ctx context.Context, req *AdminLoginRequest) (*
 	now := time.Now()
 	admin.LastLogin = &now
 	admin.LockedUntil = nil
-	_ = s.adminRepo.Update(ctx, admin)
-
-	// Generate tokens
-	accessToken, err := s.jwtService.GenerateAccessToken(admin.ID, string(admin.Role))
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate access token: %w", err)
+	if err := s.adminRepo.Update(ctx, admin); err != nil {
+		return nil, fmt.Errorf("record admin login: %w", err)
 	}
 
-	refreshToken, err := s.jwtService.GenerateRefreshToken(admin.ID, string(admin.Role))
+	// Generate tokens
+	accessToken, refreshToken, err := s.issuePair(admin)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate refresh token: %w", err)
 	}
@@ -269,7 +266,7 @@ func (s *AdminAuthService) CreateAdmin(ctx context.Context, req *CreateAdminRequ
 	admin.PasswordHash = hashedPassword
 
 	// Set permissions if provided
-	if len(req.Permissions) > 0 {
+	if req.Permissions != nil {
 		admin.Permissions = req.Permissions
 	}
 
@@ -305,9 +302,12 @@ func (s *AdminAuthService) ChangePassword(ctx context.Context, req *ChangePasswo
 		return entities.ErrInvalidCredentials
 	}
 
+	if req.NewPassword == req.CurrentPassword {
+		return entities.NewValidationError("new_password", "Choose a different password")
+	}
 	// Validate new password strength
 	if err := s.passwordSvc.ValidatePasswordStrength(req.NewPassword); err != nil {
-		return fmt.Errorf("new password validation failed: %w", err)
+		return entities.NewValidationError("new_password", "Choose a stronger password")
 	}
 
 	// Hash new password
@@ -355,17 +355,12 @@ func (s *AdminAuthService) RefreshToken(ctx context.Context, req *RefreshTokenRe
 		return nil, entities.ErrAccountLocked
 	}
 	// Refresh must not silently upgrade or downgrade a staff session.
-	if claims.Role != string(admin.Role) {
+	if claims.Role != string(admin.Role) || admin.SessionEpoch < 1 || claims.AdminEpoch != admin.SessionEpoch {
 		return nil, errors.New("invalid refresh token")
 	}
 
 	// Generate new tokens
-	accessToken, err := s.jwtService.GenerateAccessToken(admin.ID, string(admin.Role))
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate access token: %w", err)
-	}
-
-	newRefreshToken, err := s.jwtService.GenerateRefreshToken(admin.ID, string(admin.Role))
+	accessToken, newRefreshToken, err := s.issuePair(admin)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate refresh token: %w", err)
 	}
@@ -400,6 +395,16 @@ func (s *AdminAuthService) GetAdminByToken(ctx context.Context, tokenString stri
 	return s.adminRepo.GetByID(ctx, adminID)
 }
 
+func (s *AdminAuthService) issuePair(admin *entities.AdminUser) (string, string, error) {
+	issuer, ok := s.jwtService.(interface {
+		GenerateAdminTokenPair(uuid.UUID, string, int64) (string, string, error)
+	})
+	if !ok {
+		return "", "", errors.New("admin token issuer unavailable")
+	}
+	return issuer.GenerateAdminTokenPair(admin.ID, string(admin.Role), admin.SessionEpoch)
+}
+
 // ResetPassword resets an admin's password (admin-only operation)
 func (s *AdminAuthService) ResetPassword(ctx context.Context, adminID uuid.UUID, newPassword string) error {
 	// Validate password strength
@@ -421,6 +426,7 @@ func (s *AdminAuthService) ResetPassword(ctx context.Context, adminID uuid.UUID,
 
 	// Update password
 	admin.PasswordHash = hashedPassword
+	admin.MustChangePassword = true
 	now := time.Now()
 	admin.UpdatedAt = now
 	admin.LoginAttempts = 0
@@ -549,6 +555,9 @@ func (s *AdminAuthService) UpdateAdmin(ctx context.Context, req *UpdateAdminRequ
 	if req == nil || req.AdminID == uuid.Nil {
 		return nil, entities.NewValidationError("admin_id", "target admin is required")
 	}
+	if req.Role != nil && !isCreatableAdminRole(*req.Role) {
+		return nil, entities.NewValidationError("role", "invalid administrative role")
+	}
 	// Get existing admin
 	admin, err := s.adminRepo.GetByID(ctx, req.AdminID)
 	if err != nil {
@@ -576,7 +585,7 @@ func (s *AdminAuthService) UpdateAdmin(ctx context.Context, req *UpdateAdminRequ
 	if err != nil {
 		return nil, fmt.Errorf("failed to update admin: %w", err)
 	}
-	if req.Role != nil {
+	if req.Role != nil && *req.Role != admin.Role {
 		if err := s.adminRepo.UpdateRole(ctx, admin.ID, *req.Role); err != nil {
 			return nil, fmt.Errorf("failed to update admin role: %w", err)
 		}

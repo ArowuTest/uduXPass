@@ -68,6 +68,99 @@ func TestAdminSessionRoleChanges(t *testing.T) {
 	check(old, "users", 403)
 	check(old, "scanner-users", 403)
 	check(old, "settings", 403)
+	t.Run("denied operations preserve buyer sessions", func(t *testing.T) {
+		email := "buyer-" + uuid.NewString() + "@example.test"
+		st, signed := req(t, "POST", "/v1/auth/register", "", map[string]string{"firstName": "Buyer", "lastName": "Test", "email": email, "password": pass})
+		token, _ := signed["refresh_token"].(string)
+		if st != 201 || token == "" {
+			t.Fatalf("signup returned %d", st)
+		}
+		buyer, err := db.Users().GetByEmail(ctx, email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range []string{"PUT", "DELETE"} {
+			if st, _ := req(t, method, "/v1/admin/users/"+buyer.ID.String(), old, nil); st != 403 {
+				t.Fatalf("denied mutation returned %d", st)
+			}
+		}
+		if st, _ := req(t, "POST", "/v1/auth/refresh", "", map[string]string{"refresh_token": token}); st != 200 {
+			t.Errorf("unrelated buyer refresh returned %d", st)
+		}
+	})
+	t.Run("new staff must change temporary password", func(t *testing.T) {
+		root := adminLogin(t)
+		email := "staff-" + uuid.NewString() + "@example.test"
+		st, _ := req(t, "POST", "/v1/admin/admin-users", root, map[string]string{"first_name": "Test", "last_name": "Analyst", "role": "analyst", "email": email, "password": pass})
+		if st != 201 {
+			t.Fatalf("create returned %d", st)
+		}
+		st, b := req(t, "POST", "/v1/admin/auth/login", "", map[string]string{"email": email, "password": pass})
+		tmp, _ := dataMap(b)["access_token"].(string)
+		if st != 200 || tmp == "" {
+			t.Fatalf("temporary login returned %d", st)
+		}
+		check(tmp, "orders", 403)
+		if st, _ := req(t, "POST", "/v1/admin/auth/change-password", tmp, map[string]string{"current_password": pass, "new_password": pass}); st != 400 {
+			t.Fatalf("temporary password reuse returned %d", st)
+		}
+		check(tmp, "orders", 403)
+		next := uuid.NewString() + "Az1!"
+		if st, _ := req(t, "POST", "/v1/admin/auth/change-password", tmp, map[string]string{"current_password": pass, "new_password": next}); st != 200 {
+			t.Fatalf("password change returned %d", st)
+		}
+		check(tmp, "orders", 401)
+		st, b = req(t, "POST", "/v1/admin/auth/login", "", map[string]string{"email": email, "password": next})
+		fresh, _ := dataMap(b)["access_token"].(string)
+		if st != 200 || fresh == "" {
+			t.Fatalf("fresh login returned %d", st)
+		}
+		check(fresh, "orders", 200)
+		account, err := db.AdminUsers().GetByEmail(ctx, email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := "/v1/admin/admin-users/" + account.ID.String()
+		if st, _ := req(t, "PATCH", path+"/status", root, map[string]bool{}); st != 400 {
+			t.Errorf("missing status returned %d", st)
+		}
+		check(fresh, "orders", 200)
+		for _, active := range []bool{false, true} {
+			if st, _ := req(t, "PATCH", path+"/status", root, map[string]bool{"is_active": active}); st != 200 {
+				t.Fatalf("status change returned %d", st)
+			}
+		}
+		check(fresh, "orders", 401)
+		if err := db.AdminUsers().Update(ctx, account); err == nil {
+			t.Fatal("stale account write accepted")
+		}
+		if st, _ := req(t, "POST", path+"/reset-password", root, map[string]string{"password": pass}); st != 200 {
+			t.Fatalf("reset returned %d", st)
+		}
+		st, b = req(t, "POST", "/v1/admin/auth/login", "", map[string]string{"email": email, "password": pass})
+		reset, _ := dataMap(b)["access_token"].(string)
+		if st != 200 || reset == "" {
+			t.Fatalf("reset login returned %d", st)
+		}
+		check(reset, "orders", 403)
+		emptyMail := "empty-" + uuid.NewString() + "@example.test"
+		st, _ = req(t, "POST", "/v1/admin/admin-users", root, map[string]any{"first_name": "Test", "last_name": "Empty", "role": "analyst", "email": emptyMail, "password": pass, "permissions": []string{}})
+		if st != 201 {
+			t.Fatalf("explicit empty grants create returned %d", st)
+		}
+		empty, err := db.AdminUsers().GetByEmail(ctx, emptyMail)
+		if err != nil || !empty.PermissionsExplicit || len(empty.Permissions) != 0 {
+			t.Fatal("empty grants replaced by role defaults")
+		}
+		if st, _ := req(t, "PUT", "/v1/admin/admin-users/"+empty.ID.String(), root, map[string]string{"role": "analyst"}); st != 200 {
+			t.Fatalf("same role returned %d", st)
+		}
+		empty, err = db.AdminUsers().GetByEmail(ctx, emptyMail)
+		if err != nil || len(empty.Permissions) != 0 {
+			t.Fatal("same role restored default grants")
+		}
+	})
+	restoreAccess, restoreRefresh := login()
 	change(entities.AdminRoleSupport)
 	check(old, "orders", 401)
 	if st, _ := req(t, "POST", "/v1/admin/auth/refresh", "", map[string]string{"refresh_token": refresh}); st != 401 {
@@ -90,6 +183,10 @@ func TestAdminSessionRoleChanges(t *testing.T) {
 	check(events, "settings", 403)
 	change(entities.AdminRoleAnalyst)
 	check(events, "orders", 401)
+	check(restoreAccess, "orders", 401)
+	if st, _ := req(t, "POST", "/v1/admin/auth/refresh", "", map[string]string{"refresh_token": restoreRefresh}); st != 401 {
+		t.Errorf("restored role refresh returned %d", st)
+	}
 	_, valid := login()
 	st, body := req(t, "POST", "/v1/admin/auth/refresh", "", map[string]string{"refresh_token": valid})
 	if st != 200 {

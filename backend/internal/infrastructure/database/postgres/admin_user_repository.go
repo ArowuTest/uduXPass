@@ -40,7 +40,7 @@ func (r *adminUserRepository) Create(ctx context.Context, admin *entities.AdminU
 	query := `
 		INSERT INTO admin_users (
 			id, email, password_hash, first_name, last_name, role, permissions,
-			permissions_explicit, is_active, two_factor_enabled, failed_login_attempts,
+			permissions_explicit, is_active, two_factor_enabled, must_change_password,
 			login_attempts, created_at, updated_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
@@ -48,7 +48,7 @@ func (r *adminUserRepository) Create(ctx context.Context, admin *entities.AdminU
 
 	_, err := r.db.ExecContext(ctx, query,
 		admin.ID, admin.Email, admin.PasswordHash, admin.FirstName, admin.LastName,
-		admin.Role, admin.Permissions, true, admin.IsActive, admin.TwoFactorEnabled,
+		admin.Role, admin.Permissions, true, admin.IsActive, admin.TwoFactorEnabled, admin.MustChangePassword,
 		admin.LoginAttempts, admin.CreatedAt, admin.UpdatedAt,
 	)
 
@@ -72,7 +72,7 @@ func (r *adminUserRepository) GetByID(ctx context.Context, id uuid.UUID) (*entit
 	query := `
 		SELECT id, email, password_hash, first_name, last_name, role, permissions,
 			   permissions_explicit, is_active, two_factor_enabled, two_factor_secret,
-			   login_attempts, locked_until, last_login, created_at, updated_at
+			   must_change_password, session_epoch, login_attempts, locked_until, last_login, created_at, updated_at
 		FROM admin_users
 		WHERE id = $1`
 
@@ -94,7 +94,7 @@ func (r *adminUserRepository) GetByEmail(ctx context.Context, email string) (*en
 	query := `
 		SELECT id, email, password_hash, first_name, last_name, role, permissions,
 			   permissions_explicit, is_active, two_factor_enabled, two_factor_secret,
-			   login_attempts, locked_until, last_login, created_at, updated_at
+			   must_change_password, session_epoch, login_attempts, locked_until, last_login, created_at, updated_at
 		FROM admin_users
 		WHERE email = $1`
 
@@ -118,8 +118,8 @@ func (r *adminUserRepository) Update(ctx context.Context, admin *entities.AdminU
 		SET email = $2, password_hash = $3, first_name = $4, last_name = $5,
 			role = $6, permissions = $7, is_active = $8, two_factor_enabled = $9,
 			two_factor_secret = $10, login_attempts = $11,
-			locked_until = $12, last_login = $13, updated_at = $14
-		WHERE id = $1`
+			locked_until = $12, last_login = $13, updated_at = $14, must_change_password = $15
+		WHERE id = $1 AND session_epoch = $16`
 
 	admin.UpdatedAt = time.Now().UTC()
 
@@ -127,7 +127,7 @@ func (r *adminUserRepository) Update(ctx context.Context, admin *entities.AdminU
 		admin.ID, admin.Email, admin.PasswordHash, admin.FirstName, admin.LastName,
 		admin.Role, admin.Permissions, admin.IsActive, admin.TwoFactorEnabled,
 		admin.TwoFactorSecret, admin.LoginAttempts,
-		admin.LockedUntil, admin.LastLogin, admin.UpdatedAt,
+		admin.LockedUntil, admin.LastLogin, admin.UpdatedAt, admin.MustChangePassword, admin.SessionEpoch,
 	)
 
 	if err != nil {
@@ -172,7 +172,7 @@ func (r *adminUserRepository) List(ctx context.Context, limit, offset int) ([]*e
 	query := `
 		SELECT id, email, password_hash, first_name, last_name, role, permissions,
 			   is_active, two_factor_enabled, two_factor_secret,
-			   login_attempts, locked_until, last_login, created_at, updated_at
+			   must_change_password, session_epoch, login_attempts, locked_until, last_login, created_at, updated_at
 			FROM admin_users
 			ORDER BY created_at DESC
 			LIMIT $1 OFFSET $2`
@@ -193,7 +193,7 @@ func (r *adminUserRepository) List(ctx context.Context, limit, offset int) ([]*e
 func (r *adminUserRepository) ListWithFilter(ctx context.Context, filter repositories.AdminUserFilter) ([]*entities.AdminUser, error) {
 	const selectCols = `id, email, password_hash, first_name, last_name, role, permissions,
 		is_active, two_factor_enabled, two_factor_secret,
-		login_attempts, locked_until, last_login, created_at, updated_at`
+		must_change_password, session_epoch, login_attempts, locked_until, last_login, created_at, updated_at`
 
 	q := `SELECT ` + selectCols + ` FROM admin_users WHERE 1=1`
 	args := []interface{}{}
@@ -1133,7 +1133,7 @@ func (r *adminUserRepository) GetByIDForShare(ctx context.Context, id uuid.UUID)
 	err := r.db.QueryRowxContext(ctx, `
 		SELECT id,email,password_hash,first_name,last_name,role,permissions,
 		       permissions_explicit,is_active,two_factor_enabled,two_factor_secret,
-		       login_attempts,locked_until,last_login,created_at,updated_at
+		       must_change_password,session_epoch,login_attempts,locked_until,last_login,created_at,updated_at
 		  FROM admin_users WHERE id=$1 FOR SHARE
 	`, id).StructScan(admin)
 	if err == sql.ErrNoRows {

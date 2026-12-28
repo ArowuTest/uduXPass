@@ -1973,18 +1973,18 @@ func (h *AdminHandlerExtended) SetAdminUserStatus(c *gin.Context) {
 		return
 	}
 	var body struct {
-		IsActive bool `json:"is_active"`
+		IsActive *bool `json:"is_active"`
 	}
-	if err := bindStrictJSON(c, &body); err != nil {
+	if err := bindStrictJSON(c, &body); err != nil || body.IsActive == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "is_active is required"})
 		return
 	}
-	if !body.IsActive && adminActorIDFromCtx(c) == id {
+	if !*body.IsActive && adminActorIDFromCtx(c) == id {
 		c.JSON(http.StatusForbidden, gin.H{"error": "You cannot deactivate your own account"})
 		return
 	}
 	ctx := c.Request.Context()
-	if body.IsActive {
+	if *body.IsActive {
 		err = h.adminAuthService.ActivateAdmin(ctx, id)
 	} else {
 		err = h.adminAuthService.DeactivateAdmin(ctx, id)
@@ -2015,11 +2015,6 @@ func (h *AdminHandlerExtended) ResetAdminUserPassword(c *gin.Context) {
 	if err := h.adminAuthService.ResetPassword(ctx, id, body.Password); err != nil {
 		handleError(c, err)
 		return
-	}
-	// Force a change on next login (ResetPassword sets the hash but not the flag).
-	if admin, gerr := h.adminUserRepo.GetByID(ctx, id); gerr == nil && !admin.MustChangePassword {
-		admin.MustChangePassword = true
-		_ = h.adminUserRepo.Update(ctx, admin)
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }

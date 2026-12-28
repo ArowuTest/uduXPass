@@ -1,11 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { KeyRound, Lock } from "lucide-react";
 import { Button, Input, Card, ErrorMessage } from "@/components/ui";
 import { adminFetch } from "@/lib/adminFetch";
-import { toast } from "sonner";
 import { firstValidationError, passwordChangeSchema } from "@/lib/validation/auth";
 
 /**
@@ -14,7 +12,6 @@ import { firstValidationError, passwordChangeSchema } from "@/lib/validation/aut
  * Rendered without the admin sidebar chrome.
  */
 export default function AdminChangePasswordPage() {
-  const router = useRouter();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -37,8 +34,9 @@ export default function AdminChangePasswordPage() {
         }),
       });
       if (res.ok) {
-        toast.success("Password changed successfully");
-        router.push("/admin/dashboard");
+        // A password change invalidates both tokens. Drop in-memory state too.
+        document.cookie = "admin_name=; path=/; max-age=0; SameSite=Strict";
+        window.location.replace("/admin/login?passwordChanged=1");
       } else {
         const d = await res.json().catch(() => ({}));
         setError(d.error ?? d.message ?? "Failed to change password");

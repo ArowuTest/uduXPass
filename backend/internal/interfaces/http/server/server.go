@@ -767,7 +767,7 @@ func (s *Server) setupRoutes() {
 			// Sub-groups add RBAC permission checks on top of the auth gate (Fix #3)
 			adminProtected := admin.Group("")
 			adminProtected.Use(s.adminAuthMiddleware())
-			adminProtected.Use(s.SessionRevocationBeforeAccountChange())
+			// Never revoke buyer sessions before authorization or for unimplemented actions.
 			adminProtected.Use(middleware.AdminMutationAudit(s.dbManager.GetDB()))
 			{
 				// ── Event management ──────────────────────────────────────────────
@@ -1109,7 +1109,7 @@ func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 		}
 		// A role transition requires fresh authentication. Never combine an
 		// earlier token role with permissions from the current account.
-		if string(admin.Role) != claims.Role {
+		if string(admin.Role) != claims.Role || admin.SessionEpoch < 1 || claims.AdminEpoch != admin.SessionEpoch {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Admin session changed. Sign in again."})
 			return
 		}
@@ -2896,11 +2896,11 @@ func (s *Server) handleAdminChangePassword(c *gin.Context) {
 		CurrentPassword: body.CurrentPassword,
 		NewPassword:     body.NewPassword,
 	}); err != nil {
-		statusCode := http.StatusInternalServerError
-		if isValidationError(err) {
-			statusCode = http.StatusBadRequest
+		if entities.IsValidationError(err) || isValidationError(err) || errors.Is(err, entities.ErrInvalidCredentials) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Check your current password and choose a different, strong password."})
+			return
 		}
-		c.JSON(statusCode, gin.H{"error": "could not change password"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not change password"})
 		return
 	}
 	if err := s.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalAdmin, adminID); err != nil {

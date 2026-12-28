@@ -29,7 +29,10 @@ export default function AdminLoginPage() {
   // Surface a clear message when adminFetch bounced us here on an expired session.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (new URLSearchParams(window.location.search).get("expired") === "1") {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("passwordChanged") === "1") {
+      toast.success("Password changed. Sign in with your new password.");
+    } else if (params.get("expired") === "1") {
       toast.info("Your session expired — please sign in again.");
     }
   }, []);
