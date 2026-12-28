@@ -819,6 +819,19 @@ func TestReservationRecoveryAndQueueGate(t *testing.T) {
 	key := fmt.Sprintf("reservation-e2e-%d", time.Now().UnixNano())
 	headers := map[string]string{"Idempotency-Key": key}
 	body := map[string]any{"order_lines": []map[string]any{{"ticket_tier_id": regularTier, "quantity": 1, "beneficiaries": []map[string]any{{"self": true}}}}}
+	// Reject a stale price before holding inventory. Correcting the quote with
+	// the same request key must still be able to create exactly one reservation.
+	quote := map[string]any{"currency": "NGN", "unit_prices_minor": map[string]int{regularTier: regularPrice*100 + 1}}
+	body["expected_prices"] = quote
+	if st, b := req(t, "POST", "/v1/orders", buyer, body, headers); st != 409 || b["code"] != "PRICE_CHANGED" {
+		t.Fatalf("stale quote: status=%d code=%v", st, b["code"])
+	}
+	quote["unit_prices_minor"] = map[string]int{regularTier: regularPrice * 100}
+	quote["currency"] = "USD"
+	if st, b := req(t, "POST", "/v1/orders", buyer, body, headers); st != 409 || b["code"] != "PRICE_CHANGED" {
+		t.Fatalf("wrong currency: status=%d code=%v", st, b["code"])
+	}
+	quote["currency"] = "NGN"
 	// Concurrent identical submissions must converge on one order/hold.
 	var wg sync.WaitGroup
 	type result struct {
@@ -863,6 +876,8 @@ func TestReservationRecoveryAndQueueGate(t *testing.T) {
 	if st, _ := req(t, "POST", "/v1/orders", buyer, changed, headers); st != 409 {
 		t.Fatalf("changed request = %d", st)
 	}
+	// A recovered hold keeps its original terms even if the catalogue changed.
+	quote["unit_prices_minor"] = map[string]int{regularTier: regularPrice*100 + 1}
 	// Enable queue after the original order: a replay must not need new admission,
 	// but a new key must not bypass the gate by omitting event_id.
 	if st, b := req(t, "PUT", "/v1/admin/settings", admin, map[string]string{"waiting_room_enabled": "true", "waiting_room_event_ids": demoEventID}); st != 200 {

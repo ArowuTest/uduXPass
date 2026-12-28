@@ -85,6 +85,10 @@ func (h *OrderHandler) CreateOrderWithAdmission(c *gin.Context, admit orders.Adm
 	// Create order with inventory holds
 	orderResp, err := h.orderService.CreateOrderWithAdmission(c.Request.Context(), &req, admit)
 	if err != nil {
+		if rule, ok := err.(*entities.BusinessRuleError); ok && rule.Rule == "PRICE_CHANGED" {
+			c.JSON(http.StatusConflict, gin.H{"success": false, "code": rule.Rule, "message": rule.Message})
+			return
+		}
 		if rule, ok := err.(*entities.BusinessRuleError); ok && rule.Rule == "QUEUE_REQUIRED" {
 			c.JSON(http.StatusForbidden, gin.H{"success": false, "code": rule.Rule, "message": rule.Message})
 			return

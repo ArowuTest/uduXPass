@@ -12,6 +12,8 @@ import { authApi, eventsApi, ordersApi, paymentsApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
 import {
   checkoutFingerprint,
+  checkoutQuote,
+  formatCurrency,
   checkoutBeneficiaryFingerprint,
   type CheckoutBeneficiaryLine,
   clearPendingCheckout,
@@ -33,12 +35,6 @@ import {
 import { toast } from "sonner";
 
 type PaymentMethod = "card" | "momo";
-
-function formatCurrency(amount: number, currency = "NGN") {
-  return new Intl.NumberFormat("en-NG", {
-    style: "currency", currency, minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2,
-  }).format(amount);
-}
 
 function useCountdown(expiresAt: number | null) {
   const calcRemaining = () => (expiresAt ? Math.max(0, Math.floor((expiresAt - Date.now()) / 1000)) : 0);
@@ -103,6 +99,9 @@ function CheckoutPageInner() {
   const [error, setError] = useState("");
   const [payerEmailRequired, setPayerEmailRequired] = useState(false);
   const [eventData, setEventData] = useState<any>(null);
+  const selectedQuote = searchParams.get("quote");
+  const quote = useMemo(() => checkoutQuote(items, eventData?.tiers ?? [], eventData?.currency), [items, eventData]);
+  const [priceAction, setPriceAction] = useState<"review" | "reload" | null>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [heldPrice, setHeldPrice] = useState<ReservedPrice | null>(null);
   const [orderExpiresAt, setOrderExpiresAt] = useState<number | null>(null);
@@ -209,12 +208,13 @@ function CheckoutPageInner() {
     setOrderExpiresAt(order.expiresAt);
   }, []);
 
-  const reserveOrResumeTickets = useCallback(async () => {
+  const reserveOrResumeTickets = useCallback(async (accepted = false) => {
     if (!eventId || items.length === 0 || !recipientsReady || creatingRef.current) return;
     const actor = buyerTokenActor(useAuthStore.getState().accessToken);
     if (!actor) { setError("Sign in again to recover your reservation."); return; }
     creatingRef.current = true;
     setReserving(true);
+    setPriceAction(null);
     setError("");
     setClosedAttempt(null);
     try {
@@ -247,6 +247,19 @@ function CheckoutPageInner() {
             }
           }
         }
+        // Recover an existing order even when its catalogue price changed.
+        // Before any new POST, including a retry with uncertain custody, require
+        // the buyer to accept the current prices if their original quote differs.
+        if (!attempt?.orderId) {
+          if (!quote) throw new Error("RESERVATION_PRICE_INVALID");
+          if (!accepted && selectedQuote !== quote.token) {
+            setPriceAction("review");
+            setError(selectedQuote
+              ? "Ticket prices changed. Review the current prices shown before reserving."
+              : "Review the current ticket prices before reserving.");
+            return;
+          }
+        }
         const fresh = !attempt;
         if (!attempt) {
           attempt = { version: 1, key: crypto.randomUUID(), beneficiaryFingerprint: expectedFingerprint };
@@ -261,7 +274,7 @@ function CheckoutPageInner() {
           if (snapshot?.id !== attempt.orderId) throw new Error("RESERVATION_RESPONSE_INVALID");
         } else {
           try {
-            const res = await ordersApi.create({ event_id: eventId, items: beneficiaryLines }, { key: attempt.key, actor });
+            const res = await ordersApi.create({ event_id: eventId, items: beneficiaryLines, expected_prices: quote!.expected }, { key: attempt.key, actor });
             snapshot = parseResumableOrder(res.data?.data);
           } catch (err: any) {
             // Only a first, definitively rejected validation request can release
@@ -294,6 +307,11 @@ function CheckoutPageInner() {
       });
     } catch (err: any) {
       const response = err?.response;
+      if (response?.status === 409 && response?.data?.code === "PRICE_CHANGED") {
+        setPriceAction("reload");
+        setError("Ticket prices changed during reservation. Reload to review the latest prices.");
+        return;
+      }
       if (response?.status === 403 && response?.data?.code === "QUEUE_REQUIRED") {
         const back = window.location.pathname + window.location.search;
         router.push(`/queue/${eventId}?redirect=${encodeURIComponent(back)}`);
@@ -314,7 +332,7 @@ function CheckoutPageInner() {
       creatingRef.current = false;
       setReserving(false);
     }
-  }, [eventId, fingerprint, hydrateOrder, items, router, recipientsReady, beneficiaryLines]);
+  }, [eventId, fingerprint, hydrateOrder, items, router, recipientsReady, beneficiaryLines, quote, selectedQuote]);
 
   const startNewReservation = async () => {
     if (!closedAttempt || creatingRef.current) return;
@@ -640,7 +658,13 @@ function CheckoutPageInner() {
                 <Button variant="outline" className="flex-1" onClick={() => router.push(eventId ? ROUTES.eventDetail(eventData?.slug ?? eventId) : ROUTES.EVENTS)}>
                   Back to event
                 </Button>
-                {eventReady && (
+                {eventReady && priceAction === "review" ? (
+                  <Button variant="primary" disabled={reserving} onClick={() => void reserveOrResumeTickets(true)}>
+                    Accept prices and reserve
+                  </Button>
+                ) : eventReady && priceAction === "reload" ? (
+                  <Button variant="primary" onClick={() => window.location.reload()}>Reload prices</Button>
+                ) : eventReady && (
                   <Button variant="primary" className="flex-1" disabled={reserving} onClick={() => { void (closedAttempt ? startNewReservation() : reserveOrResumeTickets()); }}>
                     {closedAttempt ? "Start new reservation" : "Verify again"}
                   </Button>

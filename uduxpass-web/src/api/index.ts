@@ -262,6 +262,7 @@ export const ordersApi = {
   // accepts either old { lines } format OR new { items: {tier_id, quantity}[] } format from checkout
   create: (data: {
     event_id: string;
+    expected_prices?: { currency: string; unit_prices_minor: Record<string, number> };
     items?: { tier_id: string; quantity: number; beneficiaries?: { self: boolean; email?: string }[] }[];
     lines?: { ticket_tier_id: string; quantity: number; beneficiaries?: { self: boolean; email?: string }[] }[];
   }, reservation?: { key: string; actor: string }) => {
@@ -275,7 +276,7 @@ export const ordersApi = {
       ...(reservation ? { "Idempotency-Key": reservation.key } : {}),
     };
     const config = { headers, expectedBuyer: reservation?.actor };
-    return api.post("/orders", { event_id: data.event_id, order_lines }, config);
+    return api.post("/orders", { event_id: data.event_id, order_lines, expected_prices: data.expected_prices }, config);
   },
   get:       (orderId: string, actor?: string) => {
     const config = { expectedBuyer: actor, headers: {} };

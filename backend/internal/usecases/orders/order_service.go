@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -61,12 +62,20 @@ func (s *OrderService) holdDuration(ctx context.Context) time.Duration {
 
 // CreateOrderRequest represents a create order request
 type CreateOrderRequest struct {
+	ExpectedPrices *ExpectedPrices       `json:"expected_prices,omitempty"`
 	UserID         uuid.UUID             `json:"-"`
 	IdempotencyKey string                `json:"-"`
 	EventID        uuid.UUID             `json:"event_id,omitempty"`                            // Optional: derived from first ticket tier if not provided
 	OrderLines     []CreateOrderLineItem `json:"order_lines,omitempty" validate:"max=100,dive"` // Standard field name
 	Items          []CreateOrderLineItem `json:"items,omitempty" validate:"max=100,dive"`       // Alias for order_lines (frontend compatibility)
 	CustomerInfo   *CustomerInfo         `json:"customer_info,omitempty" validate:"omitempty"`
+}
+
+// ExpectedPrices is an optional precondition for new holds. It never sets
+// prices and never changes the identity of a previously committed reservation.
+type ExpectedPrices struct {
+	Currency        string           `json:"currency"`
+	UnitPricesMinor map[string]int64 `json:"unit_prices_minor"`
 }
 
 // GetOrderLines returns the effective order lines, preferring order_lines over items
@@ -316,6 +325,20 @@ func (s *OrderService) CreateOrderWithAdmission(ctx context.Context, req *Create
 	tiersByID := make(map[uuid.UUID]*entities.TicketTier, len(eventTiers))
 	for _, t := range eventTiers {
 		tiersByID[t.ID] = t
+	}
+
+	// Compare all tiers under the sale locks before making any inventory claim.
+	if quote := req.ExpectedPrices; quote != nil {
+		if quote.Currency != order.Currency || len(quote.UnitPricesMinor) != len(lines) {
+			return nil, entities.NewBusinessRuleError("PRICE_CHANGED", "Review current ticket prices before reserving.", nil)
+		}
+		for _, line := range lines {
+			tier := tiersByID[line.TicketTierID]
+			minor, ok := quote.UnitPricesMinor[line.TicketTierID.String()]
+			if !ok || minor < 0 || tier == nil || tier.Currency != quote.Currency || int64(math.Round(tier.Price*100)) != minor {
+				return nil, entities.NewBusinessRuleError("PRICE_CHANGED", "Review current ticket prices before reserving.", nil)
+			}
+		}
 	}
 
 	// Process each order line

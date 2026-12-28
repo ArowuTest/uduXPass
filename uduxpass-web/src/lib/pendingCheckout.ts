@@ -149,6 +149,34 @@ function minorUnits(value: unknown): number | null {
   return amount >= 0 && Number.isSafeInteger(minor) ? minor : null;
 }
 
+export function formatCurrency(amount: number, currency = "NGN") {
+  return new Intl.NumberFormat("en-NG", {
+    style: "currency", currency, minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2,
+  }).format(amount);
+}
+
+// The redirect carries only a comparison value. The server prices every
+// reservation from the locked tiers, never from the URL or this snapshot.
+export function checkoutQuote(
+  items: CheckoutItem[],
+  tiers: { id: string; price: number; currency?: string }[],
+  currency = "NGN",
+) {
+  if (!items.length || !/^[A-Z]{3}$/.test(currency)) return null;
+  const prices: Record<string, number> = {};
+  const token = [currency];
+  for (const item of normalizeCheckoutItems(items)) {
+    const tier = tiers.find(t => t.id === item.tier_id);
+    if (!tier || (tier.currency && tier.currency !== currency)) return null;
+    const unit = minorUnits(tier.price);
+    if (unit === null) return null;
+    prices[tier.id] = unit;
+    token.push(String(unit));
+  }
+  if (token.length !== items.length + 1) return null;
+  return { token: token.join("."), expected: { currency, unit_prices_minor: prices } };
+}
+
 // A hold can outlive a catalogue change. Never reconstruct its fee from live prices.
 function reservedPrice(raw: ServerOrderLine[], currency: unknown, total: unknown, fee: unknown): ReservedPrice | null {
   const totalMinor = minorUnits(total);

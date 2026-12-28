@@ -8,7 +8,8 @@ import { motion } from "framer-motion";
 import { Calendar, MapPin, Clock, Minus, Plus, ShoppingCart, AlertCircle, Navigation, ExternalLink, Radio } from "lucide-react";
 import { Button, Card } from "@/components/ui";
 import Navbar from "@/components/layout/Navbar";
-import { ROUTES, formatCurrency } from "@/lib/utils";
+import { ROUTES } from "@/lib/utils";
+import { checkoutQuote, formatCurrency } from "@/lib/pendingCheckout";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { eventsApi } from "@/api";
 
@@ -18,6 +19,7 @@ interface TicketTier {
   name: string;
   description: string;
   price: number;
+  currency?: string;
   available: number;
   capacity: number;
   min_purchase: number;
@@ -235,7 +237,7 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
         const qty = quantities[old.id];
         if (!qty) return false;
         const next = fresh.tiers.find(t => t.id === old.id);
-        return !next || next.is_on_sale === false || next.price !== old.price ||
+        return !next || next.is_on_sale === false || next.price !== old.price || next.currency !== old.currency ||
           next.name !== old.name || next.seating_type !== old.seating_type ||
           qty < (next.min_purchase || 1) || !(qty <= limit(next));
       });
@@ -312,7 +314,13 @@ export default function EventDetailClient({ slug, initialEvent }: { slug: string
     try {
       if (await refresh()) {
         // Checkout owns session recovery and any existing reservation.
-        router.push(ROUTES.CHECKOUT + "?event_id=" + event.id + "&items=" + cartItems);
+        const quote = checkoutQuote(event.tiers.filter(t => quantities[t.id] > 0)
+          .map(t => ({ tier_id: t.id, quantity: quantities[t.id] })), event.tiers);
+        if (!quote) {
+          setNotice("We could not verify ticket prices. Refresh the event before continuing.");
+          return;
+        }
+        router.push(ROUTES.CHECKOUT + "?event_id=" + event.id + "&items=" + cartItems + "&quote=" + quote.token);
       }
     } finally {
       submitting.current = false;

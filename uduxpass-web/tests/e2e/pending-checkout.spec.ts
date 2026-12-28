@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 
 import {
   checkoutFingerprint,
+  checkoutQuote,
   checkoutBeneficiaryFingerprint,
   normalizeCheckoutItems,
   orderMatchesCheckout,
@@ -198,7 +199,7 @@ for (const livePrice of [1000, 1500, 750]) {
         : {};
       return route.fulfill({ json: { success: true, data } });
     });
-    await page.goto("/checkout?event_id=" + event + "&items=" + tier + ":1");
+    await page.goto("/checkout?event_id=" + event + "&items=" + tier + ":1&quote=NGN." + (livePrice * 100));
     const pay = page.getByRole("button", { name: /Pay .*1,050\.25/ });
     await expect(pay).toBeEnabled();
     await expect(page.getByText("Subtotal", { exact: true }).locator("..")).toContainText("1,000");
@@ -229,3 +230,52 @@ test("rejects incomplete or inconsistent price evidence without inventing a book
     expect(parseResumableOrder({ ...held, ...invalid })?.price).toBeNull();
   }
 });
+
+test("quote compares each tier in stable order even if the subtotal is unchanged", () => {
+  const items = [{ tier_id: "vip", quantity: 1 }, { tier_id: "ga", quantity: 1 }];
+  const tiers = [{ id: "ga", price: 15.25 }, { id: "vip", price: 80 }];
+  const first = checkoutQuote(items, tiers);
+  expect(first?.token).toBe("NGN.1525.8000");
+  expect(checkoutQuote([...items].reverse(), [...tiers].reverse())).toEqual(first);
+  expect(checkoutQuote(items, [{ id: "ga", price: 15 }, { id: "vip", price: 80.25 }])?.token).not.toBe(first?.token);
+  expect(checkoutQuote(items, [tiers[0]])).toBeNull();
+  expect(checkoutQuote(items, [{ ...tiers[0], currency: "USD" }, tiers[1]])).toBeNull();
+});
+
+for (const quote of ["NGN.100000", null]) {
+  test("fresh consent before any hold across sign-in with " + (quote ?? "legacy link"), async ({ page }) => {
+    const event = randomUUID(), tier = randomUUID();
+    const token = Buffer.from(JSON.stringify({ user_id: "price-fixture", exp: 2000000000 })).toString("base64url");
+    let signedIn = false;
+    const requests: unknown[] = [];
+    await page.route("**/v1/**", route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/auth/refresh")) {
+        return signedIn
+          ? route.fulfill({ json: { data: { access_token: "test." + token + ".fixture" } } })
+          : route.fulfill({ status: 401, json: {} });
+      }
+      if (path.endsWith("/orders")) {
+        requests.push(route.request().postDataJSON().expected_prices);
+        return route.fulfill({ status: 409, json: { code: "PRICE_CHANGED" } });
+      }
+      return route.fulfill({ json: { data: {
+        id: event, currency: "NGN", name: "Example", enable_paystack: true,
+        tiers: [{ id: tier, price: signedIn ? 1200 : 1000, name: "Standard" }],
+      } } });
+    });
+    const path = "/checkout?event_id=" + event + "&items=" + tier + ":1" + (quote ? "&quote=" + quote : "");
+    await page.goto(path);
+    await page.waitForURL(/redirect=/);
+    const redirect = new URL(page.url()).searchParams.get("redirect")!;
+    expect(new URL(redirect, page.url()).searchParams.get("quote")).toBe(quote);
+    signedIn = true;
+    await page.goto(redirect);
+    await expect(page.getByText(quote ? /ticket prices changed/i : /review the current ticket prices/i)).toBeVisible();
+    expect(requests).toHaveLength(0);
+    await page.getByRole("button", { name: /accept prices/i }).click();
+    await expect(page.getByText(/changed during reservation/i)).toBeVisible();
+    expect(requests).toEqual([{ currency: "NGN", unit_prices_minor: { [tier]: 120000 } }]);
+    await expect(page.getByTestId("pay-now-button")).toHaveCount(0);
+  });
+}
