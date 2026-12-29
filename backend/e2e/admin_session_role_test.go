@@ -152,6 +152,18 @@ func TestAdminSessionRoleChanges(t *testing.T) {
 		if err != nil || !empty.PermissionsExplicit || len(empty.Permissions) != 0 {
 			t.Fatal("empty grants replaced by role defaults")
 		}
+		st, roster := req(t, "GET", "/v1/admin/admin-users?page=1&limit=1", root, nil)
+		data := dataMap(roster)
+		rows, _ := data["adminUsers"].([]any)
+		total, _ := data["total"].(float64)
+		if st != 200 || len(rows) != 1 || total < 2 {
+			t.Fatalf("invalid roster page %d total %.0f", st, total)
+		}
+		row := rows[0].(map[string]any)
+		grants, ok := row["effective_permissions"].([]any)
+		if row["email"] != emptyMail || row["permissions_explicit"] != true || !ok || len(grants) != 0 || row["password_hash"] != nil || row["two_factor_secret"] != nil {
+			t.Fatal("admin roster did not preserve safe empty grants")
+		}
 		if st, _ := req(t, "PUT", "/v1/admin/admin-users/"+empty.ID.String(), root, map[string]string{"role": "analyst"}); st != 200 {
 			t.Fatalf("same role returned %d", st)
 		}

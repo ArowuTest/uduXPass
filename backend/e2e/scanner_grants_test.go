@@ -50,6 +50,45 @@ func (user gateAccount) login(t *testing.T) string {
 	return token
 }
 
+func TestScannerRosterReview(t *testing.T) {
+	admin := adminLogin(t)
+	gate := createGate(t, admin, "scanner_operator", []string{})
+	list := func(query string) []any {
+		t.Helper()
+		st, b := req(t, "GET", scannerAccounts+query, admin, nil)
+		rows, ok := dataMap(b)["scannerUsers"].([]any)
+		if st != 200 || !ok {
+			t.Fatalf("scanner roster status %d", st)
+		}
+		return rows
+	}
+	rows := list("?limit=1")
+	if len(rows) != 1 {
+		t.Fatal("scanner page missing")
+	}
+	row := rows[0].(map[string]any)
+	grants, ok := row["effective_permissions"].([]any)
+	events, _ := row["assigned_events"].([]any)
+	if row["id"] != gate.id || !ok || len(grants) != 0 || len(events) != 1 || events[0].(map[string]any)["event_id"] != demoEventID || row["password_hash"] != nil {
+		t.Fatal("scanner grants or assignment incorrect")
+	}
+	if st, _ := req(t, "DELETE", scannerAccounts+"/"+gate.id, admin, nil); st != 200 && st != 204 {
+		t.Fatalf("delete status %d", st)
+	}
+	for _, item := range list("") {
+		if item.(map[string]any)["id"] == gate.id {
+			t.Fatal("deleted scanner listed by default")
+		}
+	}
+	inactive := list("?status=inactive&limit=1")
+	if len(inactive) != 1 || inactive[0].(map[string]any)["id"] != gate.id {
+		t.Fatal("missing inactive scanner")
+	}
+	if st, _ := req(t, "GET", scannerAccounts+"?status=unknown", admin, nil); st != 400 {
+		t.Fatalf("invalid status accepted %d", st)
+	}
+}
+
 func TestScannerGrantLifecycle(t *testing.T) {
 	admin := adminLogin(t)
 	db, err := sql.Open("postgres", auditDatabaseURL())

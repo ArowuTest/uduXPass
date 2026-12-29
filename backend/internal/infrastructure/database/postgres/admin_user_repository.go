@@ -170,11 +170,11 @@ func (r *adminUserRepository) Delete(ctx context.Context, id uuid.UUID) error {
 // List lists admin users with filtering and pagination
 func (r *adminUserRepository) List(ctx context.Context, limit, offset int) ([]*entities.AdminUser, error) {
 	query := `
-		SELECT id, email, password_hash, first_name, last_name, role, permissions,
+		SELECT id, email, password_hash, first_name, last_name, role, permissions, permissions_explicit,
 			   is_active, two_factor_enabled, two_factor_secret,
 			   must_change_password, session_epoch, login_attempts, locked_until, last_login, created_at, updated_at
 			FROM admin_users
-			ORDER BY created_at DESC
+			ORDER BY created_at DESC, id DESC
 			LIMIT $1 OFFSET $2`
 
 	var admins []*entities.AdminUser

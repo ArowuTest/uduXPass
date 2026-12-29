@@ -12,7 +12,9 @@ import AdminPagination, { usePagination } from "@/components/admin/AdminPaginati
 import { adminUserCreateSchema } from "@/lib/validation/forms";
 import { firstValidationError } from "@/lib/validation/auth";
 
-interface AdminUser {
+import { AccountGrants, useStaffRoster, type GrantSummary } from "@/components/admin/StaffRoster";
+
+interface AdminUser extends GrantSummary {
   id: string; first_name: string; last_name: string; email: string;
   phone?: string; role: string; is_active: boolean; created_at: string; last_login?: string;
 }
@@ -35,8 +37,12 @@ type CreatePayload = { firstName: string; lastName: string; email: string; role:
 
 export default function AdminUsersPage() {
   const access = useStaffAccess();
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { rows: users, loading, failed, reload: fetchUsers } = useStaffRoster<AdminUser>(async (page, limit) => {
+    const res = await adminFetch("/api/v1/admin/admin-users?page=" + page + "&limit=" + limit);
+    if (!res.ok) throw new Error("Admin roster unavailable");
+    const { data } = await res.json();
+    return { rows: data.adminUsers, pagination: data.pagination };
+  });
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -45,19 +51,10 @@ export default function AdminUsersPage() {
   const [form, setForm] = useState<CreatePayload>({ firstName: "", lastName: "", email: "", role: "admin", password: "" });
   const [submitting, setSubmitting] = useState(false);
 
-  const fetchUsers = async () => {
-    setLoading(true);
-    try {
-      const res = await adminFetch("/api/v1/admin/admin-users");
-      if (res.ok) {
-        const result = await res.json();
-        setUsers(result.data?.adminUsers || result.data || []);
-      }
-    } catch { toast.error("Failed to load users"); }
-    finally { setLoading(false); }
-  };
-
-  useEffect(() => { fetchUsers(); }, []);
+  useEffect(() => {
+    void fetchUsers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const filtered = users.filter(u => {
     const name = `${u.first_name || ""} ${u.last_name || ""}`.toLowerCase();
@@ -162,7 +159,7 @@ export default function AdminUsersPage() {
         ].map(s => (
           <div key={s.label} style={{ ...card, padding: 16 }}>
             <s.icon size={18} className="mb-2" style={{ color: s.color }} />
-            <p className="text-lg font-bold" style={{ color: "#f1f5f9" }}>{s.value}</p>
+            <p className="text-lg font-bold" style={{ color: "#f1f5f9" }}>{failed || loading ? "..." : s.value}</p>
             <p className="text-xs" style={{ color: "#64748b" }}>{s.label}</p>
           </div>
         ))}
@@ -193,9 +190,9 @@ export default function AdminUsersPage() {
       {/* Table */}
       <div style={{ ...card, overflow: "hidden" }}>
         <div className="px-5 py-4 border-b" style={{ borderColor: "rgba(255,255,255,0.07)" }}>
-          <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Users ({filtered.length})</p>
+          <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Users {!failed && !loading && "(" + filtered.length + ")"}</p>
         </div>
-        {loading ? (
+        {failed ? <p role="alert" className="p-5 text-amber-300">Could not load the complete admin list. Please refresh.</p> : loading ? (
           <div className="flex justify-center py-12">
             <div className="w-6 h-6 border-2 border-t-transparent rounded-full animate-spin" style={{ borderColor: "#F59E0B", borderTopColor: "transparent" }} />
           </div>
@@ -307,7 +304,7 @@ export default function AdminUsersPage() {
       {selected && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(0,0,0,0.7)" }}
           onClick={() => setSelected(null)}>
-          <div className="w-full max-w-md rounded-2xl p-6 space-y-4" style={{ background: "#141e35", border: "1px solid rgba(255,255,255,0.1)" }}
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto break-words rounded-2xl p-6 space-y-4" style={{ background: "#141e35", border: "1px solid rgba(255,255,255,0.1)" }}
             onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold" style={{ color: "#f1f5f9" }}>User Details</h3>
@@ -323,6 +320,7 @@ export default function AdminUsersPage() {
                 <p className="text-xs" style={{ color: "#64748b" }}>{selected.email}</p>
               </div>
             </div>
+            <AccountGrants account={selected} />
             <div className="grid grid-cols-2 gap-3 text-sm">
               {[
                 ["Role", (ROLE_C[selected.role] || { label: selected.role }).label],

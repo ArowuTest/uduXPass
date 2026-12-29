@@ -83,3 +83,51 @@ test("super admin retains financial controls", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Confirm Payment" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
 });
+
+for (const scanner of [false, true]) {
+  const resource = scanner ? "scanner-users" : "admin-users";
+  test(resource + " shows later accounts and rejects inconsistent pages", async ({ page }) => {
+    await portal(page, [], "super_admin");
+    let broken = true;
+    await page.route("**/v1/admin/" + resource + "**", route => {
+      const query = new URL(route.request().url()).searchParams;
+      const current = Number(query.get("page"));
+      const inactive = query.get("status") === "inactive";
+      const total = inactive ? 1 : 101;
+      const rows = Array.from({ length: current === 1 && !inactive ? 100 : 1 }, (_, i) => {
+        const id = inactive ? "archived" : String(current === 2 && !broken ? 101 : i + 1);
+        return {
+          id, username: "gate" + id, email: "member" + id + "@example.test",
+          first_name: "Member", last_name: id, is_active: !inactive,
+          status: inactive ? "inactive" : "active", role: scanner ? "scanner_operator" : "analyst",
+          created_at: "2026-12-01T00:00:00Z", permissions_explicit: true,
+          effective_permissions: scanner ? ["scan_tickets"] : [],
+        };
+      });
+      return route.fulfill({ json: { success: true, data: {
+        [scanner ? "scannerUsers" : "adminUsers"]: rows,
+        pagination: { page: current, limit: 100, total },
+      } } });
+    });
+    await page.goto(scanner ? "/admin/scanners" : "/admin/users");
+    await expect(page.getByText(/Could not load the complete/)).toBeVisible();
+    await expect(page.getByText("member1@example.test")).toHaveCount(0);
+    broken = false;
+    await page.getByRole("button", { name: scanner ? "Retry" : "Refresh", exact: true }).click();
+    const search = page.getByPlaceholder(/^Search (users|by name)/);
+    await search.fill("member101@");
+    if (scanner) {
+      await page.getByRole("button", { name: "Review access for gate101" }).click();
+      await expect(page.getByText("scan tickets", { exact: true })).toBeVisible();
+      await expect(page.getByText("No events assigned")).toBeVisible();
+      await search.clear();
+      await page.locator("select").filter({ hasText: "Inactive (review only)" }).selectOption("inactive");
+      const archived = page.getByRole("row").filter({ hasText: "gatearchived" });
+      await expect(archived.getByText("Read only")).toBeVisible();
+      await expect(archived.getByRole("button")).toHaveCount(1);
+    } else {
+      await page.getByTitle("View", { exact: true }).click();
+      await expect(page.getByText("No permissions granted")).toBeVisible();
+    }
+  });
+}

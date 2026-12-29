@@ -1260,16 +1260,39 @@ func (h *AdminHandlerExtended) GetScannerUsers(c *gin.Context) {
 		},
 	}
 
+	if value := c.Query("status"); value != "" {
+		status := entities.ScannerStatus(value)
+		switch status {
+		case entities.ScannerStatusActive, entities.ScannerStatusLocked, entities.ScannerStatusSuspended, entities.ScannerStatusInactive:
+			filter.Status = &status
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid scanner status"})
+			return
+		}
+	}
 	scannerUsers, pagination, err := h.scannerUserRepo.List(ctx, filter)
 	if err != nil {
 		handleError(c, err)
 		return
 	}
 
+	type scannerRow struct {
+		*entities.ScannerUser
+		EffectivePermissions []string `json:"effective_permissions"`
+	}
+	rows := make([]scannerRow, 0, len(scannerUsers))
+	for _, account := range scannerUsers {
+		grants, err := account.EffectivePermissions()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid scanner permissions"})
+			return
+		}
+		rows = append(rows, scannerRow{account, grants})
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"scannerUsers": scannerUsers,
+			"scannerUsers": rows,
 			"pagination":   pagination,
 		},
 	})
@@ -1832,33 +1855,49 @@ func (h *AdminHandlerExtended) GetAdminUsers(c *gin.Context) {
 		return
 	}
 
+	total, err := h.adminUserRepo.Count(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to count admin users"})
+		return
+	}
 	// Build safe response (omit password hash)
 	type AdminUserResponse struct {
-		ID                 interface{} `json:"id"`
-		Email              string      `json:"email"`
-		FirstName          string      `json:"first_name"`
-		LastName           string      `json:"last_name"`
-		Role               string      `json:"role"`
-		IsActive           bool        `json:"is_active"`
-		TwoFactorEnabled   bool        `json:"two_factor_enabled"`
-		MustChangePassword bool        `json:"must_change_password"`
-		CreatedAt          interface{} `json:"created_at"`
-		UpdatedAt          interface{} `json:"updated_at"`
+		LastLogin            *time.Time  `json:"last_login"`
+		EffectivePermissions []string    `json:"effective_permissions"`
+		PermissionsExplicit  bool        `json:"permissions_explicit"`
+		ID                   interface{} `json:"id"`
+		Email                string      `json:"email"`
+		FirstName            string      `json:"first_name"`
+		LastName             string      `json:"last_name"`
+		Role                 string      `json:"role"`
+		IsActive             bool        `json:"is_active"`
+		TwoFactorEnabled     bool        `json:"two_factor_enabled"`
+		MustChangePassword   bool        `json:"must_change_password"`
+		CreatedAt            interface{} `json:"created_at"`
+		UpdatedAt            interface{} `json:"updated_at"`
 	}
 
 	result := make([]AdminUserResponse, 0, len(adminUsers))
 	for _, u := range adminUsers {
+		explicit := u.PermissionsExplicit || len(u.Permissions) > 0
+		account := *u
+		if !explicit {
+			account.Permissions = entities.GetRolePermissions(account.Role)
+		}
 		result = append(result, AdminUserResponse{
-			ID:                 u.ID,
-			Email:              u.Email,
-			FirstName:          u.FirstName,
-			LastName:           u.LastName,
-			Role:               string(u.Role),
-			IsActive:           u.IsActive,
-			TwoFactorEnabled:   u.TwoFactorEnabled,
-			MustChangePassword: u.MustChangePassword,
-			CreatedAt:          u.CreatedAt,
-			UpdatedAt:          u.UpdatedAt,
+			LastLogin:            u.LastLogin,
+			EffectivePermissions: account.GetPermissionStrings(),
+			PermissionsExplicit:  explicit,
+			ID:                   u.ID,
+			Email:                u.Email,
+			FirstName:            u.FirstName,
+			LastName:             u.LastName,
+			Role:                 string(u.Role),
+			IsActive:             u.IsActive,
+			TwoFactorEnabled:     u.TwoFactorEnabled,
+			MustChangePassword:   u.MustChangePassword,
+			CreatedAt:            u.CreatedAt,
+			UpdatedAt:            u.UpdatedAt,
 		})
 	}
 
@@ -1866,7 +1905,8 @@ func (h *AdminHandlerExtended) GetAdminUsers(c *gin.Context) {
 		"success": true,
 		"data": gin.H{
 			"adminUsers": result,
-			"total":      len(result),
+			"total":      total,
+			"pagination": repositories.NewPaginationResult(page, limit, int(total)),
 		},
 	})
 }

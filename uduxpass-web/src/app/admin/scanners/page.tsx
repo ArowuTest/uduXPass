@@ -12,6 +12,7 @@
  * reset-password / assign-events / scan-records / enable-disable / delete.
  */
 
+import { AccountGrants, useStaffRoster, type GrantSummary } from "@/components/admin/StaffRoster";
 import { useStaffAccess } from "@/lib/adminAccess";
 import { useEffect, useState, Fragment } from "react";
 import { useRouter } from "next/navigation";
@@ -32,7 +33,7 @@ import { firstValidationError } from "@/lib/validation/auth";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
-interface ScannerUser {
+interface ScannerUser extends GrantSummary {
   id: string;
   username: string;
   name: string;
@@ -126,10 +127,18 @@ export default function AdminScannersPage() {
   const access = useStaffAccess();
   const router = useRouter();
 
-  const [scanners, setScanners]       = useState<ScannerUser[]>([]);
-  const [loading, setLoading]         = useState(true);
+
+
   const [search, setSearch]           = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const inactive = statusFilter === "inactive";
+  const { rows: scanners, setRows: setScanners, loading, failed, reload: loadScanners } = useStaffRoster<ScannerUser>(async (page, limit) => {
+    const res = await adminApi.getScannerUsers({ page, limit, ...(inactive ? { status: "inactive" } : {}) });
+    const { scannerUsers, pagination } = res.data.data;
+    const rows = scannerUsers.map(normalizeScanner);
+    if (rows.some((row: ScannerUser) => (row.status === "inactive") !== inactive)) throw new Error("Incorrect status");
+    return { rows, pagination };
+  });
   const [roleFilter, setRoleFilter]   = useState("all");
   const [expandedId, setExpandedId]   = useState<string | null>(null);
   const [modal, setModal]             = useState<ModalType>(null);
@@ -158,23 +167,9 @@ export default function AdminScannersPage() {
 
   useEffect(() => {
     if (!adminToken) { router.replace(ROUTES.ADMIN_LOGIN); return; }
-    loadScanners();
+    void loadScanners();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const loadScanners = async () => {
-    setLoading(true);
-    try {
-      const res = await adminApi.getScannerUsers();
-      const items = res.data?.data?.scannerUsers ?? res.data?.data?.scanners ?? res.data?.data ?? [];
-      setScanners(Array.isArray(items) ? items.map(normalizeScanner) : []);
-    } catch {
-      toast.error("Failed to load scanners");
-      setScanners([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [inactive, adminToken, router]);
 
   const loadAssignedEvents = async (scannerId: string) => {
     try {
@@ -305,11 +300,7 @@ export default function AdminScannersPage() {
     try {
       await adminApi.updateScannerStatus(scanner.id, nextStatus);
       toast.success(`Scanner ${nextStatus === "inactive" ? "disabled" : "enabled"}`);
-      // Background refresh to sync server state — no loading flash.
-      adminApi.getScannerUsers().then(res => {
-        const items = res.data?.data?.scannerUsers ?? res.data?.data?.scanners ?? res.data?.data ?? [];
-        if (Array.isArray(items)) setScanners(items.map(normalizeScanner));
-      }).catch(() => undefined);
+      await loadScanners();
     } catch {
       // Revert optimistic update on failure.
       setScanners(prev => prev.map(s => s.id === scanner.id ? { ...s, status: scanner.status } : s));
@@ -356,8 +347,7 @@ export default function AdminScannersPage() {
       s.username.toLowerCase().includes(q) ||
       s.name.toLowerCase().includes(q) ||
       s.email.toLowerCase().includes(q);
-    const matchStatus = statusFilter === "all"
-      || (statusFilter === "active" ? s.status === "active" : s.status !== "active");
+    const matchStatus = statusFilter === "all" ? s.status !== "inactive" : s.status === statusFilter;
     const matchRole = roleFilter === "all" || s.role === roleFilter;
     return matchSearch && matchStatus && matchRole;
   });
@@ -378,7 +368,7 @@ export default function AdminScannersPage() {
           <p className="text-xs font-semibold tracking-widest uppercase mb-1" style={{ color: "#F59E0B" }}>Access</p>
           <h1 className="text-2xl font-bold" style={{ color: "#f1f5f9" }}>Scanner Accounts</h1>
           <p className="text-sm mt-1" style={{ color: "#64748b" }}>
-            {scanners.length} scanner{scanners.length !== 1 ? "s" : ""} registered
+            {inactive ? "Read only. Inactive accounts include previously deleted scanners." : "Current accounts exclude inactive and deleted scanners."}
           </p>
         </div>
         {access.has("scanner_manage") && (<Button variant="primary" onClick={() => openModal("create")} disabled={loading}>
@@ -396,9 +386,11 @@ export default function AdminScannersPage() {
         </div>
         <select className="px-3 py-2.5 text-sm rounded-xl border" style={inpS}
           value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
-          <option value="all">All statuses</option>
+          <option value="all">Current accounts</option>
           <option value="active">Active</option>
-          <option value="inactive">Inactive</option>
+          <option value="locked">Locked</option>
+          <option value="suspended">Suspended</option>
+          <option value="inactive">Inactive (review only)</option>
         </select>
         <select className="px-3 py-2.5 text-sm rounded-xl border" style={inpS}
           value={roleFilter} onChange={e => setRoleFilter(e.target.value)}>
@@ -410,9 +402,9 @@ export default function AdminScannersPage() {
       {/* Table */}
       <div style={{ ...card, overflow: "hidden" }}>
         <div className="px-5 py-4 border-b" style={{ borderColor: "rgba(255,255,255,0.07)" }}>
-          <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Scanners ({filtered.length})</p>
+          <p className="text-sm font-semibold" style={{ color: "#f1f5f9" }}>Scanners {!failed && !loading && "(" + filtered.length + ")"}</p>
         </div>
-        {loading ? (
+        {failed ? <div role="alert" className="p-5 text-amber-300">Could not load the complete scanner list. <button className="underline" onClick={loadScanners}>Retry</button></div> : loading ? (
           <div className="flex justify-center py-16">
             <div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin" style={{ borderColor: "#F59E0B", borderTopColor: "transparent" }} />
           </div>
@@ -465,10 +457,10 @@ export default function AdminScannersPage() {
                       </td>
                       {/* Events */}
                       <td className="px-4 py-3">
-                        <button onClick={() => setExpandedId(expandedId === scanner.id ? null : scanner.id)}
+                        <button aria-label={`Review access for ${scanner.username}`} aria-expanded={expandedId === scanner.id} onClick={() => setExpandedId(expandedId === scanner.id ? null : scanner.id)}
                           className="flex items-center gap-1 text-xs transition-colors" style={{ color: "#64748b" }}>
                           <Calendar className="w-3.5 h-3.5" />
-                          {scanner.assigned_events?.length ?? 0} events
+                          {scanner.assigned_events?.length ?? 0} events / access
                           <ChevronDown className={`w-3 h-3 transition-transform ${expandedId === scanner.id ? "rotate-180" : ""}`} />
                         </button>
                       </td>
@@ -478,7 +470,7 @@ export default function AdminScannersPage() {
                       </td>
                       {/* Actions */}
                       <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-1">
+                        {inactive ? <span className="text-xs text-slate-400">Read only</span> : <div className="flex items-center justify-end gap-1">
                           <button title="Offline device approvals" aria-label={`Manage offline devices for ${scanner.username}`}
                             onClick={() => openModal("devices", scanner)}
                             className="p-1.5 rounded-lg transition-colors hover:bg-white/5" style={{ color: "#94a3b8" }}>
@@ -509,7 +501,7 @@ export default function AdminScannersPage() {
                             className="p-1.5 rounded-lg transition-colors hover:bg-red-400/10" style={{ color: "#94a3b8" }}>
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>)}
-                        </div>
+                        </div>}
                       </td>
                     </tr>
 
@@ -517,11 +509,12 @@ export default function AdminScannersPage() {
                     {expandedId === scanner.id && scanner.assigned_events && (
                       <tr key={`${scanner.id}-expanded`}>
                         <td colSpan={7} className="px-4 pb-3" style={{ background: "rgba(255,255,255,0.02)" }}>
+                          <AccountGrants account={scanner} />
                           <div className="flex flex-wrap gap-2 pt-1">
                             {scanner.assigned_events.length === 0 ? (
                               <span className="text-xs italic" style={{ color: "#64748b" }}>No events assigned</span>
                             ) : scanner.assigned_events.map(ev => (
-                              <span key={ev.id} className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
+                              <span key={eventIdOf(ev)} className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
                                 style={{ background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.2)", color: "#F59E0B" }}>
                                 <Ticket className="w-2.5 h-2.5" /> {eventNameOf(ev)}
                               </span>

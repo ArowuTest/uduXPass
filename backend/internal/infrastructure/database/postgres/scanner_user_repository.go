@@ -558,9 +558,14 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 	var args []interface{}
 	argIndex := 1
 
-	// Only show active (non-inactive) scanner users by default
-	conditions = append(conditions, fmt.Sprintf("status != $%d", argIndex))
-	args = append(args, "inactive")
+	// Keep soft-deleted accounts out of the default list.
+	if filter != nil && filter.Status != nil {
+		conditions = append(conditions, "status = $1")
+		args = append(args, *filter.Status)
+	} else {
+		conditions = append(conditions, "status != $1")
+		args = append(args, entities.ScannerStatusInactive)
+	}
 	argIndex++
 
 	if filter != nil {
@@ -568,13 +573,6 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 			conditions = append(conditions, fmt.Sprintf("role = $%d", argIndex))
 			args = append(args, *filter.Role)
 			argIndex++
-		}
-
-		if filter.Status != nil {
-			// Override the default status filter
-			conditions = []string{fmt.Sprintf("status = $%d", argIndex)}
-			args = []interface{}{*filter.Status}
-			argIndex = 2
 		}
 
 		if filter.Search != "" {
@@ -624,7 +622,7 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 		SELECT id, username, email, password_hash, name, role, permissions, permissions_explicit, authority_revision, offline_authority_epoch, status,
 			last_login, login_attempts, locked_until, must_change_password, created_by, created_at, updated_at
 		FROM scanner_users %s
-		ORDER BY created_at DESC`, whereClause)
+		ORDER BY created_at DESC, id DESC`, whereClause)
 
 	if filter != nil && filter.Limit > 0 {
 		selectQuery += fmt.Sprintf(" LIMIT $%d", argIndex)
@@ -686,16 +684,28 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 		scanners = []*entities.ScannerUser{}
 	}
 
-	// Hydrate each scanner's assigned-event roster so the admin list can show the real
-	// event count/names (the base query only selects scanner_users columns). Without this
-	// every row rendered "0 events" even when assignments existed.
-	for _, sc := range scanners {
-		if events, aErr := r.GetAssignedEvents(ctx, sc.ID); aErr == nil {
-			sc.AssignedEvents = events
+	// Fetch assignments once per page. A failed lookup must never appear as zero grants.
+	if len(scanners) > 0 {
+		ids := make([]uuid.UUID, 0, len(scanners))
+		byID := make(map[uuid.UUID]*entities.ScannerUser, len(scanners))
+		for _, sc := range scanners {
+			ids = append(ids, sc.ID)
+			byID[sc.ID] = sc
+		}
+		events, err := r.assignedEvents(ctx, ids)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, event := range events {
+			sc := byID[event.ScannerID]
+			sc.AssignedEvents = append(sc.AssignedEvents, event)
 		}
 	}
-
-	pagination := repositories.NewPaginationResult(filter.Page, filter.Limit, total)
+	page, limit := 1, max(1, len(scanners))
+	if filter != nil && filter.Limit > 0 {
+		page, limit = max(1, filter.Page), filter.Limit
+	}
+	pagination := repositories.NewPaginationResult(page, limit, total)
 
 	return scanners, pagination, nil
 }
@@ -740,6 +750,10 @@ func (r *scannerUserRepository) UnassignFromEvent(ctx context.Context, scannerID
 }
 
 func (r *scannerUserRepository) GetAssignedEvents(ctx context.Context, scannerID uuid.UUID) ([]*entities.ScannerAssignedEvent, error) {
+	return r.assignedEvents(ctx, []uuid.UUID{scannerID})
+}
+
+func (r *scannerUserRepository) assignedEvents(ctx context.Context, ids []uuid.UUID) ([]*entities.ScannerAssignedEvent, error) {
 	query := `
 		SELECT 
 			sea.scanner_id,
@@ -753,11 +767,11 @@ func (r *scannerUserRepository) GetAssignedEvents(ctx context.Context, scannerID
 			e.status as event_status
 		FROM scanner_event_assignments sea
 		JOIN events e ON sea.event_id = e.id
-		WHERE sea.scanner_id = $1 AND sea.is_active = true
+		WHERE sea.scanner_id = ANY($1) AND sea.is_active = true
 		ORDER BY e.event_date ASC`
 
 	var assignments []*entities.ScannerAssignedEvent
-	err := r.db.SelectContext(ctx, &assignments, query, scannerID)
+	err := r.db.SelectContext(ctx, &assignments, query, pq.Array(ids))
 	if err != nil {
 		return nil, fmt.Errorf("failed to get assigned events: %w", err)
 	}
