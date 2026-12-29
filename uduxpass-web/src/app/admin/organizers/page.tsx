@@ -4,6 +4,7 @@
  * Admin-created only (no self-registration): creating an organizer here also creates
  * its first login, mirroring the Scanners page create/edit/reset-password/status UX.
  */
+import { useStaffAccess } from "@/lib/adminAccess";
 import { useState, useEffect } from "react";
 import {
   Building, Search, RefreshCw, Mail, Globe, CheckCircle, XCircle, Calendar,
@@ -30,6 +31,7 @@ const fmtDate = (s: string) => new Date(s).toLocaleDateString("en-NG", { year: "
 const card: React.CSSProperties = { background: "#141e35", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16 };
 
 export default function AdminOrganizersPage() {
+  const access = useStaffAccess();
   const [organizers, setOrganizers] = useState<Organizer[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -176,9 +178,9 @@ export default function AdminOrganizersPage() {
             style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
             <RefreshCw size={14} /> Refresh
           </button>
-          <Button variant="primary" onClick={() => openModal("create")}>
+          {access.has("organizer_create") && (<Button variant="primary" onClick={() => openModal("create")}>
             <Plus className="w-4 h-4 mr-1.5" /> New Organizer
-          </Button>
+          </Button>)}
         </div>
       </div>
 
@@ -251,19 +253,19 @@ export default function AdminOrganizersPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-1 flex-shrink-0">
-                  <button title="Edit" onClick={() => openModal("edit", org)}
+                  {access.has("organizer_edit") && (<button title="Edit" onClick={() => openModal("edit", org)}
                     className="p-1.5 rounded-lg transition-colors hover:bg-white/5" style={{ color: "#94a3b8" }}>
                     <Edit2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button title="Reset password" onClick={() => openModal("reset-pw", org)}
+                  </button>)}
+                  {access.has("organizer_edit") && (<button title="Reset password" onClick={() => openModal("reset-pw", org)}
                     className="p-1.5 rounded-lg transition-colors hover:bg-white/5" style={{ color: "#94a3b8" }}>
                     <KeyRound className="w-3.5 h-3.5" />
-                  </button>
-                  <button title={org.is_active ? "Disable" : "Enable"} onClick={() => handleToggleStatus(org)}
+                  </button>)}
+                  {access.has("organizer_approve") && (<button title={org.is_active ? "Disable" : "Enable"} onClick={() => handleToggleStatus(org)}
                     className="p-1.5 rounded-lg transition-colors"
                     style={{ color: org.is_active ? "#f87171" : "#10b981" }}>
                     <Power className="w-3.5 h-3.5" />
-                  </button>
+                  </button>)}
                 </div>
               </div>
             ))}

@@ -175,6 +175,11 @@ func TestAdminSessionRoleChanges(t *testing.T) {
 	}
 	check(support, "users", 403)
 	check(support, "orders", 403)
+	st, profile := req(t, "GET", "/v1/admin/auth/me", support, nil)
+	grants, ok := dataMap(profile)["permissions"].([]any)
+	if st != 200 || !ok || len(grants) != 0 {
+		t.Fatal("staff profile must preserve explicit empty permissions")
+	}
 	change(entities.AdminRoleEventManager)
 	check(support, "orders", 401)
 	events, _ := login()

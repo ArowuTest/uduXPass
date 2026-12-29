@@ -3,6 +3,7 @@
  * Admin Users Page — ported from frontend/src/pages/admin/AdminUserManagementPage.tsx
  * All features: search/filter, table, CRUD dialogs (create/edit/view), export, status management
  */
+import { useStaffAccess } from "@/lib/adminAccess";
 import { useState, useEffect } from "react";
 import { Users, Search, Plus, Eye, RefreshCw, Mail, Phone, Shield, Crown, UserCheck, X, Pencil, Power, KeyRound } from "lucide-react";
 import { toast } from "sonner";
@@ -33,6 +34,7 @@ const lC = "block text-xs font-medium mb-1 text-slate-400";
 type CreatePayload = { firstName: string; lastName: string; email: string; role: string; password: string };
 
 export default function AdminUsersPage() {
+  const access = useStaffAccess();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -143,10 +145,10 @@ export default function AdminUsersPage() {
         <div className="flex gap-2">
           <button onClick={fetchUsers} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
             style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}><RefreshCw size={14} /> Refresh</button>
-          <button onClick={() => { setForm({ firstName: "", lastName: "", email: "", role: "admin", password: "" }); setShowCreate(true); }}
+          {access.root && (<button onClick={() => { setForm({ firstName: "", lastName: "", email: "", role: "admin", password: "" }); setShowCreate(true); }}
             className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold" style={{ background: "#F59E0B", color: "#0f1729" }}>
             <Plus size={14} /> Add User
-          </button>
+          </button>)}
         </div>
       </div>
 
@@ -245,9 +247,9 @@ export default function AdminUsersPage() {
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-1">
                           <button onClick={() => setSelected(u)} title="View" className="p-1.5 rounded-lg" style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}><Eye size={12} /></button>
-                          <button onClick={() => handleEditRole(u)} title="Change role" className="p-1.5 rounded-lg" style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}><Pencil size={12} /></button>
-                          <button onClick={() => handleToggleStatus(u)} title={u.is_active ? "Deactivate" : "Activate"} className="p-1.5 rounded-lg" style={{ color: u.is_active ? "#f87171" : "#34d399", background: "rgba(255,255,255,0.05)" }}><Power size={12} /></button>
-                          <button onClick={() => handleResetPassword(u)} title="Reset password" className="p-1.5 rounded-lg" style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}><KeyRound size={12} /></button>
+                          {access.root && access.id !== u.id && (<button onClick={() => handleEditRole(u)} title="Change role" className="p-1.5 rounded-lg" style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}><Pencil size={12} /></button>)}
+                          {access.root && access.id !== u.id && (<button onClick={() => handleToggleStatus(u)} title={u.is_active ? "Deactivate" : "Activate"} className="p-1.5 rounded-lg" style={{ color: u.is_active ? "#f87171" : "#34d399", background: "rgba(255,255,255,0.05)" }}><Power size={12} /></button>)}
+                          {access.root && access.id !== u.id && (<button onClick={() => handleResetPassword(u)} title="Reset password" className="p-1.5 rounded-lg" style={{ color: "#94a3b8", background: "rgba(255,255,255,0.05)" }}><KeyRound size={12} /></button>)}
                         </div>
                       </td>
                     </tr>

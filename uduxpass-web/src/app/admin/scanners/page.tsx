@@ -12,6 +12,7 @@
  * reset-password / assign-events / scan-records / enable-disable / delete.
  */
 
+import { useStaffAccess } from "@/lib/adminAccess";
 import { useEffect, useState, Fragment } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
@@ -122,6 +123,7 @@ function initials(name: string) {
 // ── Main Component ─────────────────────────────────────────────────────────
 
 export default function AdminScannersPage() {
+  const access = useStaffAccess();
   const router = useRouter();
 
   const [scanners, setScanners]       = useState<ScannerUser[]>([]);
@@ -379,9 +381,9 @@ export default function AdminScannersPage() {
             {scanners.length} scanner{scanners.length !== 1 ? "s" : ""} registered
           </p>
         </div>
-        <Button variant="primary" onClick={() => openModal("create")} disabled={loading}>
+        {access.has("scanner_manage") && (<Button variant="primary" onClick={() => openModal("create")} disabled={loading}>
           <Plus className="w-4 h-4 mr-1.5" /> New Scanner
-        </Button>
+        </Button>)}
       </div>
 
       {/* Filter bar */}
@@ -486,27 +488,27 @@ export default function AdminScannersPage() {
                             className="p-1.5 rounded-lg transition-colors hover:bg-white/5" style={{ color: "#94a3b8" }}>
                             <ScanLine className="w-3.5 h-3.5" />
                           </button>
-                          <button title="Assign events" onClick={() => openModal("assign-events", scanner)}
+                          {access.has("scanner_manage") && access.events && (<button title="Assign events" onClick={() => openModal("assign-events", scanner)}
                             className="p-1.5 rounded-lg transition-colors hover:bg-white/5" style={{ color: "#94a3b8" }}>
                             <Calendar className="w-3.5 h-3.5" />
-                          </button>
-                          <button title="Edit" onClick={() => openModal("edit", scanner)}
+                          </button>)}
+                          {access.has("scanner_manage") && (<button title="Edit" onClick={() => openModal("edit", scanner)}
                             className="p-1.5 rounded-lg transition-colors hover:bg-white/5" style={{ color: "#94a3b8" }}>
                             <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button title="Reset password" onClick={() => openModal("reset-pw", scanner)}
+                          </button>)}
+                          {access.has("scanner_manage") && (<button title="Reset password" onClick={() => openModal("reset-pw", scanner)}
                             className="p-1.5 rounded-lg transition-colors hover:bg-white/5" style={{ color: "#94a3b8" }}>
                             <KeyRound className="w-3.5 h-3.5" />
-                          </button>
-                          <button title={scanner.status === "active" ? "Disable" : "Enable"} onClick={() => handleToggleStatus(scanner)}
+                          </button>)}
+                          {access.has("scanner_manage") && (<button title={scanner.status === "active" ? "Disable" : "Enable"} onClick={() => handleToggleStatus(scanner)}
                             className="p-1.5 rounded-lg transition-colors"
                             style={{ color: scanner.status === "active" ? "#f87171" : "#10b981" }}>
                             <Power className="w-3.5 h-3.5" />
-                          </button>
-                          <button title="Delete" onClick={() => openModal("delete", scanner)}
+                          </button>)}
+                          {access.has("scanner_manage") && (<button title="Delete" onClick={() => openModal("delete", scanner)}
                             className="p-1.5 rounded-lg transition-colors hover:bg-red-400/10" style={{ color: "#94a3b8" }}>
                             <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          </button>)}
                         </div>
                       </td>
                     </tr>

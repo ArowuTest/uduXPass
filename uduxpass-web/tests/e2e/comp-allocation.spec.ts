@@ -17,6 +17,7 @@ test("free allocation respects venue availability and reports each batch outcome
     const path = new URL(req.url()).pathname;
     const respond = (data: unknown) => route.fulfill({json: {success: true, data}});
     if (path === "/v1/admin/auth/refresh") return respond({access_token: "local-fixture"});
+    if (path === "/v1/admin/auth/me") return respond({id: "staff", role: "event_manager", permissions: ["event_edit"]});
     if (path === "/v1/admin/events") return respond({events: [{id: event, name: "QA Festival"}]});
     if (path.endsWith("/ticket-tiers")) {
       return respond([{id: tier, name: "Standard", quota: 1000, sold: 0, available: posted === 4 ? 0 : 2}]);

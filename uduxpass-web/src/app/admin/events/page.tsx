@@ -4,6 +4,7 @@
  * Past) with search + organizer filter + pagination, so the list stays usable as the
  * organizer self-service portal adds submitted-but-unpublished events.
  */
+import { useStaffAccess } from "@/lib/adminAccess";
 import { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { adminFetch } from "@/lib/adminFetch";
@@ -88,6 +89,7 @@ const card: React.CSSProperties = {
 const inpS: React.CSSProperties = { background: "#141e35", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9" };
 
 export default function AdminEventsPage() {
+  const access = useStaffAccess();
   const router = useRouter();
   const [events, setEvents] = useState<Event[]>([]);
   const [organizers, setOrganizers] = useState<OrganizerLite[]>([]);
@@ -124,6 +126,7 @@ export default function AdminEventsPage() {
   };
 
   useEffect(() => {
+    if (!access.organizers) return;
     adminFetch("/api/v1/admin/organizers")
       .then(r => r.json())
       .then(d => {
@@ -131,7 +134,7 @@ export default function AdminEventsPage() {
         setOrganizers(Array.isArray(list) ? list.map((o: OrganizerLite) => ({ id: o.id, name: o.name })) : []);
       })
       .catch(() => setOrganizers([]));
-  }, []);
+  }, [access.organizers]);
 
   useEffect(() => {
     const timer = window.setTimeout(fetchEvents, 250);
@@ -175,13 +178,13 @@ export default function AdminEventsPage() {
           <h1 className="text-2xl font-bold" style={{ color: "#f1f5f9" }}>Events</h1>
           <p className="text-sm mt-1" style={{ color: "#64748b" }}>Manage and monitor all events</p>
         </div>
-        <button
+        {access.allows("/admin/events/create") && (<button
           onClick={() => router.push("/admin/events/create")}
           className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold"
           style={{ background: "#F59E0B", color: "#0f1729" }}
         >
           <Plus size={16} /> Create Event
-        </button>
+        </button>)}
       </div>
 
       {/* Stats row */}
@@ -229,11 +232,11 @@ export default function AdminEventsPage() {
             onChange={e => { cursorPagination.reset(); setSearch(e.target.value); }}
           />
         </div>
-        <select className="px-3 py-2.5 text-sm rounded-xl border" style={inpS}
+        {access.organizers && <select className="px-3 py-2.5 text-sm rounded-xl border" style={inpS}
           value={organizerFilter} onChange={e => { cursorPagination.reset(); setOrganizerFilter(e.target.value); }}>
           <option value="all">All organizers</option>
           {organizers.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-        </select>
+        </select>}
         <button onClick={fetchEvents} className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm border"
           style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
           <RefreshCw size={14} /> Refresh
@@ -258,10 +261,10 @@ export default function AdminEventsPage() {
             {search || tab !== "all" || organizerFilter !== "all" ? "No events match your filters" : "No events yet"}
           </p>
           {!search && tab === "all" && organizerFilter === "all" && (
-            <button onClick={() => router.push("/admin/events/create")} className="mt-4 px-4 py-2 rounded-xl text-sm font-bold"
+            (access.allows("/admin/events/create") && (<button onClick={() => router.push("/admin/events/create")} className="mt-4 px-4 py-2 rounded-xl text-sm font-bold"
               style={{ background: "#F59E0B", color: "#0f1729" }}>
               Create First Event
-            </button>
+            </button>))
           )}
         </div>
       ) : (

@@ -1,5 +1,6 @@
 "use client";
 
+import { useStaffAccess } from "@/lib/adminAccess";
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, ShieldAlert, Smartphone, X } from "lucide-react";
 import { adminApi } from "@/api";
@@ -39,6 +40,7 @@ const statusStyles: Record<DeviceStatus, string> = {
 };
 
 export default function ScannerDeviceApprovalPanel({ scannerId, scannerUsername, onClose }: Props) {
+  const access = useStaffAccess();
   const [devices, setDevices] = useState<ScannerDevice[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -142,16 +144,16 @@ export default function ScannerDeviceApprovalPanel({ scannerId, scannerUsername,
                 Fingerprint: {device.fingerprint || "Not available"}
               </div>
               {device.status === "PENDING" && (
-                <button type="button" disabled={!!busyId} onClick={() => void changeStatus(device, "ACTIVE")}
+                (access.has("scanner_manage") && (<button type="button" disabled={!!busyId} onClick={() => void changeStatus(device, "ACTIVE")}
                   className="mt-3 inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white disabled:opacity-50">
                   <CheckCircle2 className="w-3.5 h-3.5" aria-hidden /> {busyId === device.id ? "Approving…" : "Approve device"}
-                </button>
+                </button>))
               )}
               {device.status !== "REVOKED" && (
-                <button type="button" disabled={!!busyId} onClick={() => void changeStatus(device, "REVOKED")}
+                (access.has("scanner_manage") && (<button type="button" disabled={!!busyId} onClick={() => void changeStatus(device, "REVOKED")}
                   className="mt-3 ml-2 inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold border border-red-400/30 text-red-300 disabled:opacity-50">
                   <ShieldAlert className="w-3.5 h-3.5" aria-hidden /> {busyId === device.id ? "Revoking…" : "Revoke device"}
-                </button>
+                </button>))
               )}
             </article>
           ))}

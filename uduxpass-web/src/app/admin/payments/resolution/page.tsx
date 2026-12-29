@@ -7,6 +7,7 @@
  * rather than auto-minting (which could oversell). An admin either re-grants the
  * tickets (capacity-checked server-side; refused if sold out) or refunds the buyer.
  */
+import { useStaffAccess } from "@/lib/adminAccess";
 import { useState, useEffect } from "react";
 import { RefreshCw, AlertTriangle, TicketCheck, RotateCcw } from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
@@ -110,6 +111,7 @@ function OverdueInvestigationQueue() {
 }
 
 export default function AdminPaymentResolutionPage() {
+  const access = useStaffAccess();
   const [items, setItems] = useState<ParkedPayment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -234,16 +236,16 @@ export default function AdminPaymentResolutionPage() {
                           External payout unverified — Finance review required
                         </span>
                       : <>
-                    <button disabled={busy === p.id} onClick={() => resolve(p, "regrant")}
+                    {access.root && (<button disabled={busy === p.id} onClick={() => resolve(p, "regrant")}
                       className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
                       style={{ background: "#10b981", color: "#fff" }}>
                       <TicketCheck size={13} /> Re-grant tickets
-                    </button>
-                    <button disabled={busy === p.id} onClick={() => resolve(p, "refund")}
+                    </button>)}
+                    {access.root && (<button disabled={busy === p.id} onClick={() => resolve(p, "refund")}
                       className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
                       style={{ background: "rgba(139,92,246,0.2)", color: "#a78bfa" }}>
                       <RotateCcw size={13} /> {p.provider === "momo" ? "Request manual payout" : "Refund"}
-                    </button>
+                    </button>)}
                     </>}
                   </div>
                 </div>

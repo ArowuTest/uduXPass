@@ -3,6 +3,7 @@
  * Admin Event Detail Page — ported from frontend/src/pages/admin/AdminEventDetailPage.tsx
  * All features: stats cards, tabs (overview, payments, tickets, settings), publish, save payment settings
  */
+import { useStaffAccess } from "@/lib/adminAccess";
 import { useState, useEffect, useCallback } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { ArrowLeft, Calendar, MapPin, Users, DollarSign, Globe, Save } from "lucide-react";
@@ -45,6 +46,7 @@ function Toggle({ label, desc, checked, onChange }: { label: string; desc: strin
 }
 
 export default function AdminEventDetailPage() {
+  const access = useStaffAccess();
   const router = useRouter();
   const params = useParams();
   const id = params?.id as string;
@@ -343,7 +345,7 @@ export default function AdminEventDetailPage() {
     </div>
   );
 
-  const TABS = ["overview", "payments", "tickets", "settings"];
+  const TABS = access.has("event_edit") ? ["overview", "payments", "tickets", "settings"] : ["overview", "tickets"];
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -362,16 +364,16 @@ export default function AdminEventDetailPage() {
             {event.status}
           </span>
           {event.status === "draft" && (
-            <button onClick={handlePublish} disabled={publishing} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold"
+            (access.has("event_publish") && (<button onClick={handlePublish} disabled={publishing} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold"
               style={{ background: "#10b981", color: "#fff" }}>
               <Globe size={14} />{publishing ? "Publishing..." : "Publish Event"}
-            </button>
+            </button>))
           )}
           {(event.status === "published" || event.status === "sold_out") && (
-            <button onClick={handleStartSale} disabled={publishing} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold"
+            (access.has("event_publish") && (<button onClick={handleStartSale} disabled={publishing} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold"
               style={{ background: "#10b981", color: "#fff" }}>
               <Globe size={14} />{publishing ? "Checking capacity..." : event.status === "sold_out" ? "Reopen Ticket Sales" : "Mark On Sale"}
-            </button>
+            </button>))
           )}
         </div>
       </div>
@@ -408,7 +410,7 @@ export default function AdminEventDetailPage() {
 
       {/* Tab content */}
       {tab === "overview" && (
-        <div style={card} className="space-y-4">
+        <fieldset disabled={!access.has("event_edit")} style={card} className="space-y-4">
           <h3 className="font-semibold text-sm" style={{ color: "#f1f5f9" }}>Edit Event Details</h3>
 
           <div>
@@ -471,13 +473,13 @@ export default function AdminEventDetailPage() {
           </div>
 
           <div className="flex justify-end">
-            <button onClick={handleSaveDetails} disabled={savingDetails}
+            {access.has("event_edit") && (<button onClick={handleSaveDetails} disabled={savingDetails}
               className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
               style={{ background: "#F59E0B", color: "#0f1729" }}>
               <Save size={14} />{savingDetails ? "Saving..." : "Save Details"}
-            </button>
+            </button>)}
           </div>
-        </div>
+        </fieldset>
       )}
 
       {tab === "payments" && (
@@ -488,11 +490,11 @@ export default function AdminEventDetailPage() {
             <Toggle label="MTN Mobile Money" desc="MTN MoMo wallet payments" checked={paySettings.mobileMoney} onChange={v => setPaySettings(p => ({ ...p, mobileMoney: v }))} />
           </div>
           <div className="flex justify-end">
-            <button onClick={handleSavePayment} disabled={saving}
+            {access.has("event_edit") && (<button onClick={handleSavePayment} disabled={saving}
               className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
               style={{ background: "#F59E0B", color: "#0f1729" }}>
               <Save size={14} />{saving ? "Saving..." : "Save Payment Settings"}
-            </button>
+            </button>)}
           </div>
         </div>
       )}
@@ -543,16 +545,16 @@ export default function AdminEventDetailPage() {
                       </p>
                     </div>
                     <div className="flex-shrink-0 flex items-center gap-2">
-                      <button onClick={() => startEditTier(tier)}
+                      {access.has("event_edit") && (<button onClick={() => startEditTier(tier)}
                         className="px-3 py-1.5 rounded-lg text-xs font-semibold"
                         style={{ background: "rgba(245,158,11,0.1)", color: "#F59E0B", border: "1px solid rgba(245,158,11,0.2)" }}>
                         Edit
-                      </button>
-                      <button onClick={() => handleDeleteTier(tier.id, tier.sold || 0)}
+                      </button>)}
+                      {access.has("event_delete") && (<button onClick={() => handleDeleteTier(tier.id, tier.sold || 0)}
                         className="px-3 py-1.5 rounded-lg text-xs font-semibold"
                         style={{ background: "rgba(239,68,68,0.1)", color: "#f87171", border: "1px solid rgba(239,68,68,0.2)" }}>
                         Delete
-                      </button>
+                      </button>)}
                     </div>
                   </div>
                 )
@@ -561,7 +563,7 @@ export default function AdminEventDetailPage() {
           </div>
 
           {/* Add a new tier */}
-          <form onSubmit={handleAddTier} style={card} className="space-y-4">
+          {access.has("event_edit") && (<form onSubmit={handleAddTier} style={card} className="space-y-4">
             <h3 className="font-semibold text-sm" style={{ color: "#f1f5f9" }}>Add Ticket Tier</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -588,7 +590,7 @@ export default function AdminEventDetailPage() {
                 <Save size={14} />{tierBusy ? "Adding..." : "Add Tier"}
               </button>
             </div>
-          </form>
+          </form>)}
         </div>
       )}
 
@@ -609,11 +611,11 @@ export default function AdminEventDetailPage() {
               </div>
             )}
             <div className="flex justify-end mt-4">
-              <button onClick={handleSaveLivestream} disabled={savingLivestream}
+              {access.has("event_edit") && (<button onClick={handleSaveLivestream} disabled={savingLivestream}
                 className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
                 style={{ background: "#F59E0B", color: "#0f1729" }}>
                 <Save size={14} />{savingLivestream ? "Saving..." : "Save Livestream Settings"}
-              </button>
+              </button>)}
             </div>
           </div>
 
@@ -632,11 +634,11 @@ export default function AdminEventDetailPage() {
               </div>
             )}
             <div className="flex justify-end mt-4">
-              <button onClick={handleSaveMomoDiscount} disabled={savingMomoDiscount}
+              {access.has("event_edit") && (<button onClick={handleSaveMomoDiscount} disabled={savingMomoDiscount}
                 className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60"
                 style={{ background: "#F59E0B", color: "#0f1729" }}>
                 <Save size={14} />{savingMomoDiscount ? "Saving..." : "Save MoMo Discount Settings"}
-              </button>
+              </button>)}
             </div>
           </div>
         </div>

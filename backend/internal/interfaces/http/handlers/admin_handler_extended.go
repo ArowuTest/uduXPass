@@ -2245,38 +2245,20 @@ func (h *AdminHandlerExtended) ResetOrganizerPassword(c *gin.Context) {
 
 // GetProfile handles GET /admin/auth/me - returns the current admin's profile
 func (h *AdminHandlerExtended) GetProfile(c *gin.Context) {
-	adminIDRaw, exists := c.Get("adminID")
-	if !exists {
-		adminIDRaw, exists = c.Get("admin_id")
-	}
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Admin authentication required"})
+	// Return the same snapshot used by the route policy, including legacy
+	// defaults only when the account has no explicit grants.
+	raw, _ := c.Get("admin")
+	admin, ok := raw.(*entities.AdminUser)
+	grants, _ := c.Get("admin_permissions")
+	permissions, valid := grants.(entities.AdminPermissionArray)
+	if !ok || admin == nil || !valid {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Admin session unavailable"})
 		return
 	}
-
-	var adminID uuid.UUID
-	switch v := adminIDRaw.(type) {
-	case uuid.UUID:
-		adminID = v
-	case string:
-		var parseErr error
-		adminID, parseErr = uuid.Parse(v)
-		if parseErr != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Invalid admin ID"})
-			return
-		}
-	default:
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Invalid admin ID type"})
-		return
-	}
-
-	response, err := h.adminAuthService.GetAdmin(c.Request.Context(), adminID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get profile", "message": "internal server error"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
+	profile := *admin
+	profile.Permissions = permissions
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": profile})
 }
 
 // Logout handles POST /admin/auth/logout - JWT is stateless, just return success

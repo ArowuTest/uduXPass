@@ -30,7 +30,9 @@ export default function AdminLoginPage() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("passwordChanged") === "1") {
+    if (params.get("enrolled") === "1") {
+      toast.success("Authenticator enabled. Sign in again with your code.");
+    } else if (params.get("passwordChanged") === "1") {
       toast.success("Password changed. Sign in with your new password.");
     } else if (params.get("expired") === "1") {
       toast.info("Your session expired — please sign in again.");
