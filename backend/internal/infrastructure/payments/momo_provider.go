@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -85,8 +86,9 @@ func NewMoMoProvider(cfg MoMoConfig) *MoMoProvider {
 }
 
 func (m *MoMoProvider) configured() bool {
-	return m.apiUser != "" && m.apiKey != "" && m.subscriptionKey != ""
+	return m != nil && m.client != nil && strings.TrimSpace(m.apiUser) != "" && strings.TrimSpace(m.apiKey) != "" && strings.TrimSpace(m.subscriptionKey) != ""
 }
+func (m *MoMoProvider) Configured() bool { return m.configured() }
 
 // getToken exchanges the API user/key for a bearer token via
 // POST /collection/token/, caching it until shortly before expiry.
@@ -205,6 +207,9 @@ func (m *MoMoProvider) CheckAccountHolderActive(ctx context.Context, msisdn stri
 	return result.Result, nil
 }
 
+// ErrMoMoInitiationUncertain means the provider may have accepted the POST.
+var ErrMoMoInitiationUncertain = errors.New("momo initiation outcome uncertain")
+
 // RequestToPay initiates a Collections request-to-pay
 // (POST /collection/v1_0/requesttopay). The call returns 202 Accepted with no
 // body; the generated X-Reference-Id is the transaction id used to poll status.
@@ -222,14 +227,14 @@ func (m *MoMoProvider) RequestToPay(ctx context.Context, request MoMoPaymentRequ
 	// process/database failure can retry without issuing a second request-to-pay.
 	referenceID := strings.TrimSpace(request.ExternalID)
 	if _, err := uuid.Parse(referenceID); err != nil {
-		referenceID = uuid.New().String()
+		return nil, fmt.Errorf("invalid payment reference")
 	}
 	currency := request.Currency
 	if currency == "" {
 		currency = "NGN"
 	}
 	payload := map[string]interface{}{
-		"amount":     fmt.Sprintf("%.0f", request.Amount),
+		"amount":     fmt.Sprintf("%.2f", request.Amount),
 		"currency":   currency,
 		"externalId": request.ExternalID,
 		"payer": map[string]string{
@@ -254,13 +259,16 @@ func (m *MoMoProvider) RequestToPay(ctx context.Context, request MoMoPaymentRequ
 
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("requesttopay request failed: %w", err)
+		return nil, fmt.Errorf("%w: transport failure: %v", ErrMoMoInitiationUncertain, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusConflict {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("requesttopay returned %d: %s", resp.StatusCode, string(respBody))
+		// A gateway failure or timeout is not evidence that the charge was rejected.
+		if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 422 {
+			return nil, fmt.Errorf("requesttopay rejected (HTTP %d)", resp.StatusCode)
+		}
+		return nil, fmt.Errorf("%w: HTTP %d", ErrMoMoInitiationUncertain, resp.StatusCode)
 	}
 
 	// MTN returns 409 when this X-Reference-Id already exists. Because the

@@ -123,7 +123,7 @@ func (r *eventCreationRepository) ClaimNext(
 		WITH chosen AS (
 			SELECT id FROM event_creation_operations
 			 WHERE status='queued' OR
-			      (status='processing' AND lease_until < clock_timestamp())
+			      (status='processing' AND lease_until <= clock_timestamp())
 			 ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1
 		), claimed AS (
 			UPDATE event_creation_operations e
@@ -164,7 +164,7 @@ func (r *eventCreationRepository) Complete(ctx context.Context, id uuid.UUID, at
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE event_creation_operations
 		   SET status=$3, error_code=$4,lease_until=NULL,updated_at=clock_timestamp()
-		 WHERE id=$1 AND attempts=$2 AND status='processing'
+		 WHERE id=$1 AND attempts=$2 AND status='processing' AND lease_until > clock_timestamp()
 	`, id, attempt, status, reason)
 	if err != nil {
 		return false, fmt.Errorf("complete fenced Event operation: %w", err)
@@ -259,7 +259,7 @@ func (r *eventCreationRepository) DeferRetry(ctx context.Context, id uuid.UUID, 
 		UPDATE event_creation_operations
 		   SET lease_until=clock_timestamp()+make_interval(secs=>$3),
 		       error_code='retryable_execution',updated_at=clock_timestamp()
-		 WHERE id=$1 AND status='processing' AND attempts=$2
+		 WHERE id=$1 AND status='processing' AND attempts=$2 AND lease_until > clock_timestamp()
 	`, id, attempt, delaySeconds)
 	if err != nil {
 		return false, fmt.Errorf("defer creation for bounded retry: %w", err)

@@ -1,10 +1,10 @@
 import 'dart:typed_data';
 
-import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart' show PdfGoogleFonts;
 
+import '../../api/event_time.dart';
 import '../../api/models.dart';
 import '../../widgets/money.dart';
 
@@ -81,17 +81,20 @@ Future<Uint8List> buildTicketPdf(Ticket ticket) async {
               children: [
                 pw.Expanded(
                   child: _metaCell(
-                      'Date',
+                      'Event starts',
                       ticket.eventDate == null
                           ? 'TBA'
-                          : DateFormat('EEE, d MMM yyyy • h:mm a')
-                              .format(ticket.eventDate!)),
+                          : eventTime(ticket.eventDate!, ticket.venueCountry)),
                 ),
                 pw.Expanded(
                   child: _metaCell('Venue', ticket.venueName ?? '—'),
                 ),
               ],
             ),
+            if (ticket.doorsOpen != null) ...[
+              pw.SizedBox(height: 6),
+              _metaCell('Doors open', eventTime(ticket.doorsOpen!, ticket.venueCountry)),
+            ],
             if (ticket.seatLabel != null) ...[
               pw.SizedBox(height: 10),
               _metaCell('Seat', ticket.seatLabel!),
@@ -100,7 +103,7 @@ Future<Uint8List> buildTicketPdf(Ticket ticket) async {
               pw.SizedBox(height: 10),
               _metaCell('Holder', ticket.holderName!),
             ],
-            pw.SizedBox(height: 20),
+            pw.SizedBox(height: ticket.doorsOpen == null ? 20 : 10),
             pw.Container(
               width: double.infinity,
               decoration: const pw.BoxDecoration(
@@ -111,7 +114,7 @@ Future<Uint8List> buildTicketPdf(Ticket ticket) async {
                         style: pw.BorderStyle.dashed)),
               ),
             ),
-            pw.SizedBox(height: 20),
+            pw.SizedBox(height: ticket.doorsOpen == null ? 20 : 10),
             pw.Center(
               child: pw.Column(
                 children: [
@@ -144,7 +147,7 @@ Future<Uint8List> buildTicketPdf(Ticket ticket) async {
                 ],
               ),
             ),
-            pw.SizedBox(height: 20),
+            pw.SizedBox(height: ticket.doorsOpen == null ? 20 : 10),
             pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [

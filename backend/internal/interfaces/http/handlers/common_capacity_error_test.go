@@ -51,3 +51,12 @@ func TestHandleErrorPreservesSoldOutInventoryMessage(t *testing.T) {
 		t.Fatalf("unexpected response: %#v", body)
 	}
 }
+
+func TestClosedEventReservationIsNotAServerFailure(t *testing.T) {
+	for _, err := range []error{entities.ErrEventSalePending, entities.ErrEventExpired, entities.ErrEventNotActive} {
+		status, body := capacityErrorResponse(t, err)
+		if status != 422 || body["message"] != err.Error() {
+			t.Fatalf("closed sale %v: %d %v", err, status, body)
+		}
+	}
+}

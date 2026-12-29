@@ -70,6 +70,8 @@ type Ticket struct {
 	// Enrichment fields — populated via JOIN in List/GetByUser queries
 	EventName         *string    `json:"event_name,omitempty" db:"event_name"`
 	EventDate         *time.Time `json:"event_date,omitempty" db:"event_date"`
+	DoorsOpen         *time.Time `json:"doors_open,omitempty" db:"doors_open"`
+	VenueCountry      *string    `json:"venue_country,omitempty" db:"venue_country"`
 	VenueCity         *string    `json:"venue_city,omitempty" db:"venue_city"`
 	VenueName         *string    `json:"venue_name,omitempty" db:"venue_name"`
 	TierName          *string    `json:"tier_name,omitempty" db:"tier_name"`

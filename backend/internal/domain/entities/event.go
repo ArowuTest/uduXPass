@@ -104,23 +104,36 @@ func NewEvent(organizerID uuid.UUID, name, slug string, eventDate time.Time, ven
 	}
 }
 
-// IsOnSale checks if the event is currently on sale
-func (e *Event) IsOnSale() bool {
-	now := time.Now()
-
-	if e.Status != EventStatusPublished && e.Status != EventStatusOnSale {
+// VisibleToPublic applies equally to links opened by slug and by ID.
+func (e *Event) VisibleToPublic(now time.Time, archiveDays int) bool {
+	if e == nil || !e.IsActive || now.After(e.EffectiveEndDate().AddDate(0, 0, archiveDays)) {
 		return false
 	}
+	switch e.Status {
+	case EventStatusPublished, EventStatusOnSale, EventStatusSoldOut, EventStatusCompleted:
+		return true
+	default:
+		return false
+	}
+}
 
+// CheckReservationWindow uses the same clock for all event boundaries.
+func (e *Event) CheckReservationWindow(now time.Time) error {
+	if !e.IsActive || (e.Status != EventStatusPublished && e.Status != EventStatusOnSale) {
+		return ErrEventNotActive
+	}
+	if (e.SaleEnd != nil && !now.Before(*e.SaleEnd)) || !now.Before(e.EffectiveEndDate()) {
+		return ErrEventExpired
+	}
 	if e.SaleStart != nil && now.Before(*e.SaleStart) {
-		return false
+		return ErrEventSalePending
 	}
+	return nil
+}
 
-	if e.SaleEnd != nil && now.After(*e.SaleEnd) {
-		return false
-	}
-
-	return true
+// IsOnSale checks the event window independently of individual tier inventory.
+func (e *Event) IsOnSale() bool {
+	return e.CheckReservationWindow(time.Now().UTC()) == nil
 }
 
 // CanBeEdited checks if the event can be edited. Organizer-submitted events lock as
@@ -255,18 +268,18 @@ func (e *Event) EffectiveEndDate() time.Time {
 
 // GetAvailableTickets returns the total number of available tickets
 func (e *Event) GetAvailableTickets() int {
-	total := 0
+	total, committed := 0, 0
 	for _, tier := range e.TicketTiers {
+		// Disabled tiers can still have valid tickets or outstanding holds.
+		committed += tier.Sold + tier.HeldCount
 		if tier.IsActive {
-			// Availability is net of both paid sales and temporary
-			// checkout holds; an active pending Order is not sellable twice.
-			left := tier.Quota - tier.Sold - tier.HeldCount
-			if left > 0 {
-				total += left
-			}
+			total += tier.GetAvailableQuantity()
 		}
 	}
-	return total
+	if e.VenueCapacity != nil {
+		total = min(total, *e.VenueCapacity-committed)
+	}
+	return max(0, total)
 }
 
 // GetTotalCapacity returns the total capacity of all ticket tiers

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -13,6 +15,7 @@ class ApiException implements Exception {
   final String message;
   final String? code;
   final int? statusCode;
+  bool get priceChanged => statusCode == 409 && code == 'PRICE_CHANGED';
   @override
   String toString() => message;
 }
@@ -26,7 +29,7 @@ class ApiException implements Exception {
 ///    the token in the JSON body — supported by the backend) and a retry;
 ///  - refresh failure clears the session and notifies [onSessionExpired].
 class ApiClient {
-  ApiClient({FlutterSecureStorage? storage})
+  ApiClient({FlutterSecureStorage? storage, HttpClientAdapter? adapter})
       : _storage = storage ?? const FlutterSecureStorage() {
     _dio = Dio(BaseOptions(
       baseUrl: AppConfig.apiBaseUrl,
@@ -36,7 +39,14 @@ class ApiClient {
       // We translate error bodies ourselves; don't throw on non-2xx here.
       validateStatus: (s) => s != null && s < 500,
     ));
+    if (adapter != null) _dio.httpClientAdapter = adapter;
     _dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      final expected = options.extra['reservationSessionGeneration'];
+      if (expected != null && expected != _sessionGeneration) {
+        handler.reject(DioException(requestOptions: options,
+            error: 'Session changed before reservation submission'));
+        return;
+      }
       final t = _accessToken;
       if (t != null && t.isNotEmpty) {
         options.headers['Authorization'] = 'Bearer $t';
@@ -51,6 +61,8 @@ class ApiClient {
   final FlutterSecureStorage _storage;
 
   String? _accessToken;
+  int _sessionGeneration = 0;
+  bool _reservationBusy = false;
   Completer<bool>? _refreshing; // single-flight refresh guard
 
   /// Set by the auth layer; called when a refresh attempt fails and the user
@@ -62,6 +74,8 @@ class ApiClient {
   // ── Session plumbing ──────────────────────────────────────────────────
 
   Future<void> storeSession(AuthSession s) async {
+    _sessionGeneration++;
+    _queueTokens.clear();
     _accessToken = s.accessToken;
     if (s.refreshToken.isNotEmpty) {
       await _storage.write(key: _kRefreshKey, value: s.refreshToken);
@@ -69,6 +83,8 @@ class ApiClient {
   }
 
   Future<void> clearSession() async {
+    _sessionGeneration++;
+    _queueTokens.clear();
     _accessToken = null;
     await _storage.delete(key: _kRefreshKey);
   }
@@ -156,14 +172,20 @@ class ApiClient {
     Map<String, dynamic>? headers,
     bool auth = true,
     bool retried = false,
+    int? expectedSessionGeneration,
   }) async {
+    if (expectedSessionGeneration != null &&
+        expectedSessionGeneration != _sessionGeneration) {
+      throw ApiException('Your session changed. Sign in again to recover your reservation.');
+    }
     Response res;
     try {
       res = await _dio.request(
         path,
         queryParameters: query,
         data: body,
-        options: Options(method: method, headers: headers),
+        options: Options(method: method, headers: headers,
+            extra: {'reservationSessionGeneration': ?expectedSessionGeneration}),
       );
     } on DioException catch (e) {
       throw ApiException(
@@ -174,11 +196,16 @@ class ApiClient {
       );
     }
 
+    if (expectedSessionGeneration != null &&
+        expectedSessionGeneration != _sessionGeneration) {
+      throw ApiException('Your session changed. Sign in again to recover your reservation.');
+    }
     if (res.statusCode == 401 && auth && !retried) {
       final ok = await refreshSession();
       if (ok) {
         return _request(method, path,
-            query: query, body: body, headers: headers, auth: auth, retried: true);
+            query: query, body: body, headers: headers, auth: auth, retried: true,
+            expectedSessionGeneration: expectedSessionGeneration);
       }
     }
     return _envelope(res);
@@ -320,17 +347,87 @@ class ApiClient {
 
   // ── Orders & payments ─────────────────────────────────────────────────
 
-  Future<Order> createOrder(String eventId, List<OrderLine> lines) async {
+  // Persist the exact request before network I/O. A process death or lost
+  // response must never silently generate a new key for the same attempt.
+  String _reservationStorageKey(String userId) => 'uduxpass_reservation_v1_$userId';
+
+  Future<Order> createOrder(String eventId, List<OrderLine> lines,
+      {required String userId, required Map<String, int> unitPricesMinor}) async {
+    if (_reservationBusy) throw ApiException('A reservation is already being checked.');
+    _reservationBusy = true;
+    final generation = _sessionGeneration;
+    final storageKey = _reservationStorageKey(userId);
+    try {
+      if (await _storage.read(key: storageKey) != null) {
+        throw ApiException('Recover your previous reservation before creating another.',
+            code: 'RESERVATION_RECOVERY_REQUIRED');
+      }
+      final random = Random.secure();
+      final key = List.generate(32, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+      final body = <String, dynamic>{
+        'event_id': eventId,
+        'expected_prices': {
+          'currency': AppConfig.currencyCode,
+          'unit_prices_minor': Map<String, int>.of(unitPricesMinor),
+        },
+        'order_lines': lines.map((l) => l.toJson()).toList(),
+      };
+      if (generation != _sessionGeneration) throw ApiException('Your session changed.');
+      await _storage.write(key: storageKey, value: jsonEncode({'key': key, 'body': body}));
+      try {
+        return await _submitReservation(userId, key, body, generation);
+      } on ApiException catch (e) {
+        // A first attempt with a definitive validation/admission rejection
+        // did not reserve inventory. Keep ambiguous outcomes for recovery.
+        if (generation == _sessionGeneration &&
+            (e.priceChanged || [400, 403, 422].contains(e.statusCode) ||
+             (e.statusCode == 409 && e.message == "Insufficient inventory"))) {
+          await _storage.delete(key: storageKey);
+        }
+        rethrow;
+      }
+    } finally {
+      _reservationBusy = false;
+    }
+  }
+
+  Future<Order> recoverReservation(String userId) async {
+    if (_reservationBusy) throw ApiException('A reservation is already being checked.');
+    _reservationBusy = true;
+    final generation = _sessionGeneration;
+    try {
+      final raw = await _storage.read(key: _reservationStorageKey(userId));
+      if (raw == null) throw ApiException('There is no unfinished reservation on this device.');
+      final saved = jsonDecode(raw) as Map<String, dynamic>;
+      final key = saved['key'] as String;
+      final body = saved['body'] as Map<String, dynamic>;
+      // Explicit user action only. Same original payload, same key.
+      return await _submitReservation(userId, key, body, generation);
+    } finally {
+      _reservationBusy = false;
+    }
+  }
+
+  Future<Order> _submitReservation(String userId, String key,
+      Map<String, dynamic> body, int generation) async {
+    final eventId = body['event_id'] as String;
     final queueToken = _queueTokens[eventId];
     final d = await _request('POST', '/v1/orders',
-        body: {
-          'event_id': eventId,
-          'order_lines': lines.map((l) => l.toJson()).toList(),
+        body: body,
+        headers: {
+          'Idempotency-Key': key,
+          'X-Queue-Token': ?queueToken,
         },
-        headers: queueToken != null ? {'X-Queue-Token': queueToken} : null);
-    return Order.fromJson(d['order'] is Map<String, dynamic>
+        expectedSessionGeneration: generation);
+    final order = Order.fromJson(d['order'] is Map<String, dynamic>
         ? d['order'] as Map<String, dynamic>
         : d);
+    if (order.id.isEmpty || order.eventId != eventId || order.status.isEmpty) {
+      throw ApiException('Unable to verify the reservation response. Recover the original request.');
+    }
+    // The server owns the order now; it remains accessible in My Orders.
+    await _storage.delete(key: _reservationStorageKey(userId));
+    return order;
   }
 
   Future<Order> order(String id) async =>
@@ -338,11 +435,13 @@ class ApiClient {
 
   Future<PaymentInit> initiatePayment({
     required String orderId,
+    required int amountMinor,
     required String method, // 'paystack' | 'momo'
     String? phone,
   }) async {
     final d = await _request('POST', '/v1/payments/initiate', body: {
       'order_id': orderId,
+      'expected_payment': {'currency': AppConfig.currencyCode, 'amount_minor': amountMinor},
       'payment_method': method,
       if (phone != null && phone.isNotEmpty)
         'customer_info': {'phone': phone},

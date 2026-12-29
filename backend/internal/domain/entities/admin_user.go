@@ -139,6 +139,7 @@ func IsValidAdminPermission(permission AdminPermission) bool {
 
 // AdminUser represents an administrative user with role-based permissions
 type AdminUser struct {
+	SessionEpoch        int64                `json:"-" db:"session_epoch"`
 	ID                  uuid.UUID            `json:"id" db:"id"`
 	Email               string               `json:"email" db:"email"`
 	PasswordHash        string               `json:"-" db:"password_hash"`
@@ -179,6 +180,7 @@ func NewAdminUser(email, firstName, lastName string, role AdminRole, createdBy *
 		IsActive:            true,
 		LoginAttempts:       0,
 		MustChangePassword:  true,
+		SessionEpoch:        1,
 		TwoFactorEnabled:    false,
 		CreatedBy:           createdBy,
 		CreatedAt:           now,

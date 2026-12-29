@@ -7,12 +7,7 @@ interface Params { params: Promise<{ slug: string }> }
 
 async function fetchEvent(slug: string) {
   try {
-    // no-store: this response carries live ticket-tier availability
-    // (available = quota - sold). The client component renders the SSR
-    // snapshot as-is and does not re-fetch when initialEvent is present, so a
-    // cached response here showed stale "N of M remaining" after a purchase
-    // (e.g. DB at 197 sold-adjusted while the page still showed 199). Stock is
-    // real-time inventory and must never be served from the ISR data cache.
+    // Live availability includes outstanding holds and shared venue capacity.
     const res = await fetch(
       apiV1(`/events/${slug}`),
       { cache: "no-store" }
@@ -47,5 +42,5 @@ export default async function EventDetailPage({ params }: Params) {
   // not-found surface and no checkout URL can be constructed from fake tiers.
   if (!event) notFound();
 
-  return <EventDetailClient slug={slug} initialEvent={event} />;
+  return <EventDetailClient key={event.id} slug={slug} initialEvent={event} />;
 }

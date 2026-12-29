@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"html"
 	"strings"
-	"time"
 
 	"github.com/uduxpass/backend/internal/domain/entities"
+	"github.com/uduxpass/backend/internal/infrastructure/eventtime"
 	"github.com/uduxpass/backend/internal/infrastructure/pdf"
 )
 
@@ -71,11 +71,12 @@ func (s *SMTPEmailService) SendAttendeeTicketPDFEmail(
 			return fmt.Errorf("ticket tier identity unavailable")
 		}
 		document, err := generator.GenerateTicketPDF(pdf.TicketData{
-			TicketID:      ticket.ID.String(),
-			QRCode:        ticket.QRCodeData,
-			SerialNumber:  ticket.SerialNumber,
-			EventName:     event.Name,
-			EventDate:     event.EventDate,
+			TicketID:     ticket.ID.String(),
+			QRCode:       ticket.QRCodeData,
+			SerialNumber: ticket.SerialNumber,
+			EventName:    event.Name,
+			EventDate:    event.EventDate,
+			DoorsOpen:    event.DoorsOpen, VenueCountry: event.VenueCountry,
 			VenueName:     event.VenueName,
 			VenueAddress:  event.VenueAddress,
 			TierName:      tierName,
@@ -99,13 +100,20 @@ func (s *SMTPEmailService) SendAttendeeTicketPDFEmail(
 		"<div style=\"font-family:Arial,sans-serif;max-width:600px;padding:24px\">"+
 			"<h2>Your event tickets are ready</h2>"+
 			"<p>Hello %s,</p><p>You have %d admission ticket(s) for <strong>%s</strong>.</p>"+
-			"<p>%s at %s</p>"+
+			"<p>Event starts %s%s</p><p>%s</p>"+
 			"<p>Only your tickets are attached. You can also access them in your verified uduXPass account.</p>"+
 			"<p>Present the signed QR at the event entrance. Do not share it.</p>"+
 			"<p style=\"font-size:12px;color:#666\">uduXPass</p></div>",
 		html.EscapeString(name), len(tickets), html.EscapeString(event.Name),
-		html.EscapeString(event.EventDate.Format(time.RFC1123)),
+		eventtime.Format(event.EventDate, event.VenueCountry), doorsLine(event),
 		html.EscapeString(event.VenueName),
 	)
 	return s.sendEmailWithAttachments(to, subject, body, attachments)
+}
+
+func doorsLine(event *entities.Event) string {
+	if event.DoorsOpen == nil || event.DoorsOpen.IsZero() {
+		return ""
+	}
+	return "<br>Doors open " + eventtime.Format(*event.DoorsOpen, event.VenueCountry)
 }

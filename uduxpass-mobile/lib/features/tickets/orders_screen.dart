@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 
 import '../../api/api_client.dart';
+import '../../api/event_time.dart';
 import '../../api/models.dart';
 import '../../auth/auth_controller.dart';
 import '../../theme/app_theme.dart';
@@ -78,6 +78,36 @@ class _OrderRow extends ConsumerStatefulWidget {
 
 class _OrderRowState extends ConsumerState<_OrderRow> {
   bool _cancelling = false;
+  bool _checking = false;
+
+  Future<void> _checkPayment() async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    try {
+      final api = ref.read(apiProvider);
+      final order = await api.order(widget.order.id);
+      for (final payment in order.paymentRecovery) {
+        if (payment.status == 'pending' && !payment.resolutionRequired) {
+          await api.verifyPayment(payment.id);
+        }
+      }
+      final current = await api.order(widget.order.id);
+      if (!mounted) return;
+      ref.invalidate(myOrdersProvider);
+      final message = current.paymentRecovery.any((p) => p.resolutionRequired || p.overdue)
+          ? 'Payment requires investigation. Contact support with your order reference. Do not pay again.'
+          : current.paymentRecovery.isNotEmpty
+              ? 'Payment is still being verified. Do not pay again.'
+              : 'Order status: ${current.status}';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
 
   (String, BadgeVariant) _statusStyle(String status) => switch (status) {
         'paid' || 'confirmed' => ('Paid', BadgeVariant.success),
@@ -154,11 +184,16 @@ class _OrderRowState extends ConsumerState<_OrderRow> {
           Text(
             [
               o.code,
-              if (o.eventDate != null) DateFormat('d MMM yyyy').format(o.eventDate!),
+              if (o.eventDate != null) eventTime(o.eventDate!, o.venueCountry),
               if (o.ticketCount != null) '${o.ticketCount} ticket(s)',
             ].join(' • '),
             style: TextStyle(color: c.textSecondary, fontSize: 12.5),
           ),
+          if (o.status == 'pending' || o.status == 'expired' || o.status == 'cancelled')
+            TextButton(
+              onPressed: _checking ? null : _checkPayment,
+              child: Text(_checking ? 'Checking payment...' : 'Check payment status'),
+            ),
           const SizedBox(height: 10),
           Row(
             children: [

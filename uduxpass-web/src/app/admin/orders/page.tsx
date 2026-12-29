@@ -4,6 +4,7 @@
  * All features: search, status/payment filters, order table, view dialog, confirm/refund/cancel,
  * export CSV, pagination, order details tabs
  */
+import { useStaffAccess } from "@/lib/adminAccess";
 import { useState, useEffect } from "react";
 import { ShoppingCart, Search, Eye, Download, RefreshCw, Mail, Phone, CheckCircle, Clock, CreditCard, X } from "lucide-react";
 import { toast } from "sonner";
@@ -57,6 +58,7 @@ const card: React.CSSProperties = { background: "#141e35", border: "1px solid rg
 const iS: React.CSSProperties = { background: "#141e35", borderColor: "rgba(255,255,255,0.1)", color: "#f1f5f9" };
 
 export default function AdminOrdersPage() {
+  const access = useStaffAccess();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -201,10 +203,10 @@ export default function AdminOrdersPage() {
             style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
             <RefreshCw size={14} /> Refresh
           </button>
-          <button onClick={handleExport} disabled={exporting} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
+          {access.has("reports_export") && (<button onClick={handleExport} disabled={exporting} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
             style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
             <Download size={14} />{exporting ? "Exporting..." : "Export CSV"}
-          </button>
+          </button>)}
         </div>
       </div>
 
@@ -355,22 +357,22 @@ export default function AdminOrdersPage() {
             </div>
 
             <div className="flex gap-2 pt-2">
-              {selected.status !== "completed" && selected.status !== "paid" && (
+              {access.root && selected.status === "pending" && (
                 <button onClick={() => handleAction(selected.id, "confirm")}
                   className="flex-1 py-2.5 rounded-xl text-sm font-bold" style={{ background: "#10b981", color: "#fff" }}>
                   Confirm Payment
                 </button>
               )}
-              {(selected.status === "paid" || selected.status === "completed") && (
+              {access.root && (selected.status === "paid" || selected.status === "completed") && (
                 <button onClick={() => handleAction(selected.id, "refund")}
                   className="flex-1 py-2.5 rounded-xl text-sm font-bold" style={{ background: "rgba(139,92,246,0.2)", color: "#a78bfa" }}>
                   Request refund
                 </button>
               )}
-              <button onClick={() => handleAction(selected.id, "cancel")}
+              {access.has("order_cancel") && selected.status === "pending" && (<button onClick={() => handleAction(selected.id, "cancel")}
                 className="flex-1 py-2.5 rounded-xl text-sm font-bold" style={{ background: "rgba(239,68,68,0.15)", color: "#f87171" }}>
                 Cancel
-              </button>
+              </button>)}
             </div>
           </div>
         </div>

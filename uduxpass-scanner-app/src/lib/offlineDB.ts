@@ -70,6 +70,7 @@ export interface SyncQueueItem {
 }
 
 export interface SyncConflict {
+  scanner_id?: string;
   id: string;
   ticket_id?: string;
   serial_number?: string;
@@ -451,18 +452,70 @@ export async function getUnsyncedValidations(): Promise<OfflineValidation[]> {
   return (all || []).filter((validation) => !validation.synced);
 }
 
-export async function markValidationReconciled(
-  id: string,
-  server: { valid: boolean; already_validated: boolean; message: string },
-): Promise<void> {
-  const existing = await getOfflineValidation(id);
-  if (!existing) return;
-  existing.synced = true;
-  existing.reconciled_at = Date.now();
-  existing.server_valid = server.valid;
-  existing.server_already_validated = server.already_validated;
-  existing.server_message = server.message;
-  await tx(STORES.VALIDATIONS, 'readwrite', (store) => store.put(existing));
+// Earlier captures stored the scanner and device only on the queue row.
+// Never infer an owner from the currently signed-in operator.
+export function matchesCapture(item: SyncQueueItem, audit: OfflineValidation): boolean {
+  return !!item.scanner_id && item.id === audit.id &&
+    !!item.event_id && item.event_id === audit.event_id &&
+    !!item.session_id && item.session_id === audit.session_id &&
+    item.validated_at === audit.validated_at &&
+    Number.isFinite(new Date(item.validated_at).getTime()) &&
+    (!audit.scanner_id || audit.scanner_id === item.scanner_id) &&
+    (!audit.device_id || audit.device_id === item.device_id) &&
+    (!audit.manifest_session_id || audit.manifest_session_id === item.manifest_session_id) &&
+    (!audit.manifest_id || audit.manifest_id === item.manifest_id) &&
+    (!audit.lease_id || audit.lease_id === item.lease_id);
+}
+
+type Decision = Pick<OfflineValidation, 'result'> & {
+  server?: { valid: boolean; already_validated: boolean; message: string };
+};
+
+// Serialize competing tabs and commit the audit, conflict and dequeue together.
+// Reject stale work without touching the original evidence or an operator note.
+export async function settleReceipt(expected: SyncQueueItem, decision: Decision): Promise<boolean> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORES.SYNC_QUEUE, STORES.VALIDATIONS, STORES.CONFLICTS], 'readwrite');
+    const queue = transaction.objectStore(STORES.SYNC_QUEUE);
+    const audits = transaction.objectStore(STORES.VALIDATIONS);
+    const conflicts = transaction.objectStore(STORES.CONFLICTS);
+    const queued = queue.get(expected.id);
+    const audit = audits.get(expected.id);
+    const existing = conflicts.get(expected.id);
+    let written = false;
+    transaction.oncomplete = () => resolve(written);
+    transaction.onabort = () => reject(transaction.error ?? new Error('Receipt transaction aborted'));
+    existing.onsuccess = () => {
+      const item: SyncQueueItem | undefined = queued.result;
+      const local: OfflineValidation | undefined = audit.result;
+      if (!item || !local || existing.result || !matchesCapture(item, local) ||
+          local.result !== decision.result ||
+          (Object.keys(expected) as (keyof SyncQueueItem)[]).some(key => item[key] !== expected[key])) return;
+
+      const server = decision.server;
+      if ((local.result === 'valid') !== !!server) return;
+      const now = Date.now();
+      if (server) {
+        local.reconciled_at = now;
+        local.server_valid = server.valid;
+        local.server_already_validated = server.already_validated;
+        local.server_message = server.message;
+        if (!server.valid) {
+          conflicts.add({
+            id: item.id, scanner_id: item.scanner_id, ticket_id: local.ticket_id,
+            serial_number: local.serial_number, event_id: item.event_id, session_id: item.session_id,
+            validated_at: item.validated_at, reconciled_at: now, local_result: local.result,
+            server_valid: false, server_already_validated: server.already_validated,
+            server_message: server.message, acknowledged: false,
+          } satisfies SyncConflict);
+        }
+      }
+      audits.put({ ...local, synced: true });
+      queue.delete(item.id);
+      written = true;
+    };
+  });
 }
 
 export async function markValidationSynced(id: string): Promise<void> {
@@ -486,9 +539,24 @@ export async function getSyncConflicts(includeAcknowledged = false): Promise<Syn
     .sort((a, b) => b.reconciled_at - a.reconciled_at);
 }
 
-export async function acknowledgeSyncConflict(id: string, operatorNote?: string): Promise<void> {
+async function conflictOwner(row: SyncConflict) {
+  // Older records predate the owner field. Only trust an associated local audit.
+  return row.scanner_id ?? (await getOfflineValidation(row.id))?.scanner_id;
+}
+
+export async function getOfflineReview(scannerId: string) {
+  const pending = await getPendingOfflineReceiptCount();
+  const all = await getSyncConflicts();
+  const owners = await Promise.all(all.map(conflictOwner));
+  const conflicts = all.filter((_, index) => !!scannerId && owners[index] === scannerId);
+  return { pending, conflicts, restricted: all.length - conflicts.length };
+}
+
+export async function acknowledgeSyncConflict(id: string, scannerId: string, operatorNote?: string): Promise<void> {
   const existing = await tx<SyncConflict | undefined>(STORES.CONFLICTS, 'readonly', (store) => store.get(id));
-  if (!existing) return;
+  if (!existing || !scannerId || await conflictOwner(existing) !== scannerId) {
+    throw new Error('Conflict is unavailable for this scanner');
+  }
   existing.acknowledged = true;
   existing.acknowledged_at = Date.now();
   existing.operator_note = operatorNote?.trim() || undefined;
@@ -496,10 +564,6 @@ export async function acknowledgeSyncConflict(id: string, operatorNote?: string)
 }
 
 // ── Sync queue ────────────────────────────────────────────────────────────────
-
-export async function enqueueSync(item: SyncQueueItem): Promise<void> {
-  await tx(STORES.SYNC_QUEUE, 'readwrite', (store) => store.put(item));
-}
 
 export async function getSyncQueue(): Promise<SyncQueueItem[]> {
   const items = await tx<SyncQueueItem[]>(STORES.SYNC_QUEUE, 'readonly', (store) => store.getAll());
@@ -509,10 +573,6 @@ export async function getSyncQueue(): Promise<SyncQueueItem[]> {
 /** Count unconfirmed local captures without loading signed ticket codes into memory. */
 export async function getPendingOfflineReceiptCount(): Promise<number> {
   return tx<number>(STORES.SYNC_QUEUE, 'readonly', (store) => store.count());
-}
-
-export async function removeFromSyncQueue(id: string): Promise<void> {
-  await tx(STORES.SYNC_QUEUE, 'readwrite', (store) => store.delete(id));
 }
 
 export async function clearOfflineData(): Promise<void> {
@@ -717,13 +777,15 @@ export async function commitOfflineAdmission(
               ticket_id: ticketId,
               event_id: identity.eventId,
               session_id: identity.sessionId,
+              scanner_id: identity.scannerId,
+              device_id: identity.deviceId,
               manifest_session_id: lease.sessionId,
               manifest_id: lease.manifestId,
               lease_id: lease.leaseId,
               validated_at: validatedAt,
               result: 'invalid',
               message: 'Ticket is not present in the signed offline manifest.',
-              synced: false,
+              synced: true,
             };
             validations.add(outcome);
             return;
@@ -736,13 +798,15 @@ export async function commitOfflineAdmission(
               serial_number: ticket.serial_number,
               event_id: identity.eventId,
               session_id: identity.sessionId,
+              scanner_id: identity.scannerId,
+              device_id: identity.deviceId,
               manifest_session_id: lease.sessionId,
               manifest_id: lease.manifestId,
               lease_id: lease.leaseId,
               validated_at: validatedAt,
               result: 'already_validated',
               message: 'Ticket already redeemed on this device.',
-              synced: false,
+              synced: true,
             };
             validations.add(outcome);
             return;
@@ -755,13 +819,15 @@ export async function commitOfflineAdmission(
               serial_number: ticket.serial_number,
               event_id: identity.eventId,
               session_id: identity.sessionId,
+              scanner_id: identity.scannerId,
+              device_id: identity.deviceId,
               manifest_session_id: lease.sessionId,
               manifest_id: lease.manifestId,
               lease_id: lease.leaseId,
               validated_at: validatedAt,
               result: 'invalid',
               message: `Ticket is ${ticket.status}.`,
-              synced: false,
+              synced: true,
             };
             validations.add(outcome);
             return;
@@ -775,6 +841,8 @@ export async function commitOfflineAdmission(
             serial_number: ticket.serial_number,
             event_id: identity.eventId,
             session_id: identity.sessionId,
+            scanner_id: identity.scannerId,
+            device_id: identity.deviceId,
             manifest_session_id: lease.sessionId,
             manifest_id: lease.manifestId,
             lease_id: lease.leaseId,

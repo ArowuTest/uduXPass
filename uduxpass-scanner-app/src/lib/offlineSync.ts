@@ -21,9 +21,8 @@ import {
   beginEventManifestStage,
   getOfflineValidation,
   getSyncQueue,
-  markValidationReconciled,
-  removeFromSyncQueue,
-  saveSyncConflict,
+  matchesCapture,
+  settleReceipt,
   type SyncQueueItem,
 } from './offlineDB';
 import {
@@ -49,9 +48,18 @@ export interface OfflineSyncSummary {
   conflicts: number;
 }
 
-function isRetryableSyncFailure(result: { result?: string; valid: boolean; already_validated: boolean }): boolean {
-  if (result.valid || result.already_validated) return false;
-  return result.result === 'UNAVAILABLE' || result.result === 'PENDING';
+const finalRefusals = new Set([
+  'EXPIRED_LEASE', 'REVOKED_SCANNER', 'STALE_EPOCH', 'EVENT_UNASSIGNED',
+  'INVALID_MANIFEST', 'INVALID_TICKET',
+]);
+
+type BatchReply = Awaited<ReturnType<typeof scannerApi.syncOfflineBatch>>[number];
+
+function confirmedReply(reply: BatchReply): boolean {
+  if (typeof reply.message !== 'string') return false;
+  if (reply.result === 'ACCEPTED') return reply.valid === true && reply.already_validated === false;
+  if (reply.result === 'ALREADY_ADMITTED') return reply.valid === false && reply.already_validated === true;
+  return finalRefusals.has(reply.result ?? '') && reply.valid === false && reply.already_validated === false;
 }
 
 function chunks<T>(items: T[], size: number): T[][] {
@@ -131,37 +139,29 @@ export async function ensureApprovedScannerDevice(): Promise<LocalScannerDevice 
 
 async function preserveLegacyQueueForReview(raw: SyncQueueItem): Promise<boolean> {
   const local = await getOfflineValidation(raw.id);
-  const message = 'Offline scan lacks complete approved-device manifest authority and requires manual review.';
-  await markValidationReconciled(raw.id, {
-    valid: false,
-    already_validated: false,
-    message,
-  });
-  let conflict = false;
-  if (local?.result === 'valid') {
-    await saveSyncConflict({
-      id: raw.id,
-      ticket_id: local.ticket_id,
-      serial_number: local.serial_number,
-      event_id: raw.event_id,
-      session_id: raw.session_id,
-      validated_at: raw.validated_at,
-      reconciled_at: Date.now(),
-      local_result: local.result,
-      server_valid: false,
-      server_already_validated: false,
-      server_message: message,
-      acknowledged: false,
-    });
-    conflict = true;
+  if (!local || !matchesCapture(raw, local)) return false;
+  if (local.result === 'invalid' || local.result === 'already_validated') {
+    await settleReceipt(raw, { result: local.result });
+    return false;
   }
-  await removeFromSyncQueue(raw.id);
-  return conflict;
+  if (local.result !== 'valid') return false;
+  return settleReceipt(raw, {
+    result: 'valid',
+    server: {
+      valid: false,
+      already_validated: false,
+      message: 'Offline scan lacks complete approved-device manifest authority and requires manual review.',
+    },
+  });
 }
 
 /** Drain the offline validation queue. Safe to call repeatedly. */
 export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
-  if (syncing || !isOnline()) return { synced: 0, failed: 0, conflicts: 0 };
+  // IndexedDB is shared by every operator on a handset. A queue must never
+  // initiate authentication or submit another operator's receipts.
+  const owner = currentScannerId();
+  const signedIn = () => currentScannerId() === owner && !!sessionStorage.getItem('scanner_token');
+  if (!owner || !signedIn() || syncing || !isOnline()) return { synced: 0, failed: 0, conflicts: 0 };
   syncing = true;
   try {
     const queue = await getSyncQueue();
@@ -173,6 +173,11 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
     const signedQueue: SyncQueueItem[] = [];
 
     for (const raw of queue) {
+      if (!signedIn()) break;
+      if (raw.scanner_id !== owner) {
+        failed++;
+        continue;
+      }
       if (queueAuthorityComplete(raw)) {
         signedQueue.push(raw);
         continue;
@@ -190,6 +195,7 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
     }
 
     for (const group of groups.values()) {
+      if (!signedIn()) break;
       const first = group[0];
       const localDevice = await getLocalDevice(first.scanner_id);
       if (
@@ -203,7 +209,25 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
         continue;
       }
 
-      for (const batch of chunks(group, OFFLINE_SYNC_BATCH_SIZE)) {
+      for (const pending of chunks(group, OFFLINE_SYNC_BATCH_SIZE)) {
+        // Older releases also queued local refusals. Never submit these as
+        // redemptions. Keep their audit history, and retain orphaned receipts
+        // for review if we cannot establish the local admission decision.
+        const audits = await Promise.all(pending.map(item => getOfflineValidation(item.id)));
+        const batch: SyncQueueItem[] = [];
+        for (const [index, item] of pending.entries()) {
+          const local = audits[index];
+          if (!local || !matchesCapture(item, local)) {
+            failed++;
+          } else if (local.result === 'valid') {
+            batch.push(item);
+          } else if (local?.result === 'invalid' || local?.result === 'already_validated') {
+            if (!await settleReceipt(item, { result: local.result })) failed++;
+          } else {
+            failed++;
+          }
+        }
+        if (!batch.length) continue;
         const authority = {
           manifest_session_id: first.manifest_session_id,
           manifest_id: first.manifest_id,
@@ -226,46 +250,36 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
             ),
             first.scanner_id,
           );
-          const results = await scannerApi.syncOfflineBatch(authority, payload, headers);
-          const byId = new Map(results.map((result) => [result.client_validation_id, result]));
-
-          for (const item of batch) {
-            const serverResult = byId.get(item.id);
-            if (!serverResult) {
-              failed++;
-              continue;
-            }
-            if (isRetryableSyncFailure(serverResult)) {
-              failed++;
-              continue;
-            }
-
-            const local = await getOfflineValidation(item.id);
-            await markValidationReconciled(item.id, serverResult);
-
-            if (local?.result === 'valid' && (!serverResult.valid || serverResult.already_validated)) {
-              await saveSyncConflict({
-                id: item.id,
-                ticket_id: local.ticket_id,
-                serial_number: local.serial_number,
-                event_id: item.event_id,
-                session_id: item.session_id,
-                validated_at: item.validated_at,
-                reconciled_at: Date.now(),
-                local_result: local.result,
-                server_valid: serverResult.valid,
-                server_already_validated: serverResult.already_validated,
-                server_message: serverResult.message,
-                acknowledged: false,
-              });
-              conflicts++;
-            }
-
-            await removeFromSyncQueue(item.id);
-            synced++;
+          if (!signedIn()) {
+            failed += batch.length;
+            break;
           }
-        } catch (error) {
-          console.warn('[Offline] Device-bound batch reconciliation failed; evidence remains queued:', error);
+          const results = await scannerApi.syncOfflineBatch(authority, payload, headers);
+          const byId = new Map<string, BatchReply | null>();
+          for (const result of results) {
+            const id = result?.client_validation_id;
+            if (id) byId.set(id, byId.has(id) ? null : result);
+          }
+          for (const item of batch) {
+            const server = byId.get(item.id);
+            if (!server || !confirmedReply(server)) {
+              failed++;
+              continue;
+            }
+            try {
+              if (!await settleReceipt(item, { result: 'valid', server })) {
+                failed++;
+                continue;
+              }
+              if (!server.valid) conflicts++;
+              synced++;
+            } catch {
+              // IndexedDB rolled back. A later sync can replay this receipt.
+              failed++;
+            }
+          }
+        } catch {
+          console.warn('[Offline] Device-bound batch reconciliation failed. Receipts remain queued.');
           failed += batch.length;
           if (!isOnline()) break;
         }
@@ -278,6 +292,7 @@ export async function syncOfflineQueue(): Promise<OfflineSyncSummary> {
     return { synced, failed, conflicts };
   } finally {
     syncing = false;
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('scanner:sync-complete'));
   }
 }
 

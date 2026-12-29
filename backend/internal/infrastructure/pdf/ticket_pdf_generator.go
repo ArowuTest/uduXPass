@@ -7,6 +7,7 @@ import (
 
 	"github.com/jung-kurt/gofpdf"
 	"github.com/skip2/go-qrcode"
+	"github.com/uduxpass/backend/internal/infrastructure/eventtime"
 )
 
 // TicketPDFGenerator generates PDF tickets with QR codes
@@ -24,6 +25,8 @@ type TicketData struct {
 	SerialNumber  string // human-readable ref printed below the QR
 	EventName     string
 	EventDate     time.Time
+	DoorsOpen     *time.Time
+	VenueCountry  *string
 	VenueName     string
 	VenueAddress  string
 	TierName      string
@@ -74,7 +77,7 @@ func (g *TicketPDFGenerator) GenerateTicketPDF(ticket TicketData) ([]byte, error
 	}
 	pdf.RegisterImageOptionsReader("qrcode", imageOpts, bytes.NewReader(qrImage))
 	pdf.ImageOptions("qrcode", qrX, pdf.GetY(), qrSize, qrSize, false, imageOpts, 0, "")
-	pdf.Ln(qrSize + 10)
+	pdf.Ln(qrSize + 5)
 
 	// Ticket Code — show serial number (human-readable), not the full JWT
 	pdf.SetFont("Arial", "", 10)
@@ -99,7 +102,10 @@ func (g *TicketPDFGenerator) GenerateTicketPDF(ticket TicketData) ([]byte, error
 
 	// Event information
 	pdf.SetFont("Arial", "", 11)
-	g.addInfoRow(pdf, "Date & Time:", ticket.EventDate.Format("Monday, January 2, 2006 at 3:04 PM"))
+	g.addInfoRow(pdf, "Event starts", eventtime.Format(ticket.EventDate, ticket.VenueCountry))
+	if ticket.DoorsOpen != nil && !ticket.DoorsOpen.IsZero() {
+		g.addInfoRow(pdf, "Doors open", eventtime.Format(*ticket.DoorsOpen, ticket.VenueCountry))
+	}
 	g.addInfoRow(pdf, "Venue:", ticket.VenueName)
 	g.addInfoRow(pdf, "Address:", ticket.VenueAddress)
 	g.addInfoRow(pdf, "Ticket Type:", ticket.TierName)
@@ -126,7 +132,7 @@ func (g *TicketPDFGenerator) GenerateTicketPDF(ticket TicketData) ([]byte, error
 		g.addInfoRow(pdf, "Order ID:", ticket.OrderID)
 	}
 	g.addInfoRow(pdf, "Ticket:", fmt.Sprintf("%d of %d", ticket.TicketNumber, ticket.TotalTickets))
-	pdf.Ln(10)
+	pdf.Ln(6)
 
 	// Important Information Box
 	pdf.SetFillColor(255, 248, 220) // Light yellow
@@ -150,11 +156,12 @@ func (g *TicketPDFGenerator) GenerateTicketPDF(ticket TicketData) ([]byte, error
 	pdf.Ln(10)
 
 	// Footer
-	pdf.SetY(-30)
+	// Keep both footer rows clear of the automatic page break.
+	pdf.SetY(-34)
 	pdf.SetFont("Arial", "I", 8)
 	pdf.SetTextColor(150, 150, 150)
 	pdf.CellFormat(0, 5, "Powered by uduXPass - Enterprise Ticketing Platform", "", 1, "C", false, 0, "")
-	pdf.CellFormat(0, 5, fmt.Sprintf("Generated on %s", time.Now().Format("January 2, 2006 at 3:04 PM")), "", 1, "C", false, 0, "")
+	pdf.CellFormat(0, 5, fmt.Sprintf("Generated on %s", time.Now().UTC().Format("2 Jan 2006, 15:04 MST")), "", 1, "C", false, 0, "")
 
 	// Output PDF to buffer
 	var buf bytes.Buffer

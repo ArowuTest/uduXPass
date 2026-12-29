@@ -61,6 +61,7 @@ func TestBindStringMapJSONAllowsRegistryKeysButRejectsNonStringsAndTrailingValue
 	}
 	for _, body := range []string{
 		`{"booking_fee_percentage":4.0}`,
+		`{"waiting_room_event_ids":null}`,
 		`{"booking_fee_percentage":"4.0"} {"other":"x"}`,
 	} {
 		var invalid map[string]string

@@ -279,6 +279,7 @@ export default function CreateSession() {
               <input
                 type="text"
                 value={locationValue}
+                maxLength={120}
                 onChange={(e) => setLocationValue(e.target.value)}
                 placeholder="e.g. Main Gate, VIP Entrance"
                 className="input-field"

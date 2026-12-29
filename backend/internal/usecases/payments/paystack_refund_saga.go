@@ -31,7 +31,7 @@ func (s *PaymentService) RequestPaystackRefund(
 	if err != nil {
 		return nil, fmt.Errorf("start refund request transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	// Lock Order before Payment to agree with payment completion and refund
 	// finalisation and prevent inverted two-transaction lock ordering.
@@ -58,8 +58,8 @@ func (s *PaymentService) RequestPaystackRefund(
 		return nil, fmt.Errorf("read existing refund intent: %w", e)
 	}
 
-	if !((payment.Status == entities.PaymentStatusCompleted && order.Status == entities.OrderStatusPaid) ||
-		payment.CanResolveVerifiedCapture()) {
+	if (payment.Status != entities.PaymentStatusCompleted || order.Status != entities.OrderStatusPaid) &&
+		!payment.CanResolveVerifiedCapture() {
 		return nil, entities.NewBusinessRuleError("refund_not_allowed",
 			"only paid or independently verified captured funds may enter refund processing", nil)
 	}
@@ -105,7 +105,7 @@ func (s *PaymentService) RequestPaystackRefundForOrder(
 // customer's transaction.
 func (s *PaymentService) checkRefundSource(op *entities.RefundOperation) (int64, error) {
 	if !s.paystackProvider.RefundAuthorityConfigured() {
-		return 0, errors.New("Paystack provider is not configured")
+		return 0, errors.New("paystack provider is not configured")
 	}
 	status, err := s.paystackProvider.VerifyPayment(op.PaymentReference)
 	if err != nil {
@@ -156,17 +156,17 @@ func (s *PaymentService) DrivePaystackRefund(ctx context.Context, paymentID uuid
 		return nil
 	}
 	if !s.paystackProvider.RefundAuthorityConfigured() {
-		return errors.New("Paystack provider is not configured")
+		return errors.New("paystack provider is not configured")
 	}
 	var ev *providerpayments.RefundProviderEvidence
 	if op.Status == entities.RefundOperationRequested {
-		numeric, err := s.checkRefundSource(op)
-		if err != nil {
-			return fmt.Errorf("verify original Paystack charge before refund: %w", err)
+		numeric, sourceErr := s.checkRefundSource(op)
+		if sourceErr != nil {
+			return fmt.Errorf("verify original Paystack charge before refund: %w", sourceErr)
 		}
-		claimed, err := s.paymentRepo.ClaimRefundInitiation(ctx, op.ID, numeric)
-		if err != nil {
-			return err
+		claimed, claimErr := s.paymentRepo.ClaimRefundInitiation(ctx, op.ID, numeric)
+		if claimErr != nil {
+			return claimErr
 		}
 		if !claimed {
 			return nil
@@ -177,7 +177,7 @@ func (s *PaymentService) DrivePaystackRefund(ctx context.Context, paymentID uuid
 		ev, err = s.paystackProvider.CreateRefundWithReference(ctx, op.PaymentReference,
 			op.ProviderReference, op.AmountMinor, op.Currency)
 		if err != nil {
-			return fmt.Errorf("Paystack refund initiation unknown; reconcile by stable reference: %w", err)
+			return fmt.Errorf("paystack refund initiation unknown; reconcile by stable reference: %w", err)
 		}
 		if err := refundEvidenceMatches(op, ev); err != nil {
 			return err
@@ -215,7 +215,7 @@ func (s *PaymentService) recordPaystackRefundObservation(
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	op, err := tx.Payments().GetRefundOperationByPayment(tx.Context(), original.PaymentID, true)
 	if err != nil {
 		return err
@@ -248,7 +248,7 @@ func (s *PaymentService) finalizeProcessedPaystackRefund(
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	// Canonical lock order used by payment settlement: Order -> Payment ->
 	// RefundOperation -> Tickets. Scanner also locks Ticket rows before redeem.
 	order, err := tx.Orders().GetByIDForUpdate(tx.Context(), original.OrderID)
@@ -468,7 +468,7 @@ func (s *PaymentService) flagUnconfirmedRefundForReview(
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	op, err := tx.Payments().GetRefundOperationByPayment(tx.Context(), paymentID, true)
 	if err != nil {
 		return err

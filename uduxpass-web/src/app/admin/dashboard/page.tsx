@@ -1,5 +1,6 @@
 "use client";
 
+import { useStaffAccess } from "@/lib/adminAccess";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { CalendarDays, Ticket, Users, Download, Search, TrendingUp, RefreshCw } from "lucide-react";
@@ -34,6 +35,7 @@ const fmtMoney = (n?: number) => new Intl.NumberFormat("en-NG", { style: "curren
 const fmtDate = (s?: string) => !s ? "" : new Date(s).toLocaleString("en-NG", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export default function AdminDashboardPage() {
+  const access = useStaffAccess();
   const [search, setSearch] = useState("");
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -84,7 +86,7 @@ export default function AdminDashboardPage() {
               <Button variant="outline" size="sm" onClick={fetchStats} disabled={loading}>
                 <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />Refresh
               </Button>
-              <Button variant="outline" size="sm" onClick={async () => {
+              {access.has("reports_export") && (<Button variant="outline" size="sm" onClick={async () => {
                 try {
                   const res = await adminFetch("/api/v1/admin/export/orders");
                   if (!res.ok) { toast.error("Export failed"); return; }
@@ -99,7 +101,7 @@ export default function AdminDashboardPage() {
                 } catch { toast.error("Export failed"); }
               }}>
                 <Download className="w-3.5 h-3.5 mr-1.5" />Export CSV
-              </Button>
+              </Button>)}
             </div>
           </motion.div>
 

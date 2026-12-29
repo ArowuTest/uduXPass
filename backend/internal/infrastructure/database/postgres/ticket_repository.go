@@ -67,6 +67,7 @@ const ticketSelectColumns = `
 	t.updated_at,
 	e.name AS event_name,
 	e.event_date,
+ e.doors_open, e.venue_country,
 	e.venue_city,
 	e.venue_name,
 	tt.name AS tier_name,

@@ -1,7 +1,6 @@
 // Package storage provides a pluggable file storage abstraction.
-// Currently ships with LocalStorage (files on disk, served as static assets).
-// To switch to GCP Cloud Storage in production, implement the StorageProvider
-// interface in a new gcs.go file and set STORAGE_PROVIDER=gcs in your env.
+// Set STORAGE_PROVIDER=gcs for durable public event media.
+// Private receipts and ticket QR codes must never use a public media provider.
 package storage
 
 import (

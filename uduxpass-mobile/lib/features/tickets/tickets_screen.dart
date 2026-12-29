@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import '../../theme/icons.dart';
 
+import '../../api/event_time.dart';
 import '../../api/models.dart';
 import '../../auth/auth_controller.dart';
 import '../../theme/app_theme.dart';
@@ -64,6 +64,10 @@ class TicketsScreen extends ConsumerWidget {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('My Tickets'),
+          actions: [
+            TextButton(onPressed: () => context.push('/checkout?recover=1'),
+                child: const Text('Recover order')),
+          ],
           bottom: TabBar(
             labelColor: c.brand,
             unselectedLabelColor: c.textSecondary,
@@ -253,7 +257,8 @@ class _NextEventCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final days = ticket.eventDate!.difference(DateTime.now()).inDays;
+    final days = eventDaysAway(
+        ticket.eventDate!, DateTime.now(), ticket.venueCountry);
     final daysLabel = days <= 0
         ? 'Today'
         : days == 1
@@ -293,8 +298,7 @@ class _NextEventCard extends StatelessWidget {
               Icon(AppIcons.calendarDays, size: 14, color: c.textTertiary),
               const SizedBox(width: 6),
               Text(
-                  DateFormat('EEE, d MMM yyyy • h:mm a')
-                      .format(ticket.eventDate!),
+                  eventTime(ticket.eventDate!, ticket.venueCountry),
                   style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
             ],
           ),
@@ -376,7 +380,7 @@ class _TicketRow extends StatelessWidget {
                     [
                       ticket.tierName,
                       if (ticket.eventDate != null)
-                        DateFormat('d MMM yyyy').format(ticket.eventDate!),
+                        eventTime(ticket.eventDate!, ticket.venueCountry),
                     ].whereType<String>().join(' • '),
                     style:
                         TextStyle(color: c.textSecondary, fontSize: 12.5),

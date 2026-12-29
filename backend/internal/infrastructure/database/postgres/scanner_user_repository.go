@@ -163,7 +163,33 @@ func (r *scannerUserRepository) lockScannerAccount(ctx context.Context, scannerI
 		return nil, fmt.Errorf("bound scanner authority lock wait: %w", err)
 	}
 	row := r.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT %s FROM scanner_users WHERE id = $1 FOR UPDATE`, scannerUserSelectCols), scannerID)
-	return scanScannerUser(row)
+	account, err := scanScannerUser(row)
+	if err != nil {
+		return nil, err
+	}
+	if err = repositories.CheckScannerBearer(ctx, account); err != nil {
+		return nil, err
+	}
+	return account, nil
+}
+
+// RevokeScannerSessions uses the same parent lock as admission and session creation.
+func (r *scannerUserRepository) RevokeScannerSessions(ctx context.Context, scannerID uuid.UUID) error {
+	return r.scannerTransaction(ctx, func(ctx context.Context, tx *scannerUserRepository) error {
+		if _, err := tx.lockScannerAccount(ctx, scannerID); err != nil {
+			return err
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE scanner_users SET offline_authority_epoch=offline_authority_epoch+1 WHERE id=$1`, scannerID); err != nil {
+			return fmt.Errorf("revoke scanner epoch: %w", err)
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE scanner_sessions SET end_time=NOW(),is_active=false WHERE scanner_id=$1 AND end_time IS NULL`, scannerID); err != nil {
+			return fmt.Errorf("end scanner sessions: %w", err)
+		}
+		if _, err := tx.db.ExecContext(ctx, `UPDATE refresh_sessions SET revoked_at=COALESCE(revoked_at,NOW()) WHERE principal_type='scanner' AND principal_id=$1 AND revoked_at IS NULL`, scannerID); err != nil {
+			return fmt.Errorf("revoke scanner refresh sessions: %w", err)
+		}
+		return nil
+	})
 }
 
 // LockAuthority holds the scanner parent row first, then assignment and session
@@ -532,9 +558,14 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 	var args []interface{}
 	argIndex := 1
 
-	// Only show active (non-inactive) scanner users by default
-	conditions = append(conditions, fmt.Sprintf("status != $%d", argIndex))
-	args = append(args, "inactive")
+	// Keep soft-deleted accounts out of the default list.
+	if filter != nil && filter.Status != nil {
+		conditions = append(conditions, "status = $1")
+		args = append(args, *filter.Status)
+	} else {
+		conditions = append(conditions, "status != $1")
+		args = append(args, entities.ScannerStatusInactive)
+	}
 	argIndex++
 
 	if filter != nil {
@@ -542,13 +573,6 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 			conditions = append(conditions, fmt.Sprintf("role = $%d", argIndex))
 			args = append(args, *filter.Role)
 			argIndex++
-		}
-
-		if filter.Status != nil {
-			// Override the default status filter
-			conditions = []string{fmt.Sprintf("status = $%d", argIndex)}
-			args = []interface{}{*filter.Status}
-			argIndex = 2
 		}
 
 		if filter.Search != "" {
@@ -598,7 +622,7 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 		SELECT id, username, email, password_hash, name, role, permissions, permissions_explicit, authority_revision, offline_authority_epoch, status,
 			last_login, login_attempts, locked_until, must_change_password, created_by, created_at, updated_at
 		FROM scanner_users %s
-		ORDER BY created_at DESC`, whereClause)
+		ORDER BY created_at DESC, id DESC`, whereClause)
 
 	if filter != nil && filter.Limit > 0 {
 		selectQuery += fmt.Sprintf(" LIMIT $%d", argIndex)
@@ -660,16 +684,28 @@ func (r *scannerUserRepository) List(ctx context.Context, filter *repositories.S
 		scanners = []*entities.ScannerUser{}
 	}
 
-	// Hydrate each scanner's assigned-event roster so the admin list can show the real
-	// event count/names (the base query only selects scanner_users columns). Without this
-	// every row rendered "0 events" even when assignments existed.
-	for _, sc := range scanners {
-		if events, aErr := r.GetAssignedEvents(ctx, sc.ID); aErr == nil {
-			sc.AssignedEvents = events
+	// Fetch assignments once per page. A failed lookup must never appear as zero grants.
+	if len(scanners) > 0 {
+		ids := make([]uuid.UUID, 0, len(scanners))
+		byID := make(map[uuid.UUID]*entities.ScannerUser, len(scanners))
+		for _, sc := range scanners {
+			ids = append(ids, sc.ID)
+			byID[sc.ID] = sc
+		}
+		events, err := r.assignedEvents(ctx, ids)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, event := range events {
+			sc := byID[event.ScannerID]
+			sc.AssignedEvents = append(sc.AssignedEvents, event)
 		}
 	}
-
-	pagination := repositories.NewPaginationResult(filter.Page, filter.Limit, total)
+	page, limit := 1, max(1, len(scanners))
+	if filter != nil && filter.Limit > 0 {
+		page, limit = max(1, filter.Page), filter.Limit
+	}
+	pagination := repositories.NewPaginationResult(page, limit, total)
 
 	return scanners, pagination, nil
 }
@@ -714,6 +750,10 @@ func (r *scannerUserRepository) UnassignFromEvent(ctx context.Context, scannerID
 }
 
 func (r *scannerUserRepository) GetAssignedEvents(ctx context.Context, scannerID uuid.UUID) ([]*entities.ScannerAssignedEvent, error) {
+	return r.assignedEvents(ctx, []uuid.UUID{scannerID})
+}
+
+func (r *scannerUserRepository) assignedEvents(ctx context.Context, ids []uuid.UUID) ([]*entities.ScannerAssignedEvent, error) {
 	query := `
 		SELECT 
 			sea.scanner_id,
@@ -727,11 +767,11 @@ func (r *scannerUserRepository) GetAssignedEvents(ctx context.Context, scannerID
 			e.status as event_status
 		FROM scanner_event_assignments sea
 		JOIN events e ON sea.event_id = e.id
-		WHERE sea.scanner_id = $1 AND sea.is_active = true
+		WHERE sea.scanner_id = ANY($1) AND sea.is_active = true
 		ORDER BY e.event_date ASC`
 
 	var assignments []*entities.ScannerAssignedEvent
-	err := r.db.SelectContext(ctx, &assignments, query, scannerID)
+	err := r.db.SelectContext(ctx, &assignments, query, pq.Array(ids))
 	if err != nil {
 		return nil, fmt.Errorf("failed to get assigned events: %w", err)
 	}
@@ -842,8 +882,8 @@ func (r *scannerUserRepository) CreateSession(ctx context.Context, session *enti
 		session.StartTime = now
 
 		query := `
-			INSERT INTO scanner_sessions (id, scanner_id, event_id, start_time, scans_count, valid_scans, invalid_scans, total_revenue, is_active, offline_authority_expires_at)
-			VALUES (:id, :scanner_id, :event_id, :start_time, :scans_count, :valid_scans, :invalid_scans, :total_revenue, :is_active, :offline_authority_expires_at)`
+			INSERT INTO scanner_sessions (id, scanner_id, event_id, start_time, scans_count, valid_scans, invalid_scans, total_revenue, is_active, offline_authority_expires_at, location, notes)
+			VALUES (:id, :scanner_id, :event_id, :start_time, :scans_count, :valid_scans, :invalid_scans, :total_revenue, :is_active, :offline_authority_expires_at, :location, :notes)`
 
 		_, err := txRepo.db.NamedExecContext(ctx, query, session)
 		if err != nil {
@@ -858,7 +898,7 @@ func (r *scannerUserRepository) GetActiveSession(ctx context.Context, scannerID 
 	query := `
 		SELECT ss.id, ss.scanner_id, ss.event_id, COALESCE(e.name, '') as event_name,
 			   ss.start_time, ss.end_time, ss.scans_count, ss.offline_authority_expires_at,
-			   ss.valid_scans, ss.invalid_scans, ss.total_revenue, ss.is_active, ss.notes
+			   ss.valid_scans, ss.invalid_scans, ss.total_revenue, ss.is_active, ss.location, ss.notes
 		FROM scanner_sessions ss
 		LEFT JOIN events e ON ss.event_id = e.id
 		WHERE ss.scanner_id = $1 AND ss.end_time IS NULL AND ss.is_active = true
@@ -923,9 +963,17 @@ func (r *scannerUserRepository) UpdateSessionStats(ctx context.Context, sessionI
 		    total_revenue  = total_revenue  + $5
 		WHERE id = $1`
 
-	_, err := r.db.ExecContext(ctx, query, sessionID, scansCount, validScans, invalidScans, totalRevenue)
+	result, err := r.db.ExecContext(ctx, query, sessionID, scansCount, validScans, invalidScans, totalRevenue)
 	if err != nil {
 		return fmt.Errorf("failed to update session stats: %w", err)
+	}
+
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check scanner session statistics update: %w", err)
+	}
+	if rows != 1 {
+		return entities.ErrNotFoundError
 	}
 
 	return nil

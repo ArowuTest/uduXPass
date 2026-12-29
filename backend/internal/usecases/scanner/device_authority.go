@@ -62,7 +62,22 @@ func (s *DeviceAuthorityService) Register(ctx context.Context, scannerID uuid.UU
 		Label:       label,
 		Status:      entities.ScannerDevicePending,
 	}
-	return s.repos.ScannerOfflineAuthority().RegisterDevice(ctx, device)
+	tx, err := s.repos.UnitOfWork().Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err = lockScannerAuthority(tx.Context(), tx.ScannerUsers(), scannerID, uuid.Nil, uuid.Nil); err != nil {
+		return nil, err
+	}
+	registered, err := tx.ScannerOfflineAuthority().RegisterDevice(tx.Context(), device)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return registered, nil
 }
 
 func (s *DeviceAuthorityService) List(ctx context.Context, scannerID uuid.UUID) ([]*entities.ScannerDevice, error) {
@@ -121,6 +136,9 @@ func (s *DeviceAuthorityService) VerifyProof(ctx context.Context, scannerID uuid
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if _, err = lockScannerAuthority(tx.Context(), tx.ScannerUsers(), scannerID, uuid.Nil, uuid.Nil); err != nil {
+		return nil, err
+	}
 	now, err := tx.ScannerOfflineAuthority().DatabaseNow(tx.Context())
 	if err != nil {
 		return nil, err

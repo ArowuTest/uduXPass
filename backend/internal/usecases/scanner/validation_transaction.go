@@ -134,3 +134,31 @@ func (s *ScannerAuthService) commitSuccessfulValidation(
 	}
 	return revenue, nil
 }
+
+// A refusal must leave one audit row and one session increment, or neither.
+// Recheck the active operator, assignment and session under the admission lock.
+func (s *ScannerAuthService) commitRejectedValidation(ctx context.Context, eventID uuid.UUID, v *entities.TicketValidation, required []entities.ScannerPermission) error {
+	provider, ok := s.repoManager.(unitOfWorkProvider)
+	if !ok || provider.UnitOfWork() == nil {
+		return errors.New("scanner repository manager does not provide transactions")
+	}
+	tx, err := provider.UnitOfWork().Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin rejected scanner validation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	repo := tx.ScannerUsers()
+	if _, err := lockScannerAuthority(tx.Context(), repo, v.ScannerID, eventID, v.SessionID, required...); err != nil {
+		return err
+	}
+	if err := repo.ValidateTicket(tx.Context(), v); err != nil {
+		return fmt.Errorf("persist rejected scanner validation audit: %w", err)
+	}
+	if err := repo.UpdateSessionStats(tx.Context(), v.SessionID, 1, 0, 1, 0); err != nil {
+		return fmt.Errorf("count rejected scanner validation: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit rejected scanner validation: %w", err)
+	}
+	return nil
+}

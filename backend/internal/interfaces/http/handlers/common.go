@@ -389,12 +389,23 @@ func BindStringMapJSON(c *gin.Context, destination *map[string]string) error {
 	if destination == nil {
 		return fmt.Errorf("destination is required")
 	}
-	if err := decodeSingleJSON(c, destination, false); err != nil {
+	// A null decoded into a Go string silently becomes "". Only an explicit
+	// empty string may clear an optional setting such as the queue list.
+	var raw map[string]*string
+	if err := decodeSingleJSON(c, &raw, false); err != nil {
 		return err
 	}
-	if *destination == nil {
+	if raw == nil {
 		return fmt.Errorf("settings object is required")
 	}
+	values := make(map[string]string, len(raw))
+	for key, value := range raw {
+		if value == nil {
+			return fmt.Errorf("settings values must be strings")
+		}
+		values[key] = *value
+	}
+	*destination = values
 	return nil
 }
 
@@ -500,13 +511,15 @@ func handleError(c *gin.Context, err error) {
 			}
 		}
 
-		// Business rule errors that should return 422 not 500
-		if errors.Is(err, entities.ErrEventNotActive) {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{
-				"error":   "Business rule violation",
-				"message": err.Error(),
-			})
-			return
+		// Only expose the known event state, never wrapped database errors.
+		for _, state := range []error{entities.ErrEventNotActive, entities.ErrEventSalePending, entities.ErrEventExpired} {
+			if errors.Is(err, state) {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{
+					"error":   "Tickets are not currently on sale for this event.",
+					"message": state.Error(),
+				})
+				return
+			}
 		}
 
 		c.JSON(http.StatusInternalServerError, gin.H{

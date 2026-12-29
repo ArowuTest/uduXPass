@@ -1,5 +1,6 @@
 "use client";
 
+import { eventTime } from "@/lib/eventTime";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { useRouter } from "next/navigation";
@@ -13,10 +14,10 @@ import { toast } from "sonner";
 import QRCode from "react-qr-code";
 
 interface TicketDetail {
-  id: string; serial_number: string; qr_token: string;
+  id: string; serial_number: string; qr_token?: string; qr_code_data?: string;
   status: "active" | "redeemed" | "cancelled" | "void";
   tier_name: string; price: number;
-  event_name: string; event_date: string; event_venue: string;
+  event_name: string; event_date: string; doors_open?: string | null; venue_country?: string | null; event_venue: string;
   seat_label?: string;
   holder_name?: string; redeemed_at?: string;
 }
@@ -67,6 +68,7 @@ export default function TicketViewPage() {
 
   // Fallback guards against any unexpected/new status value so the page never
   // crashes on `status.variant` (previously white-screened on "voided").
+  const qr = ticket.qr_code_data?.trim() || ticket.qr_token?.trim();
   const status = statusMap[ticket.status as keyof typeof statusMap] ?? { label: ticket.status || "Unknown", variant: "default" as const };
 
   return (
@@ -118,7 +120,8 @@ export default function TicketViewPage() {
                 <Badge variant={status.variant} className="shrink-0">{status.label}</Badge>
               </div>
               <div className="grid grid-cols-2 gap-3 text-sm relative">
-                <div><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Date</div><div className="font-medium text-xs">{formatDate(ticket.event_date)}</div></div>
+                <div><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Event starts</div><div className="font-medium text-xs">{eventTime(ticket.venue_country, ticket.event_date)}</div></div>
+                {ticket.doors_open && <div><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Doors open</div><div className="font-medium text-xs">{eventTime(ticket.venue_country, ticket.doors_open)}</div></div>}
                 <div><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Venue</div><div className="font-medium text-xs">{ticket.event_venue}</div></div>
                 {ticket.seat_label && <div className="col-span-2"><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Seat</div><div className="font-bold text-sm text-[var(--color-primary)]">{ticket.seat_label}</div></div>}
                 {ticket.holder_name && <div className="col-span-2"><div className="text-xs text-[var(--color-text-muted)] mb-0.5">Holder</div><div className="font-medium text-xs">{ticket.holder_name}</div></div>}
@@ -134,10 +137,10 @@ export default function TicketViewPage() {
 
             {/* QR Code section */}
             <div className="bg-[var(--color-surface-1)] border border-[var(--color-border)] rounded-b-3xl border-t-0 p-6">
-              {ticket.status === "active" ? (
+              {ticket.status === "active" && qr ? (
                 <div className="flex flex-col items-center">
-                  <div className="bg-white p-4 rounded-2xl mb-4" data-testid="ticket-qr" data-qr-token={ticket.qr_token}>
-                    <QRCode value={ticket.qr_token} size={180} level="H" fgColor="#09090b" />
+                  <div className="bg-white p-4 rounded-2xl mb-4" data-testid="ticket-qr" data-qr-token={qr}>
+                    <QRCode value={qr} size={180} level="H" fgColor="#09090b" />
                   </div>
                   <p className="text-xs text-[var(--color-text-muted)] text-center mb-1">Show at the gate — scans once</p>
                   <p className="font-mono text-xs text-[var(--color-primary)] font-semibold">{ticket.serial_number}</p>
@@ -146,7 +149,7 @@ export default function TicketViewPage() {
                 <div className="flex flex-col items-center py-6">
                   <CheckCircle2 className="w-16 h-16 text-[var(--color-text-muted)]/30 mb-3" />
                   <p className="text-sm text-[var(--color-text-muted)] text-center">
-                    {ticket.status === "redeemed" ? `Redeemed${ticket.redeemed_at ? ` on ${formatDate(ticket.redeemed_at)}` : ""}` : "Ticket no longer valid"}
+                    {ticket.status === "active" ? "QR unavailable. Reload your ticket or contact support." : ticket.status === "redeemed" ? `Redeemed${ticket.redeemed_at ? ` on ${formatDate(ticket.redeemed_at)}` : ""}` : "Ticket no longer valid"}
                   </p>
                 </div>
               )}
@@ -162,7 +165,7 @@ export default function TicketViewPage() {
             <Button variant="outline" onClick={handlePrintPDF}><Download className="w-4 h-4 mr-2" />Save PDF</Button>
           </motion.div>
 
-          {ticket.status === "active" && (
+          {ticket.status === "active" && qr && (
             <motion.div variants={staggerItem} className="mt-4 flex items-start gap-2 text-xs text-[var(--color-text-muted)] bg-[var(--color-surface-2)] rounded-xl p-3 border border-[var(--color-border)] print:hidden">
               <AlertTriangle className="w-4 h-4 flex-shrink-0 text-amber-400" />
               Keep this QR private. Each ticket can only be scanned once.

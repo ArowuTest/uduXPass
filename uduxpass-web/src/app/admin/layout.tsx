@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import { useAuthStore } from "@/store/auth";
+import { adminFetch } from "@/lib/adminFetch";
+import { parseStaffProfile, staffAccess, StaffContext, type StaffProfile } from "@/lib/adminAccess";
 import { adminApi } from "@/api";
 import {
   LayoutDashboard, CalendarDays, ShoppingCart, Users, Scan,
@@ -12,18 +14,18 @@ import {
 } from "lucide-react";
 
 const NAV = [
-  { href: "/admin/dashboard", icon: LayoutDashboard, label: "Dashboard", perm: null },
-  { href: "/admin/events",    icon: CalendarDays,    label: "Events",    perm: "events_view" },
-  { href: "/admin/comp-tickets", icon: Gift,         label: "Free Tickets", perm: "events_view" },
-  { href: "/admin/orders",    icon: ShoppingCart,    label: "Orders",    perm: "orders_view" },
-  { href: "/admin/users",     icon: Users,           label: "Admin Users", perm: "users_view" },
-  { href: "/admin/scans",    icon: ScanLine,         label: "Scan Ops", perm: "scanners_view" },
-  { href: "/admin/scanners", icon: Scan,             label: "Scanners", perm: "scanners_view" },
-  { href: "/admin/payments",  icon: CreditCard,      label: "Payments",  perm: "orders_view" },
-  { href: "/admin/payments/resolution", icon: AlertTriangle, label: "Resolutions", perm: "orders_view" },
-  { href: "/admin/organizers",icon: Building,        label: "Organizers",perm: null },
-  { href: "/admin/analytics", icon: BarChart3,       label: "Analytics", perm: "analytics_view" },
-  { href: "/admin/settings",  icon: Settings,        label: "Settings",  perm: null },
+  { href: "/admin/dashboard", icon: LayoutDashboard, label: "Dashboard" },
+  { href: "/admin/events",    icon: CalendarDays,    label: "Events" },
+  { href: "/admin/comp-tickets", icon: Gift,         label: "Free Tickets" },
+  { href: "/admin/orders",    icon: ShoppingCart,    label: "Orders" },
+  { href: "/admin/users",     icon: Users,           label: "Admin Users" },
+  { href: "/admin/scans",    icon: ScanLine,         label: "Scan Ops" },
+  { href: "/admin/scanners", icon: Scan,             label: "Scanners" },
+  { href: "/admin/payments",  icon: CreditCard,      label: "Payments" },
+  { href: "/admin/payments/resolution", icon: AlertTriangle, label: "Resolutions" },
+  { href: "/admin/organizers",icon: Building,        label: "Organizers" },
+  { href: "/admin/analytics", icon: BarChart3,       label: "Analytics" },
+  { href: "/admin/settings",  icon: Settings,        label: "Settings" },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -35,11 +37,42 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   // the admin name/avatar initial differ (server "Admin"/"A" vs client "Tunde"/"T"),
   // causing a React #418 hydration mismatch.
   const [mounted, setMounted] = useState(false);
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- canonical hydration gate: flip once after mount
   useEffect(() => { setMounted(true); }, []);
   const adminToken = useAuthStore((state) => state.adminToken);
-  const [refreshReady, setRefreshReady] = useState(false);
-  const sessionReady = pathname === "/admin/login" || Boolean(adminToken) || refreshReady;
+  const [profile, setProfile] = useState<{ token: string; path: string; data: StaffProfile | null } | null>(null);
+  const sessionReady = Boolean(adminToken);
+  const passwordPage = pathname === "/admin/change-password";
+  const current = profile?.token === adminToken && profile?.path === pathname ? profile : null;
+  const access = current?.data ? staffAccess(current.data) : null;
+  const navigation = NAV.filter(item => access?.allows(item.href)).map(item =>
+    item.href === "/admin/settings" && !access?.has("system_settings")
+      ? { ...item, label: "Account security" } : item
+  );
+  const home = navigation[0]?.href;
+  const personalOnly = navigation.length === 1 && home === "/admin/settings" && !access?.has("system_settings");
+
+  useEffect(() => {
+    if (!adminToken || pathname === "/admin/login" || passwordPage) return;
+    let sequence = 0;
+    const load = async () => {
+      const request = ++sequence;
+      try {
+        const response = await adminFetch("/v1/admin/auth/me", { cache: "no-store" });
+        if (!response.ok) throw new Error("Profile unavailable");
+        const data = parseStaffProfile((await response.json()).data);
+        if (sequence === request) setProfile({ token: adminToken, path: pathname, data });
+      } catch {
+        if (sequence === request) setProfile({ token: adminToken, path: pathname, data: null });
+      }
+    };
+    void load();
+    window.addEventListener("focus", load);
+    return () => { sequence++; window.removeEventListener("focus", load); };
+  }, [adminToken, passwordPage, pathname]);
+
+  useEffect(() => {
+    if (pathname === "/admin/dashboard" && home && home !== pathname && !personalOnly) router.replace(home);
+  }, [pathname, home, router, personalOnly]);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,7 +85,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         const token = response.data?.data?.access_token;
         if (!token) throw new Error("admin refresh token missing");
         useAuthStore.getState().setAdminToken(token);
-        setRefreshReady(true);
       })
       .catch(() => {
         if (!cancelled) router.replace(`/admin/login?redirect=${encodeURIComponent(pathname)}`);
@@ -83,6 +115,24 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     return <div className="min-h-screen grid place-items-center bg-[#0a0a1a] text-[#94a3b8]">Verifying session…</div>;
   }
 
+  if (passwordPage) return <>{children}</>;
+  if (!current) return <div role="status" className="p-8">Checking your access...</div>;
+  if (!access) return (
+    <main className="p-8 space-y-4">
+      <p role="alert">We could not verify your access. Please try again.</p>
+      <button className="underline" onClick={() => window.location.reload()}>Retry</button>
+      <button className="ml-6 underline" onClick={handleLogout}>Logout</button>
+    </main>
+  );
+  if (!home || (personalOnly && pathname !== home)) return (
+    <main className="p-8 space-y-4">
+      <h1 className="text-xl font-bold">No sections assigned</h1>
+      <p>Ask your administrator to review your access.</p>
+      <Link className="block underline" href="/admin/settings">Account security</Link>
+      <button className="underline" onClick={handleLogout}>Logout</button>
+    </main>
+  );
+
   return (
     <div className="flex h-screen overflow-hidden" style={{ background: "var(--color-bg-primary, #0a0a1a)", color: "#f1f5f9" }}>
       {/* Mobile overlay */}
@@ -102,7 +152,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       >
         {/* Logo */}
         <div className="flex items-center justify-between px-6 py-5 border-b" style={{ borderColor: "rgba(255,255,255,0.07)" }}>
-          <Link href="/admin/dashboard" className="flex items-center gap-2">
+          <Link href={home} className="flex items-center gap-2">
             <span className="text-xl font-black tracking-tight" style={{ fontFamily: "var(--font-display, sans-serif)", color: "#F59E0B" }}>
               uduX<span style={{ color: "#f1f5f9" }}>Pass</span>
             </span>
@@ -117,7 +167,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
         {/* Nav */}
         <nav className="flex-1 px-3 py-4 overflow-y-auto space-y-0.5">
-          {NAV.map(({ href, icon: Icon, label }) => {
+          {navigation.map(({ href, icon: Icon, label }) => {
             const isActive = pathname === href || pathname.startsWith(href + "/");
             return (
               <Link
@@ -177,7 +227,16 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
         {/* Page content */}
         <main className="flex-1 overflow-y-auto p-6">
-          {children}
+          {access.allows(pathname) ? (
+            <StaffContext.Provider key={JSON.stringify(current.data)} value={access}>
+              {children}
+            </StaffContext.Provider>
+          ) : (
+            <section className="space-y-4">
+              <h1 className="text-xl font-bold">This section is unavailable to your account</h1>
+              <Link className="underline" href={home}>Go to {navigation[0].label}</Link>
+            </section>
+          )}
         </main>
       </div>
     </div>

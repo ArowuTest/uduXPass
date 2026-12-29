@@ -7,6 +7,7 @@
  * Data: GET /admin/analytics/dashboard (totals, top_events, recent_orders)
  *     + GET /admin/analytics/sales?start_date&end_date (daily series)
  */
+import { useStaffAccess } from "@/lib/adminAccess";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import {
   TrendingUp, Users, Calendar, ShoppingCart, DollarSign,
@@ -51,6 +52,7 @@ const RANGES = [
 ];
 
 export default function AdminAnalyticsPage() {
+  const access = useStaffAccess();
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [sales, setSales] = useState<SalesRow[]>([]);
   const [range, setRange] = useState(30);
@@ -139,10 +141,10 @@ export default function AdminAnalyticsPage() {
             style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
             <RefreshCw size={14} /> Refresh
           </button>
-          <button onClick={handleExport} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
+          {access.has("reports_export") && (<button onClick={handleExport} className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm border"
             style={{ borderColor: "rgba(255,255,255,0.1)", color: "#94a3b8", background: "transparent" }}>
             <Download size={14} /> Export
-          </button>
+          </button>)}
         </div>
       </div>
 

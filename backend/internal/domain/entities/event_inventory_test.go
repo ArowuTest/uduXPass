@@ -20,3 +20,24 @@ func TestEventInventoryUsesSoldAndHeldAcrossTiers(t *testing.T) {
 		t.Fatalf("active tier capacity=%d expected12", got)
 	}
 }
+
+func TestTierAndVenueAvailability(t *testing.T) {
+	limit := 6
+	event := Event{VenueCapacity: &limit, TicketTiers: []TicketTier{
+		{Quota: 8, Sold: 1, HeldCount: 1, IsActive: true},
+		{Quota: 8, IsActive: true},
+		{Quota: 3, Sold: 2, HeldCount: 1},
+	}}
+	if got := event.GetAvailableTickets(); got != 1 {
+		t.Fatalf("remaining across active tiers = %d, want 1", got)
+	}
+	tier := event.TicketTiers[0]
+	if got := tier.GetAvailableQuantity(); got != 6 {
+		t.Fatalf("remaining before venue cap = %d, want 6", got)
+	}
+	zero := 0
+	tier.Available = &zero
+	if got := tier.GetAvailableQuantity(); got != 0 {
+		t.Fatalf("full venue returned %d", got)
+	}
+}

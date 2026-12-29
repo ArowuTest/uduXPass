@@ -177,6 +177,7 @@ func TestAssignedEventCreationIdempotentWorkerAndLostFinishACKPG17(t *testing.T)
 	reserved := *req2
 	reserved.ReservedAdminID = adminID
 	reserved.ReservedEventID = claim.EventID
+	reserved.ReservedAttempt = claim.Attempts
 	reserved.ReservedTierIDs = tierIDs
 	reserved.CreatedByRole = "admin"
 	if _, err := service.CreateEvent(ctx, &reserved); err != nil {
@@ -304,6 +305,7 @@ func TestAssignedEventCreationIdempotentWorkerAndLostFinishACKPG17(t *testing.T)
 	req5 := makeReq("max-ack-"+suffix[:12], 17)
 	req5.ReservedAdminID = otherAdmin
 	req5.ReservedEventID = claimed.EventID
+	req5.ReservedAttempt = claimed.Attempts
 	req5.ReservedTierIDs = tierIDs
 	req5.CreatedByRole = "admin"
 	if _, err := service.CreateEvent(ctx, req5); err != nil {

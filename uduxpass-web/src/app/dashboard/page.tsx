@@ -1,5 +1,6 @@
 "use client";
 
+import { eventTime } from "@/lib/eventTime";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -7,7 +8,7 @@ import { motion } from "framer-motion";
 import { Ticket, User, LogOut, ChevronRight, CheckCircle2, Clock, XCircle, CalendarDays, MapPin, ArrowRight, Sparkles } from "lucide-react";
 import { Button, Card, Badge, Spinner } from "@/components/ui";
 import Navbar from "@/components/layout/Navbar";
-import { ROUTES, formatCurrency, formatDate } from "@/lib/utils";
+import { ROUTES, formatCurrency } from "@/lib/utils";
 import { staggerContainer, staggerItem } from "@/lib/motion";
 import { authApi, ordersApi, ticketsApi, userApi } from "@/api";
 import { useAuthStore } from "@/store/auth";
@@ -23,7 +24,7 @@ interface TicketSummary {
   serial_number: string;
   status: "active" | "redeemed" | "cancelled" | "voided";
   event_name?: string;
-  event_date?: string;
+  event_date?: string; doors_open?: string | null; venue_country?: string | null;
   venue_name?: string;
   venue_city?: string;
   tier_name?: string;
@@ -35,7 +36,7 @@ interface Order {
   // Backend serializes the order entity with event_title / event_event_date;
   // event_name / event_date are older aliases some responses carry. Read all.
   id: string; code: string;
-  event_name?: string; event_date?: string;
+  event_name?: string; event_date?: string; doors_open?: string | null; venue_country?: string | null;
   event_title?: string; event_event_date?: string;
   total_amount: number;
   status: "pending" | "paid" | "confirmed" | "cancelled" | "expired" | "refunded";
@@ -322,7 +323,7 @@ export default function DashboardPage() {
                     <p className="text-xs font-semibold uppercase tracking-widest text-[var(--color-brand-700)] mb-1">Your next event</p>
                     <h2 className="text-lg font-black leading-tight truncate">{nextTicket.event_name}</h2>
                     <p className="text-sm text-[var(--color-text-secondary)] mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                      {nextTicket.event_date && <span className="inline-flex items-center gap-1"><CalendarDays className="w-3.5 h-3.5" />{formatDate(nextTicket.event_date)}</span>}
+                      {nextTicket.event_date && <span className="inline-flex items-center gap-1"><CalendarDays className="w-3.5 h-3.5" />{eventTime(nextTicket.venue_country, nextTicket.event_date)}</span>}
                       {nextTicket.venue_name && <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{nextTicket.venue_name}{nextTicket.venue_city ? `, ${nextTicket.venue_city}` : ""}</span>}
                     </p>
                     <div className="mt-2 flex items-center gap-2">
@@ -387,7 +388,7 @@ export default function DashboardPage() {
                     <div className="min-w-0">
                       <div className="font-semibold text-sm truncate">{ticket.event_name ?? "Ticket"}</div>
                       {ticket.event_date && (
-                        <div className="text-xs text-[var(--color-text-muted)] mt-0.5">{formatDate(ticket.event_date)}</div>
+                        <div className="text-xs text-[var(--color-text-muted)] mt-0.5">{eventTime(ticket.venue_country, ticket.event_date)}</div>
                       )}
                       <div className="flex items-center gap-2 mt-1">
                         {ticket.tier_name && (
@@ -431,7 +432,7 @@ export default function DashboardPage() {
                       <div>
                         <div className="font-semibold text-sm">{order.event_title || order.event_name || "Event"}</div>
                         <div className="font-mono text-xs text-[var(--color-primary)] mt-0.5">{order.code}</div>
-                        {(() => { const d = order.event_event_date || order.event_date; return d ? <div className="text-xs text-[var(--color-text-muted)] mt-0.5">{formatDate(d)}</div> : null; })()}
+                        {(() => { const d = order.event_event_date || order.event_date; return d ? <div className="text-xs text-[var(--color-text-muted)] mt-0.5">{eventTime(order.venue_country, d)}</div> : null; })()}
                       </div>
                       <div className="flex flex-col items-end gap-1.5">
                         <Badge variant={cfg.variant}>{cfg.label}</Badge>

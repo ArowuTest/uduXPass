@@ -10,6 +10,9 @@ import (
 
 // EventRepository defines the interface for event persistence operations
 type EventRepository interface {
+	// LockCreationAttempt fences assigned-seat creation within the event transaction.
+	LockCreationAttempt(ctx context.Context, eventID, adminID, organizerID uuid.UUID, attempt int) error
+
 	// Create creates a new event
 	Create(ctx context.Context, event *entities.Event) error
 
@@ -19,6 +22,7 @@ type EventRepository interface {
 	// GetByIDForUpdate loads current Event authority under a PostgreSQL
 	// row lock; only used from the canonical Event UnitOfWork.
 	GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*entities.Event, error)
+	GetByIDForShare(ctx context.Context, id uuid.UUID) (*entities.Event, error)
 
 	// LockEligibleTierForPublication locks the current active tier source.
 	// Approval and publication must not use a stale tier eligibility read.

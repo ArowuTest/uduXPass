@@ -10,6 +10,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useLocation } from 'wouter';
 import { useAuth } from '@/contexts/AuthContext';
+import { useOfflineReview } from '@/lib/useOfflineReview';
 import { scannerApi } from '@/lib/api';
 import { getPendingOfflineReceiptCount } from '@/lib/offlineDB';
 import { toast } from 'sonner';
@@ -92,6 +93,8 @@ function StatCard({
 export default function Dashboard() {
   const [, setLocation] = useLocation();
   const { scanner, logout } = useAuth();
+  const { review, error: reviewError } = useOfflineReview(scanner?.id);
+  const unresolved = review ? review.conflicts.length + review.restricted : 0;
   const [stats, setStats] = useState<Stats | null>(null);
   const [activeSession, setActiveSession] = useState<ActiveSession | null>(null);
   const [isLoadingStats, setIsLoadingStats] = useState(true);
@@ -616,6 +619,26 @@ export default function Dashboard() {
             </button>
           </div>
         </div>
+
+        {reviewError && (
+          <p role="alert" className="rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">
+            Cannot check offline scans. Keep this device for supervisor review.
+          </p>
+        )}
+        {review && (review.pending > 0 || unresolved > 0) && (
+          <button
+            type="button"
+            className="flex w-full items-center gap-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-4 text-left text-amber-200"
+            onClick={() => setLocation('/conflicts')}
+          >
+            <AlertCircle size={20} />
+            <span className="flex-1">
+              <strong className="block text-sm">Review offline scans</strong>
+              <span className="text-sm">{review.pending} pending on this device / {unresolved} to review</span>
+            </span>
+            <ChevronRight size={18} />
+          </button>
+        )}
 
         {/* Offline warning */}
         {!isOnline && (

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import axios from 'axios';
 import api, { scannerApi } from './api';
 
 const values = new Map<string, string>();
@@ -47,4 +48,22 @@ describe('Scanner logout revocation authority', () => {
     await expect(scannerApi.logout()).resolves.toEqual({ serverRevoked: false });
     expect(values.size).toBe(0);
   });
+});
+
+describe('Scanner sign-in recovery', () => {
+  it.each(['/v1/scanner/auth/login', '/v1/scanner/validate/batch'])(
+    'does not refresh or reload the login page after an unauthenticated 401 from %s',
+    async (url) => {
+      if (!url.endsWith('/login')) values.clear();
+      const refresh = vi.spyOn(axios, 'post').mockRejectedValue(new Error('unexpected refresh'));
+      const location = { href: '/login?stable' };
+      vi.stubGlobal('window', { location });
+      const response = { status: 401 };
+      await expect(api.post(url, {}, {
+        adapter: async (config) => { throw { config, response }; },
+      })).rejects.toMatchObject({ response });
+      expect(refresh).not.toHaveBeenCalled();
+      expect(location.href).toBe('/login?stable');
+    },
+  );
 });

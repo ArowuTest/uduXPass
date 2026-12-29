@@ -45,7 +45,7 @@ func resolveLineBeneficiaries(
 			return nil, entities.NewValidationError("beneficiaries",
 				fmt.Sprintf("ticket %d requires an active verified recipient account", i+1))
 		}
-		if !user.IsActive || !(user.EmailVerified || user.PhoneVerified) {
+		if !user.IsActive || (!user.EmailVerified && !user.PhoneVerified) {
 			return nil, entities.NewValidationError("beneficiaries",
 				fmt.Sprintf("ticket %d recipient identity is not verified", i+1))
 		}

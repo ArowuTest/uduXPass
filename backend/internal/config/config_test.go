@@ -78,7 +78,7 @@ func TestCacheAndInvalidate(t *testing.T) {
 func TestValidate(t *testing.T) {
 	ok := []struct{ k, v string }{
 		{"booking_fee_percentage", "2.5"}, {"order_hold_minutes", "10"},
-		{"momo_enabled", "true"}, {"currency", "USD"}, {"max_tickets_per_order", "20"},
+		{"momo_enabled", "true"}, {"currency", "USD"}, {"waiting_room_event_ids", ""}, {"max_tickets_per_order", "20"},
 	}
 	for _, c := range ok {
 		if err := Validate(c.k, c.v); err != nil {
@@ -92,7 +92,8 @@ func TestValidate(t *testing.T) {
 		{"order_hold_minutes", "0"},       // below min 1
 		{"max_tickets_per_order", "1000"}, // above max 100
 		{"momo_enabled", "maybe"},         // not a bool
-		{"currency", ""},                  // empty string
+		{"support_email", "   "},
+		{"currency", ""}, // empty string
 	}
 	for _, c := range bad {
 		if err := Validate(c.k, c.v); err == nil {

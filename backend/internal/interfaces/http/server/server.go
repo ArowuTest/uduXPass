@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -336,6 +335,9 @@ func NewServer(config *Config, dbManager *database.DatabaseManager) *Server {
 	// for multi-instance correctness; in-memory otherwise. Entry tokens are signed with the
 	// JWT secret so they validate across instances.
 	waitingRoomSvc := waitingroom.New(redisClient, cfg, waitingRoomJWTSecret)
+	if err := waitingRoomSvc.RequireReplicas(os.Getenv("WAITING_ROOM_REQUIRED_REPLICAS")); err != nil {
+		panic(err)
+	}
 	waitingRoomSvc.StartWorker(context.Background())
 
 	// Payment reconciliation worker: re-verifies payments stuck in `pending`
@@ -477,7 +479,7 @@ func (s *Server) setupMiddleware() {
 			c.Writer.Header().Add("Vary", "Access-Control-Request-Method")
 			c.Writer.Header().Add("Vary", "Access-Control-Request-Headers")
 			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token, X-CSRF-Token")
+			c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Refresh-Token, X-CSRF-Token, X-Queue-Token, Idempotency-Key")
 			c.Writer.Header().Set("Access-Control-Max-Age", "43200") // 12 hours
 			if c.Request.Header.Get("Access-Control-Request-Private-Network") == "true" {
 				c.Writer.Header().Set("Access-Control-Allow-Private-Network", "true")
@@ -765,7 +767,7 @@ func (s *Server) setupRoutes() {
 			// Sub-groups add RBAC permission checks on top of the auth gate (Fix #3)
 			adminProtected := admin.Group("")
 			adminProtected.Use(s.adminAuthMiddleware())
-			adminProtected.Use(s.SessionRevocationBeforeAccountChange())
+			// Never revoke buyer sessions before authorization or for unimplemented actions.
 			adminProtected.Use(middleware.AdminMutationAudit(s.dbManager.GetDB()))
 			{
 				// ── Event management ──────────────────────────────────────────────
@@ -858,6 +860,7 @@ func (s *Server) setupRoutes() {
 				))
 				{
 					paymentsAdmin.GET("/payments/resolution", s.handleAdminListResolution)
+					paymentsAdmin.GET("/payments/overdue", s.handleAdminListOverduePayments)
 					paymentsAdmin.POST(
 						"/payments/:id/resolve",
 						s.rbacMiddleware.RequireRole(entities.AdminRoleSuperAdmin),
@@ -1073,10 +1076,6 @@ func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		// ISSUE-008 fix: snake_case keys consistent with middleware package
-		c.Set("admin_id", claims.UserID)
-		c.Set("admin_role", claims.Role)
-
 		// Load the admin row every request and re-check account state from the DB
 		// (not just from the token). This is the LIVE admin gate — the audited
 		// middleware.AdminAuthMiddleware.RequireAuth() is not wired to routes, so
@@ -1108,6 +1107,14 @@ func (s *Server) adminAuthMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		// A role transition requires fresh authentication. Never combine an
+		// earlier token role with permissions from the current account.
+		if string(admin.Role) != claims.Role || admin.SessionEpoch < 1 || claims.AdminEpoch != admin.SessionEpoch {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Admin session changed. Sign in again."})
+			return
+		}
+		c.Set("admin_id", claims.UserID)
+		c.Set("admin_role", string(admin.Role))
 		// Load permissions for the RBAC middlewares. Only fall back to role
 		// defaults when this row's permissions have NEVER been explicitly written
 		// by the application (legacy/seed rows). A deliberate zero-permission
@@ -1209,6 +1216,11 @@ func (s *Server) scannerAuthMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		if claims.ScannerEpoch < 1 || claims.ScannerEpoch != account.OfflineAuthorityEpoch {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Scanner session revoked; sign in again"})
+			return
+		}
+		c.Request = c.Request.WithContext(repositories.WithScannerBearer(c.Request.Context(), scannerID, claims.ScannerEpoch))
 		c.Set("scanner_id", scannerID)
 		c.Set("scanner_role", string(account.Role))
 		c.Set("scanner_permissions", permissions)
@@ -1247,29 +1259,38 @@ func (s *Server) requireScannerPermission(permission entities.ScannerPermission)
 
 // Handler functions (temporary implementations until proper handlers are connected)
 
-// handleGetEventTiers returns active ticket tiers for a public event.
-// GAP-8: provides the /v1/events/:id/tiers endpoint the frontend API client declares.
-func (s *Server) handleGetEventTiers(c *gin.Context) {
-	ctx := c.Request.Context()
-	eventIDStr := c.Param("id")
-
-	// Accept UUID or slug — mirrors handleGetEvent lookup logic
-	var dbEvent *entities.Event
+// publicEvent resolves both public routes without exposing unpublished or archived records.
+func (s *Server) publicEvent(c *gin.Context) *entities.Event {
+	c.Header("Cache-Control", "no-store")
+	ctx, key := c.Request.Context(), c.Param("id")
+	var event *entities.Event
 	var err error
-	if eventID, parseErr := uuid.Parse(eventIDStr); parseErr == nil {
-		dbEvent, err = s.dbManager.Events().GetByID(ctx, eventID)
+	if id, parseErr := uuid.Parse(key); parseErr == nil {
+		event, err = s.dbManager.Events().GetByID(ctx, id)
 	} else {
-		dbEvent, err = s.dbManager.Events().GetBySlugAny(ctx, eventIDStr)
+		event, err = s.dbManager.Events().GetBySlugAny(ctx, key)
 	}
-	if err != nil {
-		if isNotFoundError(err) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
-		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load event"})
-		}
+	if err != nil && !errors.Is(err, entities.ErrEventNotFound) && !isNotFoundError(err) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load event"})
+		return nil
+	}
+	archiveDays := 30
+	if s.cfg != nil {
+		archiveDays = s.cfg.GetInt(ctx, "event_archive_after_days")
+	}
+	if err != nil || !event.VisibleToPublic(time.Now().UTC(), archiveDays) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+		return nil
+	}
+	return event
+}
+
+func (s *Server) handleGetEventTiers(c *gin.Context) {
+	dbEvent := s.publicEvent(c)
+	if dbEvent == nil {
 		return
 	}
-
+	ctx := c.Request.Context()
 	tiers, err := s.dbManager.TicketTiers().GetActiveByEvent(ctx, dbEvent.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load tiers"})
@@ -1291,12 +1312,10 @@ func (s *Server) handleGetEventTiers(c *gin.Context) {
 		SaleEnd     *string `json:"sale_end,omitempty"`
 		IsOnSale    bool    `json:"is_on_sale"`
 	}
+	saleOpen := dbEvent.IsOnSale()
 	out := make([]tierResp, len(tiers))
 	for i, t := range tiers {
-		avail := t.Quota - t.Sold
-		if avail < 0 {
-			avail = 0
-		}
+		avail := t.GetAvailableQuantity()
 		var saleStart, saleEnd *string
 		if t.SaleStart != nil {
 			formatted := t.SaleStart.Format(time.RFC3339)
@@ -1319,7 +1338,7 @@ func (s *Server) handleGetEventTiers(c *gin.Context) {
 			MaxPerOrder: t.MaxPurchase,
 			SaleStart:   saleStart,
 			SaleEnd:     saleEnd,
-			IsOnSale:    t.IsOnSale(),
+			IsOnSale:    saleOpen && t.IsOnSale(),
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": out})
@@ -1432,49 +1451,14 @@ func (s *Server) handleGetEvents(c *gin.Context) {
 }
 
 func (s *Server) handleGetEvent(c *gin.Context) {
-	eventIDStr := c.Param("id")
-	ctx := c.Request.Context()
-
-	// BUG-C fix: /:id accepts either a UUID or a slug.
-	// The frontend calls GET /events/:slug — we try UUID parse first, then slug fallback.
-	var dbEvent *entities.Event
-	eventID, parseErr := uuid.Parse(eventIDStr)
-	if parseErr == nil {
-		// UUID path
-		var err error
-		dbEvent, err = s.dbManager.Events().GetByID(ctx, eventID)
-		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
-			return
-		}
-	} else {
-		// Slug path — scan all organizers is impractical; use a dedicated GetBySlugAny helper
-		var err error
-		dbEvent, err = s.dbManager.Events().GetBySlugAny(ctx, eventIDStr)
-		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
-			return
-		}
-	}
-
-	// Archived events (ended long enough ago per the admin-configured window) are
-	// hidden from this public endpoint entirely — same 404 as a bad slug, no new
-	// error shape. Admin's own event-detail fetch is a separate authenticated
-	// endpoint and is untouched, so archived events stay fully visible there.
-	archiveDays := 30
-	if s.cfg != nil {
-		archiveDays = s.cfg.GetInt(ctx, "event_archive_after_days")
-	}
-	if time.Now().UTC().After(dbEvent.EffectiveEndDate().AddDate(0, 0, archiveDays)) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+	dbEvent := s.publicEvent(c)
+	if dbEvent == nil {
 		return
 	}
-
-	// Fetch active ticket tiers for this event
-	tiers, err := s.dbManager.TicketTiers().GetActiveByEvent(ctx, dbEvent.ID)
+	tiers, err := s.dbManager.TicketTiers().GetActiveByEvent(c.Request.Context(), dbEvent.ID)
 	if err != nil {
-		log.Printf("warn: fetch ticket tiers event=%s err=%v", dbEvent.ID, err)
-		tiers = []*entities.TicketTier{}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load tiers"})
+		return
 	}
 
 	// Build availability-enriched tier list for the frontend
@@ -1496,10 +1480,7 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 	}
 	tierList := make([]tierResponse, len(tiers))
 	for i, t := range tiers {
-		available := t.Quota - t.Sold
-		if available < 0 {
-			available = 0
-		}
+		available := t.GetAvailableQuantity()
 		seatingType := t.SeatingType
 		if seatingType == "" {
 			seatingType = entities.SeatingTypeGeneralAdmission
@@ -1538,6 +1519,7 @@ func (s *Server) handleGetEvent(c *gin.Context) {
 		"doors_open":            dbEvent.DoorsOpen,
 		"venue_name":            dbEvent.VenueName,
 		"venue_address":         dbEvent.VenueAddress,
+		"is_on_sale":            dbEvent.IsOnSale(),
 		"venue_city":            dbEvent.VenueCity,
 		"city":                  dbEvent.VenueCity, // EventDetailClient uses city
 		"venue_state":           dbEvent.VenueState,
@@ -1973,19 +1955,21 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 
 	// Build the response shape expected by the frontend TicketDetail interface
 	type ticketResponse struct {
-		ID           string  `json:"id"`
-		SerialNumber string  `json:"serial_number"`
-		QRToken      string  `json:"qr_token"`     // alias for scanner PWA
-		QRCodeData   string  `json:"qr_code_data"` // canonical field name used by user portal
-		Status       string  `json:"status"`
-		TierName     string  `json:"tier_name"`
-		Price        float64 `json:"price"`
-		EventName    string  `json:"event_name"`
-		EventDate    string  `json:"event_date"`
-		EventVenue   string  `json:"event_venue"`
-		SeatLabel    *string `json:"seat_label,omitempty"`
-		HolderName   string  `json:"holder_name,omitempty"`
-		RedeemedAt   *string `json:"redeemed_at,omitempty"`
+		ID           string     `json:"id"`
+		SerialNumber string     `json:"serial_number"`
+		QRToken      string     `json:"qr_token"`     // alias for scanner PWA
+		QRCodeData   string     `json:"qr_code_data"` // canonical field name used by user portal
+		Status       string     `json:"status"`
+		TierName     string     `json:"tier_name"`
+		Price        float64    `json:"price"`
+		EventName    string     `json:"event_name"`
+		EventDate    string     `json:"event_date"`
+		EventVenue   string     `json:"event_venue"`
+		DoorsOpen    *time.Time `json:"doors_open,omitempty"`
+		VenueCountry *string    `json:"venue_country,omitempty"`
+		SeatLabel    *string    `json:"seat_label,omitempty"`
+		HolderName   string     `json:"holder_name,omitempty"`
+		RedeemedAt   *string    `json:"redeemed_at,omitempty"`
 	}
 	holderName := ""
 	if ticket.CustomerFirstName != nil {
@@ -2035,6 +2019,7 @@ func (s *Server) handleGetUserTicketByID(c *gin.Context) {
 		}(),
 		EventDate:  eventDate,
 		EventVenue: venue,
+		DoorsOpen:  ticket.DoorsOpen, VenueCountry: ticket.VenueCountry,
 		HolderName: holderName,
 		RedeemedAt: redeemedAt,
 	}
@@ -2086,36 +2071,12 @@ func (s *Server) getUserID(c *gin.Context) (uuid.UUID, bool) {
 }
 
 func (s *Server) handleCreateOrder(c *gin.Context) {
-	// Waiting-room admission gate. Read the request once through the shared
-	// bounded reader, validate the peek JSON, then restore it for strict decoding.
-	body, err := handlers.ReadBoundedBody(c, handlers.DefaultJSONBodyLimit)
-	if err != nil {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"success": false, "message": "order request is too large or unreadable"})
-		return
-	}
-	c.Request.Body = io.NopCloser(strings.NewReader(string(body)))
-	var peek struct {
-		EventID string `json:"event_id"`
-	}
-	if len(body) > 0 {
-		if err := handlers.DecodeSingleJSONBytes(body, &peek, false); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid order request"})
-			return
+	s.orderHandler.CreateOrderWithAdmission(c, func(ctx context.Context, eventID, userID uuid.UUID) error {
+		if s.waitingRoom.Enabled(ctx, eventID.String()) && !s.waitingRoom.ValidateToken(c.GetHeader("X-Queue-Token"), eventID.String(), userID.String()) {
+			return entities.NewBusinessRuleError("QUEUE_REQUIRED", "This event is in high demand. Please join the waiting room to continue.", nil)
 		}
-	}
-	if peek.EventID != "" && s.waitingRoom.Enabled(c.Request.Context(), peek.EventID) {
-		uidVal, _ := c.Get("user_id")
-		uid, _ := uidVal.(string)
-		if !s.waitingRoom.ValidateToken(c.GetHeader("X-Queue-Token"), peek.EventID, uid) {
-			c.JSON(http.StatusForbidden, gin.H{
-				"success": false,
-				"code":    "QUEUE_REQUIRED",
-				"message": "This event is in high demand. Please join the waiting room to continue.",
-			})
-			return
-		}
-	}
-	s.orderHandler.CreateOrder(c)
+		return nil
+	})
 }
 
 // handleQueueJoin places the authenticated user in an event's waiting room.
@@ -2131,7 +2092,8 @@ func (s *Server) handleQueueJoin(c *gin.Context) {
 	}
 	st, err := s.waitingRoom.Join(c.Request.Context(), eventID.String(), uid.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "waiting room unavailable"})
+		c.Header("Retry-After", "1")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "waiting room unavailable"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": st})
@@ -2150,7 +2112,8 @@ func (s *Server) handleQueueStatus(c *gin.Context) {
 	}
 	st, err := s.waitingRoom.Status(c.Request.Context(), eventID.String(), uid.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "waiting room unavailable"})
+		c.Header("Retry-After", "1")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "waiting room unavailable"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": st})
@@ -2200,30 +2163,10 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "callback_url must use the configured frontend origin"})
 		return
 	}
-	// Populate CustomerInfo from the (owner-verified) order when not provided.
-	if req.CustomerInfo.Email == "" {
-		srvEmail := ""
-		if order.CustomerEmail != nil {
-			srvEmail = *order.CustomerEmail
-		}
-		srvPhone := ""
-		if order.CustomerPhone != nil {
-			srvPhone = *order.CustomerPhone
-		}
-		srvFirst := ""
-		if order.CustomerFirstName != nil {
-			srvFirst = *order.CustomerFirstName
-		}
-		srvLast := ""
-		if order.CustomerLastName != nil {
-			srvLast = *order.CustomerLastName
-		}
-		req.CustomerInfo = paymentservice.PaymentCustomerInfo{
-			Email:     srvEmail,
-			Phone:     srvPhone,
-			FirstName: srvFirst,
-			LastName:  srvLast,
-		}
+	// Preserve the explicitly chosen MoMo wallet number. Buyer identity is
+	// resolved from the current verified account in the service.
+	if req.PaymentMethod == entities.PaymentMethodMoMo && strings.TrimSpace(req.CustomerInfo.Phone) == "" && order.CustomerPhone != nil {
+		req.CustomerInfo.Phone = *order.CustomerPhone
 	}
 	if err := handlers.ValidatePaymentCustomerFields(req.CustomerInfo.Email, req.CustomerInfo.Phone, req.CustomerInfo.FirstName, req.CustomerInfo.LastName); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid customer information"})
@@ -2255,6 +2198,7 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 	if err != nil {
 		statusCode := http.StatusInternalServerError
 		message := ""
+		code := ""
 		if isNotFoundError(err) {
 			statusCode = http.StatusNotFound
 		} else if isValidationError(err) {
@@ -2269,11 +2213,15 @@ func (s *Server) handleInitiatePayment(c *gin.Context) {
 			// regardless of cause isn't actionable for a buyer.
 			statusCode = http.StatusConflict
 			message = businessErr.Message
+			code = businessErr.Rule
+			if code == "payment_provider_unavailable" {
+				statusCode = http.StatusServiceUnavailable
+			}
 		}
 		if message == "" {
 			message = publicServiceError(statusCode)
 		}
-		c.JSON(statusCode, gin.H{"error": message})
+		c.JSON(statusCode, gin.H{"error": message, "code": code})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": resp})
@@ -2569,6 +2517,10 @@ func (s *Server) handleAdminConfirmPayment(c *gin.Context) {
 		UserAgent:        c.GetHeader("User-Agent"),
 	})
 	if err != nil {
+		if br, ok := err.(*entities.BusinessRuleError); ok && br.Rule == "payment_in_progress" {
+			c.JSON(http.StatusConflict, gin.H{"error": br.Message, "code": br.Rule})
+			return
+		}
 		statusCode := http.StatusInternalServerError
 		if isNotFoundError(err) {
 			statusCode = http.StatusNotFound
@@ -2654,8 +2606,9 @@ func (s *Server) handleAdminCancelOrder(c *gin.Context) {
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	if c.Request.ContentLength != 0 {
-		_ = handlers.BindStrictJSON(c, &body) // reason is optional
+	if err := handlers.BindOptionalStrictJSON(c, &body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid cancellation request"})
+		return
 	}
 	if err := s.orderService.CancelOrder(c.Request.Context(), orderID, strings.TrimSpace(body.Reason)); err != nil {
 		statusCode := http.StatusInternalServerError
@@ -2696,6 +2649,35 @@ func (s *Server) handleAdminListResolution(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": items})
+}
+
+// handleAdminListOverduePayments exposes unresolved provider outcomes without
+// granting any ability to mark them failed, refund, or re-grant tickets.
+func (s *Server) handleAdminListOverduePayments(c *gin.Context) {
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	if err != nil || limit < 1 || limit > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be between 1 and 100"})
+		return
+	}
+	offset, err := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	if err != nil || offset < 0 || offset > 1000000 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid offset"})
+		return
+	}
+	age := s.cfg.GetInt(c.Request.Context(), "payment_pending_max_age_seconds")
+	if age <= 0 {
+		age = 3600
+	}
+	items, err := s.paymentService.ListOverduePending(c.Request.Context(), time.Now().UTC().Add(-time.Duration(age)*time.Second), limit+1, offset)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": publicServiceError(http.StatusInternalServerError)})
+		return
+	}
+	more := len(items) > limit
+	if more {
+		items = items[:limit]
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"payments": items, "limit": limit, "offset": offset, "has_more": more, "escalation_age_seconds": age, "reconciliation_enabled": s.cfg.GetBool(c.Request.Context(), "payment_reconcile_enabled")}})
 }
 
 // handleAdminResolvePayment applies an admin's decision to a paid-after-expiry
@@ -2914,11 +2896,11 @@ func (s *Server) handleAdminChangePassword(c *gin.Context) {
 		CurrentPassword: body.CurrentPassword,
 		NewPassword:     body.NewPassword,
 	}); err != nil {
-		statusCode := http.StatusInternalServerError
-		if isValidationError(err) {
-			statusCode = http.StatusBadRequest
+		if entities.IsValidationError(err) || isValidationError(err) || errors.Is(err, entities.ErrInvalidCredentials) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Check your current password and choose a different, strong password."})
+			return
 		}
-		c.JSON(statusCode, gin.H{"error": "could not change password"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not change password"})
 		return
 	}
 	if err := s.refreshSessions.RevokePrincipal(c.Request.Context(), sessions.PrincipalAdmin, adminID); err != nil {

@@ -11,6 +11,7 @@
  *
  * The Two-Factor (TOTP) enrollment card is preserved (separate auth endpoints).
  */
+import { useStaffAccess } from "@/lib/adminAccess";
 import { useState, useEffect } from "react";
 import { RefreshCw, Save, Shield, KeyRound, QrCode } from "lucide-react";
 import { adminFetch } from "@/lib/adminFetch";
@@ -47,6 +48,8 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
 }
 
 export default function AdminSettingsPage() {
+  const access = useStaffAccess();
+  const platform = access.has("system_settings");
   const [registry, setRegistry] = useState<Setting[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
   const [waitingRoomBackend, setWaitingRoomBackend] = useState<string>("unavailable");
@@ -77,8 +80,7 @@ export default function AdminSettingsPage() {
     }
   };
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { fetchSettings(); }, []);
+  useEffect(() => { if (platform) void fetchSettings(); }, [platform]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -120,7 +122,7 @@ export default function AdminSettingsPage() {
     try {
       const res = await adminFetch("/api/v1/admin/auth/totp/verify", { method: "POST", body: JSON.stringify({ code: parsed.data }) });
       const body = await res.json();
-      if (res.ok) { toast.success("2FA enabled successfully!"); setTotpSetup(null); setTotpCode(""); }
+      if (res.ok) { window.location.replace("/admin/login?enrolled=1"); }
       else toast.error(body.error || "Invalid code — try again");
     } catch { toast.error("Network error"); }
     finally { setTotpLoading(false); }
@@ -136,7 +138,7 @@ export default function AdminSettingsPage() {
     g.items.push(s);
   }
 
-  if (loading) return (
+  if (platform && loading) return (
     <div className="flex justify-center py-16">
       <div className="w-8 h-8 border-2 border-t-transparent rounded-full animate-spin" style={{ borderColor: "#F59E0B", borderTopColor: "transparent" }} />
     </div>
@@ -144,6 +146,7 @@ export default function AdminSettingsPage() {
 
   return (
     <div className="max-w-3xl mx-auto space-y-6 p-2">
+      {platform && <>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-xs font-semibold tracking-widest uppercase mb-1" style={{ color: "#F59E0B" }}>Configuration</p>
@@ -209,6 +212,7 @@ export default function AdminSettingsPage() {
         </div>
         );
       })}
+      </>}
 
       {/* ── Two-Factor Authentication (TOTP) ─────────────────────────────── */}
       <div style={card}>
@@ -216,7 +220,7 @@ export default function AdminSettingsPage() {
           <Shield size={16} style={{ color: "#F59E0B" }} />
           <h2 className="text-sm font-bold uppercase tracking-wider" style={{ color: "#94a3b8" }}>Two-Factor Authentication</h2>
         </div>
-        {!totpSetup ? (
+        {access.enrolled ? <p>Authenticator enabled</p> : !totpSetup ? (
           <button onClick={handleTotpSetup} disabled={totpLoading} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border disabled:opacity-50" style={{ borderColor: "rgba(245,158,11,0.4)", color: "#F59E0B" }}>
             <KeyRound size={14} /> {totpLoading ? "Generating…" : "Set up authenticator app"}
           </button>

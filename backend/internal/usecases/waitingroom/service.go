@@ -244,7 +244,9 @@ func (s *Service) advanceTick(ctx context.Context) {
 			continue
 		}
 		c, cancel := context.WithTimeout(ctx, 2*time.Second)
-		_ = s.store.Advance(c, id, rate)
+		if err := s.store.Advance(c, id, rate); err != nil {
+			log.Printf("waiting room admission update failed for event %s: %v", id, err)
+		}
 		cancel()
 	}
 }

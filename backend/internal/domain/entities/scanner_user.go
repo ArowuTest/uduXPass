@@ -1,6 +1,7 @@
 package entities
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -76,6 +77,7 @@ type ScannerEventAssignment struct {
 
 // ScannerSession represents an active scanning session
 type ScannerSession struct {
+	Location                  *string    `json:"location,omitempty" db:"location"`
 	ID                        uuid.UUID  `json:"id" db:"id"`
 	ScannerID                 uuid.UUID  `json:"scanner_id" db:"scanner_id"`
 	EventID                   uuid.UUID  `json:"event_id" db:"event_id"`
@@ -248,15 +250,31 @@ type ScannerLoginResponse struct {
 	Message      string       `json:"message,omitempty"`
 }
 
+// ScannerCreatePermissions distinguishes omission (role defaults) from an
+// explicitly empty list (no grants). Null is never a request for defaults.
+type ScannerCreatePermissions []ScannerPermission
+
+func (p *ScannerCreatePermissions) UnmarshalJSON(data []byte) error {
+	var grants []ScannerPermission
+	if err := json.Unmarshal(data, &grants); err != nil {
+		return err
+	}
+	if grants == nil {
+		return fmt.Errorf("%w: scanner permissions must be an array", ErrInvalidInput)
+	}
+	*p = grants
+	return nil
+}
+
 // ScannerCreateRequest represents a request to create a new scanner
 type ScannerCreateRequest struct {
-	Username    string              `json:"username" binding:"required,min=3,max=64"`
-	Password    string              `json:"password" binding:"required,min=8,max=128"`
-	Name        string              `json:"name" binding:"required,min=1,max=120"`
-	Email       string              `json:"email" binding:"required,email,max=254"`
-	Role        ScannerRole         `json:"role" binding:"omitempty,oneof=scanner_operator lead_scanner scanner_supervisor"`
-	Permissions []ScannerPermission `json:"permissions" binding:"max=20,dive,oneof=scan_tickets manual_entry emergency_override bulk_scan view_reports manage_settings"`
-	EventIDs    []uuid.UUID         `json:"event_ids" binding:"max=100,dive,required"`
+	Username    string                   `json:"username" binding:"required,min=3,max=64"`
+	Password    string                   `json:"password" binding:"required,min=8,max=128"`
+	Name        string                   `json:"name" binding:"required,min=1,max=120"`
+	Email       string                   `json:"email" binding:"required,email,max=254"`
+	Role        ScannerRole              `json:"role" binding:"omitempty,oneof=scanner_operator lead_scanner scanner_supervisor"`
+	Permissions ScannerCreatePermissions `json:"permissions" binding:"max=20,dive,oneof=scan_tickets manual_entry emergency_override bulk_scan view_reports manage_settings"`
+	EventIDs    []uuid.UUID              `json:"event_ids" binding:"max=100,dive,required"`
 }
 
 // ScannerUpdateRequest represents a request to update a scanner
@@ -305,7 +323,9 @@ type TicketValidationResponse struct {
 
 // ScannerSessionStartRequest represents a request to start a scanning session
 type ScannerSessionStartRequest struct {
-	EventID uuid.UUID `json:"event_id" binding:"required"`
+	Location string    `json:"location,omitempty" binding:"omitempty,max=120,excludesall=\x00\r\n"`
+	Notes    string    `json:"notes,omitempty" binding:"omitempty,max=500,excludes=\x00"`
+	EventID  uuid.UUID `json:"event_id" binding:"required"`
 }
 
 // ScannerSessionResponse represents a scanner session response

@@ -14,14 +14,17 @@ import '../../widgets/app_card.dart';
 import '../../widgets/brand_button.dart';
 import '../../widgets/money.dart';
 import '../../widgets/spinner.dart';
+import '../../config.dart';
 import '../cart.dart';
+import '../events/events_providers.dart';
 
 /// Review & Pay. The event's enable_paystack / enable_momo switches are
 /// authoritative for what the mobile app presents. The backend rechecks them
 /// during payment initiation, so the client is usability defence, not the only
 /// enforcement boundary.
 class CheckoutScreen extends ConsumerStatefulWidget {
-  const CheckoutScreen({super.key, this.resumeOrderId});
+  const CheckoutScreen({super.key, this.resumeOrderId, this.recover = false});
+  final bool recover;
   final String? resumeOrderId;
 
   @override
@@ -33,6 +36,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   Event? _event;
   String? _error;
   bool _initiating = false;
+  bool _creating = false;
+  bool _reservationUncertain = false;
+  bool _pricesChanged = false;
+  int _eligibilityGeneration = 0;
+  bool _attendeesConfirmed = false;
+  bool _allMine = true;
+  final Map<String, TextEditingController> _attendeeEmails = {};
+  final Set<String> _otherAttendees = {};
   String _method = 'paystack';
   final _momoPhoneCtrl = TextEditingController();
 
@@ -51,8 +62,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       _event = cartEvent;
       _selectAvailableMethod(cartEvent);
     }
-    Future.microtask(
-        widget.resumeOrderId != null ? _resumeOrder : _createOrder);
+    // A new reservation must follow an explicit attendee declaration.
+    if (widget.resumeOrderId != null) Future.microtask(_resumeOrder);
   }
 
   void _selectAvailableMethod(Event event) {
@@ -117,12 +128,19 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     _tick?.cancel();
     _eligibilityDebounce?.cancel();
     _momoPhoneCtrl.dispose();
+    for (final controller in _attendeeEmails.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
   void _onMomoPhoneChanged(String value) {
     _eligibilityDebounce?.cancel();
-    setState(() => _momoDiscountPercent = 0);
+    final generation = ++_eligibilityGeneration;
+    setState(() {
+      _momoDiscountPercent = 0;
+      _checkingMomoEligibility = false;
+    });
     final event = _event ?? ref.read(cartProvider).event;
     if (event == null || !event.enableMomo || !event.momoDiscountEnabled) return;
     final digits = value.replaceAll(RegExp(r'\D'), '');
@@ -133,17 +151,28 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         final api = ref.read(apiProvider);
         final (eligible, percent) =
             await api.checkMomoEligibility(event.id, value.trim());
-        if (!mounted) return;
+        if (!mounted || generation != _eligibilityGeneration) return;
         setState(() => _momoDiscountPercent = eligible ? percent : 0);
       } catch (_) {
-        if (mounted) setState(() => _momoDiscountPercent = 0);
+        if (mounted && generation == _eligibilityGeneration) {
+          setState(() => _momoDiscountPercent = 0);
+        }
       } finally {
-        if (mounted) setState(() => _checkingMomoEligibility = false);
+        if (mounted && generation == _eligibilityGeneration) {
+          setState(() => _checkingMomoEligibility = false);
+        }
       }
     });
   }
 
   Future<void> _createOrder() async {
+    if (_creating || _pricesChanged || _reservationUncertain || _order != null || !_attendeesConfirmed) return;
+    final auth = ref.read(authProvider);
+    if (auth.user == null ||
+        !(auth.user!.emailVerified || auth.user!.phoneVerified)) {
+      setState(() => _error = 'Verify your account before reserving tickets.');
+      return;
+    }
     final cart = ref.read(cartProvider);
     if (cart.isEmpty) {
       if (mounted) context.go('/');
@@ -160,27 +189,85 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       return;
     }
 
+    setState(() { _creating = true; _error = null; });
     try {
+      final lines = [
+        for (final l in cart.lines)
+          OrderLine(tierId: l.tier.id, quantity: l.quantity,
+            beneficiaries: [
+              for (var i = 0; i < l.quantity; i++)
+                if (!_allMine && _otherAttendees.contains('${l.tier.id}:$i'))
+                  TicketBeneficiary.other(_attendeeEmails['${l.tier.id}:$i']?.text ?? '')
+                else
+                  const TicketBeneficiary.self(),
+            ]),
+      ];
+      // Validate all declarations before issuing a network request.
+      for (final line in lines) { line.toJson(); }
       final api = ref.read(apiProvider);
-      final order = await api.createOrder(
-        event.id,
-        [
-          for (final l in cart.lines)
-            OrderLine(tierId: l.tier.id, quantity: l.quantity)
-        ],
-      );
+      final order = await api.createOrder(event.id, lines,
+          userId: auth.user!.id,
+          unitPricesMinor: {
+            for (final line in cart.lines)
+              line.tier.id: (line.tier.price * 100).round(),
+          });
       if (!mounted) return;
       setState(() => _order = order);
       _startCountdown(order);
     } on ApiException catch (e) {
       if (!mounted) return;
+      if (e.priceChanged) {
+        setState(() {
+          _pricesChanged = true;
+          _attendeesConfirmed = false;
+          _error = 'Ticket prices changed. Review the event and choose tickets again.';
+        });
+        return;
+      }
+      if (e.code == "RESERVATION_RECOVERY_REQUIRED" || e.statusCode == null || e.statusCode! >= 500 || (e.statusCode == 409 && e.message != "Insufficient inventory")) {
+        setState(() {
+          _reservationUncertain = true;
+          _error = 'Recover the original reservation before creating another. No new reservation key will be generated.';
+        });
+        return;
+      }
       setState(() => _error = e.code == 'QUEUE_REQUIRED'
           ? 'This event is using a waiting room — please join the queue on the event page first.'
           : e.message);
+    } on ArgumentError catch (_) {
+      if (mounted) setState(() => _error = 'Enter a valid verified email for each other attendee.');
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Unable to create your order. Please retry.');
+        setState(() {
+          _reservationUncertain = true;
+          _error = 'We could not confirm your reservation. Recover the original request before making another.';
+        });
       }
+    } finally {
+      if (mounted) setState(() => _creating = false);
+    }
+  }
+
+  Future<void> _recoverReservation() async {
+    final user = ref.read(authProvider).user;
+    if (user == null || _creating) return;
+    setState(() { _creating = true; _error = null; });
+    try {
+      final api = ref.read(apiProvider);
+      final order = await api.recoverReservation(user.id);
+      if (!mounted || ref.read(authProvider).user?.id != user.id) return;
+      if (order.status != 'pending') {
+        setState(() => _error = 'Original order recovered. See My Tickets > Orders.');
+        return;
+      }
+      context.pushReplacement(Uri(path: '/checkout',
+          queryParameters: {'resumeOrderId': order.id}).toString());
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Recovery is unavailable. Your original request is retained.');
+    } finally {
+      if (mounted) setState(() => _creating = false);
     }
   }
 
@@ -197,27 +284,36 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       final left = expires.difference(DateTime.now());
       if (!mounted) return;
       setState(() => _remaining = left.isNegative ? Duration.zero : left);
-      if (left.isNegative) _tick?.cancel();
+      if (left <= Duration.zero) _tick?.cancel();
     });
   }
 
   bool get _expired =>
-      _order?.expiresAt != null && _remaining == Duration.zero && _tick != null && !_tick!.isActive;
+      _order?.expiresAt != null && !_order!.expiresAt!.isAfter(DateTime.now());
 
   // The MoMo discount only applies to the MoMo payment path (the backend applies
   // it only there). Gate on _method so selecting "Card (Paystack)" after entering
   // a MoMo number doesn't show a discounted total the buyer won't actually get.
   double get _momoDiscountAmount => _order == null || _momoDiscountPercent <= 0 || _method != 'momo'
       ? 0
-      : _order!.totalAmount * (_momoDiscountPercent / 100);
+      : ((_order!.totalAmount * 100).round() - _amountMinor) / 100;
 
-  double get _displayTotal =>
-      _order == null ? 0 : _order!.totalAmount - _momoDiscountAmount;
+  int get _amountMinor => _order == null ? 0 :
+      (_order!.totalAmount * (100 - (_method == 'momo' ? _momoDiscountPercent : 0))).round();
+
+  double get _displayTotal => _amountMinor / 100;
+
+  bool get _discountPending => _method == 'momo' && _checkingMomoEligibility;
 
   Future<void> _pay() async {
     final order = _order;
     final event = _event;
-    if (order == null || _initiating) return;
+    if (order == null || _initiating || _expired || _discountPending) return;
+    final amountMinor = _amountMinor;
+    if (_method == 'paystack' && ref.read(authProvider).user?.emailVerified != true) {
+      setState(() => _error = 'Add and verify your email in Profile before paying by card, or choose MTN MoMo if available.');
+      return;
+    }
     if (!_methodAllowed(event, _method)) {
       setState(() => _error =
           'That payment method is not enabled for this event.');
@@ -234,7 +330,21 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     });
     try {
       final api = ref.read(apiProvider);
+      final current = await api.order(order.id);
+      if (!mounted) return;
+      if (current.paymentRecovery.isNotEmpty) {
+        setState(() => _error = 'An earlier payment is unresolved. Check its status in My Tickets > Orders. Do not pay again.');
+        return;
+      }
+      if (current.id != order.id || current.status != 'pending' ||
+          current.eventId != order.eventId || current.currency != AppConfig.currencyCode ||
+          order.currency != current.currency || current.totalAmount != order.totalAmount ||
+          amountMinor <= 0 || _expired) {
+        setState(() => _error = 'Order details changed. Review this order in My Tickets before paying.');
+        return;
+      }
       final init = await api.initiatePayment(
+        amountMinor: amountMinor,
         orderId: order.id,
         method: _method,
         phone: _method == 'momo' ? _momoPhoneCtrl.text.trim() : null,
@@ -250,14 +360,45 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       context.pushReplacement(
           Uri(path: '/pay', queryParameters: qp).toString());
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) {
+        if (e.code == 'payment_offer_changed' && _method == 'momo') {
+          _onMomoPhoneChanged(_momoPhoneCtrl.text);
+        }
+        setState(() => _error = e.code == 'payment_in_progress' || e.statusCode == null || e.statusCode! >= 500
+            ? 'Payment could not be confirmed. Check My Tickets > Orders before paying again.'
+            : e.message);
+      }
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Unable to start payment. Please retry.');
+        setState(() => _error = 'Payment could not be confirmed. Check My Tickets > Orders before paying again.');
       }
     } finally {
       if (mounted) setState(() => _initiating = false);
     }
+  }
+
+  Widget _attendeeField(CartLine line, int index) {
+    final key = '${line.tier.id}:$index';
+    final other = _otherAttendees.contains(key);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SwitchListTile(
+        title: Text('${line.tier.name} - ticket ${index + 1}'),
+        subtitle: Text(other ? 'Another verified attendee' : 'My account'),
+        value: other,
+        onChanged: _creating ? null : (value) => setState(() {
+          if (value) { _otherAttendees.add(key); } else { _otherAttendees.remove(key); }
+          _attendeesConfirmed = false;
+        }),
+      ),
+      if (other) TextField(
+        key: ValueKey(key),
+        controller: _attendeeEmails.putIfAbsent(key, TextEditingController.new),
+        enabled: !_creating,
+        keyboardType: TextInputType.emailAddress,
+        decoration: const InputDecoration(labelText: 'Verified attendee email'),
+        onChanged: (_) => setState(() => _attendeesConfirmed = false),
+      ),
+    ]);
   }
 
   String _fmt(Duration d) =>
@@ -294,6 +435,68 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             ),
           ),
         ),
+      );
+    }
+
+    if (auth.initializing) {
+      return Scaffold(appBar: AppBar(title: const Text('Checkout')), body: const Spinner());
+    }
+    if (_order == null && (widget.recover || _reservationUncertain)) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Recover reservation')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          const Text('Retry the exact original reservation request. If it already succeeded, the existing order will be returned. No new reservation key is generated.'),
+          if (_error != null) Text(_error!, style: TextStyle(color: c.error)),
+          const SizedBox(height: 16),
+          BrandButton(label: 'Recover original reservation', loading: _creating,
+              onPressed: _creating ? null : _recoverReservation),
+          TextButton(onPressed: _creating ? null : () => context.go('/tickets'),
+              child: const Text('View my orders')),
+        ]),
+      );
+    }
+    if (_order == null && widget.resumeOrderId == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Choose attendees')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          Text(event?.name ?? 'Your tickets', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 12),
+          const Text('Every ticket must belong to a verified uduXPass account. Choose who will attend before reserving.'),
+          if (cart.isEmpty) const Text('Your cart is empty. Return to the event to choose tickets.'),
+          if (!cart.isEmpty) ...[
+            for (final line in cart.lines)
+              Text('${line.quantity} x ${line.tier.name} at ${formatMoney(line.tier.price)} each'),
+            Text('Subtotal before fees: ${formatMoney(cart.subtotal)}'),
+            SwitchListTile(
+              title: Text('All ${cart.totalTickets} ticket(s) belong to my account'),
+              value: _allMine,
+              onChanged: _creating ? null : (value) => setState(() {
+                _allMine = value; _attendeesConfirmed = false;
+              }),
+            ),
+            if (!_allMine)
+              for (final line in cart.lines)
+                for (var i = 0; i < line.quantity; i++)
+                  _attendeeField(line, i),
+            CheckboxListTile(
+              title: const Text('I confirm these are the intended ticket recipients.'),
+              value: _attendeesConfirmed,
+              onChanged: _creating ? null : (value) => setState(() => _attendeesConfirmed = value == true),
+            ),
+            if (_error != null) Text(_error!, style: TextStyle(color: c.error)),
+            const SizedBox(height: 12),
+            if (_pricesChanged)
+              BrandButton(label: 'Review current prices', onPressed: () {
+                final id = cart.event!.id;
+                ref.invalidate(eventDetailProvider(id));
+                ref.read(cartProvider.notifier).clear();
+                context.go('/event/$id');
+              })
+            else
+              BrandButton(label: 'Reserve tickets', loading: _creating,
+                  onPressed: _creating || !_attendeesConfirmed ? null : _createOrder),
+          ],
+        ]),
       );
     }
 
@@ -353,7 +556,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                                   fontWeight: FontWeight.w800,
                                   fontSize: 16)),
                           const SizedBox(height: 12),
-                          if (cart.lines.isNotEmpty)
+                          if (widget.resumeOrderId == null && cart.lines.isNotEmpty)
                             ...cart.lines.map(
                               (l) => Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
@@ -458,7 +661,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                         title: 'Card (Paystack)',
                         subtitle: 'Visa, Mastercard, Verve — secure checkout',
                         selected: _method == 'paystack',
-                        onTap: () => setState(() => _method = 'paystack'),
+                        onTap: () { if (!_initiating) setState(() => _method = 'paystack'); },
                       ),
                     if (paystackEnabled && momoEnabled)
                       const SizedBox(height: 8),
@@ -468,12 +671,18 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                         title: 'MTN MoMo',
                         subtitle: 'Approve the prompt on your phone',
                         selected: _method == 'momo',
-                        onTap: () => setState(() => _method = 'momo'),
+                        onTap: () { if (!_initiating) setState(() => _method = 'momo'); },
                       ),
+                    if (_method == 'paystack' && auth.user?.emailVerified != true) ...[
+                      const SizedBox(height: 8),
+                      const Text('Card payment requires a verified email. Add or verify your email in Profile, then return to this order.'),
+                      TextButton(onPressed: () => context.push('/profile'), child: const Text('Open Profile')),
+                    ],
                     if (_method == 'momo' && momoEnabled) ...[
                       const SizedBox(height: 10),
                       TextField(
                         controller: _momoPhoneCtrl,
+                        enabled: !_initiating,
                         keyboardType: TextInputType.phone,
                         onChanged: _onMomoPhoneChanged,
                         decoration: const InputDecoration(
@@ -506,7 +715,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                       label: 'Pay ${formatMoney(_displayTotal)}',
                       icon: AppIcons.lock,
                       loading: _initiating,
-                      onPressed: _expired || _initiating || !hasPaymentMethod
+                      onPressed: _expired || _initiating || _discountPending || !hasPaymentMethod
                           ? null
                           : _pay,
                     ),

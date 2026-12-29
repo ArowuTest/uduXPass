@@ -1260,16 +1260,39 @@ func (h *AdminHandlerExtended) GetScannerUsers(c *gin.Context) {
 		},
 	}
 
+	if value := c.Query("status"); value != "" {
+		status := entities.ScannerStatus(value)
+		switch status {
+		case entities.ScannerStatusActive, entities.ScannerStatusLocked, entities.ScannerStatusSuspended, entities.ScannerStatusInactive:
+			filter.Status = &status
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid scanner status"})
+			return
+		}
+	}
 	scannerUsers, pagination, err := h.scannerUserRepo.List(ctx, filter)
 	if err != nil {
 		handleError(c, err)
 		return
 	}
 
+	type scannerRow struct {
+		*entities.ScannerUser
+		EffectivePermissions []string `json:"effective_permissions"`
+	}
+	rows := make([]scannerRow, 0, len(scannerUsers))
+	for _, account := range scannerUsers {
+		grants, err := account.EffectivePermissions()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid scanner permissions"})
+			return
+		}
+		rows = append(rows, scannerRow{account, grants})
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"scannerUsers": scannerUsers,
+			"scannerUsers": rows,
 			"pagination":   pagination,
 		},
 	})
@@ -1282,32 +1305,30 @@ func (h *AdminHandlerExtended) CreateScannerUser(c *gin.Context) {
 		return
 	}
 
+	role := req.Role
+	if role == "" {
+		role = entities.ScannerRoleOperator
+	}
+	// Use the same role ceiling as the repository before hashing or persisting.
+	// A non-nil empty slice must survive creation and subsequent profile edits.
+	account := entities.ScannerUser{Role: role}
+	if req.Permissions != nil {
+		account.Permissions = make([]string, len(req.Permissions))
+		for i, permission := range req.Permissions {
+			account.Permissions[i] = string(permission)
+		}
+	}
+	permStrs, err := account.EffectivePermissions()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid permissions for scanner role"})
+		return
+	}
+
 	// Hash password
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), adminManagedAccountBcryptCost)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
 		return
-	}
-
-	// Set default role
-	role := req.Role
-	if role == "" {
-		role = entities.ScannerRoleOperator
-	}
-
-	// Build permissions list
-	var permStrs []string
-	if len(req.Permissions) > 0 {
-		permStrs = make([]string, len(req.Permissions))
-		for i, p := range req.Permissions {
-			permStrs[i] = string(p)
-		}
-	} else {
-		defaults := entities.GetDefaultScannerPermissions(role)
-		permStrs = make([]string, len(defaults))
-		for i, p := range defaults {
-			permStrs[i] = string(p)
-		}
 	}
 
 	// Get admin user ID from context (set by admin auth middleware)
@@ -1834,33 +1855,49 @@ func (h *AdminHandlerExtended) GetAdminUsers(c *gin.Context) {
 		return
 	}
 
+	total, err := h.adminUserRepo.Count(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to count admin users"})
+		return
+	}
 	// Build safe response (omit password hash)
 	type AdminUserResponse struct {
-		ID                 interface{} `json:"id"`
-		Email              string      `json:"email"`
-		FirstName          string      `json:"first_name"`
-		LastName           string      `json:"last_name"`
-		Role               string      `json:"role"`
-		IsActive           bool        `json:"is_active"`
-		TwoFactorEnabled   bool        `json:"two_factor_enabled"`
-		MustChangePassword bool        `json:"must_change_password"`
-		CreatedAt          interface{} `json:"created_at"`
-		UpdatedAt          interface{} `json:"updated_at"`
+		LastLogin            *time.Time  `json:"last_login"`
+		EffectivePermissions []string    `json:"effective_permissions"`
+		PermissionsExplicit  bool        `json:"permissions_explicit"`
+		ID                   interface{} `json:"id"`
+		Email                string      `json:"email"`
+		FirstName            string      `json:"first_name"`
+		LastName             string      `json:"last_name"`
+		Role                 string      `json:"role"`
+		IsActive             bool        `json:"is_active"`
+		TwoFactorEnabled     bool        `json:"two_factor_enabled"`
+		MustChangePassword   bool        `json:"must_change_password"`
+		CreatedAt            interface{} `json:"created_at"`
+		UpdatedAt            interface{} `json:"updated_at"`
 	}
 
 	result := make([]AdminUserResponse, 0, len(adminUsers))
 	for _, u := range adminUsers {
+		explicit := u.PermissionsExplicit || len(u.Permissions) > 0
+		account := *u
+		if !explicit {
+			account.Permissions = entities.GetRolePermissions(account.Role)
+		}
 		result = append(result, AdminUserResponse{
-			ID:                 u.ID,
-			Email:              u.Email,
-			FirstName:          u.FirstName,
-			LastName:           u.LastName,
-			Role:               string(u.Role),
-			IsActive:           u.IsActive,
-			TwoFactorEnabled:   u.TwoFactorEnabled,
-			MustChangePassword: u.MustChangePassword,
-			CreatedAt:          u.CreatedAt,
-			UpdatedAt:          u.UpdatedAt,
+			LastLogin:            u.LastLogin,
+			EffectivePermissions: account.GetPermissionStrings(),
+			PermissionsExplicit:  explicit,
+			ID:                   u.ID,
+			Email:                u.Email,
+			FirstName:            u.FirstName,
+			LastName:             u.LastName,
+			Role:                 string(u.Role),
+			IsActive:             u.IsActive,
+			TwoFactorEnabled:     u.TwoFactorEnabled,
+			MustChangePassword:   u.MustChangePassword,
+			CreatedAt:            u.CreatedAt,
+			UpdatedAt:            u.UpdatedAt,
 		})
 	}
 
@@ -1868,7 +1905,8 @@ func (h *AdminHandlerExtended) GetAdminUsers(c *gin.Context) {
 		"success": true,
 		"data": gin.H{
 			"adminUsers": result,
-			"total":      len(result),
+			"total":      total,
+			"pagination": repositories.NewPaginationResult(page, limit, int(total)),
 		},
 	})
 }
@@ -1975,18 +2013,18 @@ func (h *AdminHandlerExtended) SetAdminUserStatus(c *gin.Context) {
 		return
 	}
 	var body struct {
-		IsActive bool `json:"is_active"`
+		IsActive *bool `json:"is_active"`
 	}
-	if err := bindStrictJSON(c, &body); err != nil {
+	if err := bindStrictJSON(c, &body); err != nil || body.IsActive == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "is_active is required"})
 		return
 	}
-	if !body.IsActive && adminActorIDFromCtx(c) == id {
+	if !*body.IsActive && adminActorIDFromCtx(c) == id {
 		c.JSON(http.StatusForbidden, gin.H{"error": "You cannot deactivate your own account"})
 		return
 	}
 	ctx := c.Request.Context()
-	if body.IsActive {
+	if *body.IsActive {
 		err = h.adminAuthService.ActivateAdmin(ctx, id)
 	} else {
 		err = h.adminAuthService.DeactivateAdmin(ctx, id)
@@ -2017,11 +2055,6 @@ func (h *AdminHandlerExtended) ResetAdminUserPassword(c *gin.Context) {
 	if err := h.adminAuthService.ResetPassword(ctx, id, body.Password); err != nil {
 		handleError(c, err)
 		return
-	}
-	// Force a change on next login (ResetPassword sets the hash but not the flag).
-	if admin, gerr := h.adminUserRepo.GetByID(ctx, id); gerr == nil && !admin.MustChangePassword {
-		admin.MustChangePassword = true
-		_ = h.adminUserRepo.Update(ctx, admin)
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
@@ -2252,38 +2285,20 @@ func (h *AdminHandlerExtended) ResetOrganizerPassword(c *gin.Context) {
 
 // GetProfile handles GET /admin/auth/me - returns the current admin's profile
 func (h *AdminHandlerExtended) GetProfile(c *gin.Context) {
-	adminIDRaw, exists := c.Get("adminID")
-	if !exists {
-		adminIDRaw, exists = c.Get("admin_id")
-	}
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Admin authentication required"})
+	// Return the same snapshot used by the route policy, including legacy
+	// defaults only when the account has no explicit grants.
+	raw, _ := c.Get("admin")
+	admin, ok := raw.(*entities.AdminUser)
+	grants, _ := c.Get("admin_permissions")
+	permissions, valid := grants.(entities.AdminPermissionArray)
+	if !ok || admin == nil || !valid {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Admin session unavailable"})
 		return
 	}
-
-	var adminID uuid.UUID
-	switch v := adminIDRaw.(type) {
-	case uuid.UUID:
-		adminID = v
-	case string:
-		var parseErr error
-		adminID, parseErr = uuid.Parse(v)
-		if parseErr != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Invalid admin ID"})
-			return
-		}
-	default:
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Invalid admin ID type"})
-		return
-	}
-
-	response, err := h.adminAuthService.GetAdmin(c.Request.Context(), adminID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to get profile", "message": "internal server error"})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
+	profile := *admin
+	profile.Permissions = permissions
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": profile})
 }
 
 // Logout handles POST /admin/auth/logout - JWT is stateless, just return success

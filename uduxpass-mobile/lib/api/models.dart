@@ -226,12 +226,36 @@ class AuthSession {
       );
 }
 
+/// An explicit attendee declaration, never inferred from ticket quantity.
+class TicketBeneficiary {
+  const TicketBeneficiary.self() : email = null;
+  const TicketBeneficiary.other(String value) : email = value;
+  final String? email;
+
+  Map<String, dynamic> toJson() {
+    final value = email?.trim();
+    if (email == null) return {'self': true};
+    if (value == null || value.length > 254 ||
+        !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value)) {
+      throw ArgumentError('Enter a valid verified attendee email.');
+    }
+    return {'email': value.toLowerCase()};
+  }
+}
+
 class OrderLine {
-  const OrderLine({required this.tierId, required this.quantity});
+  const OrderLine({required this.tierId, required this.quantity,
+    required this.beneficiaries});
   final String tierId;
   final int quantity;
-  Map<String, dynamic> toJson() =>
-      {'ticket_tier_id': tierId, 'quantity': quantity};
+  final List<TicketBeneficiary> beneficiaries;
+  Map<String, dynamic> toJson() {
+    if (quantity < 1 || beneficiaries.length != quantity) {
+      throw ArgumentError('Choose one attendee for every ticket.');
+    }
+    return {'ticket_tier_id': tierId, 'quantity': quantity,
+      'beneficiaries': beneficiaries.map((b) => b.toJson()).toList()};
+  }
 }
 
 class Order {
@@ -245,12 +269,17 @@ class Order {
     this.eventId,
     this.eventName,
     this.eventDate,
+    this.doorsOpen,
+    this.venueCountry,
     this.venueLabel,
     this.paymentMethod,
     this.paidAt,
     this.ticketCount,
+    this.issuedQuantity,
+    this.paymentRecovery = const [],
   });
 
+  final List<PaymentRecovery> paymentRecovery;
   final String id;
   final String code;
   final String status;
@@ -260,10 +289,39 @@ class Order {
   final String? eventId;
   final String? eventName;
   final DateTime? eventDate;
+  final DateTime? doorsOpen;
+  final String? venueCountry;
   final String? venueLabel;
   final String? paymentMethod;
   final DateTime? paidAt;
+  // ticketCount belongs to this wallet. issuedQuantity covers the entire
+  // purchase and is absent until every order line has been fulfilled.
   final int? ticketCount;
+  final int? issuedQuantity;
+
+  bool get receiptConfirmed =>
+      (status == 'paid' || status == 'confirmed') &&
+      issuedQuantity != null &&
+      !paymentRecovery.any((p) => p.resolutionRequired || p.overdue);
+
+  static int? _issuedQuantity(Map<String, dynamic> json, int? visible) {
+    final summary = json['issuance'];
+    final lines = json['order_lines'];
+    if (summary is! Map || summary['complete'] != true ||
+        lines is! List || lines.isEmpty || visible == null) {
+      return null;
+    }
+    var expected = 0;
+    for (final line in lines) {
+      if (line is! Map) return null;
+      final quantity = line['quantity'];
+      if (quantity is! int || quantity < 1) return null;
+      expected += quantity;
+    }
+    return summary['quantity'] == expected && visible <= expected
+        ? expected
+        : null;
+  }
 
   bool get isCancellable => status == 'pending';
 
@@ -296,13 +354,35 @@ class Order {
       expiresAt: _date(core['expires_at']),
       eventId: (core['event_id'] ?? core['eventId']) as String?,
       eventName: (j['event_name'] ?? core['event_title']) as String?,
+      doorsOpen: _date(j['doors_open'] ?? core['doors_open']),
+      venueCountry: (j['venue_country'] ?? core['venue_country']) as String?,
       eventDate: _date(j['event_date'] ?? core['event_event_date']),
       venueLabel: venue,
       paymentMethod: (j['payment_method'] ?? core['payment_method']) as String?,
       paidAt: _date(j['paid_at'] ?? core['paid_at']),
       ticketCount: ticketCount,
+      issuedQuantity: _issuedQuantity(j, ticketCount),
+      paymentRecovery: (j['payment_recovery'] as List<dynamic>? ?? const [])
+          .map((p) => PaymentRecovery.fromJson(p as Map<String, dynamic>))
+          .toList(),
     );
   }
+}
+
+class PaymentRecovery {
+  const PaymentRecovery({required this.id, required this.status,
+    required this.resolutionRequired, required this.overdue});
+  final String id;
+  final String status;
+  final bool resolutionRequired;
+  final bool overdue;
+
+  factory PaymentRecovery.fromJson(Map<String, dynamic> j) => PaymentRecovery(
+    id: _str(j['payment_id']),
+    status: _str(j['status']),
+    resolutionRequired: j['resolution_required'] == true,
+    overdue: j['overdue'] == true,
+  );
 }
 
 class QueueStatus {
@@ -364,21 +444,29 @@ class PaymentVerify {
     required this.orderStatus,
     this.orderId,
     this.ticketsGenerated = false,
+    this.resolutionRequired = false,
   });
+  final bool resolutionRequired;
   final String status;
   final String orderStatus;
   final String? orderId;
   final bool ticketsGenerated;
 
   bool get isPaid =>
-      status == 'completed' || orderStatus == 'paid' || orderStatus == 'confirmed';
-  bool get isTerminalFailure => status == 'failed' || status == 'cancelled';
+      !resolutionRequired &&
+      status == 'completed' &&
+      (orderStatus == 'paid' || orderStatus == 'confirmed');
+  bool get isTerminalFailure =>
+      !resolutionRequired &&
+      orderStatus == 'pending' &&
+      (status == 'failed' || status == 'cancelled');
 
   factory PaymentVerify.fromJson(Map<String, dynamic> j) => PaymentVerify(
         status: _str(j['status']),
         orderStatus: _str(j['order_status'] ?? j['orderStatus']),
         orderId: (j['order_id'] ?? j['orderId']) as String?,
         ticketsGenerated: j['tickets_generated'] == true,
+        resolutionRequired: j['resolution_required'] == true,
       );
 }
 
@@ -391,6 +479,8 @@ class Ticket {
     this.eventName,
     this.tierName,
     this.eventDate,
+    this.doorsOpen,
+    this.venueCountry,
     this.venueName,
     this.seatLabel,
     this.price,
@@ -404,6 +494,8 @@ class Ticket {
   final String? eventName;
   final String? tierName;
   final DateTime? eventDate;
+  final DateTime? doorsOpen;
+  final String? venueCountry;
   final String? venueName;
   final String? seatLabel;
   final double? price;
@@ -435,6 +527,8 @@ class Ticket {
       qrCodeData: (j['qr_code_data'] ?? j['qr_code']) as String?,
       eventName: (j['event_name'] ?? event?['name']) as String?,
       tierName: (j['tier_name'] ?? j['ticket_tier_name'] ?? tier?['name']) as String?,
+      doorsOpen: _date(j['doors_open'] ?? event?['doors_open']),
+      venueCountry: (j['venue_country'] ?? event?['venue_country']) as String?,
       eventDate: _date(j['event_date'] ?? event?['event_date']),
       venueName: venue,
       seatLabel: (j['seat_label'] ?? j['seat']) as String?,

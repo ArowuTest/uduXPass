@@ -3,8 +3,10 @@ package orders
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -60,11 +62,20 @@ func (s *OrderService) holdDuration(ctx context.Context) time.Duration {
 
 // CreateOrderRequest represents a create order request
 type CreateOrderRequest struct {
-	UserID       uuid.UUID             `json:"-"`
-	EventID      uuid.UUID             `json:"event_id,omitempty"`                            // Optional: derived from first ticket tier if not provided
-	OrderLines   []CreateOrderLineItem `json:"order_lines,omitempty" validate:"max=100,dive"` // Standard field name
-	Items        []CreateOrderLineItem `json:"items,omitempty" validate:"max=100,dive"`       // Alias for order_lines (frontend compatibility)
-	CustomerInfo *CustomerInfo         `json:"customer_info,omitempty" validate:"omitempty"`
+	ExpectedPrices *ExpectedPrices       `json:"expected_prices,omitempty"`
+	UserID         uuid.UUID             `json:"-"`
+	IdempotencyKey string                `json:"-"`
+	EventID        uuid.UUID             `json:"event_id,omitempty"`                            // Optional: derived from first ticket tier if not provided
+	OrderLines     []CreateOrderLineItem `json:"order_lines,omitempty" validate:"max=100,dive"` // Standard field name
+	Items          []CreateOrderLineItem `json:"items,omitempty" validate:"max=100,dive"`       // Alias for order_lines (frontend compatibility)
+	CustomerInfo   *CustomerInfo         `json:"customer_info,omitempty" validate:"omitempty"`
+}
+
+// ExpectedPrices is an optional precondition for new holds. It never sets
+// prices and never changes the identity of a previously committed reservation.
+type ExpectedPrices struct {
+	Currency        string           `json:"currency"`
+	UnitPricesMinor map[string]int64 `json:"unit_prices_minor"`
 }
 
 // GetOrderLines returns the effective order lines, preferring order_lines over items
@@ -135,6 +146,14 @@ type UpdateOrderRequest struct {
 
 // CreateOrder creates a new order with inventory holds
 func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest) (*CreateOrderResponse, error) {
+	return s.CreateOrderWithAdmission(ctx, req, nil)
+}
+
+// AdmissionCheck is invoked only for new reservations, after the actual event
+// has been resolved. Replays return an existing owned order without a new hold.
+type AdmissionCheck func(context.Context, uuid.UUID, uuid.UUID) error
+
+func (s *OrderService) CreateOrderWithAdmission(ctx context.Context, req *CreateOrderRequest, admit AdmissionCheck) (*CreateOrderResponse, error) {
 	if req == nil || req.UserID == uuid.Nil {
 		return nil, entities.NewValidationError("user_id", "authenticated user is required")
 	}
@@ -144,6 +163,25 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	lines, err := normalizeOrderLines(req.GetOrderLines())
 	if err != nil {
 		return nil, err
+	}
+
+	// Authenticate the actor before reading any existing reservation.
+	user, err := s.userRepo.GetByID(ctx, req.UserID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get user: %w", err)
+	}
+	if user == nil || !user.IsActive {
+		return nil, entities.ErrAccountDeactivated
+	}
+	orderID, fingerprint, err := reservationIdentity(req, lines)
+	if err != nil {
+		return nil, err
+	}
+	if orderID != uuid.Nil {
+		prior, err := s.recoverReservation(ctx, req.UserID, orderID, fingerprint)
+		if err != nil || prior != nil {
+			return prior, err
+		}
 	}
 
 	// Enforce the admin-configured global cap on tickets per order.
@@ -159,52 +197,25 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		return nil, entities.NewValidationError("quantity", fmt.Sprintf("a single order may contain at most %d ticket(s)", maxPerOrder))
 	}
 
-	// Validate user exists
-	user, err := s.userRepo.GetByID(ctx, req.UserID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get user: %w", err)
-	}
-
 	// If EventID not provided, derive it from the first ticket tier
-	if req.EventID == uuid.Nil {
+	eventID := req.EventID
+	if eventID == uuid.Nil {
 		firstTierID := lines[0].TicketTierID
 		tier, err := s.ticketTierRepo.GetByID(ctx, firstTierID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get ticket tier: %w", err)
 		}
-		req.EventID = tier.EventID
+		if tier == nil {
+			return nil, entities.ErrTicketTierNotFound
+		}
+		eventID = tier.EventID
 	}
 
-	// Validate event exists and is active
-	event, err := s.eventRepo.GetByID(ctx, req.EventID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get event: %w", err)
+	if admit != nil {
+		if err := admit(ctx, eventID, req.UserID); err != nil {
+			return nil, err
+		}
 	}
-
-	// BUG-D fix: accept both 'published' and 'on_sale' statuses.
-	// Admin publishes an event first (status → 'published'), then starts sale
-	// (status → 'on_sale'). Accepting only 'published' blocked purchases for
-	// any event that had its sale explicitly started.
-	if event.Status != entities.EventStatusPublished && event.Status != entities.EventStatusOnSale {
-		return nil, entities.ErrEventNotActive
-	}
-
-	// Check if event sales are still open. UTC explicitly, matching every other
-	// time comparison in this flow (e.g. the hold expiry a few lines below) —
-	// time.Time comparisons are zone-agnostic on the absolute instant either way,
-	// but staying consistent avoids confusion if SaleEnd is ever parsed elsewhere
-	// from a naive/local-clock value.
-	if event.SaleEnd != nil && time.Now().UTC().After(*event.SaleEnd) {
-		return nil, entities.ErrEventExpired
-	}
-
-	// Backstop: block checkout once the event itself has ended, independent of
-	// SaleEnd — an event with no SaleEnd configured previously had no guard at all
-	// against buying a ticket for something that already happened.
-	if time.Now().UTC().After(event.EffectiveEndDate()) {
-		return nil, entities.ErrEventExpired
-	}
-
 	// Create order
 	customerEmail := ""
 	if req.CustomerInfo != nil && req.CustomerInfo.Email != "" {
@@ -213,12 +224,16 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		customerEmail = *user.Email
 	}
 
-	order := entities.NewOrder(req.EventID.String(), customerEmail)
+	order := entities.NewOrder(eventID.String(), customerEmail)
 	// New Orders declare exact attendee ownership in immutable OrderLine
 	// allocations; historical Orders without this contract remain readable.
 	order.MetaInfo = entities.JSONB{
 		"beneficiary_contract_version":  1,
 		"beneficiary_input_fingerprint": beneficiaryInputFingerprint(lines),
+	}
+	if orderID != uuid.Nil {
+		order.ID = orderID
+		order.MetaInfo["reservation_request_fingerprint"] = fingerprint
 	}
 	// Set the user ID on the order so ownership checks work
 	order.UserID = &req.UserID
@@ -256,6 +271,16 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Check the current event inside the same transaction as the reservation.
+	// Replays returned earlier keep their original order and do not claim stock.
+	event, err := tx.Events().GetByIDForShare(tx.Context(), eventID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get event: %w", err)
+	}
+	if err := event.CheckReservationWindow(time.Now().UTC()); err != nil {
+		return nil, err
+	}
+
 	// Resolve every recipient under the same PostgreSQL UnitOfWork as the
 	// capacity hold, so an email verification or account deactivation cannot
 	// race while the intended attendee identity is first recorded.
@@ -270,17 +295,30 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 
 	// Save order
 	if err := tx.Orders().Create(tx.Context(), order); err != nil {
+		if orderID != uuid.Nil && errors.Is(err, entities.ErrOrderIDExists) {
+			// PostgreSQL waited for the competing insert to commit. Roll back this
+			// failed transaction before loading the winner on a separate connection.
+			_ = tx.Rollback()
+			prior, readErr := s.recoverReservation(ctx, req.UserID, orderID, fingerprint)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if prior != nil {
+				return prior, nil
+			}
+			return nil, entities.NewConflictError("reservation", "reservation key is no longer available", nil)
+		}
 		return nil, fmt.Errorf("failed to create order: %w", err)
 	}
 
 	var orderLines []*entities.OrderLine
 	var totalAmount float64
 
-	// Batch-fetch every tier for this event once, instead of one GetByID call per
-	// line item — a multi-tier cart previously meant a serialized round-trip per
-	// line inside this transaction, which matters most exactly when checkout is
-	// under the most concurrent load (a popular on-sale moment).
-	eventTiers, err := tx.TicketTiers().GetByEvent(tx.Context(), req.EventID)
+	tierIDs := make([]uuid.UUID, len(lines))
+	for i, line := range lines {
+		tierIDs[i] = line.TicketTierID
+	}
+	eventTiers, err := tx.TicketTiers().LockSaleTiers(tx.Context(), eventID, tierIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get ticket tiers: %w", err)
 	}
@@ -289,11 +327,25 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		tiersByID[t.ID] = t
 	}
 
+	// Compare all tiers under the sale locks before making any inventory claim.
+	if quote := req.ExpectedPrices; quote != nil {
+		if quote.Currency != order.Currency || len(quote.UnitPricesMinor) != len(lines) {
+			return nil, entities.NewBusinessRuleError("PRICE_CHANGED", "Review current ticket prices before reserving.", nil)
+		}
+		for _, line := range lines {
+			tier := tiersByID[line.TicketTierID]
+			minor, ok := quote.UnitPricesMinor[line.TicketTierID.String()]
+			if !ok || minor < 0 || tier == nil || tier.Currency != quote.Currency || int64(math.Round(tier.Price*100)) != minor {
+				return nil, entities.NewBusinessRuleError("PRICE_CHANGED", "Review current ticket prices before reserving.", nil)
+			}
+		}
+	}
+
 	// Process each order line
 	for _, lineItem := range lines {
 		ticketTier, ok := tiersByID[lineItem.TicketTierID]
 		if !ok {
-			return nil, entities.NewValidationError("ticket_tier_id", "all ticket tiers must belong to the selected event")
+			return nil, entities.NewValidationError("ticket_tier_id", "a selected ticket tier is unavailable for this event")
 		}
 
 		// Enforce the tier sale window and active flag at purchase time. Without
@@ -330,6 +382,15 @@ func (s *OrderService) CreateOrder(ctx context.Context, req *CreateOrderRequest)
 		// and returns ErrInsufficientTickets if the reservation fails.
 		if err := tx.TicketTiers().AtomicClaimCapacity(tx.Context(), lineItem.TicketTierID, lineItem.Quantity); err != nil {
 			return nil, err // ErrInsufficientTickets or DB error
+		}
+
+		// A competing claim may have held the tier lock until after sales closed.
+		if err := event.CheckReservationWindow(time.Now().UTC()); err != nil {
+			return nil, err
+		}
+
+		if !ticketTier.IsOnSale() {
+			return nil, entities.NewValidationError("ticket_tier_id", "ticket sales closed during reservation")
 		}
 
 		// Create inventory hold record (audit trail — the atomic claim above is the gate)

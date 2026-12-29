@@ -38,25 +38,35 @@ class PaymentScreen extends ConsumerStatefulWidget {
 }
 
 class _PaymentScreenState extends ConsumerState<PaymentScreen> {
-  Timer? _poll;
-  bool _verifying = false;
+  Timer? _retry;
+  Timer? _deadline;
   bool _webviewClosed = false;
+  bool _finished = false;
   String? _error;
-  int _pollCount = 0;
 
   bool get _isPaystack => widget.method == 'paystack';
+  bool get _showWebView =>
+      _isPaystack && !_webviewClosed && (widget.paymentUrl?.trim().isNotEmpty ?? false);
 
   @override
   void initState() {
     super.initState();
-    if (!_isPaystack) {
-      _startPolling(); // MoMo: poll immediately.
+    if (widget.orderId.trim().isEmpty || widget.paymentId.trim().isEmpty) {
+      _error = 'Unable to identify this payment. Check My Tickets > Orders before paying again.';
+    } else if (!_showWebView) {
+      _startVerification();
     }
+  }
+
+  void _stopVerification() {
+    _finished = true;
+    _retry?.cancel();
+    _deadline?.cancel();
   }
 
   @override
   void dispose() {
-    _poll?.cancel();
+    _stopVerification();
     super.dispose();
   }
 
@@ -73,53 +83,56 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
         u.contains('reference=') && u.contains('status=');
   }
 
-  void _startPolling() {
-    _poll?.cancel();
-    _verifyOnce();
-    _poll = Timer.periodic(const Duration(seconds: 3), (_) {
-      _pollCount++;
-      // Give up gracefully after ~2 minutes of polling.
-      if (_pollCount > 40) {
-        _poll?.cancel();
-        if (mounted) {
-          setState(() => _error =
-              'We haven’t received confirmation yet. If you completed payment, your tickets will appear shortly — check My Tickets.');
-        }
-        return;
-      }
-      _verifyOnce();
+  void _onWebviewReturn() {
+    if (!mounted || _webviewClosed || _finished) return;
+    setState(() => _webviewClosed = true);
+    _startVerification();
+  }
+
+  // Both providers use one verification loop. A retry is scheduled only
+  // after the previous request finishes, even on a slow connection.
+  void _startVerification() {
+    if (_deadline != null || _finished) return;
+    _deadline = Timer(const Duration(minutes: 2), () {
+      _fail('Payment is still unconfirmed. Check My Tickets > Orders. Do not pay again.');
     });
+    _verifyOnce();
+  }
+
+  void _fail(String message) {
+    _stopVerification();
+    setState(() => _error = message);
   }
 
   Future<void> _verifyOnce() async {
-    if (_verifying) return;
-    _verifying = true;
+    if (_finished || !mounted) return;
+    PaymentVerify? result;
     try {
-      final api = ref.read(apiProvider);
-      final PaymentVerify v = await api.verifyPayment(widget.paymentId);
-      if (!mounted) return;
-      if (v.isPaid) {
-        _poll?.cancel();
-        context.pushReplacement('/order-confirmed?orderId=${widget.orderId}');
-      } else if (v.isTerminalFailure) {
-        _poll?.cancel();
-        setState(() => _error =
-            'Payment was not completed. You can go back and try again.');
-      }
-    } catch (_) {
-      // Transient verify failure — the poll will retry.
-    } finally {
-      _verifying = false;
+      result = await ref.read(apiProvider).verifyPayment(widget.paymentId);
+    } on Exception {
+      // The server may still have received the payment. Retry until timeout.
     }
-  }
+    if (!mounted || _finished) return;
 
-  Future<void> _onWebviewReturn() async {
-    if (_webviewClosed) return;
-    _webviewClosed = true;
-    setState(() => _verifying = true);
-    // Verify now; if still pending (webhook lag), poll a few times.
-    await _verifyOnce();
-    if (mounted && _error == null) _startPolling();
+    if (result != null) {
+      if (result.orderId != widget.orderId || result.resolutionRequired) {
+        _fail('Payment requires investigation. Contact support with your order reference. Do not pay again.');
+        return;
+      }
+      if (result.isPaid) {
+        _stopVerification();
+        context.pushReplacement(Uri(
+          path: '/order-confirmed',
+          queryParameters: {'orderId': widget.orderId},
+        ).toString());
+        return;
+      }
+      if (result.isTerminalFailure) {
+        _fail('Payment was not completed. Check My Tickets > Orders before trying again.');
+        return;
+      }
+    }
+    _retry = Timer(const Duration(seconds: 3), _verifyOnce);
   }
 
   @override
@@ -157,7 +170,7 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
     }
 
     // ── Paystack WebView ────────────────────────────────────────────────
-    if (_isPaystack && widget.paymentUrl != null && !_webviewClosed) {
+    if (_showWebView) {
       return Scaffold(
         appBar: AppBar(
           title: const Text('Secure payment'),

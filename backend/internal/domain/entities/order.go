@@ -70,6 +70,8 @@ type Order struct {
 	// JOIN fields from related tables (populated in certain queries)
 	EventTitle     *string    `json:"event_title,omitempty" db:"event_title"`
 	EventEventDate *time.Time `json:"event_event_date,omitempty" db:"event_event_date"`
+	DoorsOpen      *time.Time `json:"doors_open,omitempty" db:"doors_open"`
+	VenueCountry   *string    `json:"venue_country,omitempty" db:"venue_country"`
 	VenueName      *string    `json:"venue_name,omitempty" db:"venue_name"`
 	VenueCity      *string    `json:"venue_city,omitempty" db:"venue_city"`
 	// Relations

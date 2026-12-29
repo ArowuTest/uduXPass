@@ -69,7 +69,8 @@ func (r *deviceAuthorityRepo) SetDeviceStatus(_ context.Context, scannerID, devi
 
 type deviceAuthorityManager struct {
 	repositories.RepositoryManager
-	repo *deviceAuthorityRepo
+	repo     *deviceAuthorityRepo
+	scanners *scannerAuthorityScannerRepo
 }
 
 func (m *deviceAuthorityManager) ScannerOfflineAuthority() repositories.ScannerOfflineAuthorityRepository {
@@ -94,6 +95,9 @@ type deviceAuthorityTx struct {
 func (t *deviceAuthorityTx) Context() context.Context { return t.ctx }
 func (*deviceAuthorityTx) Commit() error              { return nil }
 func (*deviceAuthorityTx) Rollback() error            { return nil }
+func (t *deviceAuthorityTx) ScannerUsers() repositories.ScannerUserRepository {
+	return t.manager.scanners
+}
 func (t *deviceAuthorityTx) ScannerOfflineAuthority() repositories.ScannerOfflineAuthorityRepository {
 	return t.manager.repo
 }
@@ -114,7 +118,7 @@ func deviceProofFixture(t *testing.T) (*DeviceAuthorityService, *deviceAuthority
 		},
 		nonces: map[string]bool{},
 	}
-	manager := &deviceAuthorityManager{repo: repo}
+	manager := &deviceAuthorityManager{repo: repo, scanners: &scannerAuthorityScannerRepo{account: &entities.ScannerUser{ID: scannerID, Status: entities.ScannerStatusActive, Role: entities.ScannerRoleOperator, OfflineAuthorityEpoch: 1}}}
 	service, err := NewDeviceAuthorityService(manager)
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +197,7 @@ func TestDeviceAuthorityRegistrationRequiresEd25519Key(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scannerID := uuid.New()
+	scannerID := manager.scanners.account.ID
 	device, err := service.Register(context.Background(), scannerID, base64.StdEncoding.EncodeToString(publicKey), "Gate A")
 	if err != nil {
 		t.Fatal(err)

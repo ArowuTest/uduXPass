@@ -43,10 +43,12 @@ type JWTService struct {
 
 // Claims represents JWT claims with all required fields.
 type Claims struct {
-	UserID     string `json:"user_id"`
-	Role       string `json:"role"`
-	Type       string `json:"type"`
-	Identifier string `json:"identifier"`
+	UserID       string `json:"user_id"`
+	Role         string `json:"role"`
+	Type         string `json:"type"`
+	Identifier   string `json:"identifier"`
+	AdminEpoch   int64  `json:"admin_epoch,omitempty"`
+	ScannerEpoch int64  `json:"scanner_epoch,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -90,14 +92,39 @@ func NewJWTServiceWithAudienceAndRotation(
 }
 
 func (j *JWTService) GenerateAccessToken(userID uuid.UUID, role string) (string, error) {
-	return j.generateToken(userID, role, "access", j.accessTokenTTL)
+	return j.generateToken(userID, role, "access", j.accessTokenTTL, 0)
 }
 
 func (j *JWTService) GenerateRefreshToken(userID uuid.UUID, role string) (string, error) {
-	return j.generateToken(userID, role, "refresh", j.refreshTokenTTL)
+	return j.generateToken(userID, role, "refresh", j.refreshTokenTTL, 0)
 }
 
-func (j *JWTService) generateToken(userID uuid.UUID, role, tokenType string, ttl time.Duration) (string, error) {
+// GenerateAdminTokenPair binds both tokens to the same database authority.
+func (j *JWTService) GenerateAdminTokenPair(id uuid.UUID, role string, epoch int64) (string, string, error) {
+	if j.audience != AudienceAdmin || epoch < 1 || id == uuid.Nil {
+		return "", "", errors.New("invalid admin token authority")
+	}
+	return j.generatePair(id, role, epoch)
+}
+
+// GenerateScannerTokenPair binds both tokens to the persisted scanner security epoch.
+func (j *JWTService) GenerateScannerTokenPair(id uuid.UUID, role string, epoch int64) (string, string, error) {
+	if j.audience != AudienceScanner || epoch < 1 || id == uuid.Nil {
+		return "", "", errors.New("invalid scanner token authority")
+	}
+	return j.generatePair(id, role, epoch)
+}
+
+func (j *JWTService) generatePair(id uuid.UUID, role string, epoch int64) (string, string, error) {
+	a, err := j.generateToken(id, role, "access", j.accessTokenTTL, epoch)
+	if err != nil {
+		return "", "", err
+	}
+	r, err := j.generateToken(id, role, "refresh", j.refreshTokenTTL, epoch)
+	return a, r, err
+}
+
+func (j *JWTService) generateToken(userID uuid.UUID, role, tokenType string, ttl time.Duration, epoch int64) (string, error) {
 	now := time.Now()
 	claims := &Claims{
 		UserID: userID.String(), Role: role, Type: tokenType, Identifier: userID.String(),
@@ -106,6 +133,12 @@ func (j *JWTService) generateToken(userID uuid.UUID, role, tokenType string, ttl
 			IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now),
 			Issuer: j.issuer, Subject: userID.String(), Audience: jwt.ClaimStrings{j.audience},
 		},
+	}
+	switch j.audience {
+	case AudienceScanner:
+		claims.ScannerEpoch = epoch
+	case AudienceAdmin:
+		claims.AdminEpoch = epoch
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	token.Header["kid"] = j.keyID
@@ -172,6 +205,9 @@ func (j *JWTService) RefreshAccessToken(refreshToken string) (string, error) {
 	userID, err := uuid.Parse(claims.UserID)
 	if err != nil {
 		return "", err
+	}
+	if j.audience == AudienceScanner || j.audience == AudienceAdmin {
+		return "", errors.New("staff refresh requires current database authority")
 	}
 	return j.GenerateAccessToken(userID, claims.Role)
 }

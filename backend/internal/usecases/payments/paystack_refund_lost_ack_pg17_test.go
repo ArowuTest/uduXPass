@@ -24,6 +24,10 @@ import (
 )
 
 func TestPaystackRefundLostInitiationAckAndFailedProviderStatePG17(t *testing.T) {
+	t.Run("lost POST acknowledgement", func(t *testing.T) { testRefundUnconfirmedProvider(t, false) })
+	t.Run("processed POST but verification unavailable", func(t *testing.T) { testRefundUnconfirmedProvider(t, true) })
+}
+func testRefundUnconfirmedProvider(t *testing.T, processedAck bool) {
 	dsn := strings.TrimSpace(os.Getenv("UDUXPASS_TEST_DATABASE_URL"))
 	if dsn == "" {
 		t.Skip("UDUXPASS_TEST_DATABASE_URL missing")
@@ -85,6 +89,14 @@ func TestPaystackRefundLostInitiationAckAndFailedProviderStatePG17(t *testing.T)
 			}})
 		case r.Method == "POST" && r.URL.Path == "/refund":
 			postCount.Add(1)
+			if processedAck {
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": true, "data": map[string]interface{}{
+					"id": providerRefundID, "reference": refundReference,
+					"transaction": map[string]interface{}{"id": int64(65003), "reference": *payment.ProviderTransactionID},
+					"amount":      int64(200000), "currency": "NGN", "status": "processed",
+				}})
+				return
+			}
 			// Provider accepted the request but the network response disappeared.
 			if hijack, ok := w.(http.Hijacker); ok {
 				conn, _, e := hijack.Hijack()
@@ -124,6 +136,9 @@ func TestPaystackRefundLostInitiationAckAndFailedProviderStatePG17(t *testing.T)
 	err = s.DrivePaystackRefund(ctx, payment.ID)
 	if err == nil {
 		t.Fatal("simulated lost POST acknowledgement was incorrectly treated as confirmed")
+	}
+	if processedAck && !errors.Is(err, provider.ErrRefundReferenceNotFound) {
+		t.Fatalf("processed POST without independent verification must preserve provider lookup error: %v", err)
 	}
 	if postCount.Load() != 1 {
 		t.Fatalf("lost ACK triggered %d POSTs", postCount.Load())

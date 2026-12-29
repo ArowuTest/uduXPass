@@ -11,7 +11,7 @@ if (import.meta.env.PROD) {
   registerServiceWorker()
     .then((result) => {
       if (result.success) {
-        console.log('[PWA] App is ready for offline use');
+        void navigator.serviceWorker.ready.then(() => console.log('[PWA] Scanner shell installed'));
       }
     })
     .catch((error) => {

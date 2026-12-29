@@ -96,6 +96,7 @@ type CreateEventRequest struct {
 	CreatedByRole string `json:"-"`
 	// Assigned only by the persisted creation worker; client JSON cannot
 	// supply or replace immutable server-generated Event/Tier identities.
+	ReservedAttempt     int                 `json:"-"`
 	ReservedEventID     uuid.UUID           `json:"-"`
 	ReservedTierIDs     []uuid.UUID         `json:"-"`
 	ReservedAdminID     uuid.UUID           `json:"-"`
@@ -329,6 +330,9 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 			return nil, entities.NewBusinessRuleError("admin_authority_required",
 				"durable creation requires a current Admin principal", nil)
 		}
+		if err := tx.Events().LockCreationAttempt(tx.Context(), req.ReservedEventID, req.ReservedAdminID, req.OrganizerID, req.ReservedAttempt); err != nil {
+			return nil, err
+		}
 		actor, authErr := tx.AdminUsers().GetByIDForShare(tx.Context(), req.ReservedAdminID)
 		if authErr != nil {
 			return nil, fmt.Errorf("lock current Admin creation source: %w", authErr)
@@ -422,6 +426,13 @@ func (s *EventService) CreateEvent(ctx context.Context, req *CreateEventRequest)
 		}
 	}
 
+	// Recheck the database clock after the final seat batch. Expiry rolls back
+	// the whole build, leaving a clean retry with the original reserved IDs.
+	if req.ReservedEventID != uuid.Nil {
+		if err := tx.Events().LockCreationAttempt(tx.Context(), req.ReservedEventID, req.ReservedAdminID, req.OrganizerID, req.ReservedAttempt); err != nil {
+			return nil, err
+		}
+	}
 	// Commit transaction (atomic: event + tiers)
 	if err = tx.Commit(); err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %w", err)

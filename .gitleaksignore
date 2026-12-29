@@ -3,3 +3,7 @@
 # rewritten so HEAD contains no PEM literal. Keep the exact fingerprint narrow;
 # all other current and historical findings remain blocking.
 ad5bac760102b90f538ed08ba2691260186841b7:backend/cmd/production_guard_test.go:private-key:12
+
+# Exact historical false positive: noncredential reservation key in a test-only
+# MemoryStorage fixture. HEAD generates the fixture key with randomUUID.
+eb063819576e4bdef8afb180fcbb3e68dd73715d:uduxpass-web/tests/e2e/pending-checkout.spec.ts:generic-api-key:142

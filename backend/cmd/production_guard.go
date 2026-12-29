@@ -112,13 +112,16 @@ func productionConfigErrors(getenv func(string) string) []string {
 	requireHTTPS("FRONTEND_URL")
 	requireHTTPS("SCANNER_URL")
 
-	if strings.EqualFold(strings.TrimSpace(getenv("SEED_DEMO_DATA")), "true") {
+	if isTrue(getenv("UDUXPASS_E2E_SEED")) {
+		errors = append(errors, "UDUXPASS_E2E_SEED must be false in production or staging")
+	}
+	if isTrue(getenv("SEED_DEMO_DATA")) {
 		errors = append(errors, "SEED_DEMO_DATA must be false in production or staging")
 	}
-	if strings.EqualFold(strings.TrimSpace(getenv("ENABLE_SCHEMA_REPAIR")), "true") {
+	if isTrue(getenv("ENABLE_SCHEMA_REPAIR")) {
 		errors = append(errors, "ENABLE_SCHEMA_REPAIR must be false in production or staging")
 	}
-	if strings.EqualFold(strings.TrimSpace(getenv("WIPE_DEMO_DATA")), "true") {
+	if isTrue(getenv("WIPE_DEMO_DATA")) {
 		errors = append(errors, "WIPE_DEMO_DATA must not be enabled during normal production startup")
 	}
 
@@ -241,6 +244,10 @@ func productionConfigErrors(getenv func(string) string) []string {
 }
 
 func init() {
+	checkReleaseConfiguration()
+}
+
+func checkReleaseConfiguration() {
 	environment := strings.ToLower(strings.TrimSpace(os.Getenv("ENV")))
 	if environment != "production" && environment != "staging" {
 		return

@@ -31,6 +31,24 @@ func NewEventRepositoryWithTx(tx *sqlx.Tx) repositories.EventRepository {
 	return &eventRepository{db: tx}
 }
 
+// The operation row is unique per reserved event. A worker holding the lock
+// is skipped by ClaimNext until its entire event transaction commits or rolls back.
+func (r *eventRepository) LockCreationAttempt(ctx context.Context, eventID, adminID, organizerID uuid.UUID, attempt int) error {
+	var active bool
+	err := r.db.GetContext(ctx, &active, `SELECT lease_until > clock_timestamp()
+ FROM event_creation_operations
+ WHERE event_id=$1 AND admin_id=$2 AND organizer_id=$3
+ AND attempts=$4 AND status='processing' AND lease_until IS NOT NULL FOR UPDATE`,
+		eventID, adminID, organizerID, attempt)
+	if err == sql.ErrNoRows || (err == nil && !active) {
+		return fmt.Errorf("event creation attempt expired or superseded")
+	}
+	if err != nil {
+		return fmt.Errorf("lock event creation attempt: %w", err)
+	}
+	return nil
+}
+
 func (r *eventRepository) Create(ctx context.Context, event *entities.Event) error {
 	query := `
 			INSERT INTO events (
@@ -77,16 +95,21 @@ func (r *eventRepository) Create(ctx context.Context, event *entities.Event) err
 }
 
 func (r *eventRepository) GetByID(ctx context.Context, id uuid.UUID) (*entities.Event, error) {
-	return r.getByID(ctx, id, false)
+	return r.getByID(ctx, id, "")
 }
 
 // GetByIDForUpdate provides a current PostgreSQL row lock for the duration
 // of the canonical Event publishing UnitOfWork.
 func (r *eventRepository) GetByIDForUpdate(ctx context.Context, id uuid.UUID) (*entities.Event, error) {
-	return r.getByID(ctx, id, true)
+	return r.getByID(ctx, id, " FOR UPDATE OF e")
 }
 
-func (r *eventRepository) getByID(ctx context.Context, id uuid.UUID, lock bool) (*entities.Event, error) {
+// Shared locks allow concurrent reservations but serialize event edits with the hold.
+func (r *eventRepository) GetByIDForShare(ctx context.Context, id uuid.UUID) (*entities.Event, error) {
+	return r.getByID(ctx, id, " FOR SHARE OF e")
+}
+
+func (r *eventRepository) getByID(ctx context.Context, id uuid.UUID, lock string) (*entities.Event, error) {
 	var event entities.Event
 	query := `
 		SELECT e.id, e.organizer_id, e.category_id, e.name, e.slug, e.description,
@@ -100,9 +123,7 @@ func (r *eventRepository) getByID(ctx context.Context, id uuid.UUID, lock bool) 
 			   e.momo_discount_percent, e.settings, e.created_at, e.updated_at, e.is_active
 		  FROM events e
 		 WHERE e.id = $1 AND e.is_active = true`
-	if lock {
-		query += " FOR UPDATE OF e"
-	}
+	query += lock
 	if err := r.db.GetContext(ctx, &event, query, id); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, entities.ErrEventNotFound

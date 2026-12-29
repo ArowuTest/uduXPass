@@ -24,7 +24,7 @@ func TestCORSPreflightAllowsCSRFHeaderForCredentialedOrigin(t *testing.T) {
 	req := httptest.NewRequest(http.MethodOptions, "/v1/auth/refresh", nil)
 	req.Header.Set("Origin", "http://localhost:3000")
 	req.Header.Set("Access-Control-Request-Method", http.MethodPost)
-	req.Header.Set("Access-Control-Request-Headers", "content-type,x-csrf-token")
+	req.Header.Set("Access-Control-Request-Headers", "content-type,x-csrf-token,x-queue-token,idempotency-key")
 	recorder := httptest.NewRecorder()
 	server.router.ServeHTTP(recorder, req)
 
@@ -38,7 +38,7 @@ func TestCORSPreflightAllowsCSRFHeaderForCredentialedOrigin(t *testing.T) {
 		t.Fatalf("allow credentials = %q", got)
 	}
 	allowedHeaders := strings.ToLower(recorder.Header().Get("Access-Control-Allow-Headers"))
-	if !strings.Contains(allowedHeaders, "x-csrf-token") {
+	if !strings.Contains(allowedHeaders, "x-csrf-token") || !strings.Contains(allowedHeaders, "x-queue-token") || !strings.Contains(allowedHeaders, "idempotency-key") {
 		t.Fatalf("CSRF header missing from CORS allowlist: %q", allowedHeaders)
 	}
 }

@@ -13,6 +13,7 @@
 
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from "axios";
 import { useAuthStore } from "@/store/auth";
+import { buyerTokenActor } from "@/lib/pendingCheckout";
 
 const API_ORIGIN = (process.env.NEXT_PUBLIC_API_URL ?? "")
   .replace(/\/(?:api\/)?v1\/?$/, "")
@@ -111,6 +112,10 @@ async function refreshPrincipal(principal: Principal): Promise<string> {
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const principal = principalForURL(config.url ?? "");
   const token = tokenForPrincipal(principal);
+  const expectedBuyer = (config as InternalAxiosRequestConfig & { expectedBuyer?: string }).expectedBuyer;
+  if (expectedBuyer && (principal !== "user" || buyerTokenActor(token) !== expectedBuyer)) {
+    throw new Error("RESERVATION_ACCOUNT_CHANGED");
+  }
   if (token) config.headers.Authorization = `Bearer ${token}`;
   const csrfToken = csrfTokenForPrincipal(principal);
   if (csrfToken) config.headers["X-CSRF-Token"] = csrfToken;
@@ -210,9 +215,10 @@ export const eventsApi = {
 
 /* ── Orders endpoints ───────────────────────────────────────────────────── */
 export const paymentsApi = {
-  initiate: (data: { order_id: string; method: "card" | "momo"; phone?: string; callback_url?: string }) =>
+  initiate: (data: { order_id: string; expected_payment: { currency: string; amount_minor: number }; method: "card" | "momo"; phone?: string; callback_url?: string }) =>
     api.post("/payments/initiate", {
       order_id:       data.order_id,
+      expected_payment: data.expected_payment,
       payment_method: data.method === "card" ? "paystack" : "momo",
       customer_info:  data.phone ? { phone: data.phone } : {},
       callback_url:   data.callback_url,
@@ -257,19 +263,26 @@ export const ordersApi = {
   // accepts either old { lines } format OR new { items: {tier_id, quantity}[] } format from checkout
   create: (data: {
     event_id: string;
+    expected_prices?: { currency: string; unit_prices_minor: Record<string, number> };
     items?: { tier_id: string; quantity: number; beneficiaries?: { self: boolean; email?: string }[] }[];
     lines?: { ticket_tier_id: string; quantity: number; beneficiaries?: { self: boolean; email?: string }[] }[];
-  }) => {
+  }, reservation?: { key: string; actor: string }) => {
     const order_lines = data.lines ?? (data.items ?? []).map(i => ({
       ticket_tier_id: i.tier_id, quantity: i.quantity, beneficiaries: i.beneficiaries,
     }));
     // Attach the waiting-room entry token if we hold one for this event (no-op otherwise).
     const queueToken = getQueueToken(data.event_id);
-    const headers = queueToken ? { "X-Queue-Token": queueToken } : undefined;
-    return api.post("/orders", { event_id: data.event_id, order_lines }, { headers });
+    const headers = {
+      ...(queueToken ? { "X-Queue-Token": queueToken } : {}),
+      ...(reservation ? { "Idempotency-Key": reservation.key } : {}),
+    };
+    const config = { headers, expectedBuyer: reservation?.actor };
+    return api.post("/orders", { event_id: data.event_id, order_lines, expected_prices: data.expected_prices }, config);
   },
-  get:       (orderId: string) =>
-    api.get(`/orders/${orderId}`),
+  get:       (orderId: string, actor?: string) => {
+    const config = { expectedBuyer: actor, headers: {} };
+    return api.get(`/orders/${orderId}`, config);
+  },
   getMyOrders: (cursor?: string, limit = 20) =>
     api.get("/user/orders", { params: { pagination: "cursor", limit, ...(cursor ? { cursor } : {}) } }),
   getById:   (orderId: string) =>
