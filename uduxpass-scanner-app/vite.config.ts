@@ -18,7 +18,20 @@ import { defineConfig } from "vite";
 const BUILD_ID = process.env.SOURCE_VERSION /* Render */ || process.env.VERCEL_GIT_COMMIT_SHA || String(Date.now());
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: "scanner-offline-assets",
+    apply: "build",
+    enforce: "post",
+    generateBundle(_, bundle) {
+      const worker = bundle["service-worker.js"];
+      const files = Object.keys(bundle).filter(name =>
+        name.startsWith("assets/") && !name.endsWith(".map")
+      ).sort().map(name => "/" + name);
+      if (worker?.type !== "chunk" || !files.some(file => file.endsWith(".js")) ||
+          !files.some(file => file.endsWith(".css"))) this.error("Incomplete scanner shell");
+      worker.code = "const __SCANNER_FILES__=" + JSON.stringify(files) + ";\n" + worker.code;
+    },
+  }],
 
   define: {
     __SW_BUILD_ID__: JSON.stringify(BUILD_ID),
@@ -43,6 +56,12 @@ export default defineConfig({
         sw: path.resolve(import.meta.dirname, "src", "service-worker.ts"),
       },
       output: {
+        codeSplitting: {
+          groups: [
+            { name: "camera", test: /node_modules[\\/]html5-qrcode[\\/]/ },
+            { name: "react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+          ],
+        },
         entryFileNames: (chunkInfo) => {
           // Service worker MUST be named service-worker.js at the root
           // so it can claim the widest scope.

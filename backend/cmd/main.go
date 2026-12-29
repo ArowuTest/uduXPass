@@ -53,6 +53,8 @@ func main() {
 	if !isKnownEnvironment(environment) {
 		log.Fatalf("FATAL: unrecognized ENV=%q — must be one of development, test, staging, production", environment)
 	}
+	// A local environment file can supply additional settings after package initialization.
+	checkReleaseConfiguration()
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
 		jwtSecret = "uduxpass-development-only-secret"
@@ -137,6 +139,12 @@ func main() {
 		log.Println("[seed] disabled (SEED_DEMO_DATA=false)")
 	}
 
+	// Make the full fixture available before a test client can reach the API.
+	if shouldSeedE2EData() {
+		if seedErr := seedE2EData(dsn); seedErr != nil {
+			log.Fatalf("E2E seed failed: %v", seedErr)
+		}
+	}
 	srv := server.NewServer(config, dbManager)
 
 	deliveryCtx, stopDelivery := context.WithCancel(context.Background())
@@ -171,11 +179,6 @@ func main() {
 
 	// ── Background jobs (start after schema is ready) ──────────────────────
 	go func() {
-		if shouldSeedE2EData() {
-			if seedErr := seedE2EData(dsn); seedErr != nil {
-				log.Printf("WARNING: E2E seed failed: %v", seedErr)
-			}
-		}
 		// ── Start background order-expiry job ────────────────────────────
 		orderSvc := orders.NewOrderService(
 			dbManager.Orders(),
@@ -571,7 +574,7 @@ func getEnv(key, defaultValue string) string {
 }
 
 func shouldSeedE2EData() bool {
-	return isTrue(os.Getenv("UDUXPASS_E2E_SEED"))
+	return !isProductionLike() && isTrue(os.Getenv("UDUXPASS_E2E_SEED"))
 }
 
 // isTrue parses common truthy strings.
@@ -635,8 +638,8 @@ func seedE2EData(dsn string) error {
 			'Davido Timeless Lagos - E2E Test',
 			'davido-timeless-lagos-e2e-test',
 			'E2E test event for the buyer checkout browser gate.',
-			'2026-12-31 20:00:00+01',
-			'2026-12-31 18:00:00+01',
+			NOW() + INTERVAL '30 days',
+			NOW() + INTERVAL '30 days' - INTERVAL '2 hours',
 			'Eko Atlantic Energy City',
 			'Plot 1, Eko Atlantic City',
 			'Lagos',
@@ -648,8 +651,8 @@ func seedE2EData(dsn string) error {
 			NULL,
 			'[]'::jsonb,
 			'published',
-			'2026-01-01 00:00:00+01',
-			'2026-12-31 18:00:00+01',
+			NOW() - INTERVAL '1 day',
+			NOW() + INTERVAL '30 days' - INTERVAL '2 hours',
 			true,
 			true,
 			'{}'::jsonb,
@@ -659,6 +662,8 @@ func seedE2EData(dsn string) error {
 		)
 		ON CONFLICT (organizer_id, slug) DO UPDATE SET
 			name = EXCLUDED.name,
+			event_date = EXCLUDED.event_date,
+			doors_open = EXCLUDED.doors_open,
 			status = EXCLUDED.status,
 			sale_start = EXCLUDED.sale_start,
 			sale_end = EXCLUDED.sale_end,
@@ -677,8 +682,8 @@ func seedE2EData(dsn string) error {
 				'General admission',
 				30000.00,
 				1000,
-				'2026-01-01 00:00:00+01',
-				'2026-12-31 18:00:00+01',
+				NOW() - INTERVAL '1 day',
+				NOW() + INTERVAL '30 days' - INTERVAL '2 hours',
 				1,
 				10,
 				true,
@@ -693,8 +698,8 @@ func seedE2EData(dsn string) error {
 				'Premium VIP experience',
 				150000.00,
 				100,
-				'2026-01-01 00:00:00+01',
-				'2026-12-31 18:00:00+01',
+				NOW() - INTERVAL '1 day',
+				NOW() + INTERVAL '30 days' - INTERVAL '2 hours',
 				1,
 				10,
 				true,
@@ -707,14 +712,25 @@ func seedE2EData(dsn string) error {
 			price = EXCLUDED.price,
 			quota = EXCLUDED.quota,
 			is_active = true,
+			sale_start = EXCLUDED.sale_start,
+			sale_end = EXCLUDED.sale_end,
 			is_on_sale = true,
 			updated_at = NOW()`,
 	}
 
+	// Keep the fixture windows on one PostgreSQL timestamp across all tiers.
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
 	for _, stmt := range stmts {
-		if _, err := db.Exec(stmt); err != nil {
+		if _, err := tx.Exec(stmt); err != nil {
 			return err
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
 	}
 	log.Println("[seed] E2E data ready")
 	return nil

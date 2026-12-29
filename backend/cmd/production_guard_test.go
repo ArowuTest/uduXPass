@@ -149,3 +149,18 @@ func TestProductionConfigRejectsSharedPrincipalSigningSecrets(t *testing.T) {
 		t.Fatalf("expected duplicate signing secret to be rejected, got %s", errors)
 	}
 }
+
+func TestReleaseRejectsEveryEnabledFixtureAndMaintenanceFlag(t *testing.T) {
+	for _, env := range []string{"staging", "production"} {
+		for _, key := range []string{"SEED_DEMO_DATA", "UDUXPASS_E2E_SEED", "ENABLE_SCHEMA_REPAIR", "WIPE_DEMO_DATA"} {
+			for _, value := range []string{"true", "1", " Yes ", "ON"} {
+				values := validProductionEnvironment()
+				values["ENV"] = env
+				values[key] = value
+				if !strings.Contains(strings.Join(productionConfigErrors(getter(values)), "\n"), key+" must") {
+					t.Errorf("%s accepted %s=%q", env, key, value)
+				}
+			}
+		}
+	}
+}
