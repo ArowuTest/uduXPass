@@ -10,6 +10,9 @@ import (
 
 // EventRepository defines the interface for event persistence operations
 type EventRepository interface {
+	// LockCreationAttempt fences assigned-seat creation within the event transaction.
+	LockCreationAttempt(ctx context.Context, eventID, adminID, organizerID uuid.UUID, attempt int) error
+
 	// Create creates a new event
 	Create(ctx context.Context, event *entities.Event) error
 

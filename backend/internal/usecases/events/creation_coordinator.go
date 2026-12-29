@@ -119,6 +119,7 @@ func (c *CreationCoordinator) QueueAssigned(
 	req.CreatedByRole = "admin"
 	req.ReservedAdminID = uuid.Nil
 	req.ReservedEventID = uuid.Nil
+	req.ReservedAttempt = 0
 	req.ReservedTierIDs = nil
 	if req.Slug == "" {
 		req.Slug = generateSlug(req.Name)
@@ -214,20 +215,20 @@ func (c *CreationCoordinator) ProcessOnce(ctx context.Context) (bool, error) {
 	if op == nil {
 		return false, nil
 	}
-	if err := c.processClaim(ctx, op, attempts); err != nil {
+	if err := c.processClaim(ctx, op, attempts, budget); err != nil {
 		return true, err
 	}
 	return true, nil
 }
 
-func (c *CreationCoordinator) processClaim(ctx context.Context, op *entities.EventCreationOperation, maxAttempts int) error {
+func (c *CreationCoordinator) processClaim(ctx context.Context, op *entities.EventCreationOperation, maxAttempts, budget int) error {
 	finish := func(status entities.EventCreationStatus, reason string) error {
 		ok, err := c.operations.Complete(ctx, op.ID, op.Attempts, status, reason)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("creation completion lease was superseded op=%s attempt=%d", op.ID, op.Attempts)
+			return fmt.Errorf("creation completion lease expired or was superseded op=%s attempt=%d", op.ID, op.Attempts)
 		}
 		return nil
 	}
@@ -282,9 +283,9 @@ func (c *CreationCoordinator) processClaim(ctx context.Context, op *entities.Eve
 	}
 	req.ReservedAdminID = op.AdminID
 	req.ReservedEventID = op.EventID
+	req.ReservedAttempt = op.Attempts
 	req.ReservedTierIDs = tierIDs
 	req.CreatedByRole = "admin"
-	budget := c.setting(ctx, "event_creation_execution_budget_seconds", 120, 30, 300)
 	workCtx, cancel := context.WithTimeout(ctx, time.Duration(budget)*time.Second)
 	defer cancel()
 	_, createErr := c.service.CreateEvent(workCtx, &req)
@@ -320,8 +321,10 @@ func (c *CreationCoordinator) processClaim(ctx context.Context, op *entities.Eve
 	}
 	// Retry only against identical reserved IDs, after a bounded backoff.
 	delay := c.setting(ctx, "event_creation_retry_backoff_seconds", 30, 10, 3600)
-	if _, retryErr := c.operations.DeferRetry(ctx, op.ID, op.Attempts, delay); retryErr != nil {
+	if deferred, retryErr := c.operations.DeferRetry(ctx, op.ID, op.Attempts, delay); retryErr != nil {
 		return fmt.Errorf("defer retry of creation op %s: %w", op.ID, retryErr)
+	} else if !deferred {
+		return fmt.Errorf("retry lease expired or was superseded op=%s attempt=%d", op.ID, op.Attempts)
 	}
 	return fmt.Errorf("retryable Event creation failure op=%s: %w", op.ID, createErr)
 }

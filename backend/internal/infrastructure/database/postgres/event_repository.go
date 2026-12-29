@@ -31,6 +31,24 @@ func NewEventRepositoryWithTx(tx *sqlx.Tx) repositories.EventRepository {
 	return &eventRepository{db: tx}
 }
 
+// The operation row is unique per reserved event. A worker holding the lock
+// is skipped by ClaimNext until its entire event transaction commits or rolls back.
+func (r *eventRepository) LockCreationAttempt(ctx context.Context, eventID, adminID, organizerID uuid.UUID, attempt int) error {
+	var active bool
+	err := r.db.GetContext(ctx, &active, `SELECT lease_until > clock_timestamp()
+ FROM event_creation_operations
+ WHERE event_id=$1 AND admin_id=$2 AND organizer_id=$3
+ AND attempts=$4 AND status='processing' AND lease_until IS NOT NULL FOR UPDATE`,
+		eventID, adminID, organizerID, attempt)
+	if err == sql.ErrNoRows || (err == nil && !active) {
+		return fmt.Errorf("event creation attempt expired or superseded")
+	}
+	if err != nil {
+		return fmt.Errorf("lock event creation attempt: %w", err)
+	}
+	return nil
+}
+
 func (r *eventRepository) Create(ctx context.Context, event *entities.Event) error {
 	query := `
 			INSERT INTO events (

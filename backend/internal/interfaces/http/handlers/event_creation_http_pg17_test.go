@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,9 +19,57 @@ import (
 	"github.com/google/uuid"
 	_ "github.com/lib/pq"
 	"github.com/uduxpass/backend/internal/domain/entities"
+	"github.com/uduxpass/backend/internal/domain/repositories"
 	"github.com/uduxpass/backend/internal/infrastructure/database"
 	"github.com/uduxpass/backend/internal/usecases/events"
 )
+
+// Inject a cancellation after the first real PostgreSQL seat insert, before
+// the remaining batches. The production unit of work must roll back all rows.
+type interruptedSeatWork struct {
+	repositories.UnitOfWork
+	inserted int
+}
+type interruptedSeatTransaction struct {
+	repositories.Transaction
+	work *interruptedSeatWork
+}
+type interruptedSeatRepository struct {
+	repositories.SeatRepository
+	work *interruptedSeatWork
+}
+
+func (w *interruptedSeatWork) Begin(ctx context.Context) (repositories.Transaction, error) {
+	tx, err := w.UnitOfWork.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &interruptedSeatTransaction{tx, w}, nil
+}
+func (tx *interruptedSeatTransaction) Seats() repositories.SeatRepository {
+	return &interruptedSeatRepository{tx.Transaction.Seats(), tx.work}
+}
+func (r *interruptedSeatRepository) CreateBatch(ctx context.Context, seats []*entities.Seat) error {
+	if err := r.SeatRepository.CreateBatch(ctx, seats); err != nil {
+		return err
+	}
+	r.work.inserted += len(seats)
+	return context.Canceled
+}
+
+// Drop just the final status write, after the real event transaction has committed.
+type interruptedCompletion struct {
+	repositories.EventCreationOperationRepository
+	lost bool
+}
+
+func (r *interruptedCompletion) Complete(ctx context.Context, id uuid.UUID, attempt int, status entities.EventCreationStatus, reason string) (bool, error) {
+	if status == entities.EventCreationCreated {
+		r.lost = true
+		return false, context.Canceled
+	}
+	return r.EventCreationOperationRepository.Complete(ctx, id, attempt, status, reason)
+}
 
 type creationHTTPResponse struct {
 	Success bool   `json:"success"`
@@ -182,10 +231,77 @@ func TestAdminAssignedCreationHTTP202ActorScopingAndFinalStatusPG17(t *testing.T
 	if resp := status(false); resp.Code != http.StatusOK {
 		t.Fatalf("owner could not poll status: %d %s", resp.Code, resp.Body.String())
 	}
+	// Simulate a worker disappearing immediately after acquiring a lease.
+	ops := manager.EventCreationOperations()
+	opID := created.Data.Operation.ID
+	abandoned, err := ops.ClaimNext(ctx, 180, 5)
+	if err != nil || abandoned == nil || abandoned.ID != opID || abandoned.Attempts != 1 {
+		t.Fatalf("initial claim: %v", err)
+	}
+	if worked, err := coordinator.ProcessOnce(ctx); err != nil || worked {
+		t.Fatalf("active lease was not exclusive: %v", err)
+	}
+	expire := func(opID uuid.UUID, attempt int) {
+		t.Helper()
+		res, err := raw.ExecContext(ctx, "UPDATE event_creation_operations SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1 AND attempts=$2 AND status='processing'", opID, attempt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("expected one live claim at attempt %d", attempt)
+		}
+	}
+	expire(opID, 1)
+	stale := reqBody
+	stale.ReservedEventID = abandoned.EventID
+	stale.ReservedAdminID = actor
+	stale.ReservedAttempt = abandoned.Attempts
+	stale.CreatedByRole = "admin"
+	stale.ReservedTierIDs, err = abandoned.TierIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateEvent(ctx, &stale); err == nil || !strings.Contains(err.Error(), "expired or superseded") {
+		t.Fatalf("stale transaction should be fenced: %v", err)
+	}
+	if ok, err := ops.DeferRetry(ctx, opID, 1, 30); err != nil || ok {
+		t.Fatalf("expired worker could extend retry: ok=%t err=%v", ok, err)
+	}
+	if ok, err := ops.Complete(ctx, opID, 1, entities.EventCreationCreated, ""); err != nil || ok {
+		t.Fatalf("expired worker could finish an uncreated event: ok=%t err=%v", ok, err)
+	}
+
+	// A replacement commits the seats but loses the final status write.
+	interrupted := &interruptedCompletion{EventCreationOperationRepository: ops}
+	replacement := events.NewCreationCoordinator(service, interrupted, manager.Events(), manager.AdminUsers(), nil)
+	if worked, err := replacement.ProcessOnce(ctx); !worked || err == nil || !interrupted.lost {
+		t.Fatalf("expected interruption after commit: %t %v", worked, err)
+	}
+	var original string
+	const seatSnapshot = "SELECT COALESCE(string_agg(id::text, ',' ORDER BY id),'') FROM seats WHERE event_id=$1"
+	if err := raw.QueryRowContext(ctx, seatSnapshot, created.Data.Operation.EventID).Scan(&original); err != nil || len(strings.Split(original, ",")) != 33 {
+		t.Fatalf("expected 33 committed seats before recovery: %v", err)
+	}
+	if ok, err := ops.Complete(ctx, opID, 1, entities.EventCreationReviewRequired, "stale"); err != nil || ok {
+		t.Fatal("superseded attempt changed state")
+	}
+	if resp := submit(body, key); resp.Code != http.StatusAccepted {
+		t.Fatalf("retry during recovery: %d", resp.Code)
+	}
+	expire(opID, 2)
 	worked, err := coordinator.ProcessOnce(ctx)
 	if err != nil || !worked {
 		t.Fatalf("operation execution failed: %t %v", worked, err)
 	}
+	var recovered string
+	if err := raw.QueryRowContext(ctx, seatSnapshot, created.Data.Operation.EventID).Scan(&recovered); err != nil || original != recovered {
+		t.Fatalf("recovery replaced seats: %v", err)
+	}
+	final, err := ops.GetForActor(ctx, opID, actor)
+	if err != nil || final == nil || final.Attempts != 3 || final.Status != entities.EventCreationCreated {
+		t.Fatalf("unexpected recovered operation: %v", err)
+	}
+	t.Log("recovered on third attempt with original 33 seat IDs")
 	completed := status(false)
 	if completed.Code != http.StatusOK || !bytes.Contains(completed.Body.Bytes(), []byte(`"status":"created"`)) {
 		t.Fatalf("HTTP owner did not observe committed result: %d %s", completed.Code, completed.Body.String())
@@ -238,6 +354,26 @@ func TestAdminAssignedCreationHTTP202ActorScopingAndFinalStatusPG17(t *testing.T
 	if count != 0 {
 		t.Fatalf("HTTP202 unexpectedly performed synchronous physical insertion: %d", count)
 	}
+	interruptedWork := &interruptedSeatWork{UnitOfWork: manager.UnitOfWork()}
+	stoppedService := events.NewEventService(manager.Events(), manager.Tours(), manager.Organizers(), manager.TicketTiers(), interruptedWork, nil)
+	stopped := events.NewCreationCoordinator(stoppedService, ops, manager.Events(), manager.AdminUsers(), nil)
+	if worked, err := stopped.ProcessOnce(ctx); !worked || !errors.Is(err, context.Canceled) || interruptedWork.inserted <= 0 || interruptedWork.inserted >= 200000 {
+		t.Fatalf("expected mid-build cancellation after a partial insert: inserted=%d err=%v", interruptedWork.inserted, err)
+	}
+	if err := raw.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM events WHERE id=$1)
+ + (SELECT count(*) FROM ticket_tiers WHERE event_id=$1)
+ + (SELECT count(*) FROM seats WHERE event_id=$1)`, large.Data.Operation.EventID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("partial event inventory survived interruption: %d %v", count, err)
+	}
+	pending, err := ops.GetForActor(ctx, large.Data.Operation.ID, actor)
+	if err != nil || pending == nil || pending.Attempts != 1 || pending.Status != entities.EventCreationProcessing {
+		t.Fatalf("missing retry after rollback: %v", err)
+	}
+	if worked, err := coordinator.ProcessOnce(ctx); worked || err != nil {
+		t.Fatalf("worker ignored retry backoff: %v", err)
+	}
+	expire(large.Data.Operation.ID, 1)
+	t.Logf("rolled back first %d physical seats and verified retry backoff", interruptedWork.inserted)
 	workerAt := time.Now()
 	worked, err = coordinator.ProcessOnce(ctx)
 	if err != nil || !worked {
